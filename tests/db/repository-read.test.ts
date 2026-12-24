@@ -40,6 +40,10 @@ async function request(t: TestSystem, stack: AsyncDisposableStack) {
     access: 'read' as const,
   }
   await site(t, owner, a, 'start', async (tx, s) => {
+    const { installationId, repositoryId, owner: account, repo, baseBranch } = connection
+    const projects = [{ repositoryId, owner: account, repo, baseBranch }]
+    const row = { installationId, account, kind: null, all: false, projects }
+    assert.equal(await repository.confirmAccount(tx, s, row), 'stored')
     const settings = await repository.change(tx, s, 0, connection)
     assert.deepEqual(settings?.connection, connection)
   })

@@ -9,6 +9,7 @@ services:
     secrets: [connect]
     networks:
       connect-outbound: {}
+    stop_grace_period: 60s
 secrets:
   connect: { file: './secrets/connect-${CF_PROVIDER_SET:?}' }
 networks:

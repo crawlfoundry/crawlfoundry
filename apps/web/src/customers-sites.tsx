@@ -4,7 +4,7 @@ import { Badge, Button, Icon, Panel, SiteMark, Table } from '@crawlfoundry/ui'
 import { displayDate, jobCount, statusTone, underway } from './context.ts'
 import { auditSource } from './first-audit.tsx'
 import { Pages } from './documents.tsx'
-import { customerLabels, pageSize, siteWindow, type SiteRow, type Sort } from './customers-data.ts'
+import { pageSize, siteWindow, type SiteRow, type Sort } from './customers-data.ts'
 import { fields, heading, MetricTabs, Metric, type Board } from './customers-metrics.tsx'
 import type { Source } from './dashboard-data.ts'
 import { periodCaption } from './dashboard-metrics.tsx'
@@ -17,10 +17,10 @@ function openReport(page: OrganizationPage, site: WorkspaceOverview, source: Exc
     zeit: zeit === 'all' ? undefined : zeit,
   })
 }
-export function openJobs(page: OrganizationPage, site: WorkspaceOverview) {
+function openJobs(page: OrganizationPage, site: WorkspaceOverview) {
   page.go('/dashboard', { ansicht: 'jobs', org: site.organizationId, filter: site.workspaceId })
 }
-export function SiteButton({ page, site }: { page: OrganizationPage; site: WorkspaceOverview }) {
+function SiteButton({ page, site }: { page: OrganizationPage; site: WorkspaceOverview }) {
   return (
     <Button variant="link" className="site-link cu-name" onClick={() => page.openSite(site)}>
       <SiteMark domain={site.domain} />
@@ -101,6 +101,11 @@ function Details({ board, row }: Detail) {
               ? periodCaption(reading, page.locale, page.t)
               : null}
         </span>
+        {site && board.assign && (
+          <Button variant="link" onClick={() => board.assign?.({ site, customer: row.customer })}>
+            {page.t('cuChange')}
+          </Button>
+        )}
         {site &&
           (source === 'a' ? (
             <Button variant="link" onClick={() => openJobs(page, site)}>
@@ -118,15 +123,14 @@ function Details({ board, row }: Detail) {
   )
 }
 
-type BoardRows = { start: number; board: Board; rows: SiteRow[]; label: (row: SiteRow) => string }
-function SiteList({ start, board, rows, label }: BoardRows) {
+type BoardRows = { start: number; board: Board; rows: SiteRow[] }
+function SiteList({ start, board, rows }: BoardRows) {
   const { source, page } = board
   const { t } = page
   const [sort, setSort] = useState<Sort>()
-  const [hidden, hide] = useState<string[]>([])
   const [expanded, expand] = useState<string>()
   const keys = fields(source)
-  const groups = siteWindow(rows, source, page.locale, sort, start)
+  const items = siteWindow(rows, source, page.locale, sort, start).flatMap((group) => group.items)
   function header(index: number, title: string) {
     const active = sort?.field === index
     return (
@@ -159,38 +163,17 @@ function SiteList({ start, board, rows, label }: BoardRows) {
             </th>
           </tr>
         </thead>
-        {groups.map(({ group, items, total }) => {
-          const first = items[0]
-          if (!first) return null
-          const folded = hidden.includes(group)
-          return (
-            <tbody key={group}>
-              <tr className="cu-group">
-                <th scope="rowgroup" colSpan={keys.length + 3}>
-                  <Button
-                    variant="ghost"
-                    icon={folded ? 'right' : 'down'}
-                    aria-expanded={!folded}
-                    onClick={() => hide(folded ? hidden.filter((x) => x !== group) : [...hidden, group])}
-                  >
-                    <bdi>{label(first)}</bdi>
-                    <small>{total}</small>
-                  </Button>
-                </th>
-              </tr>
-              {!folded &&
-                items.map((row) => (
-                  <SiteLine
-                    key={row.id}
-                    board={board}
-                    row={row}
-                    open={expanded === row.id}
-                    toggle={() => expand(expanded === row.id ? undefined : row.id)}
-                  />
-                ))}
-            </tbody>
-          )
-        })}
+        <tbody>
+          {items.map((row) => (
+            <SiteLine
+              key={row.id}
+              board={board}
+              row={row}
+              open={expanded === row.id}
+              toggle={() => expand(expanded === row.id ? undefined : row.id)}
+            />
+          ))}
+        </tbody>
       </Table>
     </Panel>
   )
@@ -338,7 +321,6 @@ export function SiteOverview({
   const { page } = board
   const current = Math.min(page.search.page ?? 1, Math.ceil(rows.length / pageSize))
   const start = (current - 1) * pageSize
-  // Keep the new site in view even when its customer group spans multiple pages.
   const selected = page.search.site
     ? rows.find((row) => row.site?.workspaceId === page.search.site)
     : undefined
@@ -346,8 +328,6 @@ export function SiteOverview({
     selected?.site?.offline && !selected.site.latest
       ? [selected, ...rows.filter((row) => row !== selected)]
       : rows
-  const name = customerLabels(page.view.customers)
-  const label = (row: SiteRow) => (row.customer ? name(row.customer) : board.page.t('cuUnassigned'))
   return (
     <>
       <MetricTabs board={board} rows={rows} select={select} />
@@ -359,13 +339,12 @@ export function SiteOverview({
                 <SiteName board={board} row={row} />
                 <Status row={row} board={board} />
               </div>
-              <bdi className="sub">{label(row)}</bdi>
               <Details board={board} row={row} />
             </Panel>
           ))}
         </div>
       ) : (
-        <SiteList board={board} start={start} rows={ordered} label={label} key={board.source} />
+        <SiteList board={board} start={start} rows={ordered} key={board.source} />
       )}
       {rows.length > pageSize && (
         <Pages

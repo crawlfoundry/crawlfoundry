@@ -42,6 +42,7 @@ await test('both owners confirm the same site, and the cutover only removes acce
     market: 'DE',
     language: 'de',
     pageLimit: 20,
+    crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
   }
   const ticket = await target.issue()
   assert.ok(!(await (await target.read()).text()).includes(ticket.code))
@@ -80,7 +81,20 @@ await test('both owners confirm the same site, and the cutover only removes acce
   await expectProblem(await source.request(accept), 404)
   await expectProblem(await target.request({ ...accept, source: foreignOrg }), 409)
   const attempt = await target.current()
-  const responses = await Promise.all([attempt.request(accept), attempt.request(accept)])
+  // Both requests must see the live offer before one of them can consume it.
+  await probe.pg.query('BEGIN')
+  let pending: Promise<Response[]>
+  try {
+    await probe.pg.query(
+      "SELECT pg_advisory_xact_lock(hashtextextended('site-transfer:'||$1::text,0))",
+      [a],
+    )
+    pending = Promise.all([attempt.request(accept), attempt.request(accept)])
+    await probe.pin(a, 'ExclusiveLock', false, 2)
+  } finally {
+    await probe.pg.query('ROLLBACK')
+  }
+  const responses = await pending
   assert.deepEqual(responses.map((r) => r.status).sort(), [200, 409])
   const destination = (await target.dashboard()).sites.find((s) => s.workspaceId === a)
   assert.ok(destination?.canStart)
@@ -145,6 +159,7 @@ await test('withdrawal, expiry, restore and owner changes restore writes without
     market: 'DE',
     language: 'de',
     pageLimit: 20,
+    crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
   }
   const current = await featureClient(t, 'owner')
   const active = async () => (await source.dashboard()).sites.find((s) => s.workspaceId === a)?.canStart

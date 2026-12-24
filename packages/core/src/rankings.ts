@@ -570,7 +570,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
     async measurePrice(actor: Principal, id: WorkspaceId, input: z.input<typeof MeasurePriceRequest>) {
       const q = MeasurePriceRequest.parse(input)
       return query(actor, WorkspaceId.parse(id), MeasurePrice, async (tx, s) => {
-        if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+        if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
         const card = orders.current(s)
         if (!card) throw new Fault('unavailable')
         let sizes: number[]

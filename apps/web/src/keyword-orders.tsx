@@ -12,6 +12,7 @@ import { errorLabel, RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { useCommand } from './evidence.tsx'
 import { euro } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { activeOrder, HistoryDialog, OrderSummary, State } from './keyword-orders-history.tsx'
 import { Bounds, matches, Options, quoteCounts, Selection } from './keyword-orders-review.tsx'
 import { AutomationModal } from './automation-modal.tsx'
@@ -154,7 +155,7 @@ function OrderDialog({
   close,
   validUntil,
 }: OrderProps & { close: () => void }) {
-  const { client, t, site, locale, path } = usePage()
+  const { client, t, site, locale, path, linked } = usePage()
   const { run, busy, error, dismiss, retryable } = useCommand()
   const mixed = new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
   const tracked = rows.every((row) => row.tracked)
@@ -326,7 +327,11 @@ function OrderDialog({
             <Notice icon="done" tone="teal" title={t('koAllCurrent')} />
           ))}
         {expired && !uncertain && <Notice alert tone="teal" title={t('koExpired')} />}
-        {!!error && <Notice alert tone="teal" title={t(issue)} />}
+        {!!error && (
+          <OwnLimit error={error}>
+            <Notice alert tone="teal" title={t(issue)} />
+          </OwnLimit>
+        )}
       </>
     )
   }
@@ -341,7 +346,9 @@ function OrderDialog({
           : quote.maximumCents > 0
             ? t('koCharge', { price: euro(quote.maximumCents, locale) })
             : quote.channel === 'selfhost'
-              ? t('koConfirmExternal')
+              ? linked && quote.availability?.budget
+                ? t('cnBuyFor', { price: euro(quote.availability.budget.maximumCents, locale) })
+                : t('koConfirmExternal')
               : t('koConfirmFree'))
     return (
       <div className="actions end">

@@ -415,6 +415,8 @@ function Catalog({ range }: { range: Range }) {
     },
     Boolean(id && query.isSuccess),
   )
+  // Without a term in the period there is nothing to choose or search.
+  const bare = query.data?.total === 0 && !text.trim() && page === 1 && !id
   const choose: PickRecord = (areaDoc) => go(path, { ...search, areaDoc })
   return (
     <div className="stack ar-tracking">
@@ -459,75 +461,77 @@ function Catalog({ range }: { range: Range }) {
           saved={() => setSetup(null)}
         />
       )}
-      <div className="ar-browser">
-        <aside>
-          <strong>
-            {t('arTerms')} · {query.data?.total ?? '…'}
-          </strong>
-          <Field
-            maxLength={200}
-            label={t('arSearch')}
-            value={text}
-            change={(value) => {
-              searchTerms(value)
-              show(1)
-              setFilters({ ...filters, page: 1 })
-              choose(undefined)
-            }}
-          />
-          <ResultPanel query={query}>
-            {({ entries, total }) => (
-              <>
-                <div className="ar-terms">
-                  {entries.map(({ area, id: key, areaTrend }) => (
-                    <Button
-                      variant="ghost"
-                      key={key}
-                      title={[
-                        area.phrase,
-                        area.market.location,
-                        area.market.market,
-                        area.market.language,
-                        area.radiusM + ' m',
-                        coordinateKey(area.center),
-                        area.source,
-                        area.sourceVersion,
-                      ].join(' · ')}
-                      aria-pressed={
-                        key === id ||
-                        Boolean(record.data && sameAreaScope(area, record.data.current.area))
-                      }
-                      onClick={() => {
-                        setFilters({ ...filters, page: 1, point: '' })
-                        choose(key)
+      <div className={bare ? 'stack' : 'ar-browser'}>
+        {!bare && (
+          <aside>
+            <strong>
+              {t('arTerms')} · {query.data?.total ?? '…'}
+            </strong>
+            <Field
+              maxLength={200}
+              label={t('arSearch')}
+              value={text}
+              change={(value) => {
+                searchTerms(value)
+                show(1)
+                setFilters({ ...filters, page: 1 })
+                choose(undefined)
+              }}
+            />
+            <ResultPanel query={query}>
+              {({ entries, total }) => (
+                <>
+                  <div className="ar-terms">
+                    {entries.map(({ area, id: key, areaTrend }) => (
+                      <Button
+                        variant="ghost"
+                        key={key}
+                        title={[
+                          area.phrase,
+                          area.market.location,
+                          area.market.market,
+                          area.market.language,
+                          area.radiusM + ' m',
+                          coordinateKey(area.center),
+                          area.source,
+                          area.sourceVersion,
+                        ].join(' · ')}
+                        aria-pressed={
+                          key === id ||
+                          Boolean(record.data && sameAreaScope(area, record.data.current.area))
+                        }
+                        onClick={() => {
+                          setFilters({ ...filters, page: 1, point: '' })
+                          choose(key)
+                        }}
+                      >
+                        <strong>{area.phrase}</strong>
+                        <small>
+                          {area.market.location} ·{' '}
+                          {t(area.market.device === 'mobile' ? 'kwMobile' : 'kwDesktop')} · Top{' '}
+                          {area.depth}
+                        </small>
+                        <KeywordTrend area={area} values={areaTrend} />
+                      </Button>
+                    ))}
+                  </div>
+                  {(total > documentPage || page > 1) && (
+                    <Pages
+                      page={page}
+                      total={total}
+                      limit={documentPage}
+                      change={(p) => {
+                        show(p)
+                        setFilters({ ...filters, page: 1 })
+                        choose(undefined)
                       }}
-                    >
-                      <strong>{area.phrase}</strong>
-                      <small>
-                        {area.market.location} ·{' '}
-                        {t(area.market.device === 'mobile' ? 'kwMobile' : 'kwDesktop')} · Top{' '}
-                        {area.depth}
-                      </small>
-                      <KeywordTrend area={area} values={areaTrend} />
-                    </Button>
-                  ))}
-                </div>
-                {(total > documentPage || page > 1) && (
-                  <Pages
-                    page={page}
-                    total={total}
-                    limit={documentPage}
-                    change={(p) => {
-                      show(p)
-                      setFilters({ ...filters, page: 1 })
-                      choose(undefined)
-                    }}
-                  />
-                )}
-              </>
-            )}
-          </ResultPanel>
-        </aside>
+                    />
+                  )}
+                </>
+              )}
+            </ResultPanel>
+          </aside>
+        )}
         <div className="stack">
           <ResultPanel query={query}>
             {({ entries }) => (
@@ -607,7 +611,6 @@ function AreaEmpty({ action }: { action: ReactNode }) {
   return (
     <EmptyState
       state={action ? 'start' : 'locked'}
-      height={460}
       backdrop={
         <GhostGrid columns="1.3fr 1fr">
           <GhostMap label={t('arTitle')} />

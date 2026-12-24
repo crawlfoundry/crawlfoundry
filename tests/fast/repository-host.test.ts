@@ -45,7 +45,9 @@ async function fixture(root: string) {
     export const unlinkSync=p=>fs.unlinkSync(map(p))
     export const chmodSync=p=>map(p)
     export const chownSync=p=>map(p)
-    export {mkdirSync,realpathSync,renameSync,rmdirSync} from 'fs'
+    export {closeSync,fsyncSync,mkdirSync,realpathSync,renameSync,rmdirSync} from 'fs'
+    export const openSync=(p,...args)=>fs.openSync(map(p),...args)
+    export const linkSync=(src,dest)=>fs.linkSync(map(src),map(dest))
     export function lstatSync(p,opts) {
       const file=fs.lstatSync(map(p),opts)
       if (file) Object.assign(file,{uid:0,mode:0o100600})

@@ -7,7 +7,6 @@ import {
   activity,
   assignmentPaused,
   customerLabels,
-  groups,
   siteRows,
   pageSize,
   siteWindow,
@@ -71,13 +70,6 @@ await test('customers use stable identities and intersect authorized sites with 
     visible.map((r) => r.site.domain),
     [a.domain, b.domain, c.domain],
   )
-  assert.deepEqual(
-    groups(view.customers, visible).map((g) => g.sites.map((s) => s.site.domain)),
-    [[a.domain], [b.domain], [c.domain]],
-  )
-  assert.equal(groups(view.customers, visible, 'muller').length, 2)
-  assert.equal(groups(view.customers, visible, 'wald')[0]?.customer?.id, second.id)
-  assert.equal(groups(view.customers, []).length, 2)
   assert.deepEqual(websites(view, [{ ...a, domain: b.domain }]), [])
   assert.deepEqual(websites({ ...view, customers: [second] }, [a]), [])
   for (const scope of [

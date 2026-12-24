@@ -15,6 +15,8 @@ import {
 } from 'node:fs/promises'
 import { join, dirname, resolve } from 'node:path'
 import { sourceDigest } from '../deploy/hash.ts'
+import { externalAgentPackage } from './external-agent-package.ts'
+import { lean } from './lean-build.mjs'
 import { packagePredecessors } from './release-package.ts'
 
 const root = resolve(import.meta.dirname, '..')
@@ -60,10 +62,11 @@ const components = {
   app: {
     main: 'apps/server/src/main.ts',
     github: 'apps/server/src/github-broker-main.ts',
+    'connect-relay': 'apps/server/src/connect-relay-main.ts',
     'analyze-export': 'packages/core/src/analyze-export.ts',
     operator: 'apps/server/src/operator.ts',
   },
-  worker: { main: 'apps/worker/src/main.ts' },
+  worker: { main: 'apps/worker/src/start.ts' },
   browser: { main: 'apps/worker/src/browser.ts', preview: 'apps/worker/src/preview.ts' },
 }
 const release = {
@@ -104,7 +107,7 @@ try {
             .join(','),
         ),
       },
-      plugins: previous ? [fixture] : [],
+      plugins: previous ? [fixture, lean] : [lean],
       metafile: true,
       minifyWhitespace: true,
       legalComments: 'eof',
@@ -126,6 +129,13 @@ try {
     }
     await copyFile('deploy/Dockerfile', join(dir, 'Dockerfile'))
     if (name === 'app') {
+      // The web app serves these fonts, their license has to travel with them.
+      const { dependencies } = JSON.parse(await readFile('packages/ui/package.json', 'utf8'))
+      for (const font of Object.keys(dependencies).filter((id) => id.startsWith('@fontsource')))
+        await copyFile(
+          join('packages/ui/node_modules', font, 'LICENSE'),
+          join(dir, 'LICENSE-FONT-' + font.split('/')[1]),
+        )
       if (!previous) await cp('apps/web/dist', join(dir, 'web'), { recursive: true })
       if (previous) {
         const { buildPredecessor } = await import('../apps/web/vite.config.mjs')
@@ -162,7 +172,14 @@ try {
 } finally {
   await rm(staging, { recursive: true, force: true, maxRetries: 3 })
 }
+// A removed template must not stay behind from an earlier build.
+await rm(join(dist, 'templates'), { recursive: true, force: true, maxRetries: 3 })
 await cp('deploy/templates', join(dist, 'templates'), { recursive: true })
+await copyFile('deploy/agent-role.sql', join(dist, 'templates/agent-role.sql'))
+// The guides for setup, recovery and errors have to be readable without internet.
+await rm(join(dist, 'docs'), { recursive: true, force: true, maxRetries: 3 })
+if (!previous) await cp('docs/public', join(dist, 'docs'), { recursive: true })
+if (!previous) externalAgentPackage(join(dist, 'external-agent'), 'write')
 const { repositoryCheckDefine } = await import('../deploy/sandbox/check-inputs.ts')
 await build({
   entryPoints: ['deploy/cf.ts'],
@@ -173,6 +190,7 @@ await build({
   format: 'esm',
   outfile: join(dist, 'cf.mjs'),
   legalComments: 'eof',
+  plugins: [lean],
 })
 // Check the actual standalone installer, including ESM initialization, without Docker.
 execFileSync(process.execPath, [join(dist, 'cf.mjs'), '--help'], { stdio: 'pipe' })

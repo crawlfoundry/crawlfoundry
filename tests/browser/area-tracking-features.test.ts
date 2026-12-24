@@ -7,7 +7,7 @@ import { areaFixture } from '../area-fixture.ts'
 import { featureClient, ok } from '../features.ts'
 
 await test('local tracking supports grid setup/edit, table alternative, average rank, free competitors, 2-run comparison and CSV export', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, dialog, click } = p
   const serverErrors: number[] = []
   page.on('response', (response) => {
@@ -65,7 +65,6 @@ await test('local tracking supports grid setup/edit, table alternative, average 
   }
 
   await page.goto(site.origin + '/#/gebiet?site=' + site.fixture.a)
-  await page.reload()
   await visible('8/10')
   await page.locator('.ar-summary').getByText('6/10', { exact: true }).waitFor()
 

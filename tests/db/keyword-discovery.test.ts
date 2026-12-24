@@ -409,8 +409,9 @@ await test('detail, question filter, competitor price, receipt and purchase pref
   assert.ok(!JSON.stringify(receipt).toLowerCase().includes('dataforseo'))
   assert.equal(await code(() => w.discovery.receipt(owner, a, 1, randomUUID())), 'not_found')
   await denied('other → receipt a', () => w.discovery.receipt(other, a, 1, quote.id))
-  // Readers see the receipt of their workspace.
-  assert.equal((await w.discovery.receipt(reader, a, 1, quote.id)).id, quote.id)
+  // Whoever only reads the website learns nothing about its purchases.
+  await denied('reader → receipt a', () => w.discovery.receipt(reader, a, 1, quote.id))
+  assert.deepEqual((await w.discovery.orders(reader, a, 1)).orders, [])
   // The purchase preference belongs to the person, default quiet up to 10 cents.
   assert.deepEqual((await personalAccount(t.app, owner, false)).purchases, {
     quiet: true,

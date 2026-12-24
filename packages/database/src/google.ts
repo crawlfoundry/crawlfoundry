@@ -4,25 +4,34 @@ import type { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { z } from 'zod'
 import { WorkspaceId, OrganizationId, Version } from '@crawlfoundry/contracts/access'
 import {
-  GoogleRequest,
+  GoogleDraft,
   SavedInspection,
   type IndexObservation,
   GoogleAccount,
+  type GoogleChange,
   type GoogleProvider,
+  type GoogleRequest,
   type Forget,
 } from '@crawlfoundry/contracts/google'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
 export async function begin(tx: Tx, s: Scope, input: GoogleRequest, digest: string) {
+  if ('renew' in input) {
+    await tx.execute(
+      sql`SELECT app.begin_google_renewal(${s.site},${input.provider},${digest},${input.renew})`,
+    )
+    return
+  }
   await tx.execute(
     sql`SELECT app.begin_google(${s.site},${input.provider},${digest},${input.label},${input.shared})`,
   )
 }
-const Pending = GoogleRequest.extend({
+const Pending = GoogleDraft.extend({
   site: WorkspaceId,
   org: OrganizationId,
   stamp: Version.shape.accessRevision,
+  renews: z.uuid().optional(),
 })
 export async function finish(tx: Tx, digest: string) {
   const result = await tx.execute(sql`SELECT app.finish_google(${digest}) AS value`)
@@ -37,6 +46,21 @@ export async function register(
   sealed: string,
 ) {
   await tx.execute(sql`SELECT app.register_google(${s.site},${provider},${id},${digest},${sealed})`)
+}
+export async function renew(
+  tx: Tx,
+  s: Scope,
+  provider: GoogleProvider,
+  id: string,
+  digest: string,
+  sealed: string,
+) {
+  await tx.execute(sql`SELECT app.renew_google(${s.site},${provider},${id},${digest},${sealed})`)
+}
+export async function change(tx: Tx, s: Scope, input: GoogleChange) {
+  await tx.execute(
+    sql`SELECT app.change_google(${s.site},${input.provider},${input.account},${input.label},${input.shared})`,
+  )
 }
 export async function list(tx: Tx, s: Scope, provider: GoogleProvider) {
   const result = await tx.execute(sql`SELECT app.google_accounts(${s.site},${provider}) AS items`)

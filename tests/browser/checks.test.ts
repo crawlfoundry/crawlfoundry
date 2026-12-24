@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
+import { launch } from './browser.ts'
 import { verifyLayout } from './checks.ts'
 
 await test('an open dialog is the view for the primary action count', async () => {
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const page = await browser.newPage()
     const primary = '<button class="btn primary">Go</button>'

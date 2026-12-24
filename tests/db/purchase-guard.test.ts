@@ -1,0 +1,584 @@
+// The last check before money is reserved. The rows below are the smallest valid
+// orders. How real orders reach the balance is covered by the wallet-*.test.ts files,
+// single approvals of keyword orders by cloud-metrics*.test.ts.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
+import { test } from 'node:test'
+import type { Client } from 'pg'
+import { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
+import { routedModels } from '../../packages/core/src/providers/visibility-models.ts'
+import { supplierOf } from '../../packages/core/src/visibility-terms.ts'
+import {
+  purchaseProducts,
+  revokeAgreement,
+  setPurchaseChannel,
+  type SupplierAgreement,
+} from '../../packages/database/src/purchase-channel.ts'
+import { fingerprint } from '../cloud-metrics.ts'
+import { agreedCloud } from '../cloud-purchase.ts'
+
+const digest = 'a'.repeat(64)
+type Cloud = Awaited<ReturnType<typeof agreedCloud>>
+
+async function insert(db: Client, table: string, row: Record<string, unknown>) {
+  const names = Object.keys(row)
+  await db.query(
+    `INSERT INTO ${table}(${names.join(',')}) VALUES(${names.map((_name, i) => '$' + (i + 1)).join(',')})`,
+    Object.values(row).map((value) =>
+      typeof value === 'object' && value !== null ? JSON.stringify(value) : value,
+    ),
+  )
+}
+
+// One order of every kind that reserves money, with the one product it buys.
+async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }: Cloud) {
+  const now = Date.now()
+  const actor = owner.subject
+  const place = { workspace_id: a, organization_id: org, customer_id: scope.customer }
+  const order = {
+    ...place,
+    epoch,
+    actor,
+    session_hash: digest,
+    access_stamp: 'access',
+    modules_stamp: 'modules',
+    scope_key: profile,
+    state: 'quoted',
+    price: 10,
+    price_version: 2,
+    created_at: now,
+    expires_at: now + 300000,
+  }
+  const market = async (kind: string, organization_id = org) => {
+    const id = randomUUID()
+    const row = { ...order, id, organization_id, kind, purchase_key: fingerprint(id), plan: {} }
+    await insert(cash, 'jobs.market_order', row)
+    return id
+  }
+  const keyword = async (kind: string) => {
+    const id = randomUUID()
+    await insert(cash, 'jobs.keyword_order', { ...order, id, exposure: 1, plan: { quote: { kind } } })
+    return id
+  }
+  const run = randomUUID()
+  await cash.query(
+    `INSERT INTO data.discovery_run(id,workspace_id,organization_id,number,seeds,market,language,groups,created_by,created_at,updated_at)
+     VALUES($1,$2,$3,1,'["Kaffee"]','DE','de','{base}',$4,$5,$5)`,
+    [run, a, org, actor, now],
+  )
+  const discovery = randomUUID()
+  await insert(cash, 'data.discovery_task', {
+    ...place,
+    id: discovery,
+    run_id: run,
+    kind: 'metrics',
+    state: 'quoted',
+    plan: { binding: { accountHash: profile } },
+    maximum_cents: 10,
+    actor,
+    created_at: now,
+    expires_at: now + 300000,
+  })
+
+  const schedule = randomUUID()
+  await insert(cash, 'jobs.area_schedule', {
+    ...place,
+    id: schedule,
+    epoch,
+    actor,
+    access_stamp: 'access',
+    modules_stamp: 'modules',
+    config: {
+      location: 'Berlin Mitte',
+      market: 'DE',
+      language: 'de',
+      engine: 'google',
+      center: { lat: 52.51, lon: 13.4 },
+      radiusM: 2000,
+      grid: 'ring9',
+      keywords: ['garden'],
+      devices: ['mobile'],
+      depth: 10,
+    },
+    points_count: 9,
+    units_per_run: 9,
+    cadence: 'daily',
+    maximum_runs: 1,
+    created_at: now,
+    updated_at: now,
+    approved_rates: rates,
+  })
+  const area = randomUUID()
+  await insert(cash, 'jobs.area_run', {
+    ...place,
+    id: area,
+    schedule_id: schedule,
+    epoch,
+    approval_hash: digest,
+    slot_at: now,
+    accepted_at: now,
+    maximum_cents: 10,
+    next_check: now,
+  })
+
+  const prompt = randomUUID()
+  await insert(cash, 'data.document', {
+    workspace_id: a,
+    id: prompt,
+    kind: 'prompt',
+    title: 'Test',
+    body: { text: 'Test', market: 'DE', language: 'de' },
+    fingerprint: digest,
+    created_at: now,
+    updated_at: now,
+  })
+  const answer = async (provider: string) => {
+    const id = randomUUID()
+    await insert(cash, 'data.visibility_run', {
+      id,
+      workspace_id: a,
+      prompt,
+      request: randomUUID(),
+      actor,
+      authority: digest,
+      profile: digest,
+      model: 'test-model',
+      provider,
+      started_at: now,
+      // Google answers are not sold one by one yet (billing.guard_visibility_wallet).
+      maximum_cents: provider.startsWith('google') ? 0 : 10,
+      price_version: 2,
+    })
+    return id
+  }
+  const exploration = async (...providers: string[]) => {
+    const id = randomUUID()
+    await cash.query(
+      `INSERT INTO data.visibility_exploration(id,workspace_id,organization_id,customer_id,actor,request,prompt_text,brand,
+         market,language,providers,maximum_cents,created_at)
+       VALUES($1,$2,$3,$4,$5,gen_random_uuid(),'Test','Test','DE','de',$6,10,$7)`,
+      [
+        id,
+        a,
+        org,
+        scope.customer,
+        actor,
+        JSON.stringify(providers.map((provider) => ({ provider, maximumCents: 0 }))),
+        now,
+      ],
+    )
+    return id
+  }
+  const [batch, rest] = [randomUUID(), randomUUID()]
+  await insert(cash, 'jobs.visibility_batch', {
+    id: batch,
+    rest_id: rest,
+    source: 'manual',
+    organization_id: org,
+    workspace_id: a,
+    actor,
+    request: randomUUID(),
+    payer: 'wallet',
+    price_version: 2,
+    markup: 1.5,
+    maximum_cents: 10,
+    budget_micros: 100000,
+    measured_at: now,
+  })
+
+  const agent = randomUUID()
+  await cash.query(
+    `INSERT INTO app.agent(id,organization_id,type,role,instructions,work_types,pace,state,budget_cents,model_policy,revision,
+       created_by,created_at) VALUES($1,$2,'watcher','watcher','','{}','daily','active',100,'auto',1,$3,1)`,
+    [agent, org, 'user:' + actor],
+  )
+  const work = async (wake: string | null) => {
+    const id = randomUUID()
+    await insert(cash, 'jobs.agent_run', {
+      ...place,
+      id,
+      agent_id: agent,
+      wake_id: wake,
+      environment: 'crawlfoundry',
+      runner: 'platform',
+      provider: 'crawlfoundry',
+      model: 'test-model',
+      chosen_by: 'user',
+      state: 'queued',
+      actor: 'agent:' + agent,
+      request: randomUUID(),
+      playbook_version: '1',
+      knowledge_version: '1',
+      input_digest: digest,
+      maximum_cents: 10,
+      price_version: 2,
+      created_at: now,
+    })
+    return id
+  }
+  // Work the seller approved for this website, as billing.reserve_instruction finds it.
+  const approvedWork = async () => {
+    const [wake, seller] = [randomUUID(), randomUUID()]
+    await insert(cash, 'jobs.task_wake', {
+      id: wake,
+      organization_id: org,
+      workspace_id: a,
+      target_agent: agent,
+      by_actor: 'user:' + actor,
+      reason: 'user_start_now',
+      requested_at: now,
+    })
+    await cash.query(
+      `INSERT INTO billing.agent_seller SELECT $1,$2,f.id,'{}',$3,$4,$5,NULL
+       FROM billing.cloud_approval f WHERE f.organization_id=$6 AND f.revoked_at IS NULL`,
+      [seller, a, actor, now, now + 60000, org],
+    )
+    await cash.query(`INSERT INTO billing.agent_instruction VALUES($1,$2,gen_random_uuid(),'{}',$3)`, [
+      wake,
+      seller,
+      now + 60000,
+    ])
+    return { id: await work(wake), seller }
+  }
+  const orders: [source: string, id: string, product: (typeof purchaseProducts)[number]][] = [
+    ['market', await market('domainSnapshot'), 'domainSnapshot'],
+    ['market', await market('marketLinks'), 'marketLinks'],
+    ['keyword', await keyword('metrics'), 'keywordMetrics'],
+    ['keyword', await keyword('serp'), 'organic'],
+    ['keyword', await keyword('tracking'), 'organic'],
+    ['discovery', discovery, 'keywordDiscovery'],
+    ['area', area, 'area'],
+    ['visibility', await answer('anthropic'), 'visibility'],
+    ['visibility', await exploration('perplexity'), 'visibility'],
+    ['visibility', batch, 'visibility'],
+    ['visibility', rest, 'visibility'],
+    ['agent', await work(null), 'agent'],
+  ]
+  return { orders, market, keyword, answer, exploration, approvedWork }
+}
+
+async function fixture(resources: AsyncDisposableStack) {
+  const cloud = await agreedCloud(resources)
+  const { cash, org, owner, epoch, sell } = cloud
+  // Everything stays in one transaction, so the deferred checks of complete
+  // orders and postings never run on these minimal rows.
+  await cash.query('BEGIN')
+  resources.defer(async () => {
+    await cash.query('ROLLBACK')
+  })
+  async function attempt<T>(work: () => Promise<T>) {
+    await cash.query('SAVEPOINT attempt')
+    try {
+      return await work()
+    } finally {
+      await cash.query('ROLLBACK TO SAVEPOINT attempt; RELEASE SAVEPOINT attempt')
+    }
+  }
+  const reserve = (source: string, id: string) =>
+    attempt(async () => {
+      try {
+        await insert(cash, 'billing.ledger_event', {
+          id: randomUUID(),
+          organization_id: org,
+          kind: 'reserve',
+          source,
+          source_id: id,
+          cents: 10,
+          at: Date.now(),
+          price_version: 2,
+          beneficiary: owner.subject,
+        })
+        return true
+      } catch (error) {
+        assert.equal((error as { code?: string }).code, '42501', source)
+        return false
+      }
+    })
+  // One agreement for these products. OpenRouter sells agent work and AI answers, DataForSEO the rest.
+  const during = (override: Partial<SupplierAgreement>, work: (id: string) => Promise<void>) =>
+    attempt(async () => work(await cloud.agree(override)))
+  await sell(true)
+  await setPurchaseChannel(cash, {
+    channel: 'cloud',
+    supplier: 'openrouter',
+    open: true,
+    by: 'operator',
+  })
+  const revoke = (id: string) => revokeAgreement(cash, epoch, id)
+  return { cloud, attempt, reserve, during, revoke, ...(await everyOrder(cloud)) }
+}
+
+await test('a reservation needs an agreement for exactly the product its order buys', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cloud, reserve, during, revoke, orders, market, keyword } = await fixture(resources)
+  const { sell, foreignOrg } = cloud
+  const allowed = async () => {
+    const open: string[] = []
+    for (const [source, id] of orders) if (await reserve(source, id)) open.push(id)
+    return open
+  }
+  const buying = (product: string) => orders.filter((o) => o[2] === product).map((o) => o[1])
+
+  assert.deepEqual(await allowed(), [])
+  // Our own servers need no supplier.
+  assert.equal(await reserve('audit', randomUUID()), true)
+  for (const product of purchaseProducts)
+    await during(
+      {
+        products: [product],
+        ...(['agent', 'visibility'].includes(product) && { supplier: 'openrouter' }),
+      },
+      async () => {
+        assert.notEqual(buying(product).length, 0, product)
+        assert.deepEqual(await allowed(), buying(product), product)
+      },
+    )
+
+  const snapshot = buying('domainSnapshot')[0]!
+  const only = { products: ['domainSnapshot' as const] }
+  await during({ ...only, accountHash: fingerprint(randomUUID()) }, async () => {
+    assert.equal(await reserve('market', snapshot), false, 'another supplier account')
+  })
+  await during({ ...only, uses: ['app', 'report'] }, async () => {
+    assert.equal(await reserve('market', snapshot), false, 'not for sale from the balance')
+  })
+  await during({ ...only, endsAt: Date.now() + 1500 }, async () => {
+    assert.equal(await reserve('market', snapshot), true)
+    await delay(1600)
+    assert.equal(await reserve('market', snapshot), false, 'expired')
+  })
+  await during(only, async (id) => {
+    assert.equal(await reserve('market', snapshot), true)
+    const foreign = await market('domainSnapshot', foreignOrg)
+    assert.equal(await reserve('market', foreign), false, 'order of another organization')
+    assert.equal(await reserve('market', randomUUID()), false, 'missing order')
+    // The identifier of another source is no order of this one.
+    assert.equal(await reserve('keyword', snapshot), false)
+    await sell(false)
+    assert.equal(await reserve('market', snapshot), false, 'closed switch')
+    await sell(true)
+    assert.ok(await revoke(id))
+    assert.equal(await reserve('market', snapshot), false, 'revoked')
+  })
+  // An order that lost its own account is not sold through another agreement of the supplier.
+  await during({ products: ['keywordDiscovery'] }, async () => {
+    const research = buying('keywordDiscovery')[0]!
+    assert.equal(await reserve('discovery', research), true)
+    await cloud.cash.query("UPDATE data.discovery_task SET plan='{}' WHERE id=$1", [research])
+    assert.equal(await reserve('discovery', research), false, 'order without an account')
+  })
+  // A follow-up order for the same product and account, after the first one ended.
+  await during({ products: ['keywordMetrics'] }, async () => {
+    const first = buying('keywordMetrics')[0]!
+    assert.equal(await reserve('keyword', first), true)
+    await cloud.cash.query(
+      "UPDATE jobs.keyword_order SET state='completed',settled_at=$2,charged=0 WHERE id=$1",
+      [first, Date.now()],
+    )
+    assert.equal(await reserve('keyword', await keyword('metrics')), true)
+  })
+})
+
+await test('every source of the ledger is known and an unknown one is refused', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cloud, reserve, during } = await fixture(resources)
+  const { rows } = await cloud.cash.query<{ definition: string }>(
+    "SELECT pg_get_constraintdef(oid) AS definition FROM pg_constraint WHERE conname='ledger_event_source'",
+  )
+  const list = /source = ANY \(+ARRAY\[([^\]]*)\]/.exec(rows[0]?.definition ?? '')?.[1] ?? ''
+  const sources = [...list.matchAll(/'([a-z_]+)'/g)].map((match) => match[1]!)
+  assert.ok(sources.includes('market') && sources.includes('agent'))
+  // A source without a branch in billing.order_needs raises here.
+  for (const source of sources.filter((name) => !['audit', 'connect'].includes(name)))
+    assert.equal(
+      (
+        await cloud.cash.query('SELECT FROM billing.order_needs($1,$2,$3)', [
+          source,
+          cloud.org,
+          randomUUID(),
+        ])
+      ).rowCount,
+      0,
+      source,
+    )
+  await during({}, async () => {
+    assert.equal(await reserve('unknown', randomUUID()), false)
+  })
+})
+
+await test('a mixed order needs an agreement for each of its products', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cloud, reserve, during, orders } = await fixture(resources)
+  const snapshot = orders[0]![1]
+  // The documented way to let a source sell more: add its rows at the marker.
+  await cloud.cash.query(`DO $test$
+    DECLARE body text:=pg_get_functiondef('billing.market_needs(uuid,uuid)'::regprocedure);
+     marker text:='-- next order of this source';
+    BEGIN
+     IF length(body)-length(replace(body,marker,''))<>length(marker) THEN RAISE EXCEPTION 'Unexpected marker'; END IF;
+     EXECUTE replace(body,marker,'UNION ALL SELECT ''dataforseo'',''marketLinks'',o.scope_key,false
+       FROM jobs.market_order o WHERE o.id=p_order AND o.organization_id=p_team
+       '||marker);
+    END $test$`)
+  await during({ products: ['domainSnapshot'] }, async () => {
+    assert.equal(await reserve('market', snapshot), false)
+  })
+  await during({ products: ['marketLinks'] }, async () => {
+    assert.equal(await reserve('market', snapshot), false)
+  })
+  await during({ products: ['domainSnapshot', 'marketLinks'] }, async () => {
+    assert.equal(await reserve('market', snapshot), true)
+  })
+})
+
+await test('agent work sells under its seller approval until that is revoked', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cloud, reserve, approvedWork } = await fixture(resources)
+  const { id, seller } = await approvedWork()
+  assert.equal(await reserve('agent', id), true)
+  await cloud.cash.query('UPDATE billing.agent_seller SET revoked_at=$2 WHERE id=$1', [
+    seller,
+    Date.now(),
+  ])
+  assert.equal(await reserve('agent', id), false)
+})
+
+await test('a closed OpenRouter channel also stops approved agent work', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cloud, attempt, reserve, approvedWork } = await fixture(resources)
+  const { cash } = cloud
+  const { id } = await approvedWork()
+  const close = (supplier: 'openrouter' | 'dataforseo') =>
+    setPurchaseChannel(cash, { channel: 'cloud', supplier, open: false, by: 'operator' })
+  await attempt(async () => {
+    await close('dataforseo')
+    assert.equal(await reserve('agent', id), true, 'another supplier')
+  })
+  await attempt(async () => {
+    await close('openrouter')
+    assert.equal(await reserve('agent', id), false)
+    // An entry from before a restore says nothing about this installation.
+    await cash.query("UPDATE billing.purchase_channel SET epoch=$1 WHERE supplier='openrouter'", [
+      randomUUID(),
+    ])
+    assert.equal(await reserve('agent', id), true, 'entry of another installation')
+  })
+  await attempt(async () => {
+    await cash.query("DELETE FROM billing.purchase_channel WHERE supplier='openrouter'")
+    assert.equal(await reserve('agent', id), true, 'no entry')
+  })
+})
+
+await test('agent work needs an agreement with OpenRouter, not with another supplier', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { reserve, during, orders } = await fixture(resources)
+  const work = orders.find(([source]) => source === 'agent')![1]
+  await during({ supplier: 'dataforseo', products: ['agent'] }, async () => {
+    assert.equal(await reserve('agent', work), false)
+  })
+  await during({ supplier: 'openrouter', products: ['agent'] }, async () => {
+    assert.equal(await reserve('agent', work), true)
+  })
+})
+
+await test('an AI answer needs an agreement with every supplier that is asked', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cloud, attempt, reserve, during, answer, exploration } = await fixture(resources)
+  const { cash, agree } = cloud
+  const google = await answer('google_ai_overview')
+  const claude = await answer('anthropic')
+  const both = await exploration('google_ai_mode', 'openrouter')
+  const free = await exploration('local', 'google_ai_mode')
+  const refused = {
+    // The makers' own accounts are never resold.
+    direct: await answer('openai'),
+    unknown: await exploration('google_ai_mode', 'someone'),
+    // Nothing was asked that costs money.
+    empty: await exploration(),
+    local: await exploration('local'),
+  }
+  const check = async (expected: Record<string, boolean>) => {
+    for (const [name, id] of Object.entries({ google, claude, both, free, ...refused }))
+      assert.equal(await reserve('visibility', id), expected[name] ?? false, name)
+  }
+  const sold = { products: ['visibility' as const] }
+  await check({})
+  await during(sold, () => check({ google: true, free: true }))
+  await during({ ...sold, supplier: 'openrouter' }, () => check({ claude: true }))
+  await during(sold, async () => {
+    await agree({ ...sold, supplier: 'openrouter' })
+    await check({ google: true, claude: true, both: true, free: true })
+    await attempt(async () => {
+      await setPurchaseChannel(cash, {
+        channel: 'cloud',
+        supplier: 'openrouter',
+        open: false,
+        by: 'operator',
+      })
+      await check({ google: true, free: true })
+    })
+  })
+})
+
+// The database and the server must name the same account, or a reservation passes for a
+// question that is never sent.
+await test('the database and the server agree on the supplier of every AI provider', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cash } = await agreedCloud(resources)
+  for (const provider of VisibilityProvider.options) {
+    const { rows } = await cash.query<{ supplier: string }>(
+      'SELECT billing.visibility_supplier($1) AS supplier',
+      [provider],
+    )
+    const via = routedModels[provider] ? ('openrouter' as const) : undefined
+    assert.equal(rows[0]?.supplier, supplierOf({ provider, via }), provider)
+  }
+  const { rows } = await cash.query<{ supplier: string }>(
+    'SELECT billing.visibility_supplier(NULL) AS supplier',
+  )
+  assert.equal(rows[0]?.supplier, 'unknown')
+})
+
+await test('each service mode sells through its own channel', async () => {
+  await using resources = new AsyncDisposableStack()
+  const { cloud, attempt, reserve, during, orders } = await fixture(resources)
+  const { cash } = cloud
+  // The mode of an installation is fixed. Only this disposable database changes it.
+  await cash.query('ALTER TABLE app.installation DISABLE TRIGGER service_mode_fixed')
+  await setPurchaseChannel(cash, {
+    channel: 'connect',
+    supplier: 'dataforseo',
+    open: true,
+    by: 'operator',
+  })
+  const inMode = (mode: string, work: () => Promise<void>) =>
+    attempt(async () => {
+      await cash.query('UPDATE app.installation SET service_mode=$1', [mode])
+      await work()
+    })
+  // The own account pays there. An order must still exist.
+  for (const mode of ['selfhost', 'connect-local'])
+    await inMode(mode, async () => {
+      for (const [source, id] of orders) assert.equal(await reserve(source, id), true, mode + source)
+      assert.equal(await reserve('audit', randomUUID()), true)
+      assert.equal(await reserve('market', randomUUID()), false)
+      assert.equal(await reserve('unknown', randomUUID()), false)
+    })
+  const [, snapshot] = orders[0]!
+  await during({ products: ['domainSnapshot'] }, () =>
+    inMode('connect-cloud', async () => {
+      assert.equal(await reserve('audit', randomUUID()), false)
+      assert.equal(await reserve('market', snapshot), false, 'agreement of the Cloud channel')
+    }),
+  )
+  const connect = { channel: 'connect' as const, uses: ['connect' as const, 'wallet' as const] }
+  await during({ ...connect, products: ['domainSnapshot'] }, async () => {
+    assert.equal(await reserve('market', snapshot), false, 'agreement of the Connect channel')
+    await inMode('connect-cloud', async () => {
+      assert.equal(await reserve('market', snapshot), true)
+      assert.equal(await reserve('market', orders[1]![1]), false)
+      assert.equal(await reserve('keyword', orders[2]![1]), false)
+    })
+  })
+})

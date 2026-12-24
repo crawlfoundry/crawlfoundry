@@ -103,7 +103,7 @@ await test('an authenticated customer sees only a reviewed report and loses it w
     )
       errors.push('Unexpected request')
   })
-  readerPage.setDefaultTimeout(10000)
+  readerPage.setDefaultTimeout(20_000)
   const area = readerPage.getByRole('main')
   const report = area.getByRole('article')
   async function check(name: string) {
@@ -154,7 +154,7 @@ await test('an authenticated customer sees only a reviewed report and loses it w
     .getByRole('article')
     .getByText(/Interne Quellenangabe/)
     .waitFor()
-  await readerPage.reload()
+  await readerPage.goto(readerPage.url())
   const item = area.getByRole('button', { name: draft.title, exact: true })
   await item.waitFor()
   assert.equal(await area.getByText('Interner Entwurf').count(), 0)

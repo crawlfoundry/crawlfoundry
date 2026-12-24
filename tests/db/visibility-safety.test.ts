@@ -362,7 +362,6 @@ await test('operator visibility admits one purchase and closes only matching rec
       const replay = await start(requests[i])
       assert.equal(replay?.status, 'replay')
       assert.equal(await start(requests[i], owner, [offer]), null)
-      await t.admin.query("UPDATE app.membership SET level='manage' WHERE user_id=$1", [editor.subject])
       assert.equal(await start(requests[i], editor), null)
       assert.equal(await active(), false)
       assert.equal(

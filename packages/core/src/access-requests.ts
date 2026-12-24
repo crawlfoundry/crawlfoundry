@@ -18,12 +18,12 @@ import { Fault } from './fault.ts'
 // the browser session and the organization stamp and translates refusals.
 type Refusal = { error: 'forbidden' | 'not_found' | 'conflict' | 'rate_limited' | 'limit_reached' }
 
-function session(actor: Principal, scoped = true) {
+export function session(actor: Principal, scoped = true) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   if (scoped && !actor.expectedAccess) throw new Fault('forbidden')
   return { actor, expected: actor.expectedAccess ?? '' }
 }
-function settle<T extends object>(value: T | Refusal): Exclude<T, Refusal> {
+export function settle<T extends object>(value: T | Refusal): Exclude<T, Refusal> {
   if (!('error' in value)) return value as Exclude<T, Refusal>
   // A request repeated too fast may be sent again after a minute.
   if (value.error === 'rate_limited') throw new Fault('rate_limited', { retryAfter: 60 })

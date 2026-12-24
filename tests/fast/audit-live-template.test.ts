@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
+import { test, type TestContext } from 'node:test'
 import { AuditStats, AuditStatsQuery, repeatedRunLimit } from '@crawlfoundry/contracts/audit-stats'
 import {
   CrawlLive,
   CrawlPulse,
+  crawlPulseEvery,
   crawlSeriesPoints,
   type CrawlSeriesPoint,
 } from '@crawlfoundry/contracts/audit-crawl-log'
@@ -16,7 +17,13 @@ import { article } from './crawl-pages.ts'
 
 const origin = 'https://garten.auditfixture'
 const run = '00000000-0000-4000-8000-000000000001'
-const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+// The crawl waits on simulated time. Its requests settle between two steps.
+async function pass(t: TestContext, ms: number) {
+  for (let at = 0; at < ms; at += 100) {
+    t.mock.timers.tick(100)
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+}
 // Article n links the next three articles. /artikel/2 answers 404, /artikel/3
 // after a redirect. Every page carries one script and one stylesheet.
 function page(path: string, size: number): Fetched {
@@ -61,7 +68,8 @@ await test('the live series keeps at most 200 points from the start to the newes
   assert.equal(close[1]?.ok, 9)
 })
 
-await test('a running crawl reports requests in flight, parallelism, outcomes and its series', async () => {
+await test('a running crawl reports requests in flight, parallelism, outcomes and its series', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: Date.now() })
   let release = () => {}
   const held = new Promise<void>((resolve) => (release = resolve))
   const fetch: FetchPage = async ({ path }) => {
@@ -76,7 +84,7 @@ await test('a running crawl reports requests in flight, parallelism, outcomes an
       return Promise.resolve()
     },
   })
-  while (!states.length) await wait(100)
+  while (!states.length) await pass(t, 100)
   const state = CrawlPulse.parse(states.at(-1))
   release()
   const result = await pending
@@ -99,27 +107,35 @@ await test('a running crawl reports requests in flight, parallelism, outcomes an
   assert.ok(last.planned >= 12)
   // No state is written after the crawl returned.
   const written = states.length
-  await wait(3200)
+  await pass(t, 3200)
   assert.equal(states.length, written)
 })
 
-await test('a rate limit answer marks the crawl as limited until it recovers', async () => {
+await test('a rate limit answer marks the crawl as limited until it recovers', async (t) => {
+  t.mock.timers.enable({ apis: ['setInterval'] })
+  const paused = Promise.withResolvers<void>()
   let limited = true
   const fetch: FetchPage = ({ path }) => {
     if (path === '/artikel/4' && limited) {
       limited = false
-      return Promise.resolve({ ok: false, reason: 'throttled', retryAfter: 3500 })
+      paused.resolve()
+      return Promise.resolve({ ok: false, reason: 'throttled', retryAfter: 300 })
     }
     return Promise.resolve(page(path, 30))
   }
   const states: CrawlPulse[] = []
-  const result = await collect(origin, run, 30, fetch, new AbortController().signal, {
+  const pending = collect(origin, run, 30, fetch, new AbortController().signal, {
     parallel: 4,
     pulse: (state) => {
       states.push(state)
       return Promise.resolve()
     },
   })
+  // The live state is due while the crawl waits for the time that the site asked for.
+  await paused.promise
+  await new Promise((resolve) => setImmediate(resolve))
+  t.mock.timers.tick(crawlPulseEvery)
+  const result = await pending
   assert.ok(result.ok)
   assert.ok(states.length >= 1)
   assert.deepEqual(states[0]?.concurrency, { current: 2, maximum: 4, limited: 'rate_limit' })

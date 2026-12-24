@@ -1,86 +1,25 @@
-import { useState } from 'react'
-import { canAdminister, CreateOrganization } from '@crawlfoundry/contracts/organization'
-import { Button, Check, Field, PageHeader, Notice, Panel } from '@crawlfoundry/ui'
+import { useEffect, useState, type ReactNode } from 'react'
+import { canAdminister, type Organization } from '@crawlfoundry/contracts/organization'
+import { Button, Field, Notice } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
-import { useSessionPage } from './context.ts'
+import { ConnectedPanel } from './connect-installations.tsx'
+import { useSessionPage, type Search } from './context.ts'
 import { WebsiteConnections } from './organization-connections.tsx'
 import { ConnectionPanel } from './connections.tsx'
+import { ExportStyle } from './export-style.tsx'
+import { GithubSettings } from './github-settings.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import type { Label } from './messages.ts'
-import { directoryApi } from './organization-api.ts'
 import type { OrganizationPage } from './organization-context.ts'
-import { Instance } from './instance.tsx'
+import { ModuleSettings } from './module-settings.tsx'
+import { SettingsFrame } from './site-settings-frame.tsx'
+import { SettingDialog, SettingRow, SettingsSection } from './site-settings-form.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { TransferPanel } from './site-transfer.tsx'
 import { slugApi } from './address-book.ts'
-import { pendingView } from './paths.ts'
 import { SlugPanel } from './slug-dialog.tsx'
 
-export function CreateGroup() {
-  const { t, data, feed, path } = useSessionPage()
-  const [name, setName] = useState('')
-  const [domain, setDomain] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
-  const input = CreateOrganization.safeParse({ name, domain })
-  async function create() {
-    if (!input.success || busy) return
-    setBusy(true)
-    try {
-      const result = await directoryApi.create(data.identity.session, input.data.name, input.data.domain)
-      // The new organization gets its address from the next session data, so the
-      // view waits in the address module until that has loaded (paths.ts).
-      pendingView.set('/org', { org: result.organizationId })
-      feed.restart()
-    } catch (e) {
-      setError(errorLabel(e))
-      setBusy(false)
-    }
-  }
-  if (!data.directory?.canCreate) return null
-  return (
-    <div className="stack">
-      {path === '/organisation/neu' && <PageHeader title={t('orgNew')} />}
-      <Panel title={path === '/organisation/neu' ? undefined : t('orgNew')}>
-        <form
-          className="org-form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            create().catch(feed.fail)
-          }}
-        >
-          <p className="sub">{t('orgNewHint')}</p>
-          <Field
-            label={t('orgSettingsName')}
-            type="text"
-            maxLength={120}
-            value={name}
-            change={setName}
-          />
-          <Field
-            label={t('orgCreateDomain')}
-            type="text"
-            maxLength={253}
-            value={domain}
-            change={setDomain}
-          />
-          <p className="sub">
-            {input.success ? t('domainAs', { domain: input.data.domain }) : t('domainHint')}
-          </p>
-          <p className="sub">{t('orgCreateConfirm')}</p>
-          {error && <Notice alert title={t(error)} />}
-          <div className="actions">
-            <Button type="submit" variant="primary" icon="plus" disabled={busy || !input.success}>
-              {t('orgNew')}
-            </Button>
-          </div>
-        </form>
-      </Panel>
-    </div>
-  )
-}
-
-function General({ page, transferActive }: { page: OrganizationPage; transferActive: boolean }) {
+function General({ page }: { page: OrganizationPage }) {
   const {
     t,
     view: { organization: o },
@@ -89,14 +28,13 @@ function General({ page, transferActive }: { page: OrganizationPage; transferAct
   const [draft, setDraft] = useState<{ original: string; value: string }>()
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<Label>()
-  const name = draft?.value ?? o.name
   const outdated = draft !== undefined && draft.original !== o.name
-  const unchanged = name.trim() === o.name
+  const name = draft?.value.trim() ?? ''
   async function rename() {
-    if (busy || !name.trim() || unchanged || outdated) return
     setBusy(true)
+    setMessage(undefined)
     try {
-      await change({ action: 'rename', name: name.trim() })
+      await change({ action: 'rename', name })
       setDraft(undefined)
       setMessage('orgSaved')
     } catch (e) {
@@ -106,47 +44,63 @@ function General({ page, transferActive }: { page: OrganizationPage; transferAct
     }
   }
   return (
-    <Panel title={t('orgGeneral')}>
-      <form
-        className="org-form"
-        onSubmit={(e) => {
-          e.preventDefault()
-          rename().catch(page.feed.fail)
-        }}
-      >
-        <Field
-          label={t('orgSettingsName')}
-          type="text"
-          maxLength={120}
-          value={name}
-          disabled={busy}
-          change={(value) => {
-            setDraft({ original: draft?.original ?? o.name, value })
+    <SettingsSection title={t('organization')} subtitle={t('orgSettingsNameHint')}>
+      <SettingRow
+        label={t('orgSettingsName')}
+        value={o.name}
+        hint={!draft && message === 'orgSaved' && <span role="status">{t(message)}</span>}
+        action={
+          <Button
+            icon="edit"
+            onClick={() => {
+              setMessage(undefined)
+              setDraft({ original: o.name, value: o.name })
+            }}
+          >
+            {t('ssEditName')}
+          </Button>
+        }
+      />
+      {draft && (
+        <SettingDialog
+          title={t('ssEditName')}
+          close={() => {
+            setDraft(undefined)
             setMessage(undefined)
           }}
-        />
-        <p className="sub">{t('orgSettingsNameHint')}</p>
-        {outdated && (
-          <Notice
-            title={t('saveConflict')}
-            action={<Button onClick={() => setDraft(undefined)}>{t('ssDiscard')}</Button>}
+          save={() => {
+            rename().catch(page.feed.fail)
+          }}
+          busy={busy}
+          blocked={!name || name === o.name || outdated}
+          notice={
+            outdated ? (
+              <Notice
+                title={t('saveConflict')}
+                action={
+                  <Button onClick={() => setDraft({ original: o.name, value: o.name })}>
+                    {t('discardAndLoad')}
+                  </Button>
+                }
+              />
+            ) : (
+              message && <Notice alert title={t(message)} />
+            )
+          }
+        >
+          <Field
+            label={t('orgSettingsName')}
+            type="text"
+            maxLength={120}
+            value={draft.value}
+            change={(value) => {
+              setDraft({ original: draft.original, value })
+              setMessage(undefined)
+            }}
           />
-        )}
-        {message && message !== 'orgSaved' && <Notice alert title={t(message)} />}
-        <div className="actions org-form-footer">
-          <span className="sub" role="status">
-            {message === 'orgSaved' ? t('orgSaved') : unchanged ? t('unchanged') : ''}
-          </span>
-          <Button
-            type="submit"
-            variant={transferActive ? 'plain' : 'primary'}
-            disabled={!name.trim() || busy || unchanged || outdated}
-          >
-            {t('save')}
-          </Button>
-        </div>
-      </form>
-    </Panel>
+        </SettingDialog>
+      )}
+    </SettingsSection>
   )
 }
 
@@ -169,154 +123,75 @@ function OrganizationConnections({ page }: { page: OrganizationPage }) {
   )
 }
 
-export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { hasSite: boolean }) {
-  const [transferActive, setTransferActive] = useState(false)
-  const {
-    t,
-    view: { organization: o },
-    go,
-    search,
-    data,
-    href,
-  } = page
-  const org = o.organizationId
-  const admin = canAdminister(o)
-  const section =
-    search.s === 'connections' || !admin
-      ? 'connections'
-      : search.s === 'account' && data.directory?.canCreate
-        ? 'account'
-        : 'general'
+type OrganizationSection = 'general' | 'modules' | 'connections' | 'github' | 'exports' | 'connect'
+// People who invite but do not administer see the connections only.
+function organizationSection(o: Organization, s: Search['s'], sells: boolean): OrganizationSection {
+  if (s === 'github') return s
+  if (s === 'connections' || !canAdminister(o)) return 'connections'
+  if (s === 'connect' && sells && o.role === 'owner') return s
+  return s === 'modules' || (s === 'exports' && o.pdfStyle) ? s : 'general'
+}
+
+export function OrganizationSettingsFrame({
+  organization: o,
+  children,
+}: {
+  organization: Organization
+  children: ReactNode
+}) {
+  const { search, data, go, sellsConnect } = useSessionPage()
+  // Creating an organization opens a dialog. The former address leads to it.
+  const creating = search.s === 'account' && !!data.directory?.canCreate
+  useEffect(() => {
+    if (creating) go('/organisation/neu', {}, true)
+  }, [creating, go])
   return (
-    <div className="stack">
-      <PageHeader title={t('orgHeading')} />
-      <div className="org-options">
-        <nav aria-label={t('orgManage')}>
-          {admin && (
-            <Button
-              variant="row"
-              icon="org"
-              active={section === 'general'}
-              href={href('/org/einstellungen', { org })}
-              onClick={() => go('/org/einstellungen', { org })}
-            >
-              {t('orgGeneral')}
-            </Button>
-          )}
-          {hasSite && (
-            <Button
-              variant="row"
-              icon="plug"
-              active={section === 'connections'}
-              href={href('/org/einstellungen', { org, s: 'connections' })}
-              onClick={() => go('/org/einstellungen', { org, s: 'connections' })}
-            >
-              {t('orgContact')}
-            </Button>
-          )}
-          {admin && (
-            <Button
-              variant="row"
-              icon="team"
-              href={href('/org/kunden', { org })}
-              onClick={() => go('/org/kunden', { org })}
-            >
-              {t('orgClients')}
-            </Button>
-          )}
-          {o.billing && (
-            <Button
-              variant="row"
-              icon="wallet"
-              href={href('/org/guthaben', { org })}
-              onClick={() => go('/org/guthaben', { org })}
-            >
-              {t('orgUsage')}
-            </Button>
-          )}
-          {data.directory?.canCreate && admin && (
-            <Button
-              variant="row"
-              icon="plus"
-              active={section === 'account'}
-              href={href('/org/einstellungen', { org, s: 'account' })}
-              onClick={() => go('/org/einstellungen', { org, s: 'account' })}
-            >
-              {t('orgNew')}
-            </Button>
-          )}
-        </nav>
-        <div className="stack">
-          {section === 'connections' ? (
-            hasSite ? (
-              <OrganizationConnections page={page} />
-            ) : (
-              <Notice title={t('noSites')} />
-            )
-          ) : section === 'account' ? (
-            <CreateGroup />
-          ) : (
-            <>
-              <General page={page} transferActive={transferActive} />
-              <SlugPanel
-                kind="organization"
-                slug={
-                  // The organization view carries no slug, the session directory does.
-                  data.directory?.organizations.find((x) => x.organizationId === org)?.slug ?? o.slug
-                }
-                canManage={admin}
-                save={(value) =>
-                  slugApi(data.identity.session).renameOrganization(
-                    o.organizationId,
-                    o.accessRevision,
-                    value,
-                  )
-                }
-              />
-              {o.role === 'owner' && <TransferPanel org={o} dialogActive={setTransferActive} />}
-            </>
-          )}
-        </div>
-      </div>
-    </div>
+    <SettingsFrame
+      point={{
+        path: '/org/einstellungen',
+        section: organizationSection(o, search.s, sellsConnect),
+        org: o.organizationId,
+      }}
+    >
+      {children}
+    </SettingsFrame>
   )
 }
 
-export function Operator() {
-  const { t, data, feed } = useSessionPage()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<Label>()
-  const { identity, directory } = data
-  if (!directory?.operator) return <Notice title={t('notAvailable')} />
-  async function allow(enabled: boolean) {
-    setBusy(true)
-    setError(undefined)
-    try {
-      await directoryApi.allow(identity.session, enabled)
-      feed.refresh()
-    } catch (e) {
-      setError(errorLabel(e))
-    } finally {
-      setBusy(false)
-    }
+const ignore = () => undefined
+
+export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { hasSite: boolean }) {
+  const {
+    t,
+    view: { organization: o },
+    search,
+    data,
+  } = page
+  const { sellsConnect } = useSessionPage()
+  const section = organizationSection(o, search.s, sellsConnect)
+  if (section === 'connect') return <ConnectedPanel organization={o} />
+  if (section === 'exports' && o.pdfStyle) return <ExportStyle page={page} current={o.pdfStyle} />
+  if (section === 'github') return <GithubSettings page={page} />
+  if (section !== 'general') {
+    if (!hasSite) return <Notice title={t('noSites')} />
+    return section === 'modules' ? <ModuleSettings /> : <OrganizationConnections page={page} />
   }
   return (
-    <div className="stack">
-      <PageHeader title={t('operator')} />
-      <Panel title={t('orgCreationPolicy')}>
-        <div className="feature-pad stack">
-          <Check
-            label={t('orgCreationAllow')}
-            checked={directory.canCreate}
-            change={(enabled) => {
-              allow(enabled).catch(feed.fail)
-            }}
-            disabled={busy}
-          />
-          {error && <Notice alert title={t(error)} />}
-        </div>
-      </Panel>
-      <Instance />
-    </div>
+    <>
+      <General page={page} />
+      <SlugPanel
+        kind="organization"
+        slug={
+          // The organization view carries no slug, the session directory does.
+          data.directory?.organizations.find((x) => x.organizationId === o.organizationId)?.slug ??
+          o.slug
+        }
+        canManage
+        save={(value) =>
+          slugApi(data.identity.session).renameOrganization(o.organizationId, o.accessRevision, value)
+        }
+      />
+      {o.role === 'owner' && <TransferPanel org={o} dialogActive={ignore} />}
+    </>
   )
 }

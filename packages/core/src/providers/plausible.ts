@@ -4,7 +4,8 @@ import type { AnalyticsValues, Rankings, TrafficReport } from '@crawlfoundry/con
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { sameWebsite, type Destination, type Login } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
-import { breakdown, periodDays } from './external-analytics.ts'
+import { aiDays, aiRowLimit, aiSources, aiVisits, optionalAiVisits } from './ai-visits.ts'
+import { breakdown, label, periodDays } from './external-analytics.ts'
 import {
   batch,
   dayName,
@@ -62,15 +63,16 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
     metrics: string[],
     dimension?: string,
     limit = 100,
+    sources?: string[],
   ) {
     const ranked = dimension && dimension !== 'time:day'
     const body = asJson({
       site_id: site,
       date_range: date,
       metrics,
-      filters: [['is', 'event:hostname', [site]]],
+      filters: [['is', 'event:hostname', [site]], ...(sources ? [['is', 'visit:source', sources]] : [])],
       ...(dimension ? { dimensions: [dimension] } : {}),
-      ...(ranked ? { order_by: [['visitors', 'desc']] } : {}),
+      ...(ranked ? { order_by: [[metrics[0], 'desc']] } : {}),
       ...(dimension ? { pagination: { limit, offset: 0 } } : {}),
     })
     const data = await result(
@@ -124,7 +126,7 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
     )
     return { period, values: total ? values(total) : zero, days }
   }
-  async function history(target: string, domain: string, periods: Windows) {
+  async function totals(target: string, domain: string, periods: Windows) {
     if (WebsiteDomain.safeParse(target).data !== target || !sameWebsite(target, domain))
       throw new ProviderError('mismatch')
     // The domain itself is the site ID. Every request rechecks its permission.
@@ -132,8 +134,37 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
     const previous = await series(target, periods.previous)
     return { kind: 'traffic' as const, current, previous }
   }
+  async function history(target: string, domain: string, periods: Windows) {
+    const series = await totals(target, domain, periods)
+    const read = (period: Window, dimension: string, limit = aiRowLimit) =>
+      query(target, range(period), ['visits'], dimension, limit, aiSources).then((data) =>
+        data.map((row): [string | null, number | null] => [
+          row.dimensions[0] ?? null,
+          count.parse(row.metrics[0]),
+        ]),
+      )
+    const reading = async (period: Window) => ({
+      sources: await read(period, 'visit:source'),
+      pages: await read(period, 'visit:entry_page'),
+    })
+    const ai = await optionalAiVisits(async () => {
+      const { current, previous } = periods
+      const days = await read(current, 'time:day', windowLength(current))
+      return aiVisits(
+        'visits',
+        aiDays(
+          current,
+          days.map(([day, n]) => [day ?? '', n ?? 0]),
+        ),
+        await reading(current),
+        await reading(previous),
+        (raw) => label('entry', raw, domain, login.token),
+      )
+    })
+    return { ...series, ai }
+  }
   async function report(target: string, domain: string, now: number): Promise<TrafficReport> {
-    const { current, previous } = await history(target, domain, dashboardWindows(lastDay(now), 30))
+    const { current, previous } = await totals(target, domain, dashboardWindows(lastDay(now), 30))
     const groups: Rankings = {}
     await batch(dimensions, 3, async ([key, dimension]) => {
       const read = async (period: Window) => {

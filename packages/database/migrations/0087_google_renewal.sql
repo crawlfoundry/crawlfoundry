@@ -1,0 +1,2 @@
+ALTER TABLE "app"."google_request" ADD COLUMN "renews" uuid;--> statement-breakpoint
+ALTER TABLE "app"."google_request" ADD CONSTRAINT "google_request_renews_google_account_id_fk" FOREIGN KEY ("renews") REFERENCES "app"."google_account"("id") ON DELETE cascade ON UPDATE no action;

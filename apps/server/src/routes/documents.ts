@@ -7,7 +7,7 @@ import type { SupplierScope, SupplierSource } from '@crawlfoundry/core/market-su
 import {
   MarketOffers,
   MarketReceipt,
-  MarketSelection,
+  RequestedSelection,
   TakeMarket,
   QuoteMarket,
 } from '@crawlfoundry/contracts/market-library'
@@ -35,6 +35,7 @@ import {
   VisibilityAction,
   VisibilityState,
 } from '@crawlfoundry/contracts/visibility'
+import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
@@ -78,6 +79,8 @@ export function documentRoutes(
   library?: MarketLibrary,
   supplier?: SupplierSource,
   rates?: RateCard | ((s: SupplierScope) => RateCard | undefined),
+  // The Cloud card. Every customer pays its checks from the balance.
+  hosted?: RateCard,
 ) {
   if (supplier) runs.attachSupplier?.(supplier)
   const series = marketSeriesService(db, supplier)
@@ -86,7 +89,7 @@ export function documentRoutes(
     typeof rates === 'function'
       ? undefined
       : (rates ?? (supplier && typeof supplier !== 'function' ? keywordRates(supplier) : undefined))
-  const areas = areaScheduleService(db, typeof rates === 'function' ? rates : () => fixedRates)
+  const areas = areaScheduleService(db, typeof rates === 'function' ? rates : () => fixedRates, hosted)
   return (
     new Hono()
       .basePath('/api/v1/workspaces/:workspaceId/documents')
@@ -114,6 +117,20 @@ export function documentRoutes(
           ),
       )
       .post(
+        '/visibility-schedule',
+        validator('json', (raw) => input(z.strictObject({}), raw)),
+        async (c) =>
+          respond(
+            c,
+            VisibilitySchedulePage,
+            await runs.schedulePage(
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+            ),
+            200,
+          ),
+      )
+      .post(
         '/visibility',
         validator('json', (raw) => input(VisibilityQuery, raw)),
         async (c) =>
@@ -131,7 +148,7 @@ export function documentRoutes(
       )
       .post(
         '/market-offers',
-        validator('json', (raw) => input(MarketSelection, raw)),
+        validator('json', (raw) => input(RequestedSelection, raw)),
         async (c) =>
           respond(
             c,

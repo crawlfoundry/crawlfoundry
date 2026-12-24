@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { gunzipSync } from 'node:zlib'
 import { z } from 'zod'
 import { signedRelease } from './attestation.ts'
-import { Notes } from './check-update.ts'
+import { readStableNotes } from './check-update.ts'
 import { atomicFile } from './files.ts'
 import { sourceDigest } from './hash.ts'
 import { Release } from './manifest.ts'
@@ -172,9 +172,7 @@ function extract(root: string, archive: Buffer, index: StableIndex, publicKey: s
     throw new Error('Incomplete release package')
   const manifest = Release.parse(JSON.parse(readFileSync(join(bundle, 'images/release.json'), 'utf8')))
   const record = signedRelease(evidence, publicKey, bundle, manifest)
-  const info = Notes.parse(
-    JSON.parse(readFileSync(join(bundle, 'templates/release-notes.json'), 'utf8')),
-  )
+  const info = readStableNotes(bundle)
   if (
     info.version !== index.version ||
     Date.parse(info.published) > Date.now() ||

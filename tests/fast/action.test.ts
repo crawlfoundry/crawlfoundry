@@ -6,6 +6,7 @@ import { WorkPackage, type ActionPackage } from '@crawlfoundry/contracts/evidenc
 import {
   deadline,
   finding,
+  liveRank,
   monthlyWork,
   requesterOf,
   visibleWork,
@@ -198,4 +199,29 @@ await test('a card names who asked for the task and takes agent work only from t
   assert.deepEqual(joined?.agentWork, work)
   assert.equal(untouched?.agentWork, undefined)
   assert.equal(withAgentWork([item], new Map())[0], item)
+})
+
+await test('a finished change stays in its own column until the server calls it done', () => {
+  const work = (lane: string, more = {}) => ({ agentWork: { lane, ...more } as never })
+  const live = { ...task('waiting'), ...work('live', { deferredUntil: now + 1 }) }
+  // Expired evidence must not turn a merged change into finished work.
+  const expired = { ...task('waiting'), state: 'expired' as const, ...work('live') }
+  const found = { ...task('waiting'), ...work('done') }
+  const declined = { ...task('declined'), ...work('live') }
+  const groups = workPlan([live, expired, found, declined], [run('failed', live)], now)
+  assert.deepEqual(
+    groups.live.map((item) => item.task?.packageId),
+    [live.packageId, expired.packageId],
+  )
+  assert.deepEqual(
+    groups.done.map((item) => item.task?.packageId),
+    [found.packageId, declined.packageId],
+  )
+  assert.equal(groups.review.length, 0)
+  const rank = (canApprove: boolean, waitsForPerson: boolean) =>
+    liveRank({ canApprove, waitsForPerson } as never)
+  assert.deepEqual(
+    [rank(true, true), rank(false, true), rank(false, false), liveRank(undefined)],
+    [0, 1, 2, 2],
+  )
 })

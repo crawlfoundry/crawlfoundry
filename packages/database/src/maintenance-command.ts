@@ -1,11 +1,26 @@
 import { z } from 'zod'
+import { UpdateNotice } from '@crawlfoundry/contracts/update-notice'
+import { ErasureReceipts, RecoveryReview } from '@crawlfoundry/contracts/recovery'
+import { RedeliveryOrder } from '@crawlfoundry/contracts/keyword-orders'
+import { WelcomeOwner, WelcomePeerCheck } from '@crawlfoundry/contracts/welcome-owner'
 import { ApproveAgentSeller, RevokeAgentSeller } from '@crawlfoundry/contracts/agent-contract'
-import { SupplierApproval, SupplierRevocation } from '@crawlfoundry/contracts/supplier-contract'
+import {
+  CloseSales,
+  EndAgreement,
+  LimitConnect,
+  OpenSales,
+  RecordAgreement,
+  SupplierApproval,
+  SupplierRevocation,
+} from '@crawlfoundry/contracts/supplier-contract'
 import {
   ApproveCloud,
   BankCommand,
   ContinueConnectBook,
   CreditCloud,
+  CreditConnect,
+  ReconcileConnect,
+  ReconcileCloud,
   RevokeCloud,
   StatementCommand,
 } from '@crawlfoundry/contracts/bank'
@@ -17,6 +32,7 @@ import {
   PublicCadence,
   publicInterval,
   publicLifetime,
+  ownedPageLimit,
   PreviewOrigin,
   Slot,
 } from '@crawlfoundry/contracts/fetch'
@@ -39,30 +55,47 @@ const recovery = {
   operatorProof: evidence,
   ownerProof: evidence.optional(),
   keywordJournal: digest.optional(),
+  review: RecoveryReview.optional(),
 }
 export const Maintenance = z.discriminatedUnion('action', [
+  WelcomeOwner,
+  WelcomePeerCheck,
   ApproveAgentSeller,
   RevokeAgentSeller,
   SupplierApproval,
   SupplierRevocation,
+  RecordAgreement,
+  EndAgreement,
+  OpenSales,
+  CloseSales,
+  LimitConnect,
   BankCommand,
   ContinueConnectBook,
   ApproveCloud,
   CreditCloud,
+  CreditConnect,
+  ReconcileConnect,
+  ReconcileCloud,
   RevokeCloud,
   StatementCommand,
-  z.strictObject({ action: z.literal('status') }),
-  z.strictObject({
-    action: z.literal('check-redelivery'),
-    ...owner,
-    workspace: z.uuid().toLowerCase(),
-    order: z.uuid().toLowerCase(),
-    area: z.literal(true).optional(),
-  }),
+  z.strictObject({ action: z.literal('status'), recovery: z.literal(true).optional() }),
+  z.strictObject({ action: z.literal('update-notice'), notice: UpdateNotice }),
+  z
+    .strictObject({
+      action: z.literal('check-redelivery'),
+      ...owner,
+      workspace: z.uuid().toLowerCase(),
+      order: RedeliveryOrder,
+      area: z.literal(true).optional(),
+      discovery: z.literal(true).optional(),
+    })
+    .refine((c) => !(c.area && c.discovery)),
   z.strictObject({
     action: z.literal('check-invoice'),
     ...owner,
     workspace: z.uuid().toLowerCase(),
+    grant: z.uuid().toLowerCase().optional(),
+    checks: z.literal(true).optional(),
     fromMs: z.int().nonnegative(),
     untilMs: z.int().positive(),
   }),
@@ -93,12 +126,14 @@ export const Maintenance = z.discriminatedUnion('action', [
       workspace: z.uuid().toLowerCase(),
       origin: PublicHttpsOrigin,
       verification: z.literal('file').optional(),
+      maxPages: z.literal(ownedPageLimit).optional(),
       cadence: PublicCadence.optional(),
       minutes: z.int().min(1),
       confirmed: z.literal(true),
     })
     .refine(
-      ({ minutes, cadence }) =>
+      ({ minutes, cadence, verification, maxPages }) =>
+        (!maxPages || (verification === 'file' && !cadence)) &&
         minutes * 60_000 <= publicLifetime(cadence) &&
         (!cadence || minutes * 60_000 >= publicInterval[cadence] + 600_000),
     ),
@@ -144,6 +179,7 @@ export const Maintenance = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('resume'),
     ...recovery,
+    erasureReceipts: ErasureReceipts.optional(),
     retiredConnect: z
       .strictObject({ sourceEpoch: z.uuid(), targetEpoch: z.uuid(), id: z.uuid() })
       .optional(),
@@ -155,6 +191,8 @@ export const Maintenance = z.discriminatedUnion('action', [
     action: z.literal('recover-organization'),
     ...owner,
     ownerProof: evidence,
+    review: RecoveryReview.optional(),
+    erasureReceipts: ErasureReceipts.optional(),
     hash: secret.optional(),
     reconciled: z.literal(true),
   }),

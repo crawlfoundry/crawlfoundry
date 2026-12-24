@@ -1,10 +1,11 @@
-import { verifyPackage } from './release-package.ts'
+import { outsideDistribution, verifyPackage } from './release-package.ts'
+import { writePublication } from './release-notes.ts'
 import { verifyObservations } from './release-observations.ts'
 import { releaseChannel } from './release-update.ts'
 import { createHash } from 'node:crypto'
 import { readFileSync, readdirSync } from 'node:fs'
 import { spawnSync } from 'node:child_process'
-import { join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
 import { z } from 'zod'
 
 function output(program: string, args: string[]) {
@@ -38,6 +39,7 @@ if (output('docker', ['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
 if (!output('docker', ['compose', 'version', '--short'])) fail('Docker Compose unavailable')
 const keys = process.env.CF_RELEASE_PUBLIC_KEY
 const dir = process.env.CF_RELEASE_EVIDENCE
+let verified: ReturnType<typeof verifyPackage> | undefined
 try {
   const { version } = z
     .object({ version: z.string() })
@@ -56,9 +58,10 @@ try {
     fail('Missing installation, upgrade, both proxies, network and restore evidence')
     fail('Missing tested client, load and seven-day endurance evidence')
   } else {
-    const data = verifyPackage(dir, keys, (ref, field) =>
+    verified = verifyPackage(dir, keys, (ref, field) =>
       output('docker', ['image', 'inspect', '--format', field, ref]),
     )
+    const data = verified.record
     if (
       data.commit !== expected.commit ||
       data.version !== expected.version ||
@@ -81,7 +84,7 @@ try {
     }
   }
 } catch {
-  fail('Missing, invalid or unsigned release inputs')
+  fail('Check signed release inputs, complete bilingual notes and optional security notices')
 }
 const [action, channel] = process.argv.slice(2)
 const preparing = process.argv.length === 2
@@ -106,6 +109,19 @@ if (!gaps.length && action === '--channel' && channel) {
     })
     if (lab.status !== 0) fail('Signed installation and channel upgrade did not pass both proxies')
   }
+}
+const destination = process.env.CF_RELEASE_PUBLICATION
+if (!gaps.length && verified && destination) {
+  const folder = resolve(destination)
+  for (const input of [
+    'dist',
+    dir,
+    channel,
+    process.env.CF_PREDECESSOR_DIST,
+    process.env.CF_PREDECESSOR_EVIDENCE,
+  ])
+    if (input) outsideDistribution(input, dirname(folder))
+  writePublication(folder, verified.publication)
 }
 if (gaps.length) {
   for (const reason of gaps) console.error('BLOCKED · ' + reason)

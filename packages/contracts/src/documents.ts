@@ -105,6 +105,8 @@ export type MarketLinks = z.infer<typeof MarketLinks>
 export const Competitor = z.strictObject({
   kind: z.literal('competitor'),
   domain: WebsiteDomain,
+  // The name people use. AI answers name a brand, rarely its domain.
+  brand: shortText(120).optional(),
   market: Preferences.shape.market,
   note: plainText(600).nullable(),
 })
@@ -139,7 +141,7 @@ export const Profile = z.strictObject({
 })
 export type Profile = z.infer<typeof Profile>
 const noteMeta = {
-  category: z.enum(['brand', 'audience', 'offer', 'tone', 'fact', 'rule', 'other']).optional(),
+  category: z.enum(['brand', 'audience', 'offer', 'tone', 'goal', 'fact', 'rule', 'other']).optional(),
   chamber: z.enum(['client', 'competitor', 'industry']).optional(),
   validFrom: Day.optional(),
   validUntil: Day.optional(),

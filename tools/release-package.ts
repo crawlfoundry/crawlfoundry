@@ -1,12 +1,13 @@
+import { externalAgentPackage } from './external-agent-package.ts'
 import { signedPredecessor } from '../deploy/release-predecessor.ts'
 import { createHash } from 'node:crypto'
-import { readFileSync, readdirSync, realpathSync } from 'node:fs'
+import { lstatSync, readFileSync, readdirSync, realpathSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { isAbsolute, join, relative, sep } from 'node:path'
 import { sourceDigest } from '../deploy/hash.ts'
 import { repositoryTemplates } from '../deploy/sandbox/check-inputs.ts'
 import { pinnedReference, Release, Upstream } from '../deploy/manifest.ts'
-import { signedRelease } from '../deploy/attestation.ts'
+import { verifiedPublication } from './release-notes.ts'
 import { files } from '../packages/database/src/history.ts'
 import { compactFile, compactLevel, verifiedCompact } from '../packages/database/src/compact.ts'
 
@@ -70,6 +71,25 @@ export function verifyMigrations(
     throw new Error('Unexpected packaged migration')
 }
 
+export function verifyDistribution(bundle: string) {
+  const entries = readdirSync(bundle, { withFileTypes: true })
+  if (
+    !isDeepStrictEqual(entries.map((entry) => entry.name).sort(), [
+      'cf.mjs',
+      'docs',
+      'external-agent',
+      'images',
+      'templates',
+    ]) ||
+    entries.some((entry) => (entry.name === 'cf.mjs' ? !entry.isFile() : !entry.isDirectory())) ||
+    lstatSync(join(bundle, 'cf.mjs')).nlink !== 1
+  )
+    throw new Error('Unexpected release entry')
+  externalAgentPackage(join(bundle, 'external-agent'), 'verify')
+  if (sourceDigest(join(import.meta.dirname, '../docs/public')) !== sourceDigest(join(bundle, 'docs')))
+    throw new Error('Unexpected packaged guides')
+}
+
 export function verifyPackage(
   directory: string,
   publicKey: string,
@@ -78,7 +98,9 @@ export function verifyPackage(
   const bundle = 'dist'
   const images = join(bundle, 'images')
   const manifest = Release.parse(JSON.parse(readFileSync(join(images, 'release.json'), 'utf8')))
-  const record = signedRelease(directory, publicKey, bundle, manifest)
+  const verified = verifiedPublication(directory, publicKey, bundle, manifest)
+  const { record } = verified
+  verifyDistribution(bundle)
   const predecessors = packagePredecessors(manifest.version, manifest.migrations, bundle, process.env)
   if (
     !isDeepStrictEqual(manifest.predecessors, predecessors) ||
@@ -101,7 +123,8 @@ export function verifyPackage(
       throw new Error('Unexpected service image')
   }
   if (
-    sourceDigest('deploy/templates', repositoryTemplates()) !== sourceDigest(join(bundle, 'templates'))
+    sourceDigest('deploy/templates', [...repositoryTemplates(), 'deploy/agent-role.sql']) !==
+    sourceDigest(join(bundle, 'templates'))
   )
     throw new Error('Unexpected packaged templates')
   const bases = Upstream.parse(JSON.parse(readFileSync('deploy/templates/images.json', 'utf8')))
@@ -110,5 +133,5 @@ export function verifyPackage(
     const ref = record.images[name]
     if (!pinnedReference(expected, ref, inspect(ref, '{{.Id}}'))) throw new Error('Base image mismatch')
   }
-  return record
+  return verified
 }

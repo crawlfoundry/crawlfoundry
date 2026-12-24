@@ -190,4 +190,4 @@ export const auditPerformanceMessages = {
     '{measured, number}/{total, number} · Mobil 4G',
     '{measured, number}/{total, number} · mobile 4G',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

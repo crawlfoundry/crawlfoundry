@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
+import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
+import { reviewDiscoveryReceipt } from '@crawlfoundry/core/worker'
 import { discoveryRunner, type KeywordDiscovery, keywordDiscoveryService } from '@crawlfoundry/core'
 import {
   installationMeter,
@@ -112,7 +114,7 @@ const routerReply = JSON.stringify({
 })
 
 // Gemini hides its searches on OpenRouter and only names the ones it would run.
-const statedReply = JSON.stringify({
+export const statedReply = JSON.stringify({
   id: 'gen-1',
   model: 'google/gemini-3.8-flash',
   choices: [
@@ -141,6 +143,9 @@ type World = AsyncDisposable & {
   discovery: KeywordDiscovery
   runner: ReturnType<typeof discoveryRunner>
   worker: Awaited<ReturnType<System['worker']>>
+  // Loads provider settings again in the app and the worker.
+  refresh(): Promise<void>
+  workerHub: ReturnType<typeof providerHub>
   drain(): Promise<void>
   confirm(
     principal: Principal,
@@ -202,10 +207,12 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
   const supplier: ProviderRequest[] = []
   const ai: ProviderRequest[] = []
   const send = {
-    autocomplete: (request: ProviderRequest) => {
+    // The real source gets one lookup per 250 ms. suggestion-pace.test.ts checks that pace.
+    autocomplete: async (request: ProviderRequest) => {
       const q = new URL(request.url).searchParams.get('q') ?? ''
       google.push(q)
-      return Promise.resolve(JSON.stringify([q, [q + ' test', q + ' 2026', 'https://spam.example/x']]))
+      await t.admin.query('UPDATE app.autocomplete_pace SET next_at=0')
+      return JSON.stringify([q, [q + ' test', q + ' 2026', 'https://spam.example/x']])
     },
     dataforseo: (request: ProviderRequest) => {
       supplier.push(request)
@@ -267,7 +274,12 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
   return {
     discovery,
     runner,
+    refresh: async () => {
+      await hub.refresh()
+      await workerHub.refresh()
+    },
     worker,
+    workerHub,
     drain,
     confirm,
     start,
@@ -286,9 +298,100 @@ export const fanout = {
   models: [{ provider: 'openrouter', model: 'openai/gpt-6-luna' }],
   scope: 'compact' as const,
 }
+
+export async function quoteAllModels(w: World, { owner, a }: System['fixture'], prompts?: string[]) {
+  const { models } = await w.discovery.models(owner, a)
+  const quote = await w.discovery.quote(owner, a, 1, {
+    ...fanout,
+    models: models.map(({ provider, model }) => ({ provider, model })),
+    ...(prompts && { prompts }),
+  })
+  return { models, quote }
+}
 export const organizationLimit = (t: System, cents: number) =>
   t.admin.query("INSERT INTO billing.budget VALUES ($1,'organization',$2,'cents','daily',$3)", [
     randomUUID(),
     t.fixture.org,
     cents,
   ])
+
+export type Live = {
+  tasks: [{ id?: string; cost: number; path: string[]; data: Record<string, unknown>; result?: unknown }]
+}
+export function listing(task: Live['tasks'][0], id: string) {
+  const free = { status_code: 20000, cost: 0 }
+  const result = [
+    {
+      id,
+      url: task.path.join('/'),
+      status: '20000',
+      cost: task.cost,
+      metadata: task.data,
+      datetime_posted: new Date().toISOString().slice(0, 19).replace('T', ' ') + ' +00:00',
+    },
+  ]
+  return JSON.stringify({
+    ...free,
+    tasks_count: 1,
+    tasks_error: 0,
+    tasks: [{ ...free, path: ['v3', 'dataforseo_labs', 'id_list'], result_count: 1, result }],
+  })
+}
+
+const free = { status_code: 20000, cost: 0 }
+const empty = JSON.stringify({
+  ...free,
+  tasks_count: 1,
+  tasks_error: 0,
+  tasks: [{ ...free, path: ['v3', 'dataforseo_labs', 'id_list'], result_count: 0, result: null }],
+})
+
+export async function interrupted(t: System) {
+  const { a, owner, org } = t.fixture
+  let item: Live['tasks'][0]
+  let delivered = ''
+  const reads: ProviderRequest[] = []
+  const w = await world(t, {
+    dataforseo: (request, reply) => {
+      if (request.url.endsWith('/id_list')) return Promise.resolve(empty)
+      const live = JSON.parse(reply()) as Live
+      item = live.tasks[0]
+      delivered = listing(item, item.id!)
+      return Promise.reject(Error('lost live response'))
+    },
+  })
+  await organizationLimit(t, 100000)
+  await w.start()
+  const quote = await w.discovery.quote(owner, a, 1, { kind: 'metrics' })
+  const { id } = await w.confirm(owner, a, 1, quote)
+  await w.drain()
+  assert.equal(await w.runner.step(id), false)
+  assert.equal(w.posts(), 2)
+  const job = KeywordDelivery.parse({ id, workspaceId: a, organizationId: org, v: 1 })
+  const command = {
+    action: 'check-redelivery',
+    email: 'owner@demo.example',
+    organization: org,
+    workspace: a,
+    order: id,
+    discovery: true,
+  } as const
+  const review = (requestJob = job, before?: () => Promise<void>, body = delivered) =>
+    reviewDiscoveryReceipt(w.worker, w.workerHub, requestJob, async (input) => {
+      reads.push(input)
+      await before?.()
+      return body
+    })
+  const current = async () => (await w.discovery.orders(owner, a, 1)).orders.find((o) => o.id === id)
+  return { ...w, quote, current, job, command, review, reads, item: item! }
+}
+
+export const confirmedReceipt = {
+  checked: 1,
+  saved: 0,
+  partial: 0,
+  unavailable: 1,
+  confirmed: 1,
+  unconfirmed: 0,
+}
+export const openReceipt = { ...confirmedReceipt, confirmed: 0, unconfirmed: 1 }

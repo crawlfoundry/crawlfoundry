@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { connectSettings as settings } from '../connect-profile.ts'
 import {
   recordSupplierContract,
@@ -16,6 +16,7 @@ import {
   mountedConnect,
   dashboard,
   connectTestCloud,
+  headerBalanceService,
 } from '@crawlfoundry/core'
 import { connect } from '@crawlfoundry/database'
 import { maintain, requireKeywordIdle } from '@crawlfoundry/database/operator'
@@ -643,6 +644,30 @@ async function localOrganizations(
     connectAction(db, foreign, team, peer, { action: 'overview', refreshBalance: true }),
     { code: 'forbidden' },
   )
+  // The header reads the balance held by the cloud for the operator's own
+  // organization only, once, and tells nobody else about it.
+  const header = headerBalanceService(
+    db,
+    randomBytes(32),
+    { payingAccount: () => undefined, linked: () => false },
+    { connect: peer, live: true },
+  )
+  const home = (await dashboard(db, owner)).directory?.organizations.find(
+    (row) => row.organizationId === org,
+  )
+  assert.ok(home)
+  const payer = { ...owner, expectedAccess: home.accessRevision }
+  const confirmed = ConnectOverview.parse(
+    await connectAction(db, payer, org, peer, { action: 'overview', refreshBalance: true }),
+  )
+  calls.length = 0
+  const shown = (await header(payer, org)).balance
+  assert.ok(shown.source === 'connect')
+  assert.equal(shown.availableCents, confirmed.cloudBalance?.availableCents)
+  assert.deepEqual((await header(payer, org)).balance, shown)
+  for (const person of [operator, foreign])
+    assert.deepEqual((await header(person, team)).balance, { source: 'unknown', reason: 'none' })
+  assert.deepEqual(calls, ['balance-status'])
   assert.deepEqual((await orders.list(actor, c)).orders, [])
   const params = { kind: 'metrics', depth: null, fresh: false } as const
   const primary = await orders.quote(site.actor, a, { ...params, targets: await site.add(['Mohn']) })

@@ -33,6 +33,7 @@ import {
   type IndexObservation,
   Inspect,
   Forget,
+  GoogleChange,
 } from '@crawlfoundry/contracts/google'
 import type { GoogleReport, SearchResult } from '@crawlfoundry/contracts/monitoring'
 import {
@@ -43,11 +44,18 @@ import {
   type Principal,
   type Scope,
   type Tx,
-  type daily,
 } from '@crawlfoundry/database'
 import { Fault, digest } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import { manage, seal, openSealed, sourceFeature, problem, ProviderError } from './sources.ts'
+import {
+  manage,
+  seal,
+  openSealed,
+  sourceFeature,
+  problem,
+  ProviderError,
+  type BackgroundTicket,
+} from './sources.ts'
 import { googleAuth } from './providers/google-auth.ts'
 import type { ProviderOptions } from './providers/providers.ts'
 import { transportFor } from './providers/provider-http.ts'
@@ -364,11 +372,12 @@ export function googleAccounts(
     // Burn the state before leaving the installation, including cancellations.
     const pending = await db.write(actor, (tx) => google.finish(tx, digest(state)))
     if (!pending) throw new Fault('forbidden')
-    const { site, org, stamp, provider } = pending
+    const { site, org, stamp, provider, renews } = pending
     const restricted = { ...actor, expectedAccess: stamp }
     if (!code || !/^[!-~]{1,4096}$/.test(code)) return { site, provider, status: 'cancelled' as const }
     await moduleCommand(sourceFeature(provider), db, restricted, site, manage)
-    const account = randomUUID()
+    // A renewal keeps the account ID, so every website bound to it works again.
+    const account = renews ?? randomUUID()
     let sealed: string
     try {
       const refresh = await auth.complete(provider, state, code)
@@ -379,7 +388,8 @@ export function googleAccounts(
     await moduleCommand(sourceFeature(provider), db, restricted, site, async (tx, s) => {
       await manage(tx, s)
       if (s.org !== org) throw new Fault('forbidden')
-      await google.register(tx, s, provider, account, digest(state), sealed)
+      const store = renews ? google.renew : google.register
+      await store(tx, s, provider, account, digest(state), sealed)
     })
     return { site, provider, status: account }
   }
@@ -404,7 +414,7 @@ export function googleAccounts(
     if (after.stamp !== initial.stamp || after.sealed !== initial.sealed) throw new Fault('forbidden')
     return token
   }
-  async function dailyAccess(ticket: daily.Ticket, account: string, guard: () => Promise<boolean>) {
+  async function dailyAccess(ticket: BackgroundTicket, account: string, guard: () => Promise<boolean>) {
     const { provider, identity, google } = ticket
     if (!auth || !google || google.id !== account || (provider !== 'gsc' && provider !== 'ga4'))
       throw new ProviderError('access')
@@ -416,6 +426,14 @@ export function googleAccounts(
     await moduleCommand(sourceFeature(input.provider), db, actor, site, async (tx, s) => {
       await manage(tx, s)
       if (!(await google.forget(tx, s, input))) throw new Fault('conflict')
+    })
+    return list(actor, site, input.provider)
+  }
+  async function change(actor: Principal, site: WorkspaceId, raw: GoogleChange) {
+    const input = GoogleChange.parse(raw)
+    await moduleCommand(sourceFeature(input.provider), db, actor, site, async (tx, s) => {
+      await manage(tx, s)
+      await google.change(tx, s, input)
     })
     return list(actor, site, input.provider)
   }
@@ -576,7 +594,10 @@ export function googleAccounts(
     raw: SearchRowSyncRequest,
   ): Promise<SearchRowSyncResult> {
     const input = SearchRowSyncRequest.parse(raw)
-    if (!searchRows?.supported) return { ok: false, issue: 'unavailable' }
+    if (!searchRows?.supported) {
+      await moduleCommand('googleSearch', db, actor, site, manage)
+      return { ok: false, issue: 'unavailable' }
+    }
     const store = searchRows
     const span: SearchRowSpan = input.span ?? 30
     const windows = searchRowWindows(span, options.now?.() ?? Date.now())
@@ -655,6 +676,7 @@ export function googleAccounts(
     authorize,
     dailyAccess,
     forget,
+    change,
     inspect,
     history,
     sitemaps,

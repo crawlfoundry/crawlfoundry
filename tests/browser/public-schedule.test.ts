@@ -6,7 +6,7 @@ import { publicSite } from '../public-https.ts'
 import { product } from './product.ts'
 
 await test('The owner reviews a finite UTC schedule, sees missed slots and can stop it in either language', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   await using handles = new AsyncDisposableStack()
   const { site, page, dialog, click, accept, screens } = p
   const domain = 'garten.auditfixture'
@@ -17,7 +17,6 @@ await test('The owner reviews a finite UTC schedule, sees missed slots and can s
   const grant = await fileGrant('weekly')
   const api = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/sources/public-https/'
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   const create = 'HTTPS-Prüfungen planen'
   await click(create)
   await dialog.getByText('Wöchentlich', { exact: true }).waitFor()

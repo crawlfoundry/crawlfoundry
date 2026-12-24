@@ -23,6 +23,7 @@ export function sessionRoutes(
   demo: DemoLogin | undefined,
   release: string,
   services: Services,
+  sellsConnect = false,
 ) {
   const isDemo = Boolean(demo)
   return new Hono()
@@ -32,14 +33,26 @@ export function sessionRoutes(
         c,
         Capabilities,
         // sample repeats demo for older clients.
-        { demo: isDemo, sample: isDemo, release, setup: !isDemo && (await needsSetup(services.db)) },
+        {
+          demo: isDemo,
+          sample: isDemo,
+          release,
+          setup: !isDemo && (await needsSetup(services.db)),
+          ...(sellsConnect && { connect: true }),
+          ...(services.db.serviceMode === 'connect-local' && { formerConnect: true }),
+        },
         200,
       ),
     )
     .get('/operator', async (c) => {
-      const status = await operatorStatus(services.db, await services.actor(c.req.raw))
-      if (c.req.header('X-Crawl-Diagnostics') === '1')
-        return respond(c, OperatorDiagnostics, status, 200)
+      const diagnostics = c.req.header('X-Crawl-Diagnostics') === '1'
+      const preview = diagnostics && c.req.header('X-Crawl-Update-Preview') === '1'
+      const status = await operatorStatus(
+        services.db,
+        await services.actor(c.req.raw),
+        preview ? release : undefined,
+      )
+      if (diagnostics) return respond(c, OperatorDiagnostics, status, 200)
       return respond(c, OperatorStatus, OperatorStatus.strip().parse(status), 200)
     })
     .post(

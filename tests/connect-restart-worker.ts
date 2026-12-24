@@ -17,7 +17,9 @@ process.send?.(identity)
 const input = z
   .strictObject({
     nonce: z.literal(nonce),
-    url: z.string().regex(/^postgresql:\/\/cf_worker:[a-f0-9]{64}@127\.0\.0\.1:\d+\/cf_development$/),
+    url: z
+      .string()
+      .regex(/^postgresql:\/\/cf_worker:[a-f0-9]{64}@127\.0\.0\.1:\d+\/cf_live_[0-9a-f]{24}$/),
     client: z.looseObject({
       id: z.uuid(),
       epoch: z.uuid(),

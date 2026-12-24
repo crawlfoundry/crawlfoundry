@@ -1,7 +1,8 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { HttpsProfile, PublicHttpsProfile, verificationDigest } from '@crawlfoundry/contracts/fetch'
-import type { Database, Principal } from './connection.ts'
+import type { Database, Principal, Tx } from './connection.ts'
+import { marketApplication } from './market-wait.ts'
 
 export function needsSetup(db: Database) {
   return db.entry(async (tx) =>
@@ -47,10 +48,18 @@ export function heartbeat(
       app.mark_public_https(${approved && JSON.stringify(approved)}::jsonb)`)
   })
 }
-export function operatorStatus(db: Database, actor: Principal) {
+// An open connection of the market service proves that it is running. PostgreSQL
+// shows the name to every role and drops it together with the process.
+export async function marketRunning(tx: Tx) {
+  const { rows } = await tx.execute(sql`SELECT EXISTS(SELECT FROM pg_stat_activity
+    WHERE datname=current_database() AND application_name=${marketApplication}) AS running`)
+  return rows[0]?.running === true
+}
+export function operatorStatus(db: Database, actor: Principal, release?: string) {
+  const details = release ? sql`app.operator_status(${release}::text)` : sql`app.operator_status()`
   return db.read(
     actor,
-    async (tx) => (await tx.execute(sql`SELECT app.operator_status() AS details`)).rows[0]?.details,
+    async (tx) => (await tx.execute(sql`SELECT ${details} AS details`)).rows[0]?.details,
   )
 }
 

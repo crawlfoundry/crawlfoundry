@@ -18,11 +18,21 @@ import {
 import { providerServices } from './providers.ts'
 import { stopAgent } from './agent.ts'
 import { requireRepositoryIdle } from './sandbox/prepare.ts'
-import { automaticUpdateReady, control, diagnose, up, databaseOnly } from './control.ts'
+import { requireWalIdle } from './wal-session.ts'
+import {
+  automaticUpdateReady,
+  control,
+  diagnose,
+  up,
+  databaseOnly,
+  inspectSource,
+  refreshAgentRole,
+} from './control.ts'
+import { matchesSource, sourceInstructions } from './source-release.ts'
 import { checkTracking } from './tracking-control.ts'
-import { buildImages, release, supports, templates } from './docker.ts'
+import { buildImages, release, samePublisher, supports, templates } from './docker.ts'
 import { backup, verifyArchive } from './recovery.ts'
-import { sameServices, updateBlocker } from './check-update.ts'
+import { installedBundle, sameServices, updateBlocker } from './check-update.ts'
 
 const Upgrade = z.strictObject({
   before: Instance,
@@ -61,12 +71,14 @@ function plan(i: Installation, path: string, offline: boolean): Upgrade {
       throw new Error('Insufficient free space')
   }
   if (!sameServices(i, templates)) throw new Error('Review changed service definitions before updating')
-  if (i.images.CF_APP_IMAGE.includes('@') && !process.env.CF_RELEASE_EVIDENCE)
+  if (
+    i.images.CF_APP_IMAGE.includes('@') &&
+    !process.env.CF_RELEASE_EVIDENCE &&
+    !samePublisher(i.images.CF_APP_IMAGE)
+  )
     throw new Error('Signed installations require a signed update')
   const images = buildImages(offline, i.mode, i.version)
   const after = Instance.parse({ ...before, images, version: release.version })
-  if (after.images.CF_POSTGRES_IMAGE !== i.images.CF_POSTGRES_IMAGE)
-    throw new Error('Database image transitions require separate validation')
   compose(i, ['config', '--quiet'])
   return Upgrade.parse({
     before,
@@ -102,7 +114,6 @@ function validateUpgrade(i: Installation, state: Upgrade, path: string, offline:
       state.after,
     ) ||
     !expectedInstallation ||
-    old.images.CF_POSTGRES_IMAGE !== current.images.CF_POSTGRES_IMAGE ||
     current.version !== release.version ||
     !release.predecessors.some((v) => v.version === old.version) ||
     (!signed &&
@@ -113,7 +124,24 @@ function validateUpgrade(i: Installation, state: Upgrade, path: string, offline:
       ))
   )
     throw new Error('Resume with the original package, installation and archive')
-  return { old, current, signed }
+  const fromSource = signed && !old.images.CF_APP_IMAGE.includes('@')
+  if (fromSource) {
+    if (
+      state.automatic ||
+      !matchesSource(
+        old,
+        release,
+        current.images.CF_POSTGRES_IMAGE,
+        process.env.CF_RELEASE_PUBLIC_KEY,
+        process.env,
+        inspectSource(i, updating(i)),
+        state.phase !== 'prepare',
+      )
+    )
+      throw new Error(sourceInstructions)
+  } else if (old.images.CF_POSTGRES_IMAGE !== current.images.CF_POSTGRES_IMAGE)
+    throw new Error('Database image transitions require separate validation')
+  return { old, current, signed, fromSource }
 }
 
 export async function update(
@@ -128,10 +156,11 @@ export async function update(
   const resume = updating(i)
   if (resume && admit) throw new Error('Resume the interrupted update first')
   requireRepositoryIdle(i)
+  requireWalIdle(i.home)
   const state = resume
     ? Upgrade.parse(JSON.parse(readFileSync(stateFile(i), 'utf8')))
     : plan(i, path, offline)
-  const { old, current, signed } = validateUpgrade(i, state, path, offline)
+  const { old, current, signed, fromSource } = validateUpgrade(i, state, path, offline)
   const advance = (phase: Upgrade['phase']) => {
     atomicFile(stateFile(i), JSON.stringify({ ...state, phase }))
     state.phase = phase
@@ -146,21 +175,21 @@ export async function update(
   // service has been restarted or drained and no resume marker is needed.
   if (!resume) {
     if (admit) {
-      if (!signed || !admit()) return null
+      if (!signed || fromSource || !admit()) return null
       state.automatic = true
     }
     atomicFile(stateFile(i), JSON.stringify(state))
   }
   // Automatic admission already proved the live database and tracking profile.
   if (!admit) {
-    databaseOnly(i)
+    if (!resume || !fromSource) databaseOnly(i)
     checkTracking(i)
   }
   if (state.phase === 'prepare') {
     try {
       stopAgent(old)
       control(old, { action: 'drain' })
-      if (!existsSync(path)) await backup(old, path, key, true)
+      if (!existsSync(path)) await backup(old, path, key, current)
       const check = await verifyArchive(old, path, key)
       if (
         check.archiveAt < state.at ||
@@ -179,6 +208,7 @@ export async function update(
         'mail',
         'browser',
         ...(old.renderer ? ['renderer'] : []),
+        ...(old.github ? ['github'] : []),
         ...providerServices(old.providers),
         ...(old.tracking?.state === 'enabled' ? ['umami'] : []),
       ])
@@ -197,6 +227,7 @@ export async function update(
     if (snapshot.fingerprint !== state.fingerprint)
       throw new Error('Provide the verified update archive before continuing')
     control(current, { action: 'migrate' })
+    refreshAgentRole(current)
     configure(home, state.after)
     advance('start')
   }
@@ -210,6 +241,7 @@ export async function update(
   const db = control(active, { action: 'status' })
   if (!readyForUpdate || db.schema !== release.schema || !db.installed || db.paused)
     throw new Error('Check the upgraded services and resume the same update')
+  if (state.bundle) atomicFile(installedBundle(home), state.bundle)
   unlinkSync(stateFile(i))
   return { from: old.version, version: current.version, schema: db.schema, verifiedAt: db.verifiedAt }
 }

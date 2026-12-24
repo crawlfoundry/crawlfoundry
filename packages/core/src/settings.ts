@@ -75,7 +75,7 @@ export function registerSite(db: Database, actor: Principal, id: WorkspaceId, bo
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const { domain, organizationId } = RegisterSite.parse(body)
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s) => {
-    await owner(tx, s)
+    // The database admits the owner and admins only.
     if (s.org !== organizationId) throw new Fault('forbidden')
     const result = await settings.register(tx, s, domain)
     if ('error' in result) throw new Fault(result.error)

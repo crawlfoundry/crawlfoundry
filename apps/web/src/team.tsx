@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import {
   canAdminister,
   canInvite,
@@ -6,59 +6,139 @@ import {
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
 import {
-  Badge,
+  ActionMenu,
   Button,
   DataTable,
+  EmptyState,
   Field,
-  PageHeader,
+  GhostTable,
   Icon,
   Notice,
+  PageHeader,
   Panel,
   type Column,
+  type MenuAction,
 } from '@crawlfoundry/ui'
+import { initials } from './agents-labels.ts'
 import { displayDate } from './context.ts'
 import { useDeadlines } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
-import { assignable, editable, scopes, websiteCount } from './team-access.ts'
+import { assignable, editable, scopes, transferable, type Access } from './team-access.ts'
 import { TeamDialog, type Intent } from './team-dialog.tsx'
-import { Role, area, roleLabel } from './team-permissions.tsx'
+import { area, roleLabel } from './team-permissions.tsx'
 import { AccessRequests } from './team-requests.tsx'
+import { MoreSpending } from './team-spending-request.tsx'
+import { invitedSpending, memberSpending, spends } from './team-spending.tsx'
 
 type Props = OrganizationPage<TeamView>
 type ListProps = { page: Props; open: (intent: Intent) => void }
+type Invitation = TeamView['invitations'][number]
+// Members and invitations share one table, so every group has the same columns.
+type Row = {
+  id: string
+  name: string
+  person: ReactNode
+  note: ReactNode
+  invited?: boolean
+  access: Access
+  spending: ReactNode
+  last: ReactNode
+  self?: boolean
+  actions: MenuAction[]
+}
 
-function Members({ page, open }: ListProps) {
+function Group({
+  page,
+  title,
+  rows,
+  last,
+  tools,
+}: {
+  page: Props
+  title: string
+  rows: Row[]
+  // The heading of the last column. Open invitations show until when they work.
+  last: string
+  tools?: ReactNode
+}) {
+  const { t, view } = page
+  const columns: Column<Row>[] = [
+    {
+      id: 'person',
+      title: t('tmPerson'),
+      mobile: true,
+      display: ({ person, note, name, invited }) => (
+        <span className="tm-person">
+          <span className={'tm-mark' + (invited ? ' invited' : '')} aria-hidden="true">
+            {invited ? <Icon name="mail" /> : initials(name)}
+          </span>
+          <span>
+            {person}
+            <small className={invited ? 'tm-until' : undefined}>{note}</small>
+          </span>
+        </span>
+      ),
+    },
+    {
+      id: 'access',
+      title: t('tmKind'),
+      mobile: true,
+      display: ({ access }) => (
+        <span className="tm-kind">
+          {roleLabel(access, t)}
+          {access.scope !== 'none' && <small>{area(view, access, t)}</small>}
+        </span>
+      ),
+    },
+    {
+      id: 'sites',
+      title: t('sites'),
+      display: ({ access }) => (
+        <span title={area(view, access, t, true)}>
+          {access.scope === 'none' ? '–' : area(view, access, t)}
+        </span>
+      ),
+    },
+    { id: 'spending', title: t('tmSpent'), numeric: true, display: (row) => row.spending },
+    { id: 'last', title: last, numeric: true, display: (row) => row.last },
+    {
+      id: 'menu',
+      title: t('tmActions'),
+      header: <span className="sr">{t('tmActions')}</span>,
+      mobile: true,
+      display: ({ self, name, actions }) =>
+        self ? (
+          <span className="sub">{t('tmYou')}</span>
+        ) : (
+          <ActionMenu label={t('tmActionsFor', { name })} items={actions} />
+        ),
+    },
+  ]
+  return (
+    <Panel className="tm-table" title={title} tools={tools}>
+      <DataTable
+        caption={title}
+        identify={(row) => row.id}
+        columns={columns}
+        rows={rows}
+        empty={<Notice icon="search" title={t('tmNoMatch')} />}
+      />
+    </Panel>
+  )
+}
+
+function useRows({ page, open }: ListProps) {
   const { t, view, data, locale } = page
-  const { organization } = view
-  const admin = canAdminister(organization)
+  const { organization, invitations } = view
   const self = data.identity.subject
-  const [query, setQuery] = useState('')
-  const [expanded, setExpanded] = useState<string>()
   const today = new Date()
   const day = today.setHours(0, 0, 0, 0)
   useDeadlines([day, new Date(day).setDate(today.getDate() + 1)])
+  const deadline = useDeadlines(invitations.map(({ expiresAt }) => expiresAt))
   const yesterday = new Date(day).setDate(today.getDate() - 1)
   const short = new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short' })
   const dated = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' })
-  if (admin && organization.solo)
-    return (
-      <Panel>
-        <Notice
-          icon="team"
-          tone="blue"
-          title={t('tmAlone')}
-          description={t('tmAloneHelp', { org: organization.name })}
-        />
-      </Panel>
-    )
-  const visible = admin ? view.members : view.members.filter((member) => member.id === self)
-  const search = query.trim().toLocaleLowerCase(locale)
-  const members = search
-    ? visible.filter((member) =>
-        [member.name, member.email].some((text) => text.toLocaleLowerCase(locale).includes(search)),
-      )
-    : visible
   function last({ lastActiveAt: time }: Member) {
     if (!time) return '–'
     const date = new Date(time)
@@ -77,179 +157,239 @@ function Members({ page, open }: ListProps) {
       </time>
     )
   }
-  function count(member: Member) {
-    const n = websiteCount(view, member)
-    return n === null ? '–' : member.scope === 'all' ? t('tmAllCount', { n }) : n
-  }
-  function approvals(member: Member) {
-    if (member.scope === 'none') return t('tmNo')
-    if (member.role !== 'member' || member.level === 'manage') return t('tmWork')
-    return t(member.level === 'customer' ? 'tmContent' : 'tmNo')
-  }
-  const toggle = (id: string) => setExpanded(expanded === id ? undefined : id)
-  const columns: Column<Member>[] = [
-    {
-      id: 'person',
-      title: t('tmMember'),
-      mobile: true,
-      display: (member) => {
-        const edit = editable(view, self, member)
-        return (
-          <Button
-            className="tm-name"
-            variant="link"
-            title={member.email}
-            aria-expanded={edit ? undefined : expanded === member.id}
-            aria-label={edit ? t('tmAccessFor', { name: member.name }) : member.name}
-            onClick={() => (edit ? open({ action: 'permissions', member }) : toggle(member.id))}
-          >
-            <bdi>{member.name}</bdi>
-            {edit && <Icon name="edit" />}
-          </Button>
-        )
-      },
-    },
-    { id: 'role', title: t('tmRole'), mobile: true, display: (member) => roleLabel(member, t) },
-    { id: 'sites', title: t('sites'), display: count },
-    { id: 'approvals', title: t('tmApprovals'), display: approvals },
-    { id: 'last', title: t('tmActivity'), numeric: true, display: last },
-    {
-      id: 'more',
-      title: t('more'),
-      mobile: true,
-      display: ({ id, name }) => (
+  function member(entry: Member): Row {
+    const { id, name, email } = entry
+    const edit = editable(view, self, entry)
+    const actions: MenuAction[] = []
+    if (edit) {
+      actions.push({
+        id: 'permissions',
+        label: t('tmAccess'),
+        icon: 'edit',
+        act: () => open({ action: 'permissions', member: entry }),
+      })
+      if (transferable(view, self, entry))
+        actions.push({
+          id: 'transferOwner',
+          label: t('tmTransfer'),
+          icon: 'switch',
+          act: () => open({ action: 'transferOwner', member: entry }),
+        })
+      actions.push({
+        id: 'remove',
+        label: t('tmRemove'),
+        icon: 'trash',
+        danger: true,
+        act: () => open({ action: 'remove', member: entry }),
+      })
+    }
+    return {
+      id,
+      name,
+      note: <bdi>{email}</bdi>,
+      person: edit ? (
         <Button
-          icon="expand"
-          variant="ghost"
-          aria-label={t('tmDetails', { name })}
-          aria-expanded={expanded === id}
-          onClick={() => toggle(id)}
-        />
+          className="tm-name"
+          variant="link"
+          aria-label={t('tmAccessFor', { name })}
+          onClick={() => open({ action: 'permissions', member: entry })}
+        >
+          <bdi>{name}</bdi>
+        </Button>
+      ) : (
+        <strong>
+          <bdi>{name}</bdi>
+        </strong>
       ),
-    },
-  ]
+      access: entry,
+      spending: memberSpending(entry, t, locale),
+      last: last(entry),
+      self: id === self,
+      actions,
+    }
+  }
+  function invitation(entry: Invitation): Row {
+    const { id, email, permission, expiresAt } = entry
+    const actions: MenuAction[] = []
+    if (assignable(view, permission))
+      actions.push({
+        id: 'renew',
+        label: t(view.mail ? 'tmResend' : 'tmRenew'),
+        icon: 'refresh',
+        act: () => open({ action: 'renew', invitation: entry }),
+      })
+    // Only the owner decides about invitations for admins.
+    if (permission.role !== 'admin' || organization.role === 'owner')
+      actions.push({
+        id: 'revoke',
+        label: t('tmRevoke'),
+        icon: 'trash',
+        danger: true,
+        act: () => open({ action: 'revoke', invitation: entry }),
+      })
+    return {
+      id,
+      name: email,
+      invited: true,
+      person: (
+        <strong>
+          <bdi>{email}</bdi>
+        </strong>
+      ),
+      note:
+        expiresAt <= deadline ? t('tmExpired') : t('tmValidUntil', { date: short.format(expiresAt) }),
+      access: permission,
+      spending: spends(permission) ? invitedSpending(entry.spending, t, locale) : '–',
+      last:
+        expiresAt <= deadline ? (
+          t('tmExpired')
+        ) : (
+          <time dateTime={new Date(expiresAt).toISOString()} title={displayDate(expiresAt, locale)}>
+            {dated.format(expiresAt)}
+          </time>
+        ),
+      actions,
+    }
+  }
+  return { member, invitation, self }
+}
+
+function Lists({ page, open }: ListProps) {
+  const { t, view, locale } = page
+  const { organization, members, invitations } = view
+  const { member, invitation } = useRows({ page, open })
+  const [query, setQuery] = useState('')
+  const people = members.filter((entry) => entry.role === 'member')
+  const search = query.trim().toLocaleLowerCase(locale)
+  const found = people.filter((entry) =>
+    [entry.name, entry.email].some((text) => text.toLocaleLowerCase(locale).includes(search)),
+  )
+  const leaders = members
+    .filter((entry) => entry.role !== 'member')
+    .toSorted((a, b) => Number(b.role === 'owner') - Number(a.role === 'owner'))
   return (
-    <Panel className="tm-table">
-      <header className="toolbar">
-        <span className="tm-chip">{admin ? t('tmTotal', { n: visible.length }) : t('tmOwn')}</span>
-        {admin && (visible.length > 10 || query) && (
-          <Field type="search" label={t('tmFind')} value={query} change={setQuery} />
-        )}
-      </header>
-      <DataTable
-        caption={t('tmMembers')}
-        identify={(m) => m.id}
-        columns={columns}
-        rows={members}
-        detail={(member) =>
-          expanded === member.id && (
-            <dl className="tm-expanded">
-              <div>
-                <dt>{t('sites')}</dt>
-                <dd>{count(member)}</dd>
-              </div>
-              <div>
-                <dt>{t('tmActivity')}</dt>
-                <dd>{last(member)}</dd>
-              </div>
-              <div>
-                <dt>{t('tmApprovals')}</dt>
-                <dd>{approvals(member)}</dd>
-              </div>
-              <div>
-                <dt>{t('tmScope')}</dt>
-                <dd>{area(view, member, t, true)}</dd>
-              </div>
-              <div className="tm-mail">
-                <dt>{t('email')}</dt>
-                <dd>
-                  <bdi>{member.email}</bdi>
-                </dd>
-              </div>
-              <div>
-                <dt>{t('tmBilling')}</dt>
-                <dd>{t(member.billing ? 'yes' : 'no')}</dd>
-              </div>
-              {editable(view, self, member) && (
-                <div>
-                  <dt className="sr">{t('tmAccess')}</dt>
-                  <dd>
-                    <Button variant="link" onClick={() => open({ action: 'permissions', member })}>
-                      {t('tmAccess')}
-                    </Button>
-                  </dd>
-                </div>
-              )}
-            </dl>
-          )
-        }
-        empty={<Notice icon="search" title={t('tmNoMatch')} />}
-      />
-      {admin && (
-        <footer className="tm-count">
-          {t('tmCount', { n: members.length, total: visible.length })}
-        </footer>
+    <>
+      <Group page={page} title={t('tmOrganization')} last={t('tmActivity')} rows={leaders.map(member)} />
+      {people.length > 0 && (
+        <Group
+          page={page}
+          title={t('tmPeople')}
+          last={t('tmActivity')}
+          rows={found.map(member)}
+          tools={
+            people.length > 10 && (
+              <Field type="search" label={t('tmFind')} value={query} change={setQuery} />
+            )
+          }
+        />
       )}
-    </Panel>
+      {canInvite(organization) && invitations.length > 0 && (
+        <Group
+          page={page}
+          title={t('tmInvites')}
+          last={t('tmValid')}
+          rows={invitations.map(invitation)}
+        />
+      )}
+    </>
   )
 }
 
-function Invitations({ page, open }: ListProps) {
-  const { view, t, locale } = page
-  const { invitations, organization } = view
-  const deadline = useDeadlines(invitations.map(({ expiresAt }) => expiresAt))
-  if (!canInvite(organization) || !invitations.length) return null
+// Members see their own access. Everything about others stays with the admins.
+function OwnAccess({ page, open }: ListProps) {
+  const { t, view, locale } = page
+  const { organization, members, invitations } = view
+  const { invitation, self } = useRows({ page, open })
+  const own = members.find((entry) => entry.id === self)
+  if (!own) return null
   return (
-    <Panel title={t(canAdminister(organization) ? 'tmInvites' : 'tmMyInvites')}>
-      <ul className="tm-invitations">
-        {invitations.map((invitation) => {
-          const { id, email, permission, expiresAt } = invitation
-          return (
-            <li key={id}>
-              <div className="tm-details">
-                <strong>{email}</strong>
-                {expiresAt <= deadline ? (
-                  <Badge tone="amber">{t('tmExpired')}</Badge>
-                ) : (
-                  <span className="sub">
-                    {t('validUntil')} · {displayDate(expiresAt, locale)}
-                  </span>
-                )}
-              </div>
-              <div className="tm-details">
-                <Role access={permission} t={t} />
-                <span>{area(view, permission, t)}</span>
-              </div>
-              <div className="actions">
-                {assignable(view, permission) && (
-                  <Button
-                    icon="refresh"
-                    aria-label={t('tmRenewFor', { email })}
-                    onClick={() => open({ action: 'renew', invitation })}
-                  >
-                    {t('tmRenew')}
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  className="tm-remove"
-                  icon="trash"
-                  aria-label={t('tmRevokeFor', { email })}
-                  title={t('tmRevoke')}
-                  onClick={() => open({ action: 'revoke', invitation })}
-                />
-              </div>
-            </li>
-          )
-        })}
-      </ul>
-    </Panel>
+    <>
+      <Panel title={t('tmOwn')}>
+        <dl className="tm-own">
+          <div>
+            <dt>{t('tmKind')}</dt>
+            <dd>{roleLabel(own, t)}</dd>
+          </div>
+          {own.scope !== 'none' && (
+            <div>
+              <dt>{t('sites')}</dt>
+              <dd>{own.scope === 'all' ? t('tmAll') : view.sites.map((s) => s.domain).join(', ')}</dd>
+            </div>
+          )}
+          {spends(own) && (
+            <div>
+              <dt>{t('tmSpent')}</dt>
+              <dd>
+                {memberSpending(own, t, locale)}
+                {own.spending.mode !== 'unlimited' && <MoreSpending organization={organization} />}
+              </dd>
+            </div>
+          )}
+          <div>
+            <dt>{t('tmBilling')}</dt>
+            <dd>{t(own.billing ? 'yes' : 'no')}</dd>
+          </div>
+        </dl>
+      </Panel>
+      {canInvite(organization) && invitations.length > 0 && (
+        <Group
+          page={page}
+          title={t('tmMyInvites')}
+          last={t('tmValid')}
+          rows={invitations.map(invitation)}
+        />
+      )}
+    </>
+  )
+}
+
+function Alone({ page, open }: ListProps) {
+  const { t } = page
+  const [email, setEmail] = useState('')
+  return (
+    <EmptyState
+      state="empty"
+      backdrop={
+        <GhostTable
+          label={t('tmTitle')}
+          columns={[t('tmPerson'), t('tmKind'), t('sites'), t('tmSpent'), t('tmActivity')]}
+          rows={6}
+          marks
+        />
+      }
+      title={t('tmAlone')}
+      note={t('tmAloneHelp')}
+      action={
+        <form
+          className="tm-quick"
+          onSubmit={(event) => {
+            event.preventDefault()
+            open({ action: 'invite', email })
+          }}
+        >
+          <Field
+            label={t('email')}
+            type="email"
+            autoComplete="off"
+            placeholder={t('tmMailExample')}
+            value={email}
+            change={setEmail}
+          />
+          <Button type="submit" variant="primary">
+            {t('tmNext')}
+          </Button>
+        </form>
+      }
+    />
   )
 }
 
 function TeamPage(page: Props) {
-  const { t, view } = page
+  const { t, view, data } = page
   const { organization } = view
+  const admin = canAdminister(organization)
+  const alone = admin && organization.solo && !view.invitations.length
+  const own = view.members.find((entry) => entry.id === data.identity.subject)
   const [dialog, setDialog] = useState<Intent>()
   const [message, setMessage] = useState<Label>()
   function open(intent: Intent) {
@@ -266,12 +406,15 @@ function TeamPage(page: Props) {
         title={t('tmTitle')}
         actions={
           <>
+            {admin && own && organization.role !== 'owner' && own.spending.mode !== 'unlimited' && (
+              <MoreSpending organization={organization} />
+            )}
             {organization.role !== 'owner' && (
               <Button icon="logout" onClick={() => open({ action: 'leave' })}>
                 {t('tmLeave')}
               </Button>
             )}
-            {scopes(view).length > 0 && (
+            {!alone && scopes(view).length > 0 && (
               <Button
                 icon="plus"
                 variant={dialog ? 'plain' : 'primary'}
@@ -285,11 +428,14 @@ function TeamPage(page: Props) {
       />
       {message && <Notice title={t(message)} icon="done" tone="teal" />}
       <AccessRequests page={page} done={close} />
-      <Members page={page} open={open} />
-      <Invitations page={page} open={open} />
-      {dialog && (
-        <TeamDialog key={dialog.action} page={page} intent={dialog} open={open} close={close} />
+      {alone ? (
+        <Alone page={page} open={open} />
+      ) : admin ? (
+        <Lists page={page} open={open} />
+      ) : (
+        <OwnAccess page={page} open={open} />
       )}
+      {dialog && <TeamDialog key={dialog.action} page={page} intent={dialog} close={close} />}
     </div>
   )
 }

@@ -104,6 +104,7 @@ const parts = {
   backlinks: null,
   visibility: null,
   work: [],
+  impact: [],
   vitals: null,
 } satisfies Parameters<typeof sharedReports.composeEdition>[1]
 const ranked = {

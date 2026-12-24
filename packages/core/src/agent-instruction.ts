@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { Instruction, ProposalId, agentLimits } from '@crawlfoundry/contracts/agents'
 import type { ChatRequest, ToolCall } from './providers/agent-models.ts'
-import { meteredCall } from './agent-call.ts'
+import { meteredCall, type RunCall } from './agent-call.ts'
 import type { Agenda, ToolContext } from './agent-tools.ts'
 
 // Only the approved brief fields leave the workspace. The reply never selects
@@ -55,14 +55,7 @@ function readInstruction(calls: ToolCall[]) {
   }
 }
 
-export async function deliverInstruction(
-  info: Agenda['run'],
-  ctx: ToolContext,
-  call: Pick<
-    Parameters<typeof meteredCall>[0],
-    'lease' | 'budget' | 'price' | 'meter' | 'model' | 'renew'
-  >,
-) {
+export async function deliverInstruction(info: Agenda['run'], ctx: ToolContext, call: RunCall) {
   const task = info.packageId
   const brief = task && ctx.tasks.get(task)?.brief
   if (

@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { Day, Window, SearchValue, SearchDimension, VisitorDimension } from './analytics.ts'
+import { aiServices } from './ai-services.ts'
 import { shortText } from './documents.ts'
 import { PeriodBinding } from './settings.ts'
 export { PeriodBinding }
@@ -134,6 +135,25 @@ export const TrafficReport = z.strictObject({
 })
 export type TrafficReport = z.infer<typeof TrafficReport>
 
+// Visits sent by the services of ai-services.ts. A lower bound: apps and copied
+// links often carry no referrer, and Google's AI answers count as Google search.
+export const AiServiceId = z.enum(aiServices.map(({ id }) => id))
+export type AiServiceId = z.infer<typeof AiServiceId>
+export const aiPageLimit = 50
+// Before: null without a comparable period, or when a shortened list hides the row.
+const aiCount = { value: z.int().nonnegative(), before: quantity }
+export const AiVisits = z.strictObject({
+  // arrivals: page views opened straight from the service. A reload counts again.
+  unit: z.enum(['visits', 'arrivals']),
+  ...aiCount,
+  // One count for every day of the current period, in its order.
+  days: z.array(z.int().nonnegative()).max(550),
+  // May add up to less than `value` when the source does not name every service.
+  services: z.array(z.strictObject({ id: AiServiceId, ...aiCount })).max(aiServices.length),
+  pages: z.array(z.strictObject({ path: shortText(500), ...aiCount })).max(aiPageLimit),
+})
+export type AiVisits = z.infer<typeof AiVisits>
+
 export const SearchGroup = SearchDimension.exclude(['date', 'queryPage']).or(z.literal('type'))
 export type SearchGroup = z.infer<typeof SearchGroup>
 export const SearchResult = SearchValue.safeExtend({
@@ -263,6 +283,8 @@ export const PeriodSeries = z.discriminatedUnion('kind', [
       vitals: true,
       measuredThrough: true,
     }).optional(),
+    // Null: this read failed while the totals arrived. Missing in older records.
+    ai: AiVisits.nullable().optional(),
     current: Series,
     previous: Series.nullable(),
   }),

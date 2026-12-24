@@ -6,7 +6,7 @@ import { Readable } from 'node:stream'
 import { test, type TestContext } from 'node:test'
 import { PgBoss } from 'pg-boss'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
-import type { Database } from '@crawlfoundry/database'
+import { StorageError, type Database } from '@crawlfoundry/database'
 import { runSupplierWorker } from '@crawlfoundry/worker/run'
 import { mountedSupplier, productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { productionProviders } from '../../apps/server/src/production-providers.ts'
@@ -197,8 +197,8 @@ await test('developer and rotated production credentials bind the same keyword r
     for (const secret of [config.login, config.password])
       assert.ok(!JSON.stringify(value).includes(secret))
 
-  // Hold market, keyword and area checks past their timers. The area poll
-  // uses the supplier database directly and must not register another queue.
+  // Hold market, keyword, area, research and domain checks past their timers. The area
+  // and domain polls use the supplier database directly and must not register another queue.
   t.mock.timers.enable({ apis: ['setInterval'] })
   const queues: string[] = []
   const waiting = Promise.withResolvers<unknown>()
@@ -208,7 +208,8 @@ await test('developer and rotated production credentials bind the same keyword r
   let checks = 0
   let closed = false
   const db: Database = {
-    entry: unexpected,
+    // The database refuses the operator's settings to this role.
+    entry: () => Promise.reject(new StorageError('forbidden')),
     read: unexpected,
     write: unexpected,
     listen: unexpected,
@@ -223,14 +224,14 @@ await test('developer and rotated production credentials bind the same keyword r
     },
   }
   const stop = await runSupplierWorker(db, worker)
-  assert.deepEqual(queues, ['market-data-v1', 'keyword-data-v1'])
+  assert.deepEqual(queues, ['market-data-v1', 'keyword-data-v1', 'keyword-discovery-v1'])
   t.mock.timers.tick(30000)
-  assert.equal(checks, 3)
+  assert.equal(checks, 5)
   const stopped = stop()
   assert.equal(closed, false)
   waiting.resolve([])
   await stopped
   assert.equal(closed, true)
   t.mock.timers.tick(30000)
-  assert.equal(checks, 3)
+  assert.equal(checks, 5)
 })

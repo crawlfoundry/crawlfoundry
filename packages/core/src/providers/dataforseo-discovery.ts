@@ -166,9 +166,11 @@ export async function discoveryReceipt(
   order: Order,
   sentAt: number,
   prior?: ProviderReceipt,
+  missing?: () => void,
 ) {
   const { request, tag } = order
-  const [match] = (await findReceipts(send, products[request.product].path, [tag], sentAt)) ?? []
+  const [match] =
+    (await findReceipts(send, products[request.product].path, [tag], sentAt, 'delivery', missing)) ?? []
   if (
     !match ||
     !['20000', '40102', '40106'].includes(match.status) ||

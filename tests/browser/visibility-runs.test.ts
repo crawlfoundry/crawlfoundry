@@ -5,11 +5,13 @@ import { Stored } from '@crawlfoundry/contracts/documents'
 import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { ProviderResult } from '@crawlfoundry/contracts/provider-settings'
+import { VisibilityState } from '@crawlfoundry/contracts/visibility'
 import { featureClient, ok } from '../features.ts'
 import { visibilityModel } from '../visibility-model.ts'
 import { product } from './product.ts'
+import { saleClosed } from './sale-closed.ts'
 
-await test('operator-paid requests show the direct maximum per run and across the schedule', async () => {
+await test('operator-paid requests show the direct maximum once and in the shared schedule', async () => {
   const sent: string[] = []
   const providers: Record<string, unknown> = {
     visibility: {
@@ -34,7 +36,7 @@ await test('operator-paid requests show the direct maximum per run and across th
       },
     },
   }
-  await using p = await product(providers)
+  await using p = await product(providers, undefined, undefined, { open: false })
   const { site, page, dialog, click, accept } = p
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
@@ -66,26 +68,31 @@ await test('operator-paid requests show the direct maximum per run and across th
   await dialog.getByLabel('Markenname').fill('Florist')
   await dialog.getByLabel('Für die Auswertung vormerken').check()
   await accept('Prompt speichern')
+  // The same account also offers Claude and Perplexity.
+  await page.getByRole('combobox', { name: 'Anbieter', exact: true }).selectOption('openrouter')
   await click('Modell abfragen')
   await dialog.getByText('Betreiber zahlt direkt').waitFor()
   await dialog.getByRole('button', { name: 'Verbindlich abfragen · max. 0,74 €' }).waitFor()
   assert.equal(await dialog.getByText('Verfügbares Guthaben').count(), 0)
   await dialog.getByText('Gültig bis').waitFor()
+  await saleClosed(p, 'run', /^Verbindlich abfragen/u)
   assert.equal(sent.length, 0)
+  await click('Modell abfragen')
   await accept('Verbindlich abfragen · max. 0,74 €')
   await page.getByText(/^Letzte Abfragen/u).click()
-  await page.getByText(/Einmalige Modellabfrage · 0,035 USD/u).waitFor()
+  await page.getByText(/Einmalige Modellabfrage · 0,04 USD/u).waitFor()
   assert.deepEqual(sent, ['openrouter'])
   await click('Abfragen planen')
-  await dialog.getByRole('combobox', { name: 'Anzahl der Abfragen' }).selectOption('3')
-  await dialog.getByText('0,74 €', { exact: true }).waitFor()
-  await dialog.getByText('2,22 €', { exact: true }).waitFor()
-  await dialog.getByRole('button', { name: 'Zeitplan aktivieren · max. 2,22 €' }).waitFor()
+  await dialog.getByRole('checkbox', { name: 'Wer verkauft Rosen?', checked: true }).waitFor()
+  await dialog.getByText('Eigener Zugang beim Anbieter').waitFor()
+  await dialog.getByText(/^Insgesamt höchstens .+ bis /u).waitFor()
+  // The suggested limit of 1 € covers the dearest single answer of 0,74 €. A month has up to five weeks.
+  await dialog.getByRole('button', { name: 'Zeitplan starten · höchstens 5,00 € im Monat' }).waitFor()
   assert.equal(sent.length, 1)
   p.clean()
 })
 
-await test('from the explorer through explicit local consent to a dated answer, source and paused plan', async () => {
+await test('from the explorer through explicit local consent to a dated answer, source and the shared schedule', async () => {
   await using model = await visibilityModel()
   await using p = await product(model.providers)
   const { site, page, dialog, click, visible, accept, screens } = p
@@ -100,7 +107,7 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await accept('Prompt speichern')
   await visible('Modell abfragen')
   assert.equal(model.calls.length, 0)
-  const { id: prompt, kind, workspaceId } = Stored.parse(await (await saved).json())
+  const { id: prompt, kind, version, workspaceId } = Stored.parse(await (await saved).json())
   assert.equal(kind, 'prompt')
   assert.equal(workspaceId, site.fixture.a)
   assert.match(new URL(page.url()).pathname, /\/ai\/prompts\/\d+$/)
@@ -125,7 +132,7 @@ await test('from the explorer through explicit local consent to a dated answer, 
       },
     }),
   )
-  await page.reload()
+  await page.goto(page.url())
   await click('Modell abfragen')
   await dialog.getByText(/512 Ausgabetokens/u).waitFor()
   assert.equal(model.calls.length, 0)
@@ -147,18 +154,62 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await dialog.getByText('Einmalige Modellabfrage').waitFor()
   assert.equal(await dialog.getByText('https://unverified.example/', { exact: true }).count(), 0)
   await page.keyboard.press('Escape')
+
+  // A single plan from before stays visible. It can be ended or replaced by the shared schedule.
+  const status = async () =>
+    VisibilityState.parse(
+      await ok(await owner.call('documents/visibility-runs', { action: 'status', prompt })),
+    )
+  const offer = (await status()).offers[0]
+  assert.ok(offer)
+  await ok(
+    await owner.call('documents/visibility-runs', {
+      action: 'schedule',
+      prompt,
+      version,
+      provider: offer.provider,
+      profile: offer.profile,
+      maximumCents: 0,
+      priceVersion: offer.priceVersion,
+      confirmed: true,
+      days: 1,
+      runs: 3,
+      previous: null,
+    }),
+  )
+  await page.goto(page.url())
+  await visible('Einzelnen Zeitplan beenden')
   await click('Abfragen planen')
-  await dialog.getByRole('combobox', { name: 'Intervall' }).selectOption('1')
-  await dialog.getByRole('combobox', { name: 'Anzahl der Abfragen' }).selectOption('3')
-  await dialog.getByText(/in einem Tag/u).waitFor()
+  await dialog
+    .getByText('Mit deiner Zustimmung enden alle einzelnen Zeitpläne dieser Website.')
+    .waitFor()
+  await page.keyboard.press('Escape')
+  await click('Einzelnen Zeitplan beenden')
+  await page.getByText('Einzelnen Zeitplan beenden').waitFor({ state: 'detached' })
+  assert.equal((await status()).plans[0]?.remaining, 0)
+
+  // Without a schedule the window starts with this question. A free model needs no end and no balance.
+  await click('Abfragen planen')
+  const chosen = dialog.getByRole('checkbox', {
+    name: 'Welches Werkzeug vergleicht Seiten?',
+    checked: true,
+  })
+  await chosen.waitFor()
+  await dialog.getByRole('button', { name: 'Täglich', exact: true }).click()
   await screens('ai-local-consent')
-  await accept('Zeitplan aktivieren · 0,00 €')
-  await visible('Zeitplan pausieren')
+  await accept('Zeitplan einrichten')
+  await dialog.waitFor({ state: 'hidden' })
   await page.reload()
-  await visible('Zeitplan pausieren')
+
+  // With a schedule the same button opens it for changes.
+  await click('Abfragen planen')
+  await dialog.getByText('Zeitplan ändern', { exact: true }).waitFor()
+  await chosen.waitFor()
+  await dialog.getByRole('button', { name: 'Täglich', exact: true, pressed: true }).waitFor()
+  await dialog.getByRole('button', { name: 'Wöchentlich', exact: true }).click()
+  await accept('Änderungen speichern')
+  await dialog.waitFor({ state: 'hidden' })
   assert.equal(model.calls.length, 1)
-  await click('Zeitplan pausieren')
-  await visible('Abfragen planen')
   model.state.finish = 'length'
   await click('Modell abfragen')
   await accept('Einmal abfragen · 0,00 €')
@@ -167,9 +218,8 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await click('Sprache wechseln · EN')
   await visible('Ask the model')
   await click('Schedule requests')
-  await dialog.getByText('Germany · German · local-qa:1').waitFor()
-  await dialog.getByRole('combobox', { name: 'Number of requests' }).selectOption('2')
-  await dialog.getByRole('option', { name: '2 requests', exact: true }).waitFor({ state: 'attached' })
+  await dialog.getByText('Change schedule', { exact: true }).waitFor()
+  await dialog.getByRole('button', { name: 'Weekly', exact: true, pressed: true }).waitFor()
   await screens('ai-local-schedule-en')
   await page.keyboard.press('Escape')
   assert.equal(model.calls.length, 2)

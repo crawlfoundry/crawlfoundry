@@ -9,9 +9,15 @@ import {
   InvitationSignup,
   OrganizationCommand,
   OrganizationResult,
+  type TeamView,
   type Organization,
 } from '@crawlfoundry/contracts/organization'
-import type { TimelineRequest } from '@crawlfoundry/contracts/activity'
+import type {
+  ActivityDaysRequest,
+  ActivityOverviewRequest,
+  TimelineRequest,
+} from '@crawlfoundry/contracts/activity'
+import type { SpendingJobsRequest, SpendingRequest } from '@crawlfoundry/contracts/spending-report'
 import { BillingRequest, canBillCustomer } from '@crawlfoundry/contracts/billing-report'
 import { samplePayments } from './checkout.ts'
 import { billMonth } from './billing-report.ts'
@@ -19,18 +25,25 @@ import type { SiteTransferCommand } from '@crawlfoundry/contracts/site-transfer'
 import { transferList, transferSite } from './site-transfer.ts'
 import { Login } from '@crawlfoundry/contracts/sources'
 import {
+  mail,
   organizations as records,
+  readActivityDays,
+  readActivityOverview,
   readBalance,
   readFunds,
+  readSpending,
+  readSpendingJobs,
   monthlyUsage,
   type Database,
   type Tx,
   type Principal,
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
+import { enqueueMail } from './mail.ts'
+import { inviteText, link } from './person-mail.ts'
 import { seal, openSealed, sourceContext } from './sources.ts'
 
-async function access(tx: Tx, actor: Principal, id: OrganizationId) {
+export async function organizationAccess(tx: Tx, actor: Principal, id: OrganizationId) {
   if (actor.kind !== 'session' || !actor.expectedAccess) throw new Fault('forbidden')
   const org = await records.info(tx, id)
   if (!org) throw new Fault('not_found')
@@ -60,7 +73,13 @@ function moveSecrets(
   }
   return sealed
 }
-export function organizationService(db: Database, key: Buffer, paymentKey?: Buffer) {
+export function organizationService(
+  db: Database,
+  key: Buffer,
+  paymentKey?: Buffer,
+  // Where mailed links lead. Without it invitations are passed on by hand.
+  origin?: string,
+) {
   const payments = samplePayments(db, paymentKey)
   async function query<T>(
     actor: Principal,
@@ -70,7 +89,7 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
   ) {
     if (actor.kind !== 'session') throw new Fault('forbidden')
     const result = await db.read(actor, async (tx) => {
-      const org = await access(tx, actor, id)
+      const org = await organizationAccess(tx, actor, id)
       return {
         revision: org.revision,
         value: await read(tx, org),
@@ -79,7 +98,7 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
     })
     // A concurrent scope change may invalidate both membership and visible customers.
     await db.read(actor, async (tx) => {
-      const current = await access(tx, actor, id)
+      const current = await organizationAccess(tx, actor, id)
       if (current.revision !== result.revision) throw new Fault('conflict')
       if (
         includeModules &&
@@ -93,9 +112,10 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
     return query(actor, id, (tx) => records.view(tx, id))
   }
   function team(actor: Principal, id: OrganizationId) {
-    return query(actor, id, (tx, org) => {
+    return query(actor, id, async (tx, org) => {
       if (org.role === 'member' && org.level === 'customer') throw new Fault('forbidden')
-      return records.members(tx, id)
+      const members = await records.members(tx, id)
+      return { ...members, mail: Boolean(origin) && (await mail.supportRecipient(tx)).mail }
     })
   }
   // Every member who buys may read the monthly limit. Customer-level members
@@ -129,26 +149,58 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
       return records.log(tx, id, page)
     })
   }
-  function timeline(actor: Principal, id: OrganizationId, request: TimelineRequest) {
+  function administrative<T>(
+    actor: Principal,
+    id: OrganizationId,
+    read: (tx: Tx, id: OrganizationId) => Promise<T>,
+  ) {
     return query(
       actor,
       id,
-      async (tx, org) => {
+      (tx, org) => {
         if (!canAdminister(org)) throw new Fault('forbidden')
-        const data = await records.timeline(tx, id, request)
-        if (data.organizationId !== id) throw new Fault('forbidden')
-        return data
+        return read(tx, id)
       },
       true,
     )
+  }
+  function timeline(actor: Principal, id: OrganizationId, request: TimelineRequest) {
+    return administrative(actor, id, async (tx) => {
+      const data = await records.timeline(tx, id, request)
+      if (data.organizationId !== id) throw new Fault('forbidden')
+      return data
+    })
+  }
+  // One mail a minute to an address, whether the link is new or renewed. The
+  // refusal rolls everything back, so an earlier link stays valid.
+  async function mailInvitation(
+    tx: Tx,
+    queue: Database['queue'],
+    id: OrganizationId,
+    ticket: string,
+    find: (invitation: TeamView['invitations'][number]) => boolean,
+  ) {
+    const { invitations, organization } = await records.members(tx, id)
+    const invitation = invitations.find(find)
+    if (!invitation) throw new Fault('internal_error')
+    if (!origin) throw new Fault('mail_unavailable')
+    const minute = Math.floor(Date.now() / 60000)
+    const queued = await enqueueMail(tx, queue, {
+      key: 'invitation:' + digest([id, invitation.email, minute].join(':')),
+      to: invitation.email,
+      subject: 'Crawl Foundry: Einladung / invitation',
+      text: inviteText(organization.name, link(origin, '/invite', ticket)),
+    })
+    if (!queued) throw new Fault('mail_unavailable')
+    if ('created' in queued && !queued.created) throw new Fault('rate_limited', { retryAfter: 60 })
   }
   function change(actor: Principal, id: OrganizationId, command: z.infer<typeof OrganizationCommand>) {
     if (actor.kind !== 'session') throw new Fault('forbidden')
     const { revision, change: cmd } = OrganizationCommand.parse(command)
     const ticket =
       cmd.action === 'invite' || cmd.action === 'renew' ? randomBytes(32).toString('base64url') : null
-    return db.write(actor, async (tx) => {
-      const org = await access(tx, actor, id)
+    return db.write(actor, async (tx, queue) => {
+      const org = await organizationAccess(tx, actor, id)
       if (org.revision !== revision) throw new Fault('conflict')
       if (cmd.action === 'dailyLimit' && org.role !== 'owner') throw new Fault('forbidden')
       if (cmd.action === 'monthlyLimit' && org.role !== 'owner' && org.role !== 'admin')
@@ -174,6 +226,12 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
       const { expiresAt, ...data } = result
       if (result.organizationId !== id || Boolean(expiresAt) !== Boolean(ticket))
         throw new Fault('internal_error')
+      if (ticket && (cmd.action === 'invite' || cmd.action === 'renew') && cmd.mail) {
+        await mailInvitation(tx, queue, id, ticket, (invitation) =>
+          cmd.action === 'invite' ? invitation.email === cmd.email : invitation.id === cmd.invitationId,
+        )
+        return OrganizationResult.parse({ ...data, mailed: { expiresAt } })
+      }
       return OrganizationResult.parse(
         ticket ? { ...data, invitation: { token: ticket, expiresAt } } : data,
       )
@@ -210,7 +268,7 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
   ) {
     const { name, token, password } = InvitationSignup.parse(input)
     const info = await preview(undefined, token)
-    if (info.mode !== 'register') throw new Fault('forbidden')
+    if (info.mode !== 'guest') throw new Fault('forbidden')
     const passwordHash = await hash(password)
     const result = await db.entry((tx) => records.join(tx, digest(token), { name, passwordHash }))
     if (!result) throw new Fault('not_found')
@@ -221,7 +279,7 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
     team,
     transfers: (actor: Principal, id: OrganizationId) => query(actor, id, transferList),
     transfer: (actor: Principal, id: OrganizationId, input: SiteTransferCommand) =>
-      db.write(actor, async (tx) => transferSite(tx, await access(tx, actor, id), input)),
+      db.write(actor, async (tx) => transferSite(tx, await organizationAccess(tx, actor, id), input)),
     funds,
     spendLimit,
     billingReport,
@@ -232,8 +290,16 @@ export function organizationService(db: Database, key: Buffer, paymentKey?: Buff
       financial((tx, team) => payments.book(tx, team, page))(actor, id),
     checkoutAction: payments.act,
     balance,
+    spending: (actor: Principal, id: OrganizationId, request: SpendingRequest) =>
+      financial((tx, team) => readSpending(tx, team, request))(actor, id),
+    spendingJobs: (actor: Principal, id: OrganizationId, request: SpendingJobsRequest) =>
+      financial((tx, team) => readSpendingJobs(tx, team, request))(actor, id),
     activity,
     timeline,
+    activityOverview: (actor: Principal, id: OrganizationId, request: ActivityOverviewRequest) =>
+      administrative(actor, id, (tx, team) => readActivityOverview(tx, team, request)),
+    activityDays: (actor: Principal, id: OrganizationId, request: ActivityDaysRequest) =>
+      administrative(actor, id, (tx, team) => readActivityDays(tx, team, request)),
     change,
     create,
     join,

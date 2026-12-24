@@ -6,14 +6,24 @@ import { join } from 'node:path'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
-import { agents, agentQueue, openDatabase, providerSettings } from '@crawlfoundry/database'
+import { priceProof } from '@crawlfoundry/core/agent-model-catalog'
+import { platformModels, platformPrice } from '@crawlfoundry/core/agent-loop'
+import { providerHub } from '@crawlfoundry/core/provider-settings'
+import {
+  agentModels,
+  agents,
+  agentQueue,
+  impact,
+  openDatabase,
+  providerSettings,
+} from '@crawlfoundry/database'
 import { configuration } from '@crawlfoundry/database/runtime'
 import { admission, agent, org } from './action-agent-fixture.ts'
 import { agentMeter } from '@crawlfoundry/worker/agent'
 import { setup } from '../setup.ts'
 
 await test('isolated login requires its own secret, rotates and can only process agent deliveries', async (t) => {
-  await using sys = await setup()
+  await using sys = await setup({}, { own: true })
   const dir = await mkdtemp('.agent-work/staging/agent-secret-')
   const env = process.env
   process.env = { ...env, CF_SECRET_DIR: dir, CF_EPOCH: sys.epoch, CF_DB_HOST: 'localhost' }
@@ -62,13 +72,20 @@ await test('isolated login requires its own secret, rotates and can only process
       await db.process((tx) => agents.schedule(tx))
       const { owner, org: team, a } = sys.fixture
       assert.equal(await db.process((tx) => agents.agentPrice(tx, a)), null)
-      await assert.rejects(
-        db.process((tx) => agents.measureSearch(tx, a, ['https://demo.example/'], 1, 2)),
-        { code: 'forbidden' },
-      )
+      await assert.rejects(impact.take(db, 1))
       const lead = agent('strategist', 500)
       await org(sys, owner, (tx) => agents.configureAgent(tx, team, lead))
       assert.ok(await db.process((tx) => agents.agentPrice(tx, a)))
+      // The separate login reads and refreshes the model list as well.
+      assert.equal((await db.process((tx) => agentModels.state(tx))).catalog, null)
+      assert.equal(await db.process((tx) => agentModels.runDesk(tx, sys.fixture.a, null)), null)
+      const listed = priceProof(platformPrice(platformModels[0].model)!)
+      assert.equal(
+        await db.process((tx) => agentModels.keepPrice(tx, admission(lead, a, 0).runId, listed)),
+        false,
+      )
+      // The agent worker loads its accounts with this login, without the resting one.
+      await providerHub(db, { agentKey: randomBytes(32), task: 'agent' }).refresh()
       await sys.admin
         .query(`INSERT INTO app.provider_setting(kind,settings,sealed,version,updated_at,price_version,valid_until)
       VALUES('openrouter','{"monthlyLimitCents":10000}','simulated',1,1,NULL,NULL),
@@ -125,6 +142,7 @@ await test('isolated login requires its own secret, rotates and can only process
         'SELECT * FROM jobs.agent_run',
         'SET ROLE cf_worker',
         "SELECT app.reserve_provider_usage('openrouter',gen_random_uuid(),1)",
+        'SELECT app.provider_former()',
       ]) {
         await assert.rejects(raw.query(query), { code: '42501' })
       }

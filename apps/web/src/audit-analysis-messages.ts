@@ -732,4 +732,4 @@ export const auditAnalysisMessages = {
     '{shown, number} von {total, number} gespeichert',
     '{shown, number} of {total, number} stored',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

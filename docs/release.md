@@ -1,10 +1,10 @@
 # Prepare a signed stable update
 
-[Deutsch](de/release.md) · [Release requirements](../CONTRIBUTING.md) · [Update design](adr/0014-update-channel.md)
+This is the maintainer procedure for a reviewed Linux amd64 release. It produces files for a separate publishing decision. No job deploys, publishes or receives a private key. The design is in [ADR 0014](adr/0014-update-channel.md).
 
-This is the maintainer procedure for a reviewed Linux amd64 release. It produces files for a separate publishing decision. No job deploys, publishes or receives a private key.
+A local `corepack pnpm package` creates an unsigned source distribution and cannot establish release provenance. The bundle hash covers the contents of `dist`. Keep proofs outside it and verify a package independently before running its CLI. Supply `CF_RELEASE_PUBLIC_KEY` and `CF_RELEASE_EVIDENCE` at install, restore and update to select signed digests. Never set them on the running services.
 
-Record [load and endurance](release-load.md) on the isolated build before signing the release record.
+Record [load and endurance](#load-and-endurance) on the isolated build before signing the release record.
 
 ## Before the build
 
@@ -36,6 +36,20 @@ Record [load and endurance](release-load.md) on the isolated build before signin
 ```
 
 Use `manual` for migrations, a changed PostgreSQL image, major versions, breaking changes or operator steps. For `patch` and `feature`, specify downtime and all five lists in each language. Steps and breaking changes must be empty. Patches retain the minor version and require a fix or security change without new features. Feature releases increase the minor version and list new features. Each installation still checks local policy and compatibility.
+
+### Publication files and security notices
+
+Every new signed package, including the first installation, needs complete notes with at least one substantive line in each language. Remove placeholders and check the date and downtime. Empty categories are valid. Check both texts for accuracy and remove private information before signing.
+
+For a confirmed security fix, include the optional `security-notices.json` under `deploy/templates` in the reviewed commit. Preserve earlier entries so subscribers can catch up. Use an array of objects with the following fields.
+
+- Give each notice a stable, unique `id` of up to 64 uppercase letters, digits or hyphens, starting with a letter. Set `published` to its actual date in YYYY-MM-DD format.
+- `affectedFrom` is inclusive and `fixedIn` is the first unaffected version. Use numeric major.minor.patch versions up to this release. Set `urgency` to `low`, `moderate`, `high` or `critical`.
+- Write the remedy and any required upgrade steps in `de` and `en`, one plain text line per language, up to 500 characters. This package cannot carry an independent alert ahead of a fix.
+
+For local output set `CF_RELEASE_PUBLICATION` to a new directory outside the package, proofs and channel before the final `test:release` command. The parent must exist. After the applicable checks pass, review `release.de.txt`, `release.en.txt` and `releases.atom`. The workflow keeps these files as a separate `publication` artifact during `verify`. After separate approval, add the text to the release page and host the feed at a stable URL with content type `application/atom+xml`. The feed contains this release and the included notices. Dates use midnight UTC.
+
+The text and feed are for discovery. The signature covers the source files in the package. Verify the [signed channel locally or offline](public/update-policy.md) before acting. Keep its three files unchanged.
 
 ### First installation without an eligible predecessor
 
@@ -70,7 +84,7 @@ The [lab](../tests/release/proxies.ts) starts with a separate installation behin
 
 Two further installations of the signed predecessor must complete the upgrade behind Caddy and Nginx respectively. Each run verifies a backup, previews the local signed offer and requires refusal outside a maintenance window. It uses `apply-channel --automatic` for eligible releases or confirms the previewed sequence for a manual update. It checks the upgrade archive, target version, previous asset, two open browser contexts, event stream, stored audit and token revocation. Keep the workflow log for all three runs and the final signed file comparison with both versions, sequence, policy and archive digest.
 
-For a local check, `node --test tests/fast/update-channel.test.ts` runs the signed controllers with ephemeral keys and a simulated Docker engine and database. `corepack pnpm test:install:browser` runs the recovery drill and both proxy upgrades with the local test predecessor on the isolated Linux host. The signed release still needs its own acceptance.
+For a local check, `node --test tests/fast/update-channel.test.ts tests/fast/update-admission.test.ts` runs the signed controllers with ephemeral keys and a simulated Docker engine and database. `corepack pnpm test:install:browser` runs the recovery drill and both proxy upgrades with the local test predecessor on the isolated Linux host. The signed release still needs its own acceptance.
 
 On failure stop, check the inputs and discard the incomplete output. After independent approval distribute exactly `stable.json`, `stable.sig` and `crawlfoundry-VERSION.json.gz` together. The archive contains regular files from `dist/` and five proofs under `evidence/`. Keep raw measurements and the trusted key separate. Never replace the archive for an existing version. Renew only with a higher sequence and a new signature.
 
@@ -81,3 +95,47 @@ Select `proxy_lab` during `verify` only when the disposable host meets the lab r
 The [workflow](../.github/workflows/release.yml) accepts the default branch only. Protect the `stable-release` environment with reviewers and a default-branch policy. Use an isolated [single-job runner](https://docs.github.com/en/actions/reference/security/secure-use) restricted to this reviewed workflow, labelled `cf-release`, with Linux x64, Docker Compose, Gitleaks 8.30.1 and the tested images. Keep the inputs read-only outside checkout and temporary directories. Set environment variables `CF_RELEASE_PUBLIC_KEY` and `CF_RELEASE_ROOT`. The latter contains `evidence/`, `previous/dist/` and `previous/evidence/`. Add `stable.sig` at that root for the second pass.
 
 Dispatch `prepare`, review the unsigned artifact offline, then dispatch `verify` with the same commit, sequence and expiry. Only the verified artifact is eligible for publication. The workflow retains artifacts for seven days. The local round trip uses `node --test tests/fast/release-update.test.ts` and temporary keys.
+
+## Publish installation images
+
+The manual workflow `images.yml` builds x64 and ARM images, mirrors the pinned base images, pushes everything to the GitHub registry and signs each digest with the identity of the workflow. The installer image contains the digests of all other images. Its signature therefore covers the complete installation. A second job verifies the signature and installs on both architectures.
+
+Protect the environment `published-images` with a required reviewer. Signing records the repository, workflow and digests in the public Sigstore log. A version that is already published is refused. The workflow also stops if the registry gives no clear answer.
+
+```sh
+cosign verify ghcr.io/crawlfoundry/crawlfoundry:VERSION \
+  --certificate-identity https://github.com/crawlfoundry/crawlfoundry/.github/workflows/images.yml@refs/heads/main \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+For a rehearsal without publishing, push to a local registry with a builder that can reach it.
+
+```sh
+node tools/release-images.mjs --registry localhost:5000/crawlfoundry --tag 0.0.0-test --builder BUILDER
+```
+
+## Load and endurance
+
+The private evidence for one build is a continuous version 1 `measurements.jsonl` with [these events](../tools/release-load.ts). A separate workload controller must observe the actual isolated Linux amd64 installation. Keep its process, clock and output pipe running through all worker restarts. Confirm the machine limits and running image digests independently. The recorder can verify the event sequence, identities and arithmetic. The lab operator remains responsible for accurate probes and the completeness of the observed events.
+
+### Capture
+
+Prepare `build.json` with the exact `commit`, `version`, `lock`, `web`, `migrations`, `bundle`, `schema`, `platform` and six `images` fields of the upcoming [signed record](../deploy/attestation.ts). Compare the fingerprint with the one produced from the running deployment. Abort on any build change.
+
+```sh
+node tools/release-observations.ts --id build.json
+CF_ISOLATED_INSTALL_TEST=yes node tools/release-observations.ts --record build.json "$CF_RELEASE_EVIDENCE" < "$LAB_EVENT_PIPE"
+node tools/release-observations.ts --summary build.json "$CF_RELEASE_EVIDENCE"
+```
+
+Connect a private, live pipe to the workload controller. Use `labProbe(runningBuild, writeLine)` from [the recorder](../tools/release-observations.ts). Send each event with `probe.report(event)`. Run interactive reads through `await probe.read(mode, query, checkedRequest)`. Resolve the callback only after validating the response and tenant scope. Abort on an error. Only timing and query type enter the pipe. Other controllers can send the same compact JSON objects with fields `build` (fingerprint) and `event`, one LF-terminated line each. Never send credentials, URLs, response content or customer data.
+
+The recorder creates a new file, assigns the run UUID, consecutive sequence, UTC Unix milliseconds and monotonic elapsed milliseconds. It accepts a maximum of 1 GiB and 2,048 bytes per line. Stop on interrupted sampling. Preserve the partial file for diagnosis and restart in a fresh directory. Replaying a saved stream cannot supply elapsed time.
+
+### Workload and checks
+
+1. Send `start` with `suite` set to `release`, four CPUs, 8 GiB, the configured worker `slots` and a dedicated lifetime `jobLimit` for both cohorts. Start with empty counters. Include the same readings in `start`, `health` and `finish`. Sample at least once every five minutes and after each restart. Use the actual worker start time `workerStartedMs`, cgroup peak `peakBytes` for the whole stack, `oomKills`, queue `active` and `queued`, job budget `held` and `used`, `databaseBytes` and `logBytes`. Require 168 hours on both clocks, ten distinct observed worker restarts, bounded concurrency and no memory kill. Review database, backlog and log growth independently.
+2. Follow the [queue workload](../tools/measure-queue.ts). Report each unique accepted operation as `accepted` with its UUID. With processing paused, confirm at least 1,000 simultaneously due jobs in the queue and send `burstDue` with that exact count in `due`. Resume processing. Report one terminal `completed` per ID with `success` from the actual outcome. Include at least 100 `queue` dashboard reads while jobs are pending.
+3. Drain the burst and spread another 50,000 or more short jobs across all 24 hours. The first new admission opens the rolling day. Only jobs both admitted and successfully finished within that day count. Exhaust the dedicated limit, then send the HTTP status and error of one extra attempted admission in `overBudget`. Require a 4xx `limit_reached`. All work must reconcile to the budget, with zero losses or overages.
+4. After the synthetic rehearsal, measure actual authorized HTTP crawls separately in `plain` and `rendered` modes. Send `crawl` with mode, ID and transport `http` on registration and `crawled` with the ID and verified page count on success. For each mode complete one baseline of at least 10,000 pages. Then register four or more overlapping runs. During overlap take at least 100 reads each of `dashboard`, `summary`, `details` and `board` as in [the audit test](../tools/measure-audit.ts). The result takes the lower baseline page count and lower peak overlap across modes. It takes the highest nearest-rank p95 of all query groups including the queue dashboard. Each must be below 300 ms.
+5. Send `finish` with the drained counters and close the pipe. Independently recompute the summary. Copy the exact `load` object including the SHA-256 digest of the original bytes into the release record before signing. Keep the raw file out of the public update channel. The release gate rejects a different signed value, build or digest. Existing local benchmarks, accelerated runs and `fixture` tests provide no release evidence.

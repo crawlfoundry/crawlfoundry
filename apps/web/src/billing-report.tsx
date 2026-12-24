@@ -5,11 +5,24 @@ import {
   BillingRequest,
   type BillingReport,
 } from '@crawlfoundry/contracts/billing-report'
-import { Badge, Button, DataTable, Field, Notice, Panel, Select, type Column } from '@crawlfoundry/ui'
+import {
+  Button,
+  DataTable,
+  Dialog,
+  Field,
+  Notice,
+  Panel,
+  Select,
+  SiteMark,
+  type Column,
+} from '@crawlfoundry/ui'
 import { bases, hundredths, services, statementRows } from './billing-report-data.ts'
+import { customerLabels, websites } from './customers-data.ts'
+import { useEditor } from './customers-dialog.tsx'
 import { exportRows } from './delimited.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { orgApi } from './organization-api.ts'
+import { amount } from './order-money.tsx'
 import type { OrganizationPage } from './organization-context.ts'
 
 type StatementProps = OrganizationPage & { request: BillingRequest }
@@ -76,7 +89,7 @@ function Statement(page: StatementProps) {
       mobile: true,
       display: (row) => (
         <>
-          {row.costEur === null ? '–' : locale === 'de' ? row.costEur.replace('.', ',') : row.costEur}
+          {row.costEur === null ? '–' : amount(row.costEur, locale)}
           <div className="sub">{t(bases[row.basis])}</div>
         </>
       ),
@@ -86,7 +99,7 @@ function Statement(page: StatementProps) {
     <ResultPanel query={query}>
       {(report) => {
         if (!report.lines.length) return <Notice icon="history" title={t('brNone')} />
-        const count = report.lines.reduce((a, b) => a + b.count, 0)
+        const count = report.lines.reduce((a, b) => a + (b.basis === 'undelivered' ? 0 : b.count), 0)
         const excluded = report.lines.reduce((a, b) => a + (b.costEur === null ? b.count : 0), 0)
         return (
           <>
@@ -108,6 +121,15 @@ function Statement(page: StatementProps) {
                 </div>
               </div>
             </div>
+            {report.undeliveredCents > 0 && (
+              <Notice
+                tone="amber"
+                title={t('brUndeliveredTitle', {
+                  amount: euro.format(report.undeliveredCents / 100),
+                })}
+                description={t('brUndeliveredNote')}
+              />
+            )}
             {excluded > 0 && <Notice tone="amber" title={t('brMissing', { count: excluded })} />}
             <details className="funds-info">
               <summary>{t('brLines')}</summary>
@@ -140,40 +162,99 @@ function Statement(page: StatementProps) {
 }
 
 export function CustomerBilling(page: OrganizationPage & { asOf: number }) {
+  const { view, data, t, asOf } = page
+  const { organization: o, customers } = view
+  const rows = websites(view, data.sites)
+  const editor = useEditor(page, rows, () => undefined)
+  const [open, setOpen] = useState(false)
+  if (!canBillCustomer(o) || !(rows.length || customers.length)) return null
+  const name = customerLabels(customers)
+  const long = rows.length > 4
+  return (
+    <Panel
+      className="fd-clients"
+      title={t('brTitle')}
+      tools={
+        <div className="actions">
+          {editor.allowed && customers.length > 0 && (
+            <Button
+              aria-haspopup="dialog"
+              icon="plus"
+              onClick={() => editor.open({ action: 'addCustomer' })}
+            >
+              {t('cuAdd')}
+            </Button>
+          )}
+          {customers.length > 0 && (
+            <Button aria-haspopup="dialog" icon="document" onClick={() => setOpen(true)}>
+              {t('brOpen')}
+            </Button>
+          )}
+        </div>
+      }
+    >
+      <div
+        className="fd-rows"
+        {...(long ? { 'data-long': true, tabIndex: 0, role: 'group', 'aria-label': t('brTitle') } : {})}
+      >
+        {rows.map((website) => {
+          const { site, customer } = website
+          const action = t(customer ? 'cuChange' : customers.length ? 'cuAssign' : 'cuAdd')
+          return (
+            <div className="fd-row" key={site.workspaceId}>
+              <div className="fd-site">
+                <SiteMark domain={site.domain} />
+                <span>
+                  <strong className="truncate">{site.domain}</strong>
+                  <span className="sub truncate">{customer ? name(customer) : t('brNoClient')}</span>
+                </span>
+              </div>
+              {editor.allowed && (
+                <Button
+                  aria-haspopup="dialog"
+                  aria-label={action + ': ' + site.domain}
+                  icon={customer ? 'edit' : 'plus'}
+                  onClick={() =>
+                    editor.open(
+                      customers.length ? { action: 'assign', website } : { action: 'addCustomer' },
+                    )
+                  }
+                >
+                  {t('ssCustomer')}
+                </Button>
+              )}
+            </div>
+          )
+        })}
+      </div>
+      {editor.dialog}
+      {open && (
+        <Dialog title={t('brTitle')} close={() => setOpen(false)} closeLabel={t('close')}>
+          <StatementForm {...page} asOf={asOf} />
+        </Dialog>
+      )}
+    </Panel>
+  )
+}
+
+function StatementForm(page: OrganizationPage & { asOf: number }) {
   const {
-    view: { organization: o, customers },
+    view: { customers },
     t,
-    go,
     asOf,
   } = page
   const latest = new Date(asOf).toISOString().slice(0, 7)
   const [month, setMonth] = useState(latest)
-  const [customerId, setCustomer] = useState('')
+  const [customerId, setCustomer] = useState(customers.length === 1 ? (customers[0]?.id ?? '') : '')
   const [markup, setMarkup] = useState('')
   const [request, setRequest] = useState<BillingRequest>()
-  if (!canBillCustomer(o)) return null
-  if (!customers.length)
-    return o.role === 'member' ? null : (
-      <Panel
-        title={t('brTitle')}
-        tools={
-          <Button onClick={() => go('/org/kunden', { org: o.organizationId })}>{t('orgClients')}</Button>
-        }
-      >
-        <p className="funds-info sub">{t('brNoClients')}</p>
-      </Panel>
-    )
   const markupBps = hundredths(markup || '0')
   const customer = customers.find((c) => c.id === customerId)
   const input = BillingRequest.safeParse({ month, customerId: customer?.id, markupBps })
   return (
-    <Panel
-      className="billing-report"
-      title={t('brTitle')}
-      tools={<Badge tone="blue">{t('brPreview')}</Badge>}
-    >
+    <div className="billing-report stack">
       <form
-        className="org-form"
+        className="stack"
         onSubmit={(event) => {
           event.preventDefault()
           if (input.success && month <= latest) setRequest(input.data)
@@ -181,19 +262,22 @@ export function CustomerBilling(page: OrganizationPage & { asOf: number }) {
       >
         <p className="sub">{t('brHint')}</p>
         <div className="br-controls">
-          <Select
-            label={t('brCustomer')}
-            value={customer?.id ?? ''}
-            options={[
-              { value: '', label: t('brChoose') },
-              ...customers.map((c) => ({ value: c.id, label: c.name })),
-            ]}
-            change={(value) => {
-              setCustomer(value)
-              setMarkup('')
-              setRequest(undefined)
-            }}
-          />
+          <div className="field">
+            <span aria-hidden="true">{t('brCustomer')}</span>
+            <Select
+              label={t('brCustomer')}
+              value={customer?.id ?? ''}
+              options={[
+                { value: '', label: t('brChoose') },
+                ...customers.map((c) => ({ value: c.id, label: customerLabels(customers)(c) })),
+              ]}
+              change={(value) => {
+                setCustomer(value)
+                setMarkup('')
+                setRequest(undefined)
+              }}
+            />
+          </div>
           <Field
             type="month"
             label={t('brChooseMonth')}
@@ -215,14 +299,16 @@ export function CustomerBilling(page: OrganizationPage & { asOf: number }) {
               setRequest(undefined)
             }}
           />
-          <Button type="submit" disabled={!input.success || month > latest}>
-            {t('brCreate')}
-          </Button>
         </div>
         {markupBps === null && <Notice alert title={t('brInvalid')} />}
         {month > latest && <Notice alert title={t('brMonthUnavailable')} />}
+        <div className="actions end">
+          <Button type="submit" variant="primary" disabled={!input.success || month > latest}>
+            {t('brCreate')}
+          </Button>
+        </div>
       </form>
       {request && customer?.id === request.customerId && <Statement {...page} request={request} />}
-    </Panel>
+    </div>
   )
 }

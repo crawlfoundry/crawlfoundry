@@ -5,7 +5,7 @@ import { account } from '@crawlfoundry/database'
 import { product } from './product.ts'
 
 await test('an older account page cannot overwrite a stricter purchase limit from another session', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { page, site } = p
   await page.goto(site.origin + '/account')
   const toggle = page.getByRole('checkbox', { name: 'Kleine Käufe ohne Nachfrage' })

@@ -144,6 +144,15 @@ export const domainsMessages = {
   ],
   dmSave: ['Wettbewerber speichern', 'Save competitor'],
   dmEdit: ['Wettbewerber bearbeiten', 'Edit competitor'],
+  dmBrand: ['Markenname', 'Brand name'],
+  dmBrandHelp: [
+    'So nennen KI-Antworten den Wettbewerber. Ohne Namen zählen wir nur Links auf die Domain.',
+    'What AI answers call this competitor. Without a name, only links to the domain are counted.',
+  ],
+  dmBrandKnown: [
+    'Vorschlag aus deinen gespeicherten Daten. Du kannst ihn ändern.',
+    'Suggested from your saved data. You can change it.',
+  ],
   dmExisting: [
     'Für diesen Markt hast du die Domain schon gespeichert.',
     'You have already saved this domain for this market.',
@@ -366,4 +375,4 @@ export const domainsMessages = {
   cpSourceManual: ['Von Hand', 'Added by hand'],
   cpSave: ['In den Pool', 'Add to pool'],
   cpSaved: ['Im Pool', 'In pool'],
-} as const
+} satisfies Record<string, readonly [string, string]>

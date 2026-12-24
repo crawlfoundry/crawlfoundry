@@ -101,6 +101,8 @@ function checkCompose(profile: Profile) {
       '-f',
       join(templates, 'compose.yaml'),
       '-f',
+      join(templates, 'cloud-metrics.yaml'),
+      '-f',
       join(templates, 'cloud-metrics-lab.yaml'),
       'config',
       '--format',

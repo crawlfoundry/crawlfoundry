@@ -1,15 +1,5 @@
-import { z } from 'zod'
-import {
-  normalize,
-  Phrase,
-  KeywordInput,
-  Statistics,
-  Results,
-  ReadingInput,
-  importLimit,
-  type ImportKeywords,
-} from '@crawlfoundry/contracts/keywords'
-import { numberOrNull, records, RowError } from './delimited.ts'
+import { Statistics, Results } from '@crawlfoundry/contracts/keywords'
+import { numberOrNull, records } from './delimited.ts'
 export const template = [
   'keyword',
   'topic',
@@ -44,48 +34,6 @@ export function metrics(fields: Record<string, string>) {
         : null,
     intent: fields.intent || null,
     trend,
-  })
-}
-export function readEntries(text: string, file: boolean): ImportKeywords['entries'] {
-  if (!file) {
-    const phrases = text
-      .split(/\r?\n/)
-      .map((x) => x.trim())
-      .filter(Boolean)
-    if (phrases.length > importLimit) throw new RowError(importLimit + 1)
-    return [
-      ...new Map(
-        phrases.map((phrase, i) => {
-          const term = Phrase.safeParse(phrase)
-          if (!term.success) throw new RowError(i + 1)
-          return [normalize(term.data), { phrase: term.data, topic: null }]
-        }),
-      ).values(),
-    ]
-  }
-  const seen = new Set<string>()
-  return records(text, template, ['keyword'], importLimit).map((fields, i) => {
-    try {
-      const entry = KeywordInput.parse({ phrase: fields.keyword, topic: fields.topic || null })
-      const name = normalize(entry.phrase)
-      if (seen.has(name)) throw new RowError(i + 2)
-      seen.add(name)
-      if (!template.slice(2).some((k) => fields[k])) return entry
-      const observedAt = Date.parse(z.iso.date().parse(fields.date))
-      const value = metrics(fields)
-      return {
-        ...entry,
-        metrics: ReadingInput.options[0].parse({
-          kind: 'metrics',
-          costCents: 0,
-          observedAt,
-          source: 'file',
-          value,
-        }),
-      }
-    } catch {
-      throw new RowError(i + 2)
-    }
   })
 }
 export function readResults(text: string, file: boolean) {

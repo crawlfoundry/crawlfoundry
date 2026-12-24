@@ -15,6 +15,12 @@ import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { approvalPlan, assignable, extendsOnly } from './team-access.ts'
 import { Permissions, area } from './team-permissions.tsx'
+import {
+  SpendingDecisionDialog,
+  spendingWish,
+  useSpendingRequests,
+  type SpendingIntent,
+} from './team-spending-decision.tsx'
 
 type Page = OrganizationPage<TeamView>
 type Intent = { action: 'approve' | 'decline'; request: AccessRequest }
@@ -167,26 +173,39 @@ function Decision({
   )
 }
 
-// Open access requests the reader may decide. The section only appears while
-// at least one is open.
+// Open requests for access or spending the reader may decide. The section only
+// appears while at least one is open.
 export function AccessRequests({ page, done }: { page: Page; done: (message: Label) => void }) {
   const { t, view, data, locale, generation } = page
   const { organization } = view
   const [intent, setIntent] = useState<Intent>()
+  const [allowing, setAllowing] = useState<SpendingIntent>()
+  const spending = useSpendingRequests(page)
   const query = useQuery({
     queryKey: ['access-requests', organization.organizationId, organization.accessRevision, generation],
     enabled: canInvite(organization),
     queryFn: ({ signal }) => accessRequestApi(data.identity.session, organization).list(signal),
     refetchInterval: 30_000,
   })
-  const requests = query.data?.requests ?? []
-  if (!requests.length && !intent) return null
+  const requests = [
+    ...(query.data?.requests ?? []).map((request) => ({
+      request,
+      wish: t('rqWants', { level: t(levels[request.level]), target: target(page, request) }),
+      decide: (action: Intent['action']) => setIntent({ action, request }),
+    })),
+    ...spending.map((request) => ({
+      request,
+      wish: spendingWish(page, request),
+      decide: (action: Intent['action']) => setAllowing({ action, request }),
+    })),
+  ].toSorted((a, b) => b.request.createdAt - a.request.createdAt)
+  if (!requests.length && !intent && !allowing) return null
   return (
     <>
       {requests.length > 0 && (
         <Panel title={t('rqTitle')}>
           <ul className="tm-invitations">
-            {requests.map((request) => {
+            {requests.map(({ request, wish, decide }) => {
               const name = request.requester.name
               return (
                 <li key={request.id}>
@@ -199,12 +218,7 @@ export function AccessRequests({ page, done }: { page: Page; done: (message: Lab
                     </span>
                   </div>
                   <div className="tm-details">
-                    <span>
-                      {t('rqWants', {
-                        level: t(levels[request.level]),
-                        target: target(page, request),
-                      })}
-                    </span>
+                    <span>{wish}</span>
                     <span className="sub">
                       {request.mine
                         ? displayDate(request.createdAt, locale)
@@ -222,14 +236,14 @@ export function AccessRequests({ page, done }: { page: Page; done: (message: Lab
                     <Button
                       icon="check"
                       aria-label={t('rqApproveFor', { name })}
-                      onClick={() => setIntent({ action: 'approve', request })}
+                      onClick={() => decide('approve')}
                     >
                       {t('rqApprove')}
                     </Button>
                     <Button
                       variant="ghost"
                       aria-label={t('rqDeclineFor', { name })}
-                      onClick={() => setIntent({ action: 'decline', request })}
+                      onClick={() => decide('decline')}
                     >
                       {t('rqDecline')}
                     </Button>
@@ -247,6 +261,17 @@ export function AccessRequests({ page, done }: { page: Page; done: (message: Lab
           intent={intent}
           close={(message) => {
             setIntent(undefined)
+            if (message) done(message)
+          }}
+        />
+      )}
+      {allowing && (
+        <SpendingDecisionDialog
+          key={allowing.action + allowing.request.id}
+          page={page}
+          intent={allowing}
+          close={(message) => {
+            setAllowing(undefined)
             if (message) done(message)
           }}
         />

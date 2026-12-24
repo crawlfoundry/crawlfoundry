@@ -143,7 +143,6 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
     })
     assert.ok(response.ok())
     await page.goto(url)
-    await page.reload()
   }
   await visit('reader', detail)
   await visible('Montag bis Samstag')

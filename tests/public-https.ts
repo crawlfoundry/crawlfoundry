@@ -119,7 +119,12 @@ export async function publicSite(
         : resolve('.agent-work/staging/' + randomUUID() + '.sock')
     const ip = '93.184.216.10'
     const received: string[] = []
-    const contents = { file: result.file, redirect: false, deny: false }
+    const contents = {
+      file: result.file,
+      redirect: false,
+      deny: false,
+      robots: Promise.resolve(),
+    }
     handles.use(
       await serveBridge(
         socket,
@@ -138,10 +143,10 @@ export async function publicSite(
             send: (url, _address, plain) => {
               received.push(url.pathname)
               if (url.pathname === '/robots.txt')
-                return Promise.resolve({
+                return contents.robots.then(() => ({
                   status: 200,
                   body: 'User-agent: *\nDisallow: ' + (contents.deny ? '/' : ''),
-                })
+                }))
               if (url.pathname === verificationPath) {
                 assert.ok(plain)
                 return Promise.resolve(

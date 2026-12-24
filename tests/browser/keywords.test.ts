@@ -1,19 +1,19 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { serveBundle } from './bundle.ts'
 
 await test('keywords, search results and tracking use the selected site and revocable access', async () => {
   await using t = await local({ web: true, worker: false })
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
     await serveBundle(context, t.origin)
     const page = await context.newPage()
     const errors: string[] = []
-    page.setDefaultTimeout(9000)
+    page.setDefaultTimeout(20_000)
     page.on('pageerror', (e) => errors.push(e.message))
     page.on('request', (req) => {
       const url = new URL(req.url())

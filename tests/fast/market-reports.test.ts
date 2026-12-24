@@ -6,7 +6,7 @@ import { DocumentBody, Browse } from '@crawlfoundry/contracts/documents'
 import { MarketSelection, QuoteMarket } from '@crawlfoundry/contracts/market-library'
 import { MarketReport, completedMonths, reportRowLimit } from '@crawlfoundry/contracts/market-reports'
 import { logOutput } from '@crawlfoundry/core/log'
-import { nativeMarket } from '@crawlfoundry/core/dataforseo'
+import { nativeMarket, rereadMarket } from '@crawlfoundry/core/dataforseo'
 import { marketEntry } from '@crawlfoundry/core/market-library'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { MarketSupplier, purchaseMarket, simulatedMarket } from '@crawlfoundry/core/market-supplier'
@@ -477,8 +477,16 @@ await test('unpublishable pages and ads reveal no details and never turn a deliv
         { phrase: 'shoes', paid: [{ position: 1, url: 'https://shop.example/shoes' }] },
       ])
     }
-    unreadable(await read(hidden), '0.01212')
-    unreadable(await read(clean, row('https://other.example/path', 'other')), '0.01224')
+    // Every row is withheld on purpose, so nothing of the answer may be stored.
+    const refused = await read(hidden)
+    unreadable(refused, '0.01212')
+    assert.ok(!('kept' in refused))
+    assert.doesNotMatch(JSON.stringify(refused), /secret|withheld|account/)
+    // A kept answer never holds an address the report itself would withhold.
+    const foreign = await read(hidden, row('https://other.example/path?key=secret', 'other'))
+    unreadable(foreign, '0.01224')
+    assert.ok('kept' in foreign && foreign.kept)
+    assert.doesNotMatch(JSON.stringify(foreign), /secret|account/)
   }
 })
 
@@ -496,7 +504,13 @@ await test('one invalid backlink leaves 99 publishable links at the original 100
     is_lost: false,
     url_to_status_code: 200,
   }
-  const read = async (items: unknown[], cost = '0.0276') => {
+  const read = async (
+    items: unknown[],
+    cost = '0.0276',
+    index = items.length,
+    received = items.length,
+    request = plan,
+  ) => {
     const { transport, sent } = liveTransport(
       'backlinks/backlinks/live',
       { api: 'backlinks', function: 'backlinks' },
@@ -504,15 +518,15 @@ await test('one invalid backlink leaves 99 publishable links at the original 100
         target: domain,
         mode: 'as_is',
         custom_mode: null,
-        total_count: items.length,
-        items_count: items.length,
+        total_count: index,
+        items_count: received,
         items,
       },
       cost,
     )
-    const outcome = await nativeMarket(wide, randomUUID(), plan, null, false, allow, transport)
+    const outcome = await nativeMarket(wide, randomUUID(), request, null, false, allow, transport)
     assert.equal(sent.length, 1)
-    assert.equal(sent[0]?.limit, 100)
+    assert.equal(sent[0]?.limit, request.rows)
     return outcome
   }
   const good = Array.from({ length: 99 }, (_, i) => ({ ...link, url_from: source + 'path-' + i }))
@@ -534,11 +548,97 @@ await test('one invalid backlink leaves 99 publishable links at the original 100
   assert.doesNotMatch(events[0]!, /withheld|ref\.example|shop\.example/)
   await read(good)
   assert.equal(events.length, 1)
-  unreadable(await read(Array(100).fill(invalid)), '0.0276')
-  unreadable(await read([]), '0.0276')
+  assert.equal(plan.rows, 100)
+  const large = terms({ selection: links, refresh: false, rows: 1000 }, wide)
+  const text = '本'.repeat(300)
+  const long = { ...link, anchor: text, page_from_title: text, text_pre: text, text_post: text }
+  const oversized = await read(
+    Array.from({ length: 1000 }, () => long),
+    '0.06',
+    1000,
+    1000,
+    large,
+  )
+  assert.partialDeepStrictEqual(oversized, {
+    state: 'failed',
+    reason: 'oversized',
+    externalUsd: '0.06',
+    backlinkRows: { index: 1000, received: 1000, valid: 1000 },
+  })
+  assert.ok(!('body' in oversized))
+  assert.ok('kept' in oversized && oversized.kept)
+  const mixed = await read(
+    [invalid, ...Array.from({ length: 999 }, () => long)],
+    '0.06',
+    1000,
+    1000,
+    large,
+  )
+  assert.partialDeepStrictEqual(mixed, { state: 'failed', reason: 'oversized' })
+  assert.ok(!('kept' in mixed))
+  assert.doesNotMatch(JSON.stringify(mixed), /withheld/)
+  const valid = good.slice(0, 98)
+  for (const [received, cost] of [
+    [100, '0.0276'],
+    [99, '0.027564'],
+  ] as const) {
+    const page = await read(
+      [...valid, ...Array.from({ length: received - 98 }, () => invalid)],
+      cost,
+      481444,
+    )
+    assert.partialDeepStrictEqual(page, {
+      state: 'complete',
+      externalUsd: cost,
+      chargedCents: 3,
+      backlinkRows: { index: 481444, received, valid: 98 },
+    })
+    assert.doesNotMatch(JSON.stringify(page), /withheld/)
+  }
+  // This measures physical rows, not distinct URLs.
+  assert.partialDeepStrictEqual(await read([link, link], '0.024072'), {
+    backlinkRows: { index: 2, received: 2, valid: 2 },
+  })
+  for (const malformed of [
+    await read(good, '0.0276', 100, 100),
+    await read(good, '0.0276', 98),
+    await read([...good, link, link]),
+  ]) {
+    unreadable(malformed, '0.0276')
+    assert.ok(!('backlinkRows' in malformed))
+  }
+  const rejected = await read(Array(100).fill(invalid))
+  unreadable(rejected, '0.0276')
+  assert.partialDeepStrictEqual(rejected, { backlinkRows: { index: 100, received: 100, valid: 0 } })
+  assert.ok(!('kept' in rejected))
+  assert.doesNotMatch(JSON.stringify(rejected), /withheld/)
+  // A new supplier format is kept without the private address. Once it can be read,
+  // the same row is still left out.
+  const unknown = [...valid, { ...link, url_from: source + 'account/secret?key=secret' }]
+  const changed = await read(
+    unknown.map((row) => ({ ...row, is_lost: 'new' })),
+    '0.027564',
+  )
+  unreadable(changed, '0.027564')
+  assert.ok('kept' in changed && changed.kept)
+  assert.doesNotMatch(JSON.stringify(changed), /secret|account/)
+  const { day, answer } = changed.kept
+  assert.equal(rereadMarket(randomUUID(), plan, day, answer), null)
+  const mended: unknown = JSON.parse(
+    JSON.stringify(answer).replaceAll('"is_lost":"new"', '"is_lost":false'),
+  )
+  assert.partialDeepStrictEqual(rereadMarket(randomUUID(), plan, day, mended), {
+    state: 'complete',
+    externalUsd: '0.027564',
+    backlinkRows: { index: 99, received: 99, valid: 98 },
+  })
+  const overcharged = await read([])
+  unreadable(overcharged, '0.0276')
+  assert.partialDeepStrictEqual(overcharged, { backlinkRows: { index: 0, received: 0, valid: 0 } })
   const none = await read([], '0.024')
   assert.ok(none.state === 'complete' && none.body.kind === 'marketLinks')
   assert.deepEqual([none.body.links.length, none.body.total], [0, 0])
+  assert.deepEqual(none.backlinkRows, { index: 0, received: 0, valid: 0 })
 })
 
 await test('a direct link overview with an unnamed TLD is published as a partial module', async () => {

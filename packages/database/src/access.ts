@@ -41,17 +41,28 @@ export async function listScopes(tx: Tx, id?: WorkspaceId) {
     FROM app.sites(${id ?? null}::uuid)`)
   return z.array(scopeShape).parse(result.rows)
 }
+// Everyone who sees a price has to know who pays, not only the operator.
+export const directoryRow = sql`app.directory()||CASE WHEN app.supply_source('data')='connect'
+  THEN '{"linked":true}'::jsonb ELSE '{}'::jsonb END`
 // app.sites is already authorized and ordered. Keep the directory even for
 // customer and finance sessions which have no site at all.
-export async function sessionScope(tx: Tx) {
+export async function sessionScope(tx: Tx, purpose: 'directory' | 'revisions' = 'directory') {
+  // Revision signals never expose addresses. They still resolve the current
+  // directory, policy and site memberships inside their own fresh snapshot.
+  const slugs = purpose === 'directory' ? sql`app.address_slugs()` : sql`NULL`
   const result =
-    await tx.execute(sql`SELECT app.directory() AS directory,app.personal_appearance() AS appearance,
+    await tx.execute(sql`SELECT ${directoryRow} AS directory,app.personal_appearance() AS appearance,
+    app.header_balance_hidden() AS balance_hidden,
     coalesce((SELECT jsonb_agg(s ORDER BY s.organization,s.domain,s.site)
-      FROM app.sites(NULL) s),'[]'::jsonb) AS scopes,app.address_slugs() AS slugs`)
+      FROM app.sites(NULL) s),'[]'::jsonb) AS scopes,${slugs} AS slugs`)
   const row = result.rows[0]
   if (!row?.directory) throw new StorageError('forbidden')
-  const names = Slugs.parse(row.slugs)
   const directory = Directory.parse(row.directory)
+  const scopes = z.array(scopeShape).parse(row.scopes)
+  const appearance = StoredAppearance.nullable().parse(row.appearance)
+  const balanceHidden = row.balance_hidden === true
+  if (purpose === 'revisions') return { directory, scopes, appearance, balanceHidden }
+  const names = Slugs.parse(row.slugs)
   return {
     directory: {
       ...directory,
@@ -60,15 +71,13 @@ export async function sessionScope(tx: Tx) {
         return slug ? { ...o, slug } : o
       }),
     },
-    scopes: z
-      .array(scopeShape)
-      .parse(row.scopes)
-      .map((s) => {
-        const slug = names.sites[s.site]
-        const orgSlug = names.organizations[s.org]
-        return { ...s, ...(slug && { slug }), ...(orgSlug && { orgSlug }) }
-      }),
-    appearance: StoredAppearance.nullable().parse(row.appearance),
+    scopes: scopes.map((s) => {
+      const slug = names.sites[s.site]
+      const orgSlug = names.organizations[s.org]
+      return { ...s, ...(slug && { slug }), ...(orgSlug && { orgSlug }) }
+    }),
+    appearance,
+    balanceHidden,
   }
 }
 export async function bind(tx: Tx, s: Scope, action: 'read' | 'start') {

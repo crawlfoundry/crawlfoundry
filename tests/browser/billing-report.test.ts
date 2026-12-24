@@ -10,7 +10,7 @@ import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
 await test('an owner limits daily spending, reviews the original customer and exports a spreadsheet-safe monthly simulation', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, visible, dialog, accept } = p
   const { org, owner, a, customerA, customerB } = site.fixture
   const db = new Client({ connectionString: site.urls.migrate })
@@ -30,7 +30,7 @@ await test('an owner limits daily spending, reviews the original customer and ex
   await accept('Speichern')
   await page.getByRole('button', { name: 'Tageslimit ändern' }).waitFor()
   const { operationId } = await startAudit(site.db, owner, a, randomUUID(), standard, euro)
-  await page.reload()
+  await page.goto(page.url())
   await visible('Tageslimit erreicht')
   await click('Tageslimit ändern')
   await amount.fill('0,99')
@@ -40,9 +40,13 @@ await test('an owner limits daily spending, reviews the original customer and ex
   const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
   cleanup.defer(() => worker.close())
   await completeBillingAudit(worker, operationId, 80)
-  await page.reload()
+  await page.goto(page.url())
   await page.getByText(/Mindestens 80 %/).waitFor()
-  const panel = page.locator('.billing-report')
+  // Every website names its client. The statement opens on top.
+  const clients = page.locator('.fd-clients')
+  await clients.getByText('Beta', { exact: true }).waitFor()
+  await click('Abrechnung erstellen')
+  const panel = dialog
   const customer = panel.getByRole('combobox', { name: 'Kunde' })
   await customer.selectOption(customerA)
   await panel.getByLabel('Aufschlag in %').fill('20')
@@ -52,7 +56,7 @@ await test('an owner limits daily spending, reviews the original customer and ex
   assert.equal(await panel.locator('tbody tr').count(), 1)
   for (const width of [1440, 768, 375]) {
     await page.setViewportSize({ width, height: 900 })
-    await verifyLayout(page, 'Customer billing ' + width)
+    await verifyLayout(page, 'Client billing ' + width)
     if (width !== 768) await accessibility(page)
   }
   const downloading = page.waitForEvent('download')
@@ -80,9 +84,10 @@ await test('an owner limits daily spending, reviews the original customer and ex
   await click('Monat auswerten')
   await visible('Keine abgerechneten Aufträge in diesem Monat')
   await page.setViewportSize({ width: 1440, height: 940 })
+  await accept('Schließen')
   await click('Sprache wechseln · EN')
-  await visible('Customer billing')
-  await visible('Change daily limit')
-  await verifyLayout(page, 'Customer billing EN')
+  await visible('Client billing')
+  await page.getByRole('button', { name: 'Change daily limit' }).waitFor()
+  await verifyLayout(page, 'Client billing EN')
   p.clean()
 })

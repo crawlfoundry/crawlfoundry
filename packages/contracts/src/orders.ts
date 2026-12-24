@@ -4,10 +4,14 @@ import { ClientName } from './settings.ts'
 import { JobQuery, Operation, OperationState, jobsPerPage } from './audit.ts'
 import { KeywordId, Phrase } from './keywords.ts'
 import { BudgetUsage } from './order-money.ts'
-import { Measurement, OrderState } from './keyword-orders.ts'
+import { KeywordFailure, Measurement, OrderState } from './keyword-orders.ts'
 import { DocumentId, SnapshotInfo } from './documents.ts'
+import { OrderBundle } from './market-orders.ts'
 import { MarketReport } from './market-reports.ts'
+import { MarketFailure } from './backlinks.ts'
 import { reasonEnum } from './errors.ts'
+import { VisibilityTerms } from './visibility.ts'
+import { VisibilityRunLine, VisibilityRunStatus } from './visibility-schedule.ts'
 
 // Reasons of a visibility run with their family (visibility_providers.sql).
 export const visibilityFailureFamily = {
@@ -25,9 +29,10 @@ export const OrderKind = z.enum([
   'domainSnapshot',
   'marketLinks',
   'visibility',
+  'companyBrief',
 ])
 export type OrderKind = z.infer<typeof OrderKind>
-export const OrderOrigin = z.enum(['manual', 'schedule'])
+export const OrderOrigin = z.enum(['manual', 'schedule', 'automatic'])
 export type OrderOrigin = z.infer<typeof OrderOrigin>
 export const OrderStatus = z.enum([...OperationState.options, 'partial', 'waiting', 'checking'])
 export type OrderStatus = z.infer<typeof OrderStatus>
@@ -63,6 +68,39 @@ const purchase = {
   sentAt: instant.nullable(),
   nextCheckAt: instant.nullable(),
 }
+const MarketEntry = z
+  .strictObject({
+    ...base,
+    kind: z.enum(['domainSnapshot', 'marketLinks']),
+    status: z.enum(['queued', 'checking', 'completed', 'failed', 'unresolved', 'cancelled']),
+    detail: z.strictObject({
+      ...purchase,
+      channel: z.literal('market'),
+      externalUsd: usd.unwrap().optional(),
+      actualUsd: usd.optional(),
+      budget: BudgetUsage.optional(),
+      domain: SnapshotInfo.shape.domain,
+      market: SnapshotInfo.shape.market,
+      from: z.iso.date(),
+      to: z.iso.date(),
+      rows: count,
+      refresh: z.boolean(),
+      documentId: DocumentId.nullable(),
+      // Why it failed. Null on older failures from before the reason was stored.
+      failure: MarketFailure.nullable(),
+      // The paid answer could not be read. It is kept and read again for free.
+      kept: z.boolean(),
+      report: MarketReport.optional(),
+      seriesId: z.uuid().optional(),
+      scheduledAt: instant.optional(),
+    }),
+  })
+  // A scheduled domain query always carries its series and UTC slot as one pair.
+  // A manual order carries neither.
+  .refine(({ origin, detail }) => {
+    const planned = detail.seriesId !== undefined
+    return planned === (detail.scheduledAt !== undefined) && planned === (origin === 'schedule')
+  })
 export const Order = z.discriminatedUnion('kind', [
   z.strictObject({
     ...base,
@@ -105,6 +143,8 @@ export const Order = z.discriminatedUnion('kind', [
       requested: count,
       cached: count,
       delivered: count,
+      // Why it ended before it was sent. Null otherwise and on older orders.
+      failure: KeywordFailure.nullable(),
       externalUsd: usd,
       actualUsd: usd,
       budget: BudgetUsage.optional(),
@@ -114,53 +154,79 @@ export const Order = z.discriminatedUnion('kind', [
       scheduledAt: instant.nullable(),
     }),
   }),
-  z
-    .strictObject({
-      ...base,
-      kind: z.enum(['domainSnapshot', 'marketLinks']),
-      status: z.enum(['queued', 'checking', 'completed', 'failed', 'unresolved', 'cancelled']),
-      detail: z.strictObject({
-        ...purchase,
-        channel: z.literal('market'),
-        externalUsd: usd.unwrap().optional(),
-        actualUsd: usd.optional(),
-        budget: BudgetUsage.optional(),
-        domain: SnapshotInfo.shape.domain,
-        market: SnapshotInfo.shape.market,
-        from: z.iso.date(),
-        to: z.iso.date(),
-        rows: count,
-        refresh: z.boolean(),
-        documentId: DocumentId.nullable(),
-        report: MarketReport.optional(),
-        seriesId: z.uuid().optional(),
-        scheduledAt: instant.optional(),
-      }),
-    })
-    // A scheduled domain query always carries its series and UTC slot as one pair.
-    // A manual order carries neither.
-    .refine(({ origin, detail }) => {
-      const planned = detail.seriesId !== undefined
-      return planned === (detail.scheduledAt !== undefined) && planned === (origin === 'schedule')
-    }),
+  MarketEntry,
   z.strictObject({
     ...base,
     kind: z.literal('visibility'),
-    status: z.enum(['running', 'completed', 'failed']),
+    status: VisibilityRunStatus,
+    detail: z.discriminatedUnion('channel', [
+      z.strictObject({
+        channel: z.literal('visibility'),
+        answerId: z.uuid().nullable(),
+        promptId: z.uuid().nullable(),
+        model: z.string().max(100),
+        failure: VisibilityFailure.nullable(),
+        finishedAt: instant.nullable(),
+        maximumCents: z.literal(0),
+        chargedCents: z.literal(0),
+        priceVersion: z.null(),
+      }),
+      // One run of many questions. It is one purchase, whatever the number of answers.
+      z.strictObject({
+        channel: z.literal('visibilityRun'),
+        lines: z.array(VisibilityRunLine).max(8),
+        payer: VisibilityTerms.shape.payer,
+        finishedAt: instant.nullable(),
+        maximumCents: cents,
+        chargedCents: cents,
+        // Still reserved for answers without a receipt, at most 24 hours.
+        restCents: cents,
+        priceVersion: count.nullable(),
+      }),
+    ]),
+  }),
+  // The text about the company, written for the setup of the agents. With a price
+  // version the balance paid, otherwise the provider account of the installation.
+  z.strictObject({
+    ...base,
+    kind: z.literal('companyBrief'),
+    status: z.enum(['running', 'completed', 'failed', 'unresolved']),
     detail: z.strictObject({
-      channel: z.literal('visibility'),
-      answerId: z.uuid().nullable(),
-      promptId: z.uuid().nullable(),
-      model: z.string().max(100),
-      failure: VisibilityFailure.nullable(),
+      channel: z.literal('brief'),
+      source: z.enum(['stored', 'address', 'document']),
+      result: z.enum(['ready', 'little', 'failed']).nullable(),
+      maximumCents: count,
+      chargedCents: cents,
       finishedAt: instant.nullable(),
-      maximumCents: z.literal(0),
-      chargedCents: z.literal(0),
+      priceVersion: z.int().positive().nullable(),
+    }),
+  }),
+  // Everything one click ordered. Each part is its newest order, so one that was
+  // ordered again counts once. Amounts include the attempts before.
+  z.strictObject({
+    ...base,
+    kind: z.literal('bundle'),
+    status: OrderStatus,
+    detail: z.strictObject({
+      channel: z.literal('bundle'),
+      name: OrderBundle.shape.kind,
+      // Null when it covers several domains.
+      domain: SnapshotInfo.shape.domain.nullable(),
+      simulated: z.boolean(),
+      maximumCents: count,
+      chargedCents: cents,
+      externalUsd: usd,
+      actualUsd: usd,
+      finishedAt: instant.nullable(),
       priceVersion: z.null(),
+      ordered: count,
+      delivered: count,
+      parts: z.array(MarketEntry).min(1).max(200),
     }),
   }),
 ])
 export type Order = z.infer<typeof Order>
+export type BundleOrder = Extract<Order, { kind: 'bundle' }>
 const uuid = '[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
 export const OrderCursor = z
   .string()
@@ -169,7 +235,7 @@ export const OrderCursor = z
       '^(?:before|after)[.][01][.][0-9]{1,15}[.]' +
         uuid +
         '[.](?:' +
-        OrderKind.options.join('|') +
+        [...OrderKind.options, 'bundle'].join('|') +
         ')[.]' +
         uuid +
         '[.][a-f0-9]{64}$',

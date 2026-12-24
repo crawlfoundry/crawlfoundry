@@ -1,8 +1,7 @@
 import { useState } from 'react'
-import { Button, Dialog, Field, Select, SelectionBar, type SelectionAction } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Select, type SelectionAction } from '@crawlfoundry/ui'
 import {
   Description,
-  ListName,
   TagName,
   bulkLimit,
   type BulkFilter,
@@ -19,11 +18,11 @@ import type { OrderAccess } from './keyword-orders.tsx'
 import { PricedOrder } from './keyword-library-price.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import { ExportKeywords } from './keyword-library-export.tsx'
-import { toEntry } from './keyword-library-data.ts'
 import { useLibrary } from './keyword-library-query.ts'
+import { KeywordBar } from './keyword-window-bar.tsx'
 
 type Change = ModifyKeywords['change']
-type Form = 'status' | 'tag' | 'list' | 'topic' | 'delete'
+type Form = 'status' | 'tag' | 'topic' | 'delete'
 
 // The selection bar of the keyword database: one row at the bottom with the
 // count, "all matches", data purchase with its price and the changes. With
@@ -69,11 +68,10 @@ export function SelectionActions({
   const stage = picked ?? stages.list[1]?.key ?? 'backlog'
   const [tagAction, setTagAction] = useState<'tag' | 'untag'>('tag')
   const [tag, setTag] = useState('')
-  const [target, setTarget] = useState('')
   const [topic, setTopic] = useState('')
   const n = (v: number) => v.toLocaleString(locale)
   const count = all ? Math.max(0, total - except.length) : rows.length
-  const [exporting, setExporting] = useState(0)
+  const [exporting, setExporting] = useState(false)
   // All matches: the keywords without figures, at most one order of 100.
   const missing = useLibrary(
     { ...filter, focus: 'missing', order: 'phrase', desc: false, page: 1, size: 100 },
@@ -117,14 +115,6 @@ export function SelectionActions({
       priority: 1,
       run: () => open('tag'),
     },
-    {
-      id: 'list',
-      label: t('klBulkList'),
-      short: t('klLists'),
-      icon: 'bookmark',
-      priority: 2,
-      run: () => open('list'),
-    },
     ...(listed
       ? [
           {
@@ -151,7 +141,7 @@ export function SelectionActions({
       short: t('klExport'),
       icon: 'download',
       priority: 4,
-      run: () => setExporting((n) => n + 1),
+      run: () => setExporting(true),
     },
     {
       id: 'topic',
@@ -185,8 +175,12 @@ export function SelectionActions({
 
   return (
     <>
-      <SelectionBar
-        label={t('klSelection')}
+      <KeywordBar
+        addTo={(target) => target && apply({ type: 'add', list: target })}
+        heading={t('kwAddHeading', { count })}
+        short={t('klLists')}
+        priority={2}
+        disabled={command.pending}
         count={selectionLabel()}
         extra={
           <>
@@ -213,17 +207,14 @@ export function SelectionActions({
         }
         actions={actions}
         close={clear}
-        closeLabel={t('klSelectionClear')}
-        moreLabel={t('klMore')}
       />
-      {exporting > 0 && (
+      {!form && command.problem && <div className="kd-toast kw-toast">{command.problem}</div>}
+      {exporting && exportScope && (
         <ExportKeywords
-          key={exporting}
-          rows={all ? [] : rows.map(toEntry)}
-          tracking={false}
-          selection
-          scope={all ? exportScope : undefined}
-          auto={{ except: unticked, close: () => setExporting(0) }}
+          {...exportScope}
+          picked={{ rows, all, except }}
+          fromSelection
+          close={() => setExporting(false)}
         />
       )}
       {form && (
@@ -244,8 +235,6 @@ export function SelectionActions({
                     ? { type: 'tag', tag: tag.trim() }
                     : { type: 'untag', tag: tag.trim() },
                 )
-              if (form === 'list' && ListName.safeParse(target.trim()).success)
-                apply({ type: 'add', list: target.trim() })
               if (form === 'topic') {
                 const value = topic.trim()
                 if (!value || Description.safeParse(value).success)
@@ -270,18 +259,6 @@ export function SelectionActions({
                   change={setTagAction}
                 />
                 <Choices label={t('klTagName')} value={tag} change={setTag} options={tags} max={40} />
-              </>
-            )}
-            {form === 'list' && (
-              <>
-                <Choices
-                  label={t('klListName')}
-                  value={target}
-                  change={setTarget}
-                  options={manualLists}
-                  max={80}
-                />
-                <p className="sub">{t('klListNewHint')}</p>
               </>
             )}
             {form === 'topic' && (

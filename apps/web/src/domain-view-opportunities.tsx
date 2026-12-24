@@ -24,10 +24,10 @@ import {
   Row,
   useFit,
   useMonthNote,
-  useOpenList,
 } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
-import { zoneStyle, keywordColumns, KeywordTable, KeywordList } from './domain-view-keywords.tsx'
+import { useWindow } from './domain-view-open.ts'
+import { zoneStyle, keywordColumns, KeywordTable } from './domain-view-keywords.tsx'
 
 export const toneColor = {
   good: 'var(--viz-good)',
@@ -80,7 +80,7 @@ export function OpportunitiesTab({ shared }: { shared: Shared }) {
 function Chances({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const fit = useFit(12)
-  const openList = useOpenList()
+  const { open } = useWindow()
   const all = chances(shared.ranked)
   const columns = keywordColumns(shared, t, { gain: true }).filter((c) => c.id !== 'url')
   return (
@@ -89,7 +89,14 @@ function Chances({ shared }: { shared: Shared }) {
       info={t('dvChancesInfo')}
       span={8}
       tools={<Renew shared={shared} block="rankings" />}
-      foot={all.length > 0 && <AllLink count={all.length} open={() => openList('chances')} />}
+      foot={
+        all.length > 0 && (
+          <AllLink
+            count={all.length}
+            open={() => open({ kind: 'keywords', axis: 'chance', value: 'all' })}
+          />
+        )
+      }
     >
       <Fit fit={fit}>
         <KeywordTable
@@ -99,15 +106,6 @@ function Chances({ shared }: { shared: Shared }) {
           columns={columns}
         />
       </Fit>
-      <KeywordList
-        shared={shared}
-        list="chances"
-        title={t('dvChances')}
-        rows={all}
-        columns={keywordColumns(shared, t, { gain: true, full: true })}
-        fallback="-gain"
-        dialog
-      />
     </Card>
   )
 }
@@ -168,6 +166,7 @@ function Potential({ shared }: { shared: Shared }) {
 
 function Zones({ shared }: { shared: Shared }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const zones = zoneTotals(shared.ranked)
   const gain = zones.reduce((s, z) => s + z.gain, 0)
   return (
@@ -191,6 +190,7 @@ function Zones({ shared }: { shared: Shared }) {
             ? t('dvGainVisits', { count: shared.fmt.big(z.gain) })
             : t('dvVisitsShort', { count: shared.fmt.big(z.traffic) }),
           color: zoneStyle[z.zone].color,
+          open: z.keywords ? () => open({ kind: 'keywords', axis: 'zone', value: z.zone }) : undefined,
           title: t('dvZoneRow', {
             keywords: shared.fmt.int(z.keywords),
             traffic: shared.fmt.big(z.traffic),
@@ -205,13 +205,26 @@ function Zones({ shared }: { shared: Shared }) {
 // keywords below such elements and the share they probably take, by element.
 function Risk({ shared }: { shared: Shared }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const risk = trafficAtRisk(shared.ranked)
   const known = shared.ranked.some((r) => r.serpTypes.length)
   if (!known) return <Missing shared={shared} block="rankings" title={t('dvRisk')} span={4} />
   const share = (risk.share ?? 0) * 100
   const { fmt } = shared
   return (
-    <Card title={t('dvRisk')} info={t('dvRiskInfo')} span={4}>
+    <Card
+      title={t('dvRisk')}
+      info={t('dvRiskInfo')}
+      span={4}
+      foot={
+        risk.keywords > 0 && (
+          <AllLink
+            count={risk.keywords}
+            open={() => open({ kind: 'keywords', axis: 'risk', value: 'all' })}
+          />
+        )
+      }
+    >
       <div className="dv-lead">
         <Num
           big
@@ -238,6 +251,7 @@ function Risk({ shared }: { shared: Shared }) {
           text: '−' + fmt.big(x.lost),
           sub: t('dvRiskRowSub', { visits: fmt.big(x.traffic), keywords: fmt.int(x.keywords) }),
           color: 'var(--viz-warn)',
+          open: () => open({ kind: 'keywords', axis: 'risk', value: x.type }),
           title: t('dvRiskRow', {
             element: serpLabel(x.type, t),
             lost: fmt.big(x.lost),
@@ -322,13 +336,24 @@ function Reach({ shared }: { shared: Shared }) {
 
 function AuthorityGap({ shared }: { shared: Shared }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const rows = chances(shared.ranked).filter((r) => r.gap !== null)
   if (!rows.length)
     return <Missing shared={shared} block="rankings" title={t('dvAuthorityGap')} span={4} />
   const avg = Math.round(rows.reduce((s, r) => s + r.gap!, 0) / rows.length)
   const top = [...rows].sort((a, b) => b.gap! - a.gap!).slice(0, 6)
   return (
-    <Card title={t('dvAuthorityGap')} info={t('dvAuthorityGapInfo')} span={4}>
+    <Card
+      title={t('dvAuthorityGap')}
+      info={t('dvAuthorityGapInfo')}
+      span={4}
+      foot={
+        <AllLink
+          count={rows.length}
+          open={() => open({ kind: 'keywords', axis: 'authority', value: 'all' })}
+        />
+      }
+    >
       <div className="dv-lead">
         <Num
           big
@@ -354,6 +379,7 @@ function AuthorityGap({ shared }: { shared: Shared }) {
 
 function Brand({ shared }: { shared: Shared }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const split = brandSplit(shared.ranked)
   const share = (split.share ?? 0) * 100
   return (
@@ -393,6 +419,9 @@ function Brand({ shared }: { shared: Shared }) {
             text: shared.fmt.big(split.brand.traffic),
             sub: t('dvKeywordsShort', { count: shared.fmt.int(split.brand.keywords) }),
             color: 'var(--viz-domain-2)',
+            open: split.brand.keywords
+              ? () => open({ kind: 'keywords', axis: 'brand', value: 'brand' })
+              : undefined,
           },
           {
             key: 'o',
@@ -406,6 +435,9 @@ function Brand({ shared }: { shared: Shared }) {
             text: shared.fmt.big(split.other.traffic),
             sub: t('dvKeywordsShort', { count: shared.fmt.int(split.other.keywords) }),
             color: 'var(--viz-info)',
+            open: split.other.keywords
+              ? () => open({ kind: 'keywords', axis: 'brand', value: 'other' })
+              : undefined,
           },
         ]}
       />

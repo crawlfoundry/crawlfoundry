@@ -5,6 +5,7 @@ import { digest } from '../access.ts'
 import { decimal, scale, units } from '../amount.ts'
 import { Fault } from '../fault.ts'
 import { ceilingCents, quotePrice, usdCostCents } from '../pricing.ts'
+import { channelCents, type PurchaseChannel } from '../wallet-purchase.ts'
 
 // Maintained consumer-default model registry. Changing a provider's default
 // model ID or tariff is a single-line update in this configuration map.
@@ -24,28 +25,107 @@ export type ProviderModelSpec = {
 // Standard text endpoints only. https://openrouter.ai/openai/gpt-5.2
 // max_price limits USD per million tokens, not the total number of input
 // tokens. Include the whole context even for short queries with Exa results.
-const routerDefault = {
+type RouterTariff = {
+  context: number
+  prompt: number
+  completion: number
+  endpoint: string
+  snapshot: string
+  estimatedUsd?: string
+  // Long-context tiers and cache writes can exceed the list price.
+  worstInput?: string
+  worstOutput?: string
+  // The model searches by itself, once per request, at this fee. No Exa plugin.
+  nativeSearchUsd?: string
+}
+const routerGpt52: RouterTariff = {
   context: 400_000,
   prompt: 1.75,
   completion: 14,
   endpoint: 'openai',
   snapshot: '20251211',
+  estimatedUsd: '0.03',
+}
+// https://openrouter.ai/api/v1/models/openai/gpt-6-luna/endpoints, checked on 24 December 2026.
+// From 272k input tokens: 0.20 input plus 0.25 cache write, 0.75 output.
+const routerDefault: RouterTariff = {
+  context: 1_050_000,
+  prompt: 0.1,
+  completion: 0.5,
+  endpoint: 'openai',
+  snapshot: '20260922',
+  estimatedUsd: '0.009',
+  worstInput: '0.45',
+  worstOutput: '0.75',
 }
 const routerSearchUsd = '0.007' // One Exa auto request with up to ten results.
-const routerTariffs = new Map([
-  ['openai/gpt-5.2', routerDefault],
+const routerTariffs = new Map<string, RouterTariff>([
+  ['openai/gpt-5.2', routerGpt52],
+  ['openai/gpt-6-luna', routerDefault],
+  [
+    // One call with Exa results. Anthropic's own search can loop up to eleven
+    // full contexts. Above 100k input tokens all rates are five times higher.
+    // https://openrouter.ai/api/v1/models/anthropic/claude-haiku-5.5/endpoints
+    'anthropic/claude-haiku-5.5',
+    {
+      context: 1_000_000,
+      prompt: 0.1,
+      completion: 0.5,
+      endpoint: 'anthropic',
+      snapshot: '20261007',
+      estimatedUsd: '0.009',
+      worstInput: '0.5',
+      worstOutput: '2.5',
+    },
+  ],
+  [
+    // https://openrouter.ai/api/v1/models/perplexity/sonar/endpoints
+    'perplexity/sonar',
+    {
+      context: 127_072,
+      prompt: 1,
+      completion: 1,
+      endpoint: 'perplexity',
+      snapshot: '',
+      estimatedUsd: '0.008',
+      nativeSearchUsd: '0.005',
+    },
+  ],
   [
     'openai/gpt-5-mini',
-    { context: 400_000, prompt: 0.25, completion: 2, endpoint: 'azure', snapshot: '2025-08-07' },
+    {
+      context: 400_000,
+      prompt: 0.25,
+      completion: 2,
+      endpoint: 'azure',
+      snapshot: '2025-08-07',
+      estimatedUsd: '0.03',
+    },
   ],
   [
     'openai/gpt-4o-mini',
-    { context: 128_000, prompt: 0.15, completion: 0.6, endpoint: 'openai', snapshot: '2024-07-18' },
+    {
+      context: 128_000,
+      prompt: 0.15,
+      completion: 0.6,
+      endpoint: 'openai',
+      snapshot: '2024-07-18',
+      estimatedUsd: '0.015',
+    },
   ],
 ])
 
-export function openRouterTariff(model: string): Readonly<typeof routerDefault> | undefined {
+export function openRouterTariff(model: string): Readonly<RouterTariff> | undefined {
   return routerTariffs.get(model)
+}
+export const openRouterSearchUsd = (model: string) =>
+  openRouterTariff(model)?.nativeSearchUsd ?? routerSearchUsd
+
+// Their own APIs give no usable maximum for an answer with web search, so an
+// OpenRouter account answers for these makers as well.
+export const routedModels: Partial<Record<VisibilityProvider, string>> = {
+  perplexity: 'perplexity/sonar',
+  anthropic: 'anthropic/claude-haiku-5.5',
 }
 
 export function openRouterMaximumUsd(
@@ -56,9 +136,9 @@ export function openRouterMaximumUsd(
   const tariff = openRouterTariff(model)
   if (!tariff || !Number.isInteger(outputTokens) || outputTokens < 128 || outputTokens > 2048)
     return null
-  const input = BigInt(tariff.context) * units(String(tariff.prompt))
-  const output = BigInt(outputTokens) * units(String(tariff.completion))
-  return decimal((input + output) / 1_000_000n + (webSearch ? units(routerSearchUsd) : 0n))
+  const input = BigInt(tariff.context) * units(tariff.worstInput ?? String(tariff.prompt))
+  const output = BigInt(outputTokens) * units(tariff.worstOutput ?? String(tariff.completion))
+  return decimal((input + output) / 1_000_000n + (webSearch ? units(openRouterSearchUsd(model)) : 0n))
 }
 
 export const VISIBILITY_MODEL_DEFAULTS = {
@@ -77,16 +157,17 @@ export const VISIBILITY_MODEL_DEFAULTS = {
   },
   gemini: {
     label: 'Gemini',
-    // Active consumer Flash tier model in Gemini API (Dec 2026; gemini-3.5-flash is deprecated).
-    defaultModel: 'gemini-3.8-flash',
+    // Gemini 3 and later bill every search query without a limit, so they have
+    // no binding maximum. 2.5 Flash-Lite bills once per grounded prompt.
+    defaultModel: 'gemini-2.5-flash-lite',
     webSearch: true,
     outputTokens: 2048,
-    unitFeeUsd: '0.014',
-    estimatedUsd: '0.02',
-    maximumUsd: '0.06',
-    inputUsdPer1M: '0.75',
-    cachedInputUsdPer1M: '0.075',
-    outputUsdPer1M: '3.75',
+    unitFeeUsd: '0.035',
+    estimatedUsd: '0.036',
+    maximumUsd: '0.1406768',
+    inputUsdPer1M: '0.10',
+    cachedInputUsdPer1M: '0.01',
+    outputUsdPer1M: '0.40',
   },
   perplexity: {
     label: 'Perplexity',
@@ -116,15 +197,15 @@ export const VISIBILITY_MODEL_DEFAULTS = {
   },
   openrouter: {
     label: 'OpenRouter',
-    defaultModel: 'openai/gpt-5.2',
+    defaultModel: 'openai/gpt-6-luna',
     webSearch: true,
     outputTokens: 2048,
     // Exa web search, up to five results.
     unitFeeUsd: routerSearchUsd,
-    estimatedUsd: '0.03',
-    maximumUsd: DecimalAmount.parse(openRouterMaximumUsd('openai/gpt-5.2', 2048, true)),
+    estimatedUsd: '0.009',
+    maximumUsd: DecimalAmount.parse(openRouterMaximumUsd('openai/gpt-6-luna', 2048, true)),
     inputUsdPer1M: String(routerDefault.prompt),
-    cachedInputUsdPer1M: '0.175',
+    cachedInputUsdPer1M: '0.01',
     outputUsdPer1M: String(routerDefault.completion),
   },
   google_ai_overview: {
@@ -165,6 +246,24 @@ export const VISIBILITY_MODEL_DEFAULTS = {
   },
 } as const satisfies Record<VisibilityProvider, ProviderModelSpec>
 
+// Offer and dispatch must select the same defaults, including explicit search opt-out.
+export function modelSettings(
+  provider: VisibilityProvider,
+  config: {
+    model?: string | undefined
+    webSearch?: boolean | undefined
+    maxOutputTokens?: number | undefined
+  },
+) {
+  const spec = VISIBILITY_MODEL_DEFAULTS[provider]
+  return {
+    spec,
+    model: config.model ?? spec.defaultModel,
+    webSearch: config.webSearch ?? spec.webSearch,
+    outputTokens: config.maxOutputTokens ?? spec.outputTokens,
+  }
+}
+
 // Model-specific token rates for common configured overrides (e.g. GPT-6.2 Sol or Opus 5.5).
 const MODEL_TOKEN_RATES: Record<
   string,
@@ -196,8 +295,9 @@ export const DEFAULT_EUR_PER_USD = '0.92'
 const MILLION = 1_000_000n
 
 function searchFeeUsd(provider: VisibilityProvider, model: string) {
-  return provider === 'gemini' && model === 'gemini-2.5-flash-lite'
-    ? '0.035'
+  if (provider === 'gemini' && model !== 'gemini-2.5-flash-lite') return '0.014'
+  return provider === 'openrouter'
+    ? openRouterSearchUsd(model)
     : VISIBILITY_MODEL_DEFAULTS[provider].unitFeeUsd
 }
 
@@ -270,6 +370,22 @@ export function usdToActualCents(
   }
 }
 
+// What the balance pays for one answer: the actual purchase with the markup of the channel.
+export function answerCharge(
+  channel: PurchaseChannel,
+  usdAmount: string | null,
+  eurPerUsd: string | null,
+  capCents: number,
+) {
+  if (channel === 'selfhost' || !usdAmount || !eurPerUsd || capCents <= 0)
+    return usdToActualCents(usdAmount, eurPerUsd, capCents)
+  try {
+    return Math.min(capCents, channelCents(channel, usdAmount, eurPerUsd))
+  } catch {
+    return capCents
+  }
+}
+
 export function sumDecimalAmounts(values: readonly string[]): string {
   const total = values.reduce((acc, value) => {
     const parsed = DecimalAmount.safeParse(value)
@@ -291,6 +407,11 @@ export function buildProviderOffer(params: {
   profileInput: unknown
   // The installation operator's own key. Same rule as a direct DataForSEO account.
   payer?: 'operator'
+  via?: 'openrouter' | 'connect'
+  // The supplier whose search fee applies.
+  account?: VisibilityProvider
+  // A sale from the balance contains the markup of its channel.
+  channel?: PurchaseChannel | undefined
 }): VisibilityOffer {
   const spec = VISIBILITY_MODEL_DEFAULTS[params.provider]
   const model = ModelId.parse(params.model ?? spec.defaultModel)
@@ -333,7 +454,9 @@ export function buildProviderOffer(params: {
           eurPerUnit: '1',
           lines: [{ id: 'answer', quantity: 1, unitPrice: decimal(BigInt(externalCents), 100n) }],
         }).maximumCents
-      : externalCents
+      : params.channel && params.channel !== 'selfhost'
+        ? channelCents(params.channel, maximumUsd, eurPerUsd)
+        : externalCents
   const pv = params.priceVersion ?? 1
 
   return VisibilityOffer.parse({
@@ -359,10 +482,11 @@ export function buildProviderOffer(params: {
     estimatedUsd,
     maximumUsd,
     eurPerUsd,
-    unitFeeUsd: webSearch ? searchFeeUsd(params.provider, model) : null,
+    unitFeeUsd: webSearch ? searchFeeUsd(params.account ?? params.provider, model) : null,
     priceVersion: pv,
     ...(params.validUntil != null && { validUntil: params.validUntil }),
     outputTokens,
+    ...(params.via && { via: params.via }),
     ...(params.payer && { payer: params.payer, externalMaximumCents: externalCents }),
   })
 }

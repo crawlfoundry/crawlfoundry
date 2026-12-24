@@ -1,4 +1,5 @@
 export { ordersPage } from './orders.ts'
+export { ordersAttention } from './order-attention.ts'
 export { quoteMarket, buyMarket } from './market-orders.ts'
 export { marketSeriesService, admitMarketSeries } from './market-series.ts'
 export { getAuditPreferences, saveAuditPreferences } from './audit-preferences.ts'
@@ -38,6 +39,7 @@ export {
   type SourceIdentity,
 } from './sources.ts'
 export { googleAccounts, type GoogleAccounts } from './google.ts'
+export { googleFinder, type GoogleFinder } from './google-finder.ts'
 export {
   connectAction,
   connectTestClient,
@@ -46,9 +48,10 @@ export {
   type ConnectClient,
 } from './connect.ts'
 export { mountedConnect, type LiveConnect } from './connect-live.ts'
+export { finishPurchases } from './purchase-stop.ts'
 export { suggestionStatus, suggest, suggestQuestions, questionQueries } from './suggestions.ts'
-export { personalAccount, changeAccount } from './account.ts'
-export { getModules, changeModule } from './modules.ts'
+export { personalAccount, personalSessions, changeAccount, confirmEmail } from './account.ts'
+export { arrangeOverview, getModules, changeModule } from './modules.ts'
 export {
   visibility,
   browseDocuments,
@@ -103,6 +106,7 @@ export {
   getAuditSummary,
   getOperation,
   requireGrant,
+  workspaceBinding,
   readerAccess,
   signal,
   startAudit,
@@ -119,11 +123,15 @@ export * as reportLinks from './report-links.ts'
 export * as reportDelivery from './report-delivery.ts'
 
 export { organizationService } from './organizations.ts'
+export { headerBalanceService } from './header-balance.ts'
 export { accessRequestService } from './access-requests.ts'
+export { spendingService } from './spending.ts'
 export { receivePayment, type SignedDelivery } from './checkout.ts'
 export { areaScheduleService } from './area-schedules.ts'
 export * as oauth from './oauth.ts'
 export { automationService, type RateLookup } from './automation.ts'
+export type { MarketLookup } from './automation-links.ts'
+export type { VisibilityLookup } from './automation-visibility.ts'
 export * as automationSchedule from './automation-schedule.ts'
 export {
   keywordDiscoveryService,

@@ -1,7 +1,7 @@
 import type { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { MailAddress } from '@crawlfoundry/contracts/mail'
 import { familyOf, type OperatorReason } from '@crawlfoundry/contracts/reasons'
-import { marketOrders, type Database } from '@crawlfoundry/database'
+import { marketOrders, purchaseChannels, type Database, type Tx } from '@crawlfoundry/database'
 import { logEvent } from './log.ts'
 import { enqueueMail } from './mail.ts'
 
@@ -59,12 +59,49 @@ export function operatorMail(reason: OperatorReason<'market'>, day: string) {
   return { subject: 'Crawl Foundry · ' + title[1] + ' · ' + day, text }
 }
 
+// The supplier did not answer the free account check. All unsent orders pause
+// together and one of them asks again later. One mail per outage.
+export async function reportOutage(db: Database, orderId: string) {
+  return db.process(async (tx) => {
+    const outage = await marketOrders.supplierDown(tx, orderId)
+    if (!outage) return false
+    logEvent('warn', 'supplier.paused', { operationId: orderId })
+    const to = MailAddress.safeParse(outage.operator)
+    if (to.success)
+      await enqueueMail(tx, db.queue, {
+        key: 'operator:outage:' + outage.since,
+        to: to.data,
+        subject: 'Crawl Foundry · DataForSEO unreachable',
+        text: [
+          'Crawl Foundry · Betreiberhinweis / Operator notice',
+          '',
+          'DataForSEO ist gerade nicht erreichbar.',
+          'Alle offenen Aufträge warten. Nach 5 Minuten, 30 Minuten und 3 Stunden fragt ein Auftrag wieder an. Bestellt oder berechnet wurde dabei nichts.',
+          '',
+          'DataForSEO is unreachable right now.',
+          'All open jobs are waiting. One of them asks again after 5 minutes, 30 minutes and 3 hours. Nothing was ordered or charged meanwhile.',
+        ].join('\r\n'),
+      })
+    return true
+  })
+}
+
 // Called by the worker after it recorded a failure. Returns whether a notice was
 // recorded. Without a mail server or operator address only the activity entry stays.
-export async function noticeOperator(db: Database, orderId: string, reason: MarketFailure) {
+export async function noticeOperator(
+  db: Database,
+  orderId: string,
+  reason: MarketFailure,
+  // Orders of websites and checks of any domain lie in different tables.
+  record: (
+    tx: Tx,
+    id: string,
+    reason: string,
+  ) => Promise<{ day: string; operator: string | null } | null> = marketOrders.notice,
+) {
   if (!isOperatorReason(reason)) return false
   return db.process(async (tx) => {
-    const notice = await marketOrders.notice(tx, orderId, reason)
+    const notice = await record(tx, orderId, reason)
     if (!notice) return false
     logEvent('warn', 'operator.notice', { operationId: orderId, code: reason, family: 'operator' })
     const to = MailAddress.safeParse(notice.operator)
@@ -75,5 +112,109 @@ export async function noticeOperator(db: Database, orderId: string, reason: Mark
         ...operatorMail(reason, notice.day),
       })
     return true
+  })
+}
+
+// A supplier contract ends on a date. Without a new one the Cloud stops selling,
+// so the operator hears of it 60, 30, 14, 7 and 1 day before. One mail per step.
+export function agreementMail(a: purchaseChannels.AgreementWarning) {
+  const day = new Date(a.endsAt).toISOString().slice(0, 10)
+  const name = { dataforseo: 'DataForSEO', openrouter: 'OpenRouter' }[a.supplier]
+  const text = [
+    'Crawl Foundry · Betreiberhinweis / Operator notice',
+    '',
+    `Der Vertrag ${a.reference} mit ${name} endet am ${day} (UTC).`,
+    'Danach verkauft diese Installation keine neuen Daten dieses Anbieters. Bezahlte Daten bleiben lesbar. Hinterlege vorher den neuen Vertrag.',
+    '',
+    `The contract ${a.reference} with ${name} ends on ${day} (UTC).`,
+    'After that this installation sells no new data of this supplier. Paid data stays readable. Record the new contract before that day.',
+  ].join('\r\n')
+  return { subject: `Crawl Foundry · ${name} contract ends on ${day}`, text }
+}
+
+const euros = (cents: number, locale: string) =>
+  new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' }).format(cents / 100)
+
+export function supplyMail({
+  percent,
+  used,
+  limit,
+  month,
+}: Omit<purchaseChannels.SupplyWarning, 'operator'>) {
+  if (percent === 0)
+    return {
+      subject: 'Crawl Foundry · Connect: purchase limit missing',
+      text: [
+        'Crawl Foundry · Betreiberhinweis / Operator notice',
+        '',
+        'Andere Installationen sind über Connect verbunden, aber es ist keine Einkaufsgrenze gesetzt. Deshalb verkauft Connect nichts.',
+        'Setze sie mit limit-connect. Danach sind Käufe sofort wieder möglich, laufende Käufe werden in jedem Fall abgerechnet.',
+        '',
+        'Other installations are connected through Connect, but no purchase limit is set. Connect therefore sells nothing.',
+        'Set it with limit-connect. Purchases then work again at once, those under way are settled in any case.',
+      ].join('\r\n'),
+    }
+  const next = new Date(month)
+  next.setUTCMonth(next.getUTCMonth() + 1)
+  const day = next.toISOString().slice(0, 10)
+  const full = percent === 100
+  const de = euros(used, 'de-DE') + ' von ' + euros(limit, 'de-DE')
+  const en = euros(used, 'en-IE') + ' of ' + euros(limit, 'en-IE')
+  const text = [
+    'Crawl Foundry · Betreiberhinweis / Operator notice',
+    '',
+    full
+      ? `Connect hat einen Kauf abgelehnt, weil deine Einkaufsgrenze erreicht ist. Verbraucht oder reserviert: ${de}.`
+      : `Connect hat in diesem Monat ${de} deiner Einkaufsgrenze verbraucht oder reserviert.`,
+    full
+      ? `Bis zum ${day} (UTC) können Kunden keine größeren Käufe mehr machen. Mit limit-connect erhöhst du die Grenze sofort.`
+      : `Ist die Grenze erreicht, kaufen Kunden bis zum ${day} (UTC) nichts mehr. Mit limit-connect erhöhst du sie sofort.`,
+    '',
+    full
+      ? `Connect refused a purchase because your purchase limit is reached. Used or reserved: ${en}.`
+      : `Connect has used or reserved ${en} of your purchase limit this month.`,
+    full
+      ? `Until ${day} (UTC) customers cannot make larger purchases. Raise the limit at once with limit-connect.`
+      : `Once it is reached, customers cannot buy until ${day} (UTC). Raise it at once with limit-connect.`,
+  ].join('\r\n')
+  return {
+    subject: full
+      ? 'Crawl Foundry · Connect: purchase limit reached'
+      : `Crawl Foundry · Connect: ${String(Math.floor((used * 100) / limit))} % of the purchase limit used`,
+    text,
+  }
+}
+
+export async function warnSupply(db: Database) {
+  return db.process(async (tx) => {
+    const due = await purchaseChannels.supplyWarnings(tx)
+    for (const w of due) {
+      logEvent('warn', w.percent ? 'connect.supply_limit_near' : 'connect.supply_limit_missing')
+      const to = MailAddress.safeParse(w.operator)
+      if (to.success)
+        await enqueueMail(tx, db.queue, {
+          key: ['operator:connect-supply', w.month, w.limit, w.percent].join(':'),
+          to: to.data,
+          ...supplyMail(w),
+        })
+    }
+    return due.length
+  })
+}
+
+export async function warnAgreements(db: Database) {
+  return db.process(async (tx) => {
+    const due = await purchaseChannels.agreementWarnings(tx)
+    for (const a of due) {
+      logEvent('warn', 'supplier.contract_ends')
+      const to = MailAddress.safeParse(a.operator)
+      if (to.success)
+        await enqueueMail(tx, db.queue, {
+          key: 'operator:agreement:' + a.id + ':' + String(a.days),
+          to: to.data,
+          ...agreementMail(a),
+        })
+    }
+    return due.length
   })
 }

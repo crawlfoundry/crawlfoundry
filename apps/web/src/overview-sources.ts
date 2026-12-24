@@ -1,3 +1,4 @@
+import type { UseQueryResult } from '@tanstack/react-query'
 import type { SourceFeature } from '@crawlfoundry/contracts/sources'
 import type { Feature } from '@crawlfoundry/contracts/modules'
 import type { Filter } from '@crawlfoundry/contracts/keywords'
@@ -5,6 +6,7 @@ import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
+import type { Area } from './overview-data.ts'
 
 function scoped<T extends { workspaceId: string }>(record: T, workspace: string) {
   if (record.workspaceId !== workspace) throw new RequestError('proxy')
@@ -24,12 +26,15 @@ export function useSource(feature: SourceFeature) {
   )
 }
 
-const library: Filter = { page: 1, order: 'changed', desc: true }
+// The first page also names the keywords with the most search volume.
+const library: Filter = { page: 1, order: 'volume', desc: true }
 const tracking: Filter = { page: 1, order: 'position', desc: false, tracked: true }
 const prompts = { page: 1 }
 const competitors = { kind: 'competitor', page: 1 } as const
 
 // Only read the active workspace's stored reports. No refresh, suggestions or provider calls.
+type FailedRead = Pick<UseQueryResult, 'error' | 'refetch' | 'isFetching'>
+
 export function useOverviewData() {
   const { site, client } = usePage()
   const enabled = (module: Feature) => site.modules?.includes(module) === true
@@ -78,16 +83,17 @@ export function useOverviewData() {
     ['backlinks', links],
   ] as const
   const queries = checks.filter(([, query]) => query.isEnabled)
-  const errors = queries.filter(([, query]) => query.isError)
-  const loading = queries.some(([, query]) => query.isLoading)
+  // A repeated read keeps its card. Only the first read of the page holds the board back.
+  const repeated = (query: UseQueryResult) => query.isLoading && query.errorUpdateCount > 0
+  const errors = queries.filter(([, query]) => query.isError || repeated(query))
+  const loading = queries.some(([, query]) => query.isLoading && !repeated(query))
 
   return {
     loading,
-    problem: errors[0]?.[1],
     unavailable: errors.map(([area]) => area),
-    retry: () => {
-      for (const [, query] of errors) query.refetch().catch(() => undefined)
-    },
+    problems: new Map<Area, FailedRead>(errors),
+    // Who may connect a source, and which ones this installation offers.
+    sources: { monitoring: traffic.data, googleSearch: search.data },
     traffic: traffic.data?.source,
     search: search.data?.source,
     keywords: keywords.data,

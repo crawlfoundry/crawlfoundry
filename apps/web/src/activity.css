@@ -1,0 +1,612 @@
+/* The activity of an organization: sums, days and the timeline (organization-history.tsx).
+   Three tones everywhere: changes and tasks strong, jobs quiet. */
+.org-history .changes {
+  --tone: var(--viz-info);
+  --tone-soft: var(--viz-info-soft);
+  --tone-text: var(--viz-info-text);
+}
+.org-history .tasks {
+  --tone: var(--viz-source-ai);
+  --tone-soft: var(--viz-source-ai-soft);
+  --tone-text: color-mix(in srgb, var(--viz-source-ai) 75%, var(--fg));
+}
+.org-history .jobs {
+  --tone: var(--viz-muted);
+  --tone-soft: var(--viz-neutral-soft);
+  --tone-text: var(--viz-neutral-text);
+}
+.org-history .outcome {
+  white-space: nowrap;
+}
+.org-history .outcome:not(.calm) {
+  font-weight: 560;
+}
+.org-history .outcome.bad {
+  color: var(--viz-bad-text);
+}
+.org-history .outcome.warn {
+  color: var(--viz-warn-text);
+}
+.org-history .outcome.live {
+  color: var(--viz-info-text);
+}
+.org-history .dot {
+  display: inline-block;
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--tone);
+}
+.org-history .fill {
+  display: block;
+  background: var(--tone);
+}
+
+/* Filters, sums and the chart of the days. */
+.org-history .panel > .toolbar {
+  padding: 12px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.org-history .toolbar .field.search {
+  flex: 1 1 200px;
+}
+.org-history .activity-course {
+  display: grid;
+  grid-template-columns: 19rem minmax(0, 1fr);
+}
+.org-history .activity-sums {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: var(--pad);
+  border-right: 1px solid var(--line);
+}
+.org-history .activity-main {
+  display: grid;
+  gap: 1px;
+}
+.org-history .activity-main .figure {
+  font-size: 3rem;
+  line-height: 1.08;
+}
+.org-history .activity-sums dl {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+}
+.org-history .activity-sums dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  column-gap: var(--gap);
+  align-items: baseline;
+}
+.org-history .activity-sums dt {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--fg);
+  font-size: 1rem;
+  font-weight: 540;
+}
+.org-history .activity-sums dd {
+  margin: 0;
+  font-weight: 620;
+  font-variant-numeric: tabular-nums;
+}
+.org-history .activity-sums dd.track {
+  grid-column: 1 / -1;
+  height: 4px;
+  margin: 5px 0 3px;
+  border-radius: 2px;
+  background: var(--line);
+  overflow: hidden;
+}
+.org-history .activity-sums dd .fill {
+  height: 100%;
+  border-radius: 2px;
+}
+.org-history .activity-sums dd.sub {
+  grid-column: 1 / -1;
+  font-size: 0.86rem;
+  font-weight: 410;
+}
+.org-history .activity-sums .off :is(dt, dd) {
+  color: var(--sub);
+  font-weight: 410;
+}
+.org-history .activity-sums .off :is(.dot, .fill) {
+  opacity: 0.4;
+}
+.org-history .day-chart {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 24px var(--pad) 14px 14px;
+}
+.org-history .day-chart-area {
+  position: relative;
+  flex: 1;
+  min-height: 220px;
+  margin-left: 22px;
+}
+.org-history .day-chart-line {
+  position: absolute;
+  width: 100%;
+  border-top: 1px solid var(--line);
+}
+.org-history .day-chart-line span {
+  position: absolute;
+  right: calc(100% + 8px);
+  transform: translateY(-50%);
+  color: var(--sub);
+  font-size: 11.5px;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.org-history .day-chart-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+}
+.org-history .day-chart-bars .btn {
+  min-width: 0;
+  gap: 0;
+  padding: 0;
+  display: flex;
+  flex: 1 1 0;
+  flex-direction: column;
+  align-items: center;
+  justify-content: flex-end;
+  height: 100%;
+  border-radius: 4px 4px 0 0;
+}
+.org-history .day-chart-bars .btn[aria-disabled='true'] {
+  cursor: default;
+}
+.org-history .day-chart-bars .btn:is(.pointed, .selected) {
+  background: color-mix(in srgb, var(--fg) 7%, transparent);
+}
+.org-history .day-chart-bars .btn.selected {
+  box-shadow: 0 2px 0 var(--primary);
+}
+.org-history .day-chart-bars .btn:focus-visible {
+  outline-width: 2px;
+  outline-offset: -1px;
+}
+.org-history .day-chart-bars .btn.faded:not(.pointed) .fill {
+  opacity: 0.4;
+}
+/* The gap between the parts shows the panel behind them. */
+.org-history .day-chart-bars .fill {
+  width: min(38px, 66%);
+  min-height: 3px;
+  border-top: 2px solid transparent;
+  background-clip: padding-box;
+}
+.org-history .day-chart-bars .fill:first-child {
+  border-top: 0;
+  border-radius: 4px 4px 0 0;
+}
+.org-history .day-chart-axis {
+  position: relative;
+  height: 24px;
+  margin-left: 22px;
+  color: var(--sub);
+  font-size: 11.5px;
+}
+.org-history .day-chart-axis > div {
+  position: absolute;
+  padding-top: 8px;
+  transform: translateX(-50%);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.org-history .day-chart-axis > .last {
+  transform: translateX(-100%);
+}
+.org-history .day-chart-tip {
+  position: absolute;
+  z-index: 2;
+  display: grid;
+  gap: 5px;
+  width: max-content;
+  max-width: 230px;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--viz-tip-bg);
+  color: var(--viz-tip-text);
+  box-shadow: 0 6px 20px #0003;
+  font-size: 0.89rem;
+  pointer-events: none;
+}
+.org-history .day-chart-tip {
+  margin-left: 18px;
+}
+.org-history .day-chart-tip.before {
+  transform: translateX(calc(-100% - 18px));
+}
+.org-history .day-chart-tip > span {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.org-history .day-chart-tip b {
+  margin-left: auto;
+  padding-left: 16px;
+  font-variant-numeric: tabular-nums;
+}
+.org-history .day-chart-tip .day-chart-problems {
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+/* The timeline: the day on the left, its entries beside it. */
+.org-history .activity-history {
+  --row-pad: 6px var(--pad) 6px 10px;
+  --meta: 24rem;
+  --clock: 7rem;
+}
+.org-history .activity-history.en {
+  --meta: 23rem;
+  --clock: 9.6rem;
+}
+.org-history .activity-history > .panel-title {
+  min-height: 58px;
+  padding-block: 10px;
+}
+.org-history .activity-history .actions {
+  gap: 6px 14px;
+}
+.org-history .activity-history .btn.link svg {
+  width: 15px;
+}
+.org-history .activity-day {
+  display: grid;
+  grid-template-columns: 10rem minmax(0, 1fr);
+  padding: 8px 0;
+}
+.org-history .activity-day + .activity-day,
+.org-history .activity-older {
+  border-top: 1px solid var(--line);
+}
+.org-history .activity-day h3 {
+  position: sticky;
+  top: calc(var(--header) + 8px);
+  display: grid;
+  align-content: center;
+  align-self: start;
+  min-height: 52px;
+  margin: 0;
+  padding-left: var(--pad);
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.3;
+}
+.org-history .activity-day h3 .sub {
+  font-size: 0.86rem;
+  line-height: 1.35;
+}
+.org-history .activity-history :is(ol, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.org-history .activity-row {
+  display: grid;
+  grid-template-columns: 30px minmax(0, 1fr) var(--meta) var(--clock) 16px;
+  align-items: center;
+  column-gap: 14px;
+  width: 100%;
+  min-height: 52px;
+  padding: var(--row-pad);
+  border-radius: var(--control) 0 0 var(--control);
+  text-align: left;
+}
+.org-history .btn.activity-row {
+  justify-content: normal;
+  padding: var(--row-pad);
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+.org-history ol > li {
+  position: relative;
+}
+.org-history ol > li > .activity-row:hover {
+  background: var(--inset);
+}
+/* The line connects the symbols of one day, from the first to the last. */
+.org-history ol > li::before {
+  content: '';
+  position: absolute;
+  z-index: 1;
+  top: 0;
+  bottom: 0;
+  left: 24px;
+  width: 2px;
+  background: var(--line);
+}
+.org-history ol > li:first-child::before {
+  top: 26px;
+}
+.org-history ol > li:last-child::before {
+  bottom: calc(100% - 26px);
+}
+.org-history .activity-symbol {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  background: var(--tone-soft);
+  color: var(--tone-text);
+}
+.org-history .activity-symbol svg {
+  width: 15px;
+  height: 15px;
+}
+.org-history .activity-text {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.org-history :is(.activity-text, .activity-site) .btn.link {
+  display: inline;
+  min-height: 0;
+  padding: 0;
+  color: inherit;
+  font-size: inherit;
+  font-weight: inherit;
+  line-height: inherit;
+}
+.org-history :is(.activity-text, .activity-site) .btn.link:hover {
+  color: var(--primary);
+}
+.org-history .jobs .activity-text > :is(strong, .btn) {
+  font-weight: 480;
+}
+.org-history .more {
+  color: var(--sub);
+  font-size: 0.93rem;
+}
+.org-history .tasks .more .btn.link {
+  color: var(--fg);
+}
+.org-history .activity-meta {
+  display: grid;
+  grid-template-columns: minmax(0, 13fr) minmax(0, 10fr);
+  gap: 14px;
+  color: var(--sub);
+  font-size: 0.93rem;
+}
+.org-history :is(.activity-site, .activity-by) {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.org-history .activity-history .site-mark,
+.org-history .activity-face {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  background: var(--viz-neutral-soft);
+  color: var(--viz-neutral-text);
+  font-size: 0.76rem;
+  font-style: normal;
+  font-weight: 650;
+}
+.org-history .activity-history .activity-face {
+  border-radius: 50%;
+}
+.org-history :is(.site-mark, .activity-face) svg {
+  width: 13px;
+  height: 13px;
+}
+.org-history .activity-marks {
+  display: flex;
+  gap: 3px;
+}
+.org-history .activity-row > :is(time, .activity-range) {
+  color: var(--sub);
+  font-size: 0.93rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}
+.org-history .activity-row > svg {
+  width: 16px;
+  color: var(--sub);
+}
+.org-history .open > .activity-row > svg {
+  transform: rotate(180deg);
+}
+.org-history .activity-single {
+  padding: 0 0 8px 44px;
+}
+.org-history .activity-single .activity-row {
+  grid-template-columns: minmax(0, 1fr) var(--meta) var(--clock) 16px;
+  min-height: 38px;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
+}
+.org-history .activity-missing {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+  margin: 0;
+  padding: 8px var(--pad) 8px 54px;
+  color: var(--sub);
+  font-size: 0.93rem;
+}
+.org-history .activity-single .activity-missing {
+  padding-left: 10px;
+  border-top: 1px solid var(--line);
+}
+.org-history .activity-missing .btn.link {
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+}
+.org-history .activity-older {
+  display: flex;
+  justify-content: center;
+  padding: 14px var(--pad);
+}
+
+/* With much room the detail has its own column, so the middle of a row is not empty. */
+@container (min-width: 1600px) {
+  .org-history .activity-text:has(> .more) {
+    display: grid;
+    grid-template-columns: 17rem minmax(0, 1fr);
+    column-gap: 14px;
+  }
+}
+/* Narrower: the day becomes a heading, website and person move below the text. */
+@container (max-width: 1199px) {
+  /* The search gets its own row, the period stays with the filters. */
+  .org-history .toolbar .field.search {
+    order: 1;
+    flex: 1 1 100%;
+  }
+  .org-history .toolbar .period-picker {
+    margin-left: auto;
+  }
+  .org-history .activity-course {
+    grid-template-columns: 16rem minmax(0, 1fr);
+  }
+  .org-history .activity-history {
+    --row-pad: 8px var(--pad);
+  }
+  .org-history .activity-day {
+    display: block;
+    padding: 0 0 8px;
+  }
+  .org-history .activity-day h3 {
+    position: static;
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    min-height: 0;
+    padding: 14px var(--pad) 6px;
+  }
+  .org-history .activity-row {
+    grid-template-columns: 30px minmax(0, 1fr) auto 16px;
+    gap: 3px 12px;
+    min-height: 60px;
+    border-radius: 0;
+  }
+  .org-history .activity-row > .activity-symbol {
+    grid-column: 1;
+    align-self: start;
+  }
+  .org-history .activity-row > .activity-text {
+    grid-row: 1;
+    grid-column: 2;
+  }
+  .org-history .activity-row > :is(time, .activity-range) {
+    grid-column: 3;
+  }
+  .org-history .activity-row > svg {
+    grid-column: 4;
+  }
+  .org-history .activity-single .activity-row > .activity-text {
+    grid-column: 1;
+  }
+  .org-history .activity-single .activity-row > time {
+    grid-column: 2;
+  }
+  .org-history .activity-row > .activity-meta {
+    display: flex;
+    flex-wrap: wrap;
+    grid-row: 2;
+    grid-column: 2;
+    gap: 2px 14px;
+    font-size: 0.88rem;
+  }
+  .org-history .activity-row > :is(.activity-symbol, time, .activity-range, svg) {
+    grid-row: 1 / span 2;
+  }
+  .org-history .activity-history .site-mark,
+  .org-history .activity-history .activity-face {
+    width: 18px;
+    height: 18px;
+    font-size: 0.68rem;
+  }
+  .org-history :is(.activity-site, .activity-by) {
+    gap: 6px;
+  }
+  .org-history ol > li::before {
+    left: calc(var(--pad) + 14px);
+  }
+  .org-history ol > li:first-child::before {
+    top: 23px;
+  }
+  .org-history ol > li:last-child::before {
+    bottom: calc(100% - 23px);
+  }
+  .org-history .activity-single {
+    padding-left: calc(var(--pad) + 30px);
+  }
+  .org-history .activity-single .activity-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 54px;
+    padding-left: 12px;
+  }
+  .org-history .activity-single .activity-row > .activity-meta {
+    grid-column: 1;
+  }
+}
+@container (max-width: 49.3rem) {
+  .org-history .panel > .toolbar > .select {
+    flex: 1 1 40%;
+  }
+  .org-history .toolbar .period-picker {
+    flex: 1 1 40%;
+  }
+  .org-history .toolbar .period-picker .segment {
+    display: flex;
+    flex: 1;
+  }
+  .org-history .toolbar .period-picker .btn {
+    flex: 1;
+  }
+  .org-history .activity-course {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .org-history .activity-sums {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .org-history .day-chart {
+    padding: 22px var(--pad) 12px 12px;
+  }
+  .org-history .day-chart-area {
+    min-height: 180px;
+  }
+  .org-history .toolbar .period-picker .btn {
+    padding-inline: 4px;
+  }
+  /* Website and person use the full width below text and time. */
+  .org-history ol > li > .activity-row > .activity-meta {
+    grid-column: 2 / -1;
+  }
+  .org-history ol > li > .activity-row > :is(time, svg) {
+    grid-row: 1;
+    align-self: start;
+  }
+  /* The open list shows the time of every job. */
+  .org-history .activity-row > .activity-range,
+  .org-history .day-chart-axis .second {
+    display: none;
+  }
+}

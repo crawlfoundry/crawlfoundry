@@ -35,6 +35,7 @@ import {
   ListMutationResult,
   Filter,
   ImportKeywords,
+  ImportResult,
   ModifyKeywords,
   AddReading,
   MutationResult,
@@ -587,7 +588,7 @@ export function keywordRoutes(
         async (c) =>
           respond(
             c,
-            MutationResult,
+            ImportResult,
             await importKeywords(
               db,
               await actor(c.req.raw),

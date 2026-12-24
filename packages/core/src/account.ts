@@ -1,6 +1,17 @@
-import { AccountChange, type AccountResult, type AccountState } from '@crawlfoundry/contracts/account'
+import { randomBytes } from 'node:crypto'
+import {
+  AccountChange,
+  EmailConfirmation,
+  type AccountResult,
+  type AccountSessions,
+  type AccountState,
+  type EmailConfirmed,
+} from '@crawlfoundry/contracts/account'
 import { account, type Database, type Principal, type Tx } from '@crawlfoundry/database'
-import { Fault } from './access.ts'
+import { digest, Fault } from './access.ts'
+import { device } from './device.ts'
+import { enqueueMail } from './mail.ts'
+import { changedText, emailText, link, takenText } from './person-mail.ts'
 
 type Passwords = {
   verifyPassword: (input: { hash: string; password: string }) => Promise<boolean>
@@ -14,6 +25,62 @@ function visible(state: AccountState, demo: boolean): AccountState {
 export async function personalAccount(db: Database, actor: Principal, demo: boolean) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   return visible(await db.read(actor, account.read), demo)
+}
+
+export async function personalSessions(db: Database, actor: Principal): Promise<AccountSessions> {
+  if (actor.kind !== 'session') throw new Fault('forbidden')
+  const rows = await db.read(actor, account.sessions)
+  return { sessions: rows.map(({ agent, ...row }) => ({ ...row, device: device(agent) })) }
+}
+
+// The answer is the same whether or not the address belongs to somebody else.
+async function requestEmail(
+  db: Database,
+  actor: Principal,
+  input: Extract<AccountChange, { action: 'email' }>,
+  passwords: Passwords,
+  origin: string,
+): Promise<AccountState | 'current' | 'same' | null> {
+  const previousHash = await db.read(actor, account.credential)
+  if (!(await passwords.verifyPassword({ hash: previousHash, password: input.current })))
+    return 'current'
+  const token = randomBytes(32).toString('base64url')
+  const ticket = digest(token)
+  return db.write(actor, async (tx, queue) => {
+    const status = await account.requestEmail(tx, input.email, previousHash, ticket)
+    if (status === 'conflict') return null
+    if (status === 'same') return status
+    if (status === 'rate_limited') throw new Fault(status, { retryAfter: 60 })
+    if (status === 'mail_unavailable') throw new Fault(status)
+    const queued = await enqueueMail(tx, queue, {
+      key: 'email-change:' + ticket,
+      to: input.email,
+      ...(status === 'sent'
+        ? {
+            subject: 'Crawl Foundry: E-Mail-Adresse bestätigen / confirm your address',
+            text: emailText(link(origin, '/email', token)),
+          }
+        : { subject: 'Crawl Foundry: Deine E-Mail-Adresse / your address', text: takenText }),
+    })
+    if (!queued) throw new Fault('mail_unavailable')
+    return account.read(tx)
+  })
+}
+
+// Without a session. The old address learns that it no longer counts.
+export async function confirmEmail(db: Database, body: EmailConfirmation): Promise<EmailConfirmed> {
+  const ticket = digest(EmailConfirmation.parse(body).token)
+  return db.entry(async (tx) => {
+    const changed = await account.confirmEmail(tx, ticket)
+    if (!changed) throw new Fault('not_found')
+    await enqueueMail(tx, db.queue, {
+      key: 'email-changed:' + ticket,
+      to: changed.previous,
+      subject: 'Crawl Foundry: E-Mail-Adresse geändert / address changed',
+      text: changedText,
+    })
+    return { email: changed.email }
+  })
 }
 
 // The original selection total can only narrow admission. The server still
@@ -31,6 +98,8 @@ export async function changeAccount(
   input: AccountChange,
   demo: boolean,
   passwords: Passwords,
+  // Where mailed links lead. Without it the address cannot change.
+  origin?: string,
 ): Promise<AccountResult> {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const change = AccountChange.parse(input)
@@ -47,6 +116,16 @@ export async function changeAccount(
     }
     const replacement = await passwords.hashPassword(change.password)
     state = await account.update(db, actor, { action: 'password', previousHash, replacement })
+  } else if (change.action === 'email') {
+    if (demo) throw new Fault('forbidden')
+    if (!origin) throw new Fault('mail_unavailable')
+    const result = await requestEmail(db, actor, change, passwords, origin)
+    if (typeof result === 'string') return { ok: false, issue: result }
+    state = result
+  } else if (change.action === 'endSession') {
+    state = await account.endSession(db, actor, change.id)
+  } else if (change.action === 'cancelEmail') {
+    state = await account.cancelEmail(db, actor)
   } else {
     state = await account.update(db, actor, change)
   }

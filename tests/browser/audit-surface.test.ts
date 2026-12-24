@@ -1,15 +1,16 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { readFile } from 'node:fs/promises'
-import { chromium, type Locator, type Page } from 'playwright'
+import type { Locator, Page } from 'playwright'
 import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
-import { openDatabase } from '@crawlfoundry/database'
+import { installation, openDatabase } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { getOperation, policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 import { analyticsFixture } from '../tracking.ts'
@@ -34,12 +35,12 @@ async function auditCsv(page: Page, choice: string, trigger?: Locator) {
 
 await test('seven audit views, sample isolation, checked pages, link navigation and comparison', async () => {
   await using t = await local({ web: true })
-  const browser = await chromium.launch()
+  const browser = await launch()
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
   const page = await context.newPage()
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(20_000)
   const errors: string[] = []
   let started = 0
   page.on('pageerror', (error) => errors.push(error.message))
@@ -465,11 +466,11 @@ await test('captured HTML drives the technical inventory, structured history, di
   }
   const before = await run(false)
   const after = await run(true)
-  const browser = await chromium.launch()
+  const browser = await launch()
   cleanup.defer(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
   const page = await context.newPage()
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(20_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('request', (req) => {
@@ -703,6 +704,11 @@ await test('captured HTML drives the technical inventory, structured history, di
   await click('Dark theme')
   await show('Link changes')
   await inspect('link changes EN dark')
+  // Without the fetch service its notice replaces the start and stays inside the page head.
+  await installation.heartbeat(worker, false)
+  await page.goto(page.url())
+  await page.locator('.page-actions').getByText('HTTPS lab unavailable', { exact: true }).waitFor()
+  await inspect('unavailable crawl')
   assert.deepEqual(errors, [])
 })
 
@@ -796,7 +802,7 @@ await test('field metrics use the connected website and stored period without tr
     old.source.snapshot.vitals = { lcp, inp, cls, count }
     return intercept.fulfill({ response, json: old })
   })
-  await page.reload()
+  await page.goto(page.url())
   await visible(
     'This saved report only contains site-wide values. Daily trends, devices and sample sizes by metric are unavailable.',
   )

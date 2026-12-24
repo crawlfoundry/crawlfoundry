@@ -10,12 +10,11 @@ import { agentKey, providerHub, providerSettingsService } from '@crawlfoundry/co
 import { StartAccepted } from '@crawlfoundry/core/tasks'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { agents, listScopes, openDatabase } from '@crawlfoundry/database'
-import { migrate } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
 import { createApp } from '@crawlfoundry/server/app'
 import { agentProfile } from '@crawlfoundry/worker/agent'
 import { sampleSource } from '@crawlfoundry/worker/sample'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { standard } from '../setup.ts'
 import { agent } from './action-agent-fixture.ts'
 import { isolatedAgent } from './sandbox-access-fixture.ts'
@@ -24,10 +23,8 @@ export async function directTaskFixture(
   stack: AsyncDisposableStack,
   github?: Parameters<typeof createApp>[0]['github'],
 ) {
-  const pg = stack.use(await disposablePostgres())
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  await migrate(urls.migrate, epoch, policy)
+  const pg = stack.use(await sharedPostgres())
+  const { urls, epoch } = await pg.live()
   const { owner, reader, a, b, org } = await seed(urls.migrate, epoch)
   const admin = new Client({ connectionString: urls.migrate })
   await admin.connect()

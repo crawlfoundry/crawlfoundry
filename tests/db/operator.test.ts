@@ -28,7 +28,8 @@ import { hashPassword, sessions } from '@crawlfoundry/server/auth'
 import { prepare, processAudit } from '@crawlfoundry/core/worker'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { setup, standard } from '../setup.ts'
-import { disposablePostgres, secret } from '../../tools/postgres.ts'
+import { secret } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { preflightRoles, RoleEvidence } from '../../deploy/recovery-roles.ts'
 const origin = 'http://127.0.0.1:3100'
@@ -98,7 +99,7 @@ await test('local account and credential commands require a precise actor, works
 })
 
 await test('unconfirmed recovery has no operator, active password or job release and only a reconciled owner can start again', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const original = await testDatabase(pg)
   const f = await seed(original.urls.migrate, original.epoch, {
     passwordHash: await hashPassword(secret()),
@@ -401,7 +402,7 @@ await test('unconfirmed recovery has no operator, active password or job release
 })
 
 await test('an interrupted empty bootstrap can be resumed in the same epoch', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const db = await pg.create()
   await migrate(db.urls.migrate, db.epoch, policy, { baseline: true })
   await migrate(db.urls.migrate, db.epoch, policy)
@@ -409,7 +410,7 @@ await test('an interrupted empty bootstrap can be resumed in the same epoch', as
 })
 
 await test('a broken migration after quarantine cannot revive a previous setup code', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const db = await pg.create()
   await migrate(db.urls.migrate, db.epoch, policy)
   await issueCode(db.urls.migrate, db.epoch)

@@ -4,7 +4,7 @@
 # Each replica runs one measurement at a time (slots: 1) so pages never contend
 # for CPU. Scale out by raising CF_LAB_REPLICAS and listing every replica by its
 # container name in CF_LAB_URLS. Drop private, link-local, metadata and own ranges on the host
-# firewall for crawl-egress as well (docs/lab.md).
+# firewall for crawl-egress as well (docs/public/renderer.md).
 services:
   lab:
     image: ${CF_LAB_IMAGE:?}

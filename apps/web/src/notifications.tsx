@@ -1,14 +1,17 @@
 import { useEffect, useRef, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import type { NotificationItem } from '@crawlfoundry/contracts/automation'
-import type { AccessNotice } from '@crawlfoundry/contracts/access-requests'
+import type { AccessNotice, SpendingNotice } from '@crawlfoundry/contracts/access-requests'
 import { Button, Icon } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { accessNoticeApi } from './access-request-api.ts'
 import { useAccessNotices } from './access-request.ts'
+import { notificationText } from './automation-alert-text.ts'
 import { automationApi, siteAccess, useOrganizationNotifications } from './automation-api.ts'
+import { toolRoute } from './automation-job-backref.tsx'
 import { displayDate, useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
+import { euro } from './order-money.tsx'
 
 const events = {
   finished: 'autoEventFinished',
@@ -19,6 +22,11 @@ const events = {
 const shown = 12
 const levels = { customer: 'tmCustomer', read: 'tmRead', edit: 'tmEdit', manage: 'tmManage' } as const
 const notices = { asked: 'ntAsked', approved: 'ntApproved', declined: 'ntDeclined' } as const
+const allowed = {
+  asked: ['ntSpendAsked', 'ntSpendAskedAll'],
+  approved: ['ntSpendApproved', 'ntSpendApprovedAll'],
+  declined: ['ntDeclined', 'ntDeclined'],
+} as const
 type Entry = {
   id: string
   at: number
@@ -33,7 +41,7 @@ type Entry = {
 
 // The bell of the top bar: every notification of the schedules the member may
 // see, across organizations and websites, and access requests to answer or
-// answered. A row leads to the website's schedules or to the team.
+// answered. A row leads to the results or schedules of its tool, or to the team.
 export function NotificationBell() {
   const { t, data, locale, go, href, openSite } = useSessionPage()
   const [open, setOpen] = useState(false)
@@ -46,7 +54,9 @@ export function NotificationBell() {
   const items = query.data?.items ?? []
   const access = useAccessNotices()
   const asks = access.data?.items ?? []
-  const unread = (query.data?.unreadCount ?? 0) + (access.data?.unread ?? 0)
+  const spending = access.data?.spending ?? []
+  const unread =
+    (query.data?.unreadCount ?? 0) + (access.data?.unread ?? 0) + (access.data?.spendingUnread ?? 0)
 
   useEffect(() => {
     if (!open) return
@@ -82,7 +92,7 @@ export function NotificationBell() {
     await queries.invalidateQueries({ queryKey: ['automation-org-notifications'] })
     await queries.invalidateQueries({ queryKey: ['automation-notifications'] })
   }
-  async function readAccess(list: AccessNotice[]) {
+  async function readAccess(list: (AccessNotice | SpendingNotice)[]) {
     const ids = list.filter((item) => !item.read).map((item) => item.id)
     if (!ids.length) return
     setProblem(undefined)
@@ -103,14 +113,17 @@ export function NotificationBell() {
       scope.kind === 'site' ? data.sites.find((s) => s.workspaceId === scope.workspaceId) : undefined
     return site
       ? { href: href('/dashboard', { site: site.workspaceId }), open: () => openSite(site) }
-      : { href: href('/org', { org }), open: () => go('/org', { org }) }
+      : { href: href('/dashboard', { org }), open: () => go('/dashboard', { org }) }
   }
   const target = (item: NotificationItem) => {
     const site = data.sites.find((s) => s.workspaceId === item.workspaceId)
+    // A crossed limit leads to the results of its tool, everything else to its schedules.
+    const route = toolRoute(item.toolKind)
+    const view = item.event === 'threshold_reached' ? {} : { ansicht: 'automation' as const }
     return site
       ? {
-          href: href('/audit', { site: site.workspaceId, ansicht: 'automation' }),
-          open: () => openSite(site, '/audit', { ansicht: 'automation' }),
+          href: href(route, { site: site.workspaceId, ...view }),
+          open: () => openSite(site, route, view),
         }
       : {
           href: href('/dashboard', { ansicht: 'planned' }),
@@ -128,12 +141,27 @@ export function NotificationBell() {
       ...accessTarget(item),
       mark: () => readAccess([item]),
     })),
+    ...spending.map((item) => ({
+      id: item.id,
+      at: item.at,
+      unread: !item.read,
+      title:
+        item.maximumCents === null
+          ? t(allowed[item.kind][1], { name: item.person })
+          : t(allowed[item.kind][0], { name: item.person, limit: euro(item.maximumCents, locale) }),
+      hint: item.reason ?? '',
+      detail: [item.organization, item.reason].filter(Boolean).join(' · '),
+      // The team list shows the request to decide or the own new allowance.
+      href: href('/org/team', { org: item.organizationId }),
+      open: () => go('/org/team', { org: item.organizationId }),
+      mark: () => readAccess([item]),
+    })),
     ...items.map((item) => ({
       id: item.id,
       at: item.createdAt,
       unread: item.readAt === null,
       title: item.scheduleName + ' · ' + t(events[item.event]),
-      hint: item.message,
+      hint: notificationText(item, locale, t),
       detail: item.domain ?? '',
       ...target(item),
       mark: () => read([item]),
@@ -186,7 +214,7 @@ export function NotificationBell() {
               variant="link"
               disabled={!unread}
               onClick={() => {
-                Promise.all([read(items), readAccess(asks)]).catch(() => undefined)
+                Promise.all([read(items), readAccess([...asks, ...spending])]).catch(() => undefined)
               }}
             >
               {t('autoMarkAllRead')}

@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Loading, Notice, Button } from '@crawlfoundry/ui'
 import { usePage, useSessionPage } from './context.ts'
 import { errorLabel, RequestError } from './api.ts'
+import { OwnLimit } from './team-spending-request.tsx'
 import { LoadProblem, ProblemReference, useCommand as useAction } from './evidence.tsx'
 
 export function useSiteQuery<T>(
@@ -78,21 +79,42 @@ export function ResultPanel<T>({
 export function useCommand(scope?: string) {
   const { t } = useSessionPage()
   const { run, error, busy, dismiss, retry, retryable } = useAction(scope)
-  const problem =
+  // A closed sale refuses the same purchase again, so its window only offers the way out.
+  const saleClosed = error instanceof RequestError && error.reason === 'sale_closed'
+  const show = (close: () => void) =>
     error && retryable ? (
       <LoadProblem error={error} retry={retry} />
     ) : error ? (
-      <Notice
-        alert
-        tone="red"
-        title={t(
-          error instanceof RequestError && error.code === 'too_large' ? 'kwTooLarge' : errorLabel(error),
-        )}
-        description={
-          error instanceof RequestError && error.id ? <ProblemReference error={error} /> : null
-        }
-        action={<Button onClick={dismiss}>{t('close')}</Button>}
-      />
+      <OwnLimit error={error} close={dismiss}>
+        <Notice
+          alert
+          tone="red"
+          title={t(
+            error instanceof RequestError && error.code === 'too_large'
+              ? 'kwTooLarge'
+              : errorLabel(error),
+          )}
+          description={
+            error instanceof RequestError && error.id ? <ProblemReference error={error} /> : null
+          }
+          action={<Button onClick={close}>{t('close')}</Button>}
+        />
+      </OwnLimit>
     ) : null
-  return { run, pending: busy, retryable, clear: dismiss, problem, error }
+  // Inside a purchase window. After a closed sale the button in the notice closes the window.
+  const problemIn = (leave: () => void) =>
+    show(() => {
+      dismiss()
+      if (saleClosed) leave()
+    })
+  return {
+    run,
+    pending: busy,
+    retryable,
+    clear: dismiss,
+    problem: show(dismiss),
+    problemIn,
+    saleClosed,
+    error,
+  }
 }

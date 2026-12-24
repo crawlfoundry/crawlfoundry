@@ -3,7 +3,7 @@ import { z } from 'zod'
 // The one catalog of request errors (docs/adr/0013-errors.md). A code names the
 // kind of remedy, never the place that raised it. Codes are never renamed or
 // reused. Add one only when callers must react differently, and update the
-// rule, both languages and docs/errors.md with it. Details go into typed
+// rule, both languages and docs/public/errors.md with it. Details go into typed
 // fields, never into messages.
 export const ErrorCode = z.enum([
   'invalid_request',
@@ -15,13 +15,19 @@ export const ErrorCode = z.enum([
   'duplicate',
   // A capacity is full: entries, parallel runs or a budget. Waiting does not help.
   'limit_reached',
+  // The person may not spend this amount from the organization's balance.
+  'spending_limit',
   // Too many requests in a short time. The same request works after retryAfter.
   'rate_limited',
   // Too many unconfirmed price quotes are open. They expire on their own within minutes.
   'quotes_open',
+  // The action sends an email, but the installation has no mail server.
+  'mail_unavailable',
   'detail_expired',
   'recovery_required',
   'unavailable',
+  // A background service of the installation is not running. Its operator has to start it.
+  'service_stopped',
   'internal_error',
   'too_large',
   'unsupported_version',
@@ -42,11 +48,14 @@ export const errorRules = {
   conflict: { status: 409, retry: 'reload', title: 'State changed' },
   duplicate: { status: 409, retry: 'no', title: 'Already exists' },
   limit_reached: { status: 409, retry: 'no', title: 'Limit reached' },
+  spending_limit: { status: 403, retry: 'no', title: 'Spending not permitted' },
   rate_limited: { status: 429, retry: 'later', title: 'Too many requests', retryAfter: 60 },
   quotes_open: { status: 429, retry: 'later', title: 'Too many open quotes', retryAfter: 60 },
+  mail_unavailable: { status: 409, retry: 'no', title: 'Email is not set up' },
   detail_expired: { status: 410, retry: 'no', title: 'Details expired' },
   recovery_required: { status: 503, retry: 'later', title: 'Installation locked', retryAfter: 60 },
   unavailable: { status: 503, retry: 'later', title: 'Temporarily unavailable', retryAfter: 30 },
+  service_stopped: { status: 503, retry: 'later', title: 'Service not running', retryAfter: 60 },
   internal_error: { status: 500, retry: 'now', title: 'Internal error' },
   too_large: { status: 413, retry: 'no', title: 'Request too large' },
   unsupported_version: { status: 400, retry: 'no', title: 'Unsupported version' },
@@ -60,7 +69,8 @@ export const FieldIssue = z.strictObject({ path: z.string().max(200), issue: z.s
 export type FieldIssue = z.infer<typeof FieldIssue>
 // Why a request met changed state, for callers that react differently.
 // already_sent: the paid request already went to the supplier and can no longer be stopped.
-export const ConflictReason = z.enum(['already_sent'])
+// sale_closed: the operator closed the sale of this data. Nothing was reserved or charged.
+export const ConflictReason = z.enum(['already_sent', 'sale_closed'])
 export type ConflictReason = z.infer<typeof ConflictReason>
 // RFC 9457 problem details. `error` is the field clients branch on. The server
 // always sends type, title, status and retry. They stay optional here so that

@@ -75,6 +75,7 @@ const reasons = {
   account_quota_exceeded: 'autoReasonAccountQuota',
   run_cap_exceeded: 'autoReasonRunCap',
   month_cap_exceeded: 'autoReasonMonthCap',
+  total_cap_exceeded: 'vsReasonTotalCap',
   budget_counter_exceeded: 'autoReasonMonthCap',
   insufficient_balance: 'autoReasonBalance',
   permission: 'autoReasonPermission',
@@ -92,6 +93,13 @@ const reasons = {
   site_unavailable: 'autoReasonSiteUnavailable',
   paused: 'autoReasonPaused',
   start_error: 'autoReasonStartError',
+  no_price: 'autoReasonNoPrice',
+  denied: 'autoReasonDenied',
+  order_open: 'autoReasonOrderOpen',
+  order_failed: 'autoReasonOrderFailed',
+  order_cancelled: 'autoReasonOrderFailed',
+  order_removed: 'autoReasonOrderFailed',
+  order_unresolved: 'autoReasonOrderUnresolved',
   selection: 'autoReasonSelection',
   report_missing: 'autoReasonReportMissing',
   report_rhythm: 'autoReasonReportRhythm',
@@ -99,6 +107,9 @@ const reasons = {
   report_skipped: 'autoReasonReportSkipped',
   report_removed: 'autoReasonReportMissing',
   edition_exists: 'autoReasonEditionExists',
+  no_prompts: 'vsReasonNoPrompts',
+  sale_closed: 'vsReasonSaleClosed',
+  no_answers: 'vsReasonNoAnswers',
 } as const
 export function runReason(reason: string, t: Translate): string {
   const key = reasons[reason as keyof typeof reasons]
@@ -160,6 +171,17 @@ export function formatScope(scope: ScheduleScope, locale: Locale): string {
             : `${scope.keywordIds?.length ?? 0} Keywords`
     return `${src} · Top ${scope.depth}`
   }
+  if (scope.kind === 'visibility') {
+    const de = locale === 'de'
+    const questions =
+      scope.prompts === 'tracked'
+        ? de
+          ? 'Alle beobachteten Fragen'
+          : 'All tracked questions'
+        : `${scope.promptIds?.length ?? 0} ${de ? 'Fragen' : 'questions'}`
+    return `${questions} · ${scope.providers.length} ${de ? 'Anbieter' : 'providers'}`
+  }
+  if (scope.kind === 'links') return locale === 'de' ? 'Verweisende Domains' : 'Referring domains'
   if (scope.kind === 'reports') return locale === 'de' ? 'Berichtsausgabe' : 'Report edition'
   return scope.label || scope.domain || scope.reportType || scope.kind
 }

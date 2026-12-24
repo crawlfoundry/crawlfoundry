@@ -50,11 +50,18 @@ export const MarketQuote = z
   .refine((q) => (q.documentId !== null || q.pending) === (q.maximumCents === 0))
   .refine((q) => reportFits(q.kind, q.report))
 export type MarketQuote = z.infer<typeof MarketQuote>
+// Everything one click orders. The order list shows it as one entry.
+export const OrderBundle = z.strictObject({
+  id: z.uuid(),
+  kind: z.enum(['domain', 'links', 'competitors', 'missing']),
+})
+export type OrderBundle = z.infer<typeof OrderBundle>
 export const ConfirmMarket = z.strictObject({
   ...key,
   maximumCents: key.maximumCents.positive(),
   externalUsd: usd.optional(),
   confirmed: z.literal(true),
+  bundle: OrderBundle.optional(),
 })
 export type ConfirmMarket = z.infer<typeof ConfirmMarket>
 export const MarketOrder = z

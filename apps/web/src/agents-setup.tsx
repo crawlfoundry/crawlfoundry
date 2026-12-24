@@ -1,119 +1,344 @@
-import { useState } from 'react'
-import { agentCatalog, AgentType, type AgentId, type Environment } from '@crawlfoundry/contracts/agents'
-import { Button, Check, Icon, PageHeader, Panel } from '@crawlfoundry/ui'
+import './agents.css'
+import { useState, type ReactNode } from 'react'
+import type { AgentModelsView, ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
+import type { PackageId } from '@crawlfoundry/contracts/access'
+import type { AgentsView } from '@crawlfoundry/contracts/agents'
+import { SaveDocument } from '@crawlfoundry/contracts/documents'
+import { Button, EmptyState, GhostGrid, GhostList, Icon, PageHeader, Panel } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useCommand } from './evidence.tsx'
-import { useAgentCommands, useAgents } from './action-api.ts'
-import { AiPlans } from './agents-connections.tsx'
 import {
-  AgentProblem,
-  BudgetField,
-  budgetCents,
-  EnvironmentChoice,
-  environmentLabel,
-  useBudgetInput,
-} from './agents-dialogs.tsx'
-import { agentName, agentRole } from './agents-labels.ts'
+  useAgentCommands,
+  useAgentModels,
+  useAgents,
+  useReadiness,
+  type Readiness,
+} from './action-api.ts'
+import { useReadFailure } from './action-failure.tsx'
+import { ComputerPanel, useComputer } from './agent-computer.tsx'
+import { agentsWithoutModel, ModelPool, useModelSummary, type TeamModel } from './agent-models.tsx'
+import { AgentProblem } from './agents-dialogs.tsx'
+import { CompanyBrief, useBrief } from './company-brief.tsx'
+import { useCompany, useCompanyCommands } from './company-profile-api.ts'
+import { StartNow } from './task-dialogs.tsx'
+import { taskTitle } from './task-card.tsx'
+import {
+  keepDraft,
+  modelPool,
+  newDraft,
+  patchDraft,
+  teamChanges,
+  teamRows,
+  useSetupDraft,
+} from './agents-draft.ts'
+import type { DraftFile, Pool, SetupDraft } from './agents-draft.ts'
+import { environmentLabel, euro } from './agents-labels.ts'
+import { PlaceChoice, PlaceProblem, PlaceSummary, placeBlock } from './agents-place.tsx'
+import {
+  ModelNews,
+  NextSteps,
+  teamModels,
+  TeamBrief,
+  TeamCosts,
+  TeamList,
+  TeamSources,
+} from './agents-setup-parts.tsx'
+import { useLocked } from './empty-state-owner.tsx'
 import type { Label } from './messages.ts'
 
 const steps = [
-  ['agWhere', 'agStepWhere'],
-  ['agConnectAi', 'agStepAi'],
-  ['agYourTeam', 'agStepTeam'],
+  ['agStepPlace', 'agAskPlace'],
+  ['agStepTeam', 'agAskTeam'],
+  ['agStepConfirm', 'agAskConfirm'],
 ] as const satisfies [Label, Label][]
-const standard = AgentType.options.filter((type) => agentCatalog[type].standard)
 
-// Three steps: where the agents work, which AI they use and who is in the team.
-// GitHub joins as a step once agents may change code (phase B).
-export function AgentSetup() {
+// One draft per website and session. The plan offers to continue it.
+export function useSetupKey() {
+  const { site, data } = usePage()
+  return data.identity.session + ':' + site.workspaceId
+}
+
+function Head({ changing }: { changing: boolean }) {
   const { t, site, openSite } = usePage()
-  const agents = useAgents()
-  const commands = useAgentCommands()
-  const command = useCommand('agent-setup')
-  const view = agents.data?.view
-  const [step, setStep] = useState(0)
-  const [budget, setBudget] = useBudgetInput()
-  const cents = budgetCents(budget)
-  const [kind, setKind] = useState<Environment>()
-  const environment = kind ?? view?.environment.kind ?? 'crawlfoundry'
-  const existing = new Set(view?.agents.filter((a) => a.state !== 'removed').map((a) => a.type))
-  const [team, setTeam] = useState<Set<AgentType>>(() => new Set(standard))
-  const picked = standard.filter((type) => team.has(type) && !existing.has(type))
-  const fixed = view?.models.find((model) => model.available)
-  const back = () => openSite(site, '/action', { action: 'agenten' })
-  async function start() {
-    if (view && environment !== view.environment.kind)
-      await commands.environment({ kind: environment, revision: view.environment.revision })
-    for (const type of picked) {
-      // The strategist needs a fixed model. Without one it joins later.
-      if (type === 'strategist' && !fixed) continue
-      await commands.configure({
-        agentId: crypto.randomUUID() as AgentId,
-        type,
-        workspaceId: null,
-        name: null,
-        instructions: '',
-        workTypes: [],
-        pace: type === 'strategist' || type === 'reviewer' ? 'weekly' : 'daily',
-        state: 'active',
-        budgetCents: cents ?? 0,
-        model:
-          type === 'strategist' && fixed
-            ? {
-                policy: 'fixed',
-                fixedModel: {
-                  provider: fixed.provider,
-                  model: fixed.model,
-                  ...(fixed.connectionId ? { connectionId: fixed.connectionId } : {}),
-                },
-              }
-            : { policy: 'auto' },
-      })
-    }
-  }
-  const summary = [
-    t(environmentLabel[environment][0]),
-    t('agOurAgent'),
-    t('agTeamCount', { count: picked.length + existing.size }),
-  ]
+  return (
+    <PageHeader
+      lead={
+        <Button
+          icon="left"
+          variant="ghost"
+          className="icon-only"
+          aria-label={t('agBack')}
+          title={t('agBack')}
+          onClick={() => openSite(site, '/action', { action: changing ? 'agenten' : 'plan' })}
+        />
+      }
+      title={t(changing ? 'agChangeTeam' : 'agSetUp')}
+    />
+  )
+}
+
+// Three steps: where the team works, who joins at which cost, and one look at
+// everything before it is saved.
+export function AgentSetup() {
+  const { t, site } = usePage()
+  const query = useAgents()
+  const view = query.data?.view
+  // The steps wait for it, so a notice above them never moves them.
+  const readiness = useReadiness(!!view?.canManage)
+  const models = useAgentModels(!!view?.canManage)
+  const checking = readiness.isLoading || models.isLoading
+  const locked = useLocked(!!view && !view.canManage, 'settings', {
+    organizationId: site.organizationId,
+  })
+  const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
+  if (view?.canManage && !checking)
+    return <Setup view={view} readiness={readiness.data?.readiness} models={models.data?.models} />
   return (
     <div className="stack ac-center ac-setup">
-      <PageHeader
-        lead={
-          <Button
-            icon="left"
-            variant="ghost"
-            className="icon-only"
-            aria-label={t('acAgents')}
-            title={t('acAgents')}
-            onClick={back}
-          />
+      <Head changing={false} />
+      <EmptyState
+        state={query.isPending || checking ? 'running' : query.isError ? 'failed' : 'locked'}
+        title={
+          query.isError
+            ? failure.title
+            : t(query.isPending || checking ? 'loading' : view ? 'agNoTeam' : 'acNotReady')
         }
-        title={t('agSetUpTitle')}
-        actions={
-          step === steps.length - 1 &&
-          site.canStart && (
-            <Button
-              variant="primary"
-              icon="check"
-              disabled={
-                command.busy ||
-                (!picked.length && environment === view?.environment.kind) ||
-                (picked.length > 0 && cents === null)
-              }
-              onClick={() => command.run(start, back)}
-            >
-              {t('agStart')}
-            </Button>
-          )
+        {...(query.isError && {
+          action: failure.action,
+          fine: failure.fine,
+          reference: failure.reference,
+        })}
+        ask={locked.ask}
+        backdrop={
+          <GhostGrid columns="repeat(2, minmax(0, 1fr))">
+            <GhostList label={t('agStepPlace')} rows={3} />
+            <GhostList label={t('agStepTeam')} rows={5} />
+          </GhostGrid>
         }
       />
+    </div>
+  )
+}
+
+const stuck = (pool: Pool, team: TeamModel[]) =>
+  agentsWithoutModel(pool.view, pool.selection, team).length > 0
+
+type FirstTask = { packageId: PackageId; title: string }
+// Starting the team with the text on screen confirms it as the company profile,
+// and the team plans at once. Otherwise the strategist reads the website first
+// and plans after a person confirmed its proposal. An older server has no
+// profile and plans at once.
+function useCompanyStep({
+  shown,
+  starts,
+  changing,
+  selection,
+  draft,
+  change,
+}: {
+  shown: boolean
+  starts: boolean
+  changing: boolean
+  selection: ModelSelection | null
+  draft: SetupDraft
+  change: (patch: Partial<SetupDraft>) => void
+}) {
+  const { t, site, client } = usePage()
+  const commands = useAgentCommands()
+  const { analyse, confirm } = useCompanyCommands()
+  const company = useCompany().data?.company
+  const readsFirst = !!company && !company.profile
+  // A waiting proposal is reviewed in the plan and never written over.
+  const open = readsFirst && !company.proposal
+  // Once confirmed, the text stays on screen until the whole team is saved.
+  const [held, hold] = useState(false)
+  const active = held || (open && !changing && site.modules?.includes('knowledge') === true)
+  const brief = useBrief({ enabled: active && shown, held, selection, draft, change })
+  // Without a start only words the person wrote count.
+  const text = !brief.loading && (starts || brief.edited) ? brief.text.trim() : ''
+  // The strategist plans a task nobody works on yet. Its price is confirmed like
+  // every other one. Without such a task the team starts with its next plan.
+  async function openTask(): Promise<FirstTask | undefined> {
+    const { packages } = await client.packages(new AbortController().signal)
+    const task = packages.find(
+      (row) => row.state === 'open' && row.packageId !== company?.analysis && !row.agentWork?.assignment,
+    )
+    if (!task) return undefined
+    await commands.quote(task.packageId)
+    return { packageId: task.packageId, title: taskTitle(t, task).title }
+  }
+  async function analysis(): Promise<FirstTask | undefined> {
+    // Without a site audit there is nothing to read, and a run would still cost.
+    if (!open || !site.latest) return undefined
+    return { packageId: await analyse(), title: t('fpTitle') }
+  }
+  return {
+    // What happens after the start, when nothing is confirmed here.
+    readsFirst: readsFirst && !active,
+    active,
+    brief,
+    held,
+    async confirm() {
+      if (!text) return
+      const { id, filled } = brief
+      change({ brief: { id, text, ...(filled && { found: true }) } })
+      hold(true)
+      await confirm(id, text).catch((error: unknown) => {
+        hold(held)
+        throw error
+      })
+    },
+    // The team is saved by now. Without this task the plan offers it again.
+    first: async () => (starts ? (text ? openTask() : analysis()).catch(() => undefined) : undefined),
+  }
+}
+
+function CompanyStep({
+  company: { active, held, brief },
+  draft,
+  change,
+  busy,
+}: {
+  company: ReturnType<typeof useCompanyStep>
+  draft: SetupDraft
+  change: (patch: Partial<SetupDraft>) => void
+  busy: boolean
+}) {
+  return active ? (
+    <CompanyBrief brief={brief} draft={draft} change={change} disabled={busy || held} />
+  ) : (
+    <TeamBrief draft={draft} change={change} disabled={busy} />
+  )
+}
+
+const notesOf = (draft: SetupDraft, title: string): DraftFile[] => {
+  const content = draft.goals.text.trim()
+  return [...(content ? [{ id: draft.goals.id, title, content, origin: null }] : []), ...draft.files]
+}
+
+function Setup({
+  view,
+  readiness,
+  models,
+}: {
+  view: AgentsView
+  readiness: Readiness | null | undefined
+  models: AgentModelsView | null | undefined
+}) {
+  const { t, locale, site, openSite, client } = usePage()
+  const commands = useAgentCommands()
+  const command = useCommand('agent-setup')
+  const key = useSetupKey()
+  const [initial] = useState(() => newDraft(view))
+  const draft = useSetupDraft(key) ?? initial
+  const change = (patch: Partial<SetupDraft>) => patchDraft(key, initial, patch)
+  const place = draft.place ?? view.environment.kind
+  const own = useComputer(place === 'own_computer')
+  const block = placeBlock(view, place, readiness, own)
+  const paid = place === 'crawlfoundry'
+  // The own computer brings its models along.
+  const pool = paid ? modelPool(models, draft) : undefined
+  const modelSummary = useModelSummary()
+  const rows = teamRows(view, draft, pool)
+  const team = rows.filter((row) => row.on)
+  const cents = team.reduce((sum, row) => sum + row.budgetCents, 0)
+  const updates = teamChanges(rows, paid)
+  const changing = rows.some((row) => row.saved)
+  const step = Math.min(draft.step, steps.length - 1)
+  const noModel = !!pool && draft.models === null
+  const noTotal = paid && draft.total === null
+  const wrong = noModel || noTotal || (!!pool && stuck(pool, teamModels(t, team)))
+  const [starting, begin] = useState<FirstTask>()
+  function leave() {
+    keepDraft(key, undefined)
+    openSite(site, '/action', { action: 'plan' })
+  }
+  const knowledge = site.modules?.includes('knowledge') === true
+  const notes = knowledge ? notesOf(draft, t('agGoalsTitle')) : []
+  const starts = !block && !changing
+  const company = useCompanyStep({
+    shown: step === steps.length - 1,
+    starts,
+    changing,
+    selection: pool && !noModel ? pool.selection : null,
+    draft,
+    change,
+  })
+
+  // Notes and place first, so a team that starts at once already works with
+  // them. After a failure only the missing parts are sent again.
+  async function save() {
+    let rest = draft
+    for (const note of notes) {
+      const entry = SaveDocument.parse({
+        id: note.id,
+        version: null,
+        title: note.title,
+        body: {
+          kind: 'note',
+          // Goals steer the planning, a document only informs.
+          category: note.origin === null ? 'goal' : 'fact',
+          chamber: 'client',
+          content: note.content,
+          origin: note.origin,
+          tags: [],
+          reviewed: true,
+        },
+        maximumCents: 0,
+      })
+      await client.save(entry)
+      rest = {
+        ...rest,
+        goals: note.id === rest.goals.id ? { id: crypto.randomUUID(), text: '' } : rest.goals,
+        files: rest.files.filter((file) => file.id !== note.id),
+      }
+      keepDraft(key, rest)
+    }
+    await company.confirm()
+    // Read again, because an earlier try may have saved a part of it.
+    const now = (await commands.agents()) ?? view
+    if (place !== now.environment.kind)
+      await commands.environment({ kind: place, revision: now.environment.revision })
+    let changes = teamChanges(teamRows(now, draft, pool), paid)
+    if (pool?.changed) {
+      // Selection and saved agents change together, or the server refuses both.
+      const agents = teamRows(now, draft, pool).flatMap(({ saved, model }) =>
+        saved && model && JSON.stringify(model) !== JSON.stringify(saved.model)
+          ? [{ agentId: saved.agentId, revision: saved.revision, model }]
+          : [],
+      )
+      await commands.selectModels({
+        selection: pool.selection,
+        revision: pool.view.revision,
+        agents,
+      })
+      const fresh = agents.length ? await commands.agents() : null
+      if (fresh) changes = teamChanges(teamRows(fresh, draft, { ...pool, changed: false }), paid)
+    }
+    for (const agent of changes) await commands.configure(agent)
+    return company.first()
+  }
+  const costs = noTotal
+    ? t('agCostMissing')
+    : paid
+      ? t('agCostMax', { amount: euro(locale, cents) })
+      : t('agCostNone')
+  const summary = [t(environmentLabel[place][0]), t('agTeamCount', { count: team.length }), costs]
+  const unchanged = !updates.length && !notes.length && !pool?.changed && place === view.environment.kind
+  return (
+    <div className="stack ac-center ac-setup">
+      <Head changing={changing} />
+      {block && <PlaceProblem block={block} />}
+      {pool && (
+        <ModelNews pool={pool} rows={team} draft={draft} change={change} disabled={command.busy} />
+      )}
       <ol className="panel ac-steps-bar">
         {steps.map(([label], i) => (
           <li key={label} data-step={i < step ? 'done' : i === step ? 'current' : 'next'}>
             <Button
               variant="row"
-              onClick={() => setStep(i)}
+              disabled={command.busy}
+              onClick={() => change({ step: i })}
               aria-current={i === step ? 'step' : undefined}
             >
               <span className="ac-dot" aria-hidden="true">
@@ -127,63 +352,159 @@ export function AgentSetup() {
           </li>
         ))}
       </ol>
-      <Panel
-        className="ac-step"
-        title={
-          <>
-            <span className="ac-step-number">{step + 1}</span> {t(steps[step]![0])}{' '}
-            <span className="sub">{t('agStepOf', { step: step + 1, total: steps.length })}</span>
-          </>
-        }
-      >
+      <Panel className="ac-step as-step" title={t(steps[step]![1])}>
         <div className="feature-pad stack">
-          <p className="sub">{t(steps[step]![1])}</p>
           {step === 0 ? (
-            <EnvironmentChoice value={environment} change={setKind} />
-          ) : step === 1 ? (
-            <AiPlans view={view} />
-          ) : (
-            <fieldset className="ac-team">
-              <legend className="sr">{t('agYourTeam')}</legend>
-              {standard.map((type) => (
-                <div key={type} className="ac-team-row">
-                  <Check
-                    label={t(agentName[type])}
-                    checked={existing.has(type) || team.has(type)}
-                    disabled={existing.has(type)}
-                    change={(on) =>
-                      setTeam((current) => {
-                        const next = new Set(current)
-                        if (on) next.add(type)
-                        else next.delete(type)
-                        return next
-                      })
-                    }
+            <>
+              <PlaceChoice view={view} value={place} change={(next) => change({ place: next })} />
+              {place === 'own_computer' && <ComputerPanel manage />}
+              {pool && (
+                <div className="stack compact">
+                  <h3 className="as-title">{t('agAskModels')}</h3>
+                  <ModelPool
+                    view={pool.view}
+                    value={draft.models === undefined ? pool.selection : draft.models}
+                    change={(next) => change({ models: next })}
+                    team={teamModels(t, team)}
                   />
-                  <span className="sub">{existing.has(type) ? t('agInTeam') : t(agentRole[type])}</span>
                 </div>
-              ))}
-              {team.has('strategist') && !existing.has('strategist') && !fixed && (
-                <p className="sub">{t('agStrategistLater')}</p>
               )}
-              {picked.length > 0 && <BudgetField value={budget} change={setBudget} />}
-            </fieldset>
+            </>
+          ) : step === 1 ? (
+            <>
+              <TeamList view={view} draft={draft} rows={rows} pool={pool} paid={paid} change={change} />
+              {paid ? (
+                <TeamCosts draft={draft} cents={cents} change={change} />
+              ) : (
+                <p className="sub">{t('agCostNoneHint')}</p>
+              )}
+            </>
+          ) : (
+            <Confirm
+              place={
+                <PlaceSummary
+                  place={place}
+                  block={block}
+                  {...(own.computer && { status: own.status.text })}
+                />
+              }
+              team={summary[1]}
+              models={pool && (noModel ? t('amNone') : modelSummary(pool.view, pool.selection))}
+              costs={costs}
+              readsFirst={company.readsFirst}
+            >
+              {knowledge && (
+                <CompanyStep company={company} draft={draft} change={change} busy={command.busy} />
+              )}
+            </Confirm>
           )}
           <AgentProblem error={command.error} />
         </div>
         <footer className="ac-step-foot">
-          <Button icon="left" disabled={step === 0} onClick={() => setStep(step - 1)}>
+          <Button
+            icon="left"
+            disabled={step === 0 || command.busy}
+            onClick={() => change({ step: step - 1 })}
+          >
             {t('back')}
           </Button>
           {step < steps.length - 1 ? (
-            <Button icon="right" onClick={() => setStep(step + 1)}>
+            <Button
+              variant="primary"
+              icon="right"
+              disabled={step === 0 ? noModel : noTotal}
+              onClick={() => change({ step: step + 1 })}
+            >
               {t('next')}
             </Button>
           ) : (
-            <span className="sub">{t('agSameInSettings')}</span>
+            <Finish
+              // Saved already, for example before the connection was lost.
+              done={changing && unchanged && !command.busy}
+              busy={command.busy}
+              start={starts}
+              disabled={command.busy || wrong || unchanged}
+              save={() => command.run(save, (first) => (first ? begin(first) : leave()))}
+              leave={leave}
+            />
           )}
         </footer>
       </Panel>
+      {starting && <StartNow {...starting} close={leave} />}
     </div>
+  )
+}
+
+function Confirm({
+  place,
+  team,
+  models,
+  costs,
+  readsFirst,
+  children,
+}: {
+  place: ReactNode
+  team: ReactNode
+  models: string | undefined
+  costs: string
+  readsFirst: boolean
+  children: ReactNode
+}) {
+  const { t } = usePage()
+  const rows: [Label, ReactNode][] = [
+    ['agPlace', place],
+    ['agTeam', team],
+    ...(models ? [['amModels', models] as [Label, ReactNode]] : []),
+    ['agCosts', costs],
+    ['agData', <TeamSources key="data" />],
+  ]
+  return (
+    <>
+      <dl className="ac-rows">
+        {rows.map(([label, value]) => (
+          <div key={label}>
+            <dt>{t(label)}</dt>
+            <dd>{value}</dd>
+          </div>
+        ))}
+      </dl>
+      {children}
+      {readsFirst && <NextSteps />}
+      <p className="sub">{t('agPromise')}</p>
+    </>
+  )
+}
+
+function Finish({
+  done,
+  busy,
+  start,
+  disabled,
+  save,
+  leave,
+}: {
+  done: boolean
+  busy: boolean
+  start: boolean
+  disabled: boolean
+  save: () => void
+  leave: () => void
+}) {
+  const { t } = usePage()
+  if (done)
+    return (
+      <Button variant="primary" icon="check" onClick={leave}>
+        {t('agDone')}
+      </Button>
+    )
+  return (
+    <Button
+      variant="primary"
+      icon={busy ? 'loading' : start ? 'play' : 'check'}
+      disabled={disabled}
+      onClick={save}
+    >
+      {t(start ? 'agStartTeam' : 'agSaveTeam')}
+    </Button>
   )
 }

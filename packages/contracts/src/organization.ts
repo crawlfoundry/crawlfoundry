@@ -12,6 +12,9 @@ const Level = z.enum(['manage', 'edit', 'read', 'customer'])
 const Scope = z.enum(['all', 'customer', 'site', 'none'])
 const Time = z.int().positive()
 const Token = z.string().regex(/^[A-Za-z0-9_-]{43}$/)
+// Customer PDFs of an organization: 1 work list, 2 presentation, 3 report.
+export const PdfStyle = z.union([z.literal(1), z.literal(2), z.literal(3)])
+export type PdfStyle = z.infer<typeof PdfStyle>
 export const Organization = z.strictObject({
   organizationId: OrganizationId,
   name: Name,
@@ -23,6 +26,7 @@ export const Organization = z.strictObject({
   billing: z.boolean(),
   solo: z.boolean(),
   slug: OrgSlug.optional(),
+  pdfStyle: PdfStyle.optional(),
 })
 export type Organization = z.infer<typeof Organization>
 export const Directory = z.strictObject({
@@ -31,6 +35,8 @@ export const Directory = z.strictObject({
   canCreate: z.boolean(),
   moduleStamp: Access.optional(),
   tools: z.array(z.enum(['visibility', 'backlinks'])).optional(),
+  // SEO data of this installation is paid from the balance at Crawl Foundry.
+  linked: z.literal(true).optional(),
 })
 export type Directory = z.infer<typeof Directory>
 export const canAdminister = (o: Organization) => o.role !== 'member'
@@ -68,6 +74,14 @@ export const Permission = PermissionFields.refine((p) => {
     : p.targets.length > 0 && new Set(p.targets).size === p.targets.length
 })
 export type Permission = z.infer<typeof Permission>
+// What a person may spend from the organization's balance per calendar month.
+// The organization's own limits always apply as well.
+export const Spending = z.discriminatedUnion('mode', [
+  z.strictObject({ mode: z.literal('none') }),
+  z.strictObject({ mode: z.literal('limited'), maximumCents: z.int().min(1).max(2147483646) }),
+  z.strictObject({ mode: z.literal('unlimited') }),
+])
+export type Spending = z.infer<typeof Spending>
 export const Member = z.strictObject({
   id: Person,
   name: Identity.shape.name,
@@ -78,12 +92,18 @@ export const Member = z.strictObject({
   targets: z.array(z.uuid().toLowerCase()),
   billing: z.boolean(),
   lastActiveAt: Time.nullable(),
+  spending: Spending,
+  // Reservations and charges of this month.
+  spentCents: z.int().min(0),
+  // The reader may change this person's allowance.
+  canSetSpending: z.boolean(),
 })
 export type Member = z.infer<typeof Member>
 export const Invitation = z.strictObject({
   id: z.uuid().toLowerCase(),
   email: Setup.shape.email,
   permission: Permission,
+  spending: Spending,
   createdAt: Time,
   expiresAt: Time,
 })
@@ -105,8 +125,13 @@ export type SpendLimit = z.infer<typeof SpendLimit>
 export const TeamView = OrgView.extend({
   members: z.array(Member),
   invitations: z.array(Invitation),
+  // Whether this installation can send mail.
+  mail: z.boolean(),
 })
 export type TeamView = z.infer<typeof TeamView>
+// The link goes to the invited person by mail and the answer does not contain
+// it. Without this the inviting person passes the link on.
+const InviteByMail = z.literal(true).optional()
 export const OrganizationChange = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('dailyLimit'), maximumCents: z.int().min(0).max(2147483647) }),
   // The monthly money limit of the organization. null lifts it. zone is the IANA
@@ -121,6 +146,7 @@ export const OrganizationChange = z.discriminatedUnion('action', [
       .optional(),
   }),
   z.strictObject({ action: z.literal('rename'), name: Name }),
+  z.strictObject({ action: z.literal('pdfStyle'), style: PdfStyle }),
   z.strictObject({ action: z.literal('addSite'), domain: WebsiteDomain, confirmed: z.literal(true) }),
   z.strictObject({ action: z.literal('addCustomer'), name: Name }),
   z.strictObject({
@@ -133,8 +159,20 @@ export const OrganizationChange = z.discriminatedUnion('action', [
     workspaceId: WorkspaceId,
     customerId: z.uuid().toLowerCase().nullable(),
   }),
-  z.strictObject({ action: z.literal('invite'), email: Setup.shape.email, permission: Permission }),
-  z.strictObject({ action: z.literal('renew'), invitationId: z.uuid().toLowerCase() }),
+  // Without spending the invited person may not spend anything.
+  z.strictObject({
+    action: z.literal('invite'),
+    email: Setup.shape.email,
+    permission: Permission,
+    spending: Spending.optional(),
+    mail: InviteByMail,
+  }),
+  z.strictObject({ action: z.literal('spending'), userId: Person, spending: Spending }),
+  z.strictObject({
+    action: z.literal('renew'),
+    invitationId: z.uuid().toLowerCase(),
+    mail: InviteByMail,
+  }),
   z.strictObject({ action: z.literal('revoke'), invitationId: z.uuid().toLowerCase() }),
   z.strictObject({ action: z.literal('permissions'), userId: Person, permission: Permission }),
   z.strictObject({ action: z.literal('remove'), userId: Person }),
@@ -148,6 +186,7 @@ export const OrganizationResult = z.strictObject({
   workspaceId: WorkspaceId.optional(),
   customerId: z.uuid().toLowerCase().optional(),
   invitation: z.strictObject({ token: Token, expiresAt: Time }).optional(),
+  mailed: z.strictObject({ expiresAt: Time }).optional(),
 })
 export type OrganizationResult = z.infer<typeof OrganizationResult>
 export const OrganizationAvailability = z.strictObject({ enabled: z.boolean() })
@@ -157,7 +196,8 @@ export const InvitationPreview = z.strictObject({
   email: Setup.shape.email,
   organization: Name,
   expiresAt: Time,
-  mode: z.enum(['register', 'login', 'switch', 'accept', 'member']),
+  // guest: nobody is signed in. Whether the address has an account stays private.
+  mode: z.enum(['guest', 'switch', 'accept', 'member']),
   permission: PermissionFields.omit({ targets: true }),
 })
 export const InvitationSignup = InvitationTicket.extend({ name: Name, password: Setup.shape.password })
@@ -166,6 +206,8 @@ export const activityKinds = [
   'monthlyLimit',
   'created',
   'rename',
+  // before and after: the number of the style (PdfStyle).
+  'pdfStyle',
   'addSite',
   'addCustomer',
   'renameCustomer',
@@ -175,6 +217,13 @@ export const activityKinds = [
   'revoke',
   'join',
   'permissions',
+  // before and after: none, unlimited or the monthly amount in cents.
+  'spending',
+  'credit',
+  // The operator booked a bank transfer or decided on a refund. after: net cents.
+  'payment',
+  'refund',
+  'refundDeclined',
   'remove',
   'leave',
   'transferOwner',
@@ -184,6 +233,9 @@ export const activityKinds = [
   'receiveSite',
   'releaseReport',
   'withdrawReport',
+  // A customer shared a project of a website, after: the GitHub account.
+  'shareGithub',
+  'removeGithub',
   // A purchase failed for a reason only the operator can fix. target: the reason
   // (marketFailureFamily), after: the area. Written by jobs.market_notice.
   'operatorIssue',

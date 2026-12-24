@@ -5,6 +5,7 @@ import { policy } from '@crawlfoundry/core'
 import { account, add, submit, finish } from '../site-transfer.ts'
 import { featureClient, ok } from '../features.ts'
 import { accessibility, verifyLayout } from './checks.ts'
+import { addClient } from './clients.ts'
 import { product } from './product.ts'
 
 await test('two organizations review an actual website transfer and a former tab loses the site', async () => {
@@ -33,7 +34,7 @@ await test('two organizations review an actual website transfer and a former tab
   assert.equal(login.status(), 200)
   const target = await receiver.newPage()
   target.on('pageerror', (e) => errors.push(e.message))
-  target.setDefaultTimeout(11000)
+  target.setDefaultTimeout(20_000)
   const receiverDialog = target.getByRole('dialog')
   const press = async (name: string) => target.getByRole('button', { name, exact: true }).click()
   const access = (id: string) => site.origin + '/#/einstellungen?site=' + id + '&s=zugriff'
@@ -142,7 +143,7 @@ await test('two organizations review an actual website transfer and a former tab
   await page.getByText(/Die Übergabe an Atelier West ist offen/).waitFor()
   await page.goto(site.origin + '/#/einstellungen?site=' + a)
   await page.getByText('Für diese Website sind Änderungen während der Übergabe pausiert.').waitFor()
-  assert.ok(await page.getByLabel('Name der Website').isDisabled())
+  assert.equal(await page.getByRole('button', { name: 'Angaben ändern' }).count(), 0)
   await page.getByRole('link', { name: 'Übergabe ansehen', exact: true }).click()
   await page.getByText(/Die Übergabe an Atelier West ist offen/).waitFor()
   await press('Review transfer')
@@ -176,6 +177,7 @@ await test('two organizations review an actual website transfer and a former tab
   await page.getByText('Dieses Ziel ist nicht verfügbar', { exact: true }).waitFor()
   assert.doesNotMatch(await page.getByRole('main').innerText(), /Bisheriger interner Name|Atelier West/)
   await target.goto(site.origin + '/#/einstellungen?site=' + a)
+  await target.getByRole('button', { name: 'Edit details' }).click()
   assert.equal(await target.getByLabel('Website name').inputValue(), 'transfer.example')
   // The received audit opens with its finding and the button for a work package.
   const receipt = (tab: typeof target) =>
@@ -193,38 +195,37 @@ await test('two organizations review an actual website transfer and a former tab
   await receipt(retained).first().waitFor()
 
   // Both entry points must warn before the new client severs the receipt.
+  await addClient(target, site.origin, foreignOrg, 'Floristik', [])
   await target.goto(site.origin + '/#/org/kunden?org=' + foreignOrg)
-  await press('Add customer')
-  await receiverDialog.getByLabel('Customer name').fill('Floristik')
-  await receiverDialog.getByRole('button', { name: 'Add customer' }).click()
-  await target.locator('.cu-customer').getByText('Floristik', { exact: true }).waitFor()
-  const row = target.locator('.cu-item').filter({ hasText: 'transfer.example' })
-  await row.getByRole('button', { name: 'Assign website' }).click()
+  await target.locator('.db-client').getByText('Floristik', { exact: true }).waitFor()
+  await target.getByRole('main').getByRole('button', { name: 'Assign client' }).click()
   await receiverDialog
-    .getByRole('combobox', { name: 'New assignment' })
+    .getByRole('combobox', { name: 'Website', exact: true })
+    .selectOption({ label: 'transfer.example' })
+  await receiverDialog
+    .getByRole('combobox', { name: 'Client', exact: true })
     .selectOption({ label: 'Floristik' })
   await receiverDialog.getByText(/permanently ends access for the entire team/).waitFor()
   await receiverDialog.getByRole('button', { name: 'Cancel' }).click()
   await press('Change language · DE')
   await target.goto(site.origin + '/#/einstellungen?site=' + a)
-  const customer = target.getByRole('form', { name: 'Kunde', exact: true })
-  const select = customer.getByRole('combobox')
-  const save = customer.getByRole('button', { name: 'Speichern' })
+  const customer = target.getByRole('region', { name: 'Kunde', exact: true })
+  const select = receiverDialog.getByRole('combobox', { name: /^(Neuer )?Kunde$/ })
+  await customer.getByRole('button', { name: 'Kunden zuordnen' }).click()
   await select.selectOption({ label: 'Floristik' })
-  await save.click()
   const warning = receiverDialog.getByText(/verliert das gesamte Team dauerhaft den Zugriff/)
   await warning.waitFor()
   await verifyLayout(target, 'received audit assignment')
   await accessibility(target)
-  await receiverDialog.getByRole('button', { name: 'Website zuordnen' }).click()
+  await receiverDialog.getByRole('button', { name: 'Kunden zuordnen' }).click()
   await receiverDialog.waitFor({ state: 'hidden' })
   await retained
     .getByText(/^(This destination is unavailable|Dieses Ziel ist nicht verfügbar)$/)
     .waitFor({ timeout: 23000 })
   assert.equal(await receipt(retained).count(), 0)
   await target.reload()
+  await customer.getByRole('button', { name: 'Zuordnung ändern' }).click()
   await select.selectOption('')
-  await save.click()
   await receiverDialog.getByRole('button', { name: 'Zuordnung aufheben' }).waitFor()
   assert.equal(await warning.count(), 0)
   await receiverDialog.getByRole('button', { name: 'Abbrechen' }).click()

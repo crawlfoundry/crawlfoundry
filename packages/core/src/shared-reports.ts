@@ -21,6 +21,7 @@ import {
   missingPart,
   rankingsPart,
   reportPartTypes,
+  reportImpact,
   reportWork,
   templateParts,
   visibilityPart,
@@ -401,6 +402,7 @@ function storedParts(input: Edition, parts: Parts | null) {
         includes,
       ),
       context,
+      reportImpact({ modules: parts.modules }, parts.impact, includes),
     ),
   )
   const k = parts.keywords

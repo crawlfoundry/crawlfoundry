@@ -1,0 +1,11 @@
+allowed_sandbox_modes = ["read-only"]
+allowed_approval_policies = ["never"]
+allowed_web_search_modes = []
+
+[features]
+computer_use = false
+browser_use = false
+hooks = false
+
+[mcp_servers.crawlfoundry]
+identity = { url = "http://gate:8700/mcp" }

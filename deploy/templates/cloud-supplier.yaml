@@ -1,0 +1,11 @@
+# Requires an explicit operator selection in a dedicated Cloud installation.
+services:
+  market:
+    restart: unless-stopped
+    networks: [market-outbound]
+secrets:
+  cloud-card: { file: './secrets/cloud-card-${CF_PROVIDER_SET:?}' }
+  cloud-supplier: { file: './secrets/cloud-supplier-${CF_PROVIDER_SET:?}' }
+networks:
+  market-outbound:
+    driver: bridge

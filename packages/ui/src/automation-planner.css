@@ -670,7 +670,8 @@
   flex: 1 1 auto;
 }
 .auto-form-row .field > span:first-child,
-.auto-form-pair .field > span:first-child {
+.auto-form-pair .field > span:first-child,
+.auto-cost-box .field > span:first-child {
   position: absolute;
   width: 1px;
   height: 1px;

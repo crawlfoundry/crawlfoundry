@@ -1,6 +1,8 @@
 import { build, defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { browserBoundary } from '../../tools/boundary.mjs'
+import { lazySchemas } from './lazy-schemas.mjs'
+import { texts } from './texts.mjs'
 const local = process.env.CF_DEVELOPER === '1'
 const backend = 'http://127.0.0.1:' + (local ? '3101' : '3100')
 const port = local ? 5174 : 5173
@@ -18,25 +20,25 @@ export function buildPredecessor(outDir) {
   })
 }
 export default defineConfig({
-  plugins: [react(), browserBoundary()],
+  plugins: [react(), browserBoundary(), lazySchemas(), texts()],
   ...(local ? { cacheDir: 'node_modules/.vite-developer' } : {}),
   build: {
     rolldownOptions: {
       output: {
         codeSplitting: {
           groups: [
-            { name: 'react', test: /[\\/]node_modules[\\/](?:react|react-dom|scheduler)[\\/]/ },
-            { name: 'messages', test: /[\\/]web[\\/]src[\\/](?:[\w-]+-)?messages\.ts$/ },
-            // Configure Zod in its own dependency before constructing any contract.
+            // Configure Zod in its own dependency before any module builds a schema.
             // Otherwise a split chunk can probe dynamic code under the browser CSP.
-            // The priorities keep Zod out of a chunk that merely depends on it: a
-            // message dictionary importing a contract once pulled both into `messages`.
             {
               name: 'validation',
               priority: 30,
               test: /[\\/](?:web[\\/]src[\\/]validation\.ts$|node_modules[\\/]zod[\\/])/,
             },
-            { name: 'contracts', priority: 20, test: /[\\/]packages[\\/]contracts[\\/]src[\\/]/ },
+            // What every page needs, as few files. Packages change less often than the app.
+            { name: 'vendor', priority: 20, tags: ['$initial'], test: /[\\/]node_modules[\\/]/ },
+            { name: 'start', priority: 10, tags: ['$initial'] },
+            // Small modules most screens share come in one file instead of a dozen.
+            { name: 'common', minShareCount: 5, maxModuleSize: 8000 },
           ],
         },
       },

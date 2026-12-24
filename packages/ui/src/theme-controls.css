@@ -4,7 +4,7 @@
   justify-content: center;
   gap: 8px;
   border-radius: var(--control);
-  min-height: 36px;
+  min-height: var(--control-height);
   padding: 7px 12px;
   font-size: 0.95rem;
   line-height: 1.35;
@@ -134,8 +134,8 @@ p {
 input {
   border-radius: var(--control);
   font-size: 0.93rem;
-  padding: 8px 11px;
-  min-height: 36px;
+  padding: 6px 11px;
+  min-height: var(--control-height);
 }
 .select select {
   appearance: none;

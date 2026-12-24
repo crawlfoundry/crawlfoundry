@@ -9,11 +9,19 @@ import { cleanEnv, execute, release, supports } from './docker.ts'
 import { composeArgs, connectSide, type Installation, prepare, open, compose } from './config.ts'
 import { assets } from './assets.ts'
 import { atomicFile } from './files.ts'
-import { control, firstDatabase, databaseOnly, down } from './control.ts'
-import { seal, unlock, makeKey } from './archive.ts'
+import { control, firstDatabase, secureDatabase, databaseOnly, down } from './control.ts'
+import { requireRecoveryReady } from './backup-readiness.ts'
+import { reviewedReceipts, type ReceiptInput } from './receipts.ts'
+import { seal, unlock, makeKey, type Snapshot } from './archive.ts'
 import { captureDump, completed } from './dump.ts'
 import { prepareTrackingDatabase, quarantineTracking } from './tracking-control.ts'
-import { preflightRoles, retireSource, saveRoles, type RecoveryRequest } from './recovery-roles.ts'
+import {
+  preflightRoles,
+  readRecoveryReview,
+  retireSource,
+  saveRoles,
+  type RecoveryRequest,
+} from './recovery-roles.ts'
 
 export const defaultKey = (i: Installation) => join(dirname(i.home), 'recovery', i.id + '.key')
 function postgres(i: Installation, args: string[]) {
@@ -25,8 +33,10 @@ function postgres(i: Installation, args: string[]) {
   child.stderr.resume()
   return child
 }
-function dump(i: Installation, database: 'crawl' | 'cf_umami') {
-  const child = postgres(i, [
+type DatabaseName = 'crawl' | 'cf_umami'
+
+export function dumpArgs(database: DatabaseName) {
+  return [
     'pg_dump',
     '--no-owner',
     '--format=custom',
@@ -36,8 +46,25 @@ function dump(i: Installation, database: 'crawl' | 'cf_umami') {
     'postgres',
     '-d',
     database,
-  ])
-  return captureDump(child)
+  ]
+}
+
+export async function sealDatabases(
+  file: string,
+  key: string,
+  web: string,
+  description: Snapshot,
+  dump: (database: DatabaseName) => ReturnType<typeof captureDump>,
+) {
+  const main = dump('crawl')
+  let tracking: ReturnType<typeof captureDump> | undefined
+  try {
+    if (description.tracking) tracking = dump('cf_umami')
+    await seal(file, key, web, description, main.database, main.finished, tracking)
+  } finally {
+    main.close()
+    tracking?.close()
+  }
 }
 // A disconnected installation retains its Connect side. Check the imported
 // database too, including archives made before this guard was introduced.
@@ -45,42 +72,44 @@ const SettledConnect = z.object({
   connect: z.object({ pending: z.literal(0) }),
   reserved: z.literal('0'),
 })
-function requireSettledConnect(i: Installation, status: unknown) {
-  if (connectSide(i) && !SettledConnect.safeParse(status).success)
-    throw new Error('Reconcile pending Connect sales and reservations, then take a new backup')
+function recoveryStatus(i: Installation) {
+  const { recovery, ...status } = control(i, { action: 'status', recovery: true })
+  const blocked = connectSide(i) && !SettledConnect.safeParse(status).success
+  const result = typeof recovery === 'string' ? recovery : ''
+  requireRecoveryReady(blocked && (!result || result === 'ok') ? 'connect' : result)
+  return status
 }
-export async function backup(i: Installation, file: string, key: string, duringUpdate = false) {
-  if (i.tracking?.state === 'preparing') throw new Error('Complete tracking setup before backup')
-  const status = control(i, { action: 'status' })
-  if (status.keywordPending)
-    throw new Error('Reconcile pending keyword orders and reservations before backup')
-  if (status.marketPending)
-    throw new Error('Reconcile pending market orders and reservations before backup')
-  requireSettledConnect(i, status)
-  if (status.paused !== duringUpdate || !status.installed)
-    throw new Error('Complete setup or reconciliation before backup')
-  const description = {
+export function databaseSnapshot(i: Installation, schema: unknown, at: number): Snapshot {
+  const side = connectSide(i)
+  return {
     version: i.version,
-    schema: z.int().positive().parse(status.schema),
+    schema: z.int().positive().parse(schema),
     source: i.id,
-    at: Date.now(),
-    agentKeyMode: i.agentKeyMode,
-    connectSide: connectSide(i),
+    at,
+    ...(i.agentKeyMode ? { agentKeyMode: i.agentKeyMode } : {}),
+    ...(i.cloud ? { cloud: true } : {}),
+    ...(side ? { connectSide: side } : {}),
     ...(i.tracking ? { tracking: { id: i.tracking.id, version: i.tracking.version } } : {}),
   }
-  const main = dump(i, 'crawl')
-  let tracking: ReturnType<typeof dump> | undefined
-  try {
-    if (i.tracking) tracking = dump(i, 'cf_umami')
-    await seal(file, key, assets(i), description, main.database, main.finished, tracking)
-  } finally {
-    main.close()
-    tracking?.close()
-  }
+}
+
+export async function backup(i: Installation, file: string, key: string, update?: Installation) {
+  if (i.tracking?.state === 'preparing') throw new Error('Complete tracking setup before backup')
+  // An older image need not know the new check. Keep its database and archive identity.
+  const status = recoveryStatus(
+    update ? { ...i, images: { ...i.images, CF_APP_IMAGE: update.images.CF_APP_IMAGE } } : i,
+  )
+  if (status.paused !== !!update || !status.installed)
+    throw new Error('Complete setup or reconciliation before backup')
+  const description = databaseSnapshot(i, status.schema, Date.now())
+  await sealDatabases(file, key, assets(i), description, (database) =>
+    captureDump(postgres(i, dumpArgs(database))),
+  )
   await using checked = await unlock(file, key, i.home)
   if (
     checked.info.source !== i.id ||
     checked.info.agentKeyMode !== i.agentKeyMode ||
+    checked.info.cloud !== i.cloud ||
     checked.info.connectSide !== connectSide(i) ||
     checked.info.tracking?.id !== i.tracking?.id
   )
@@ -135,21 +164,17 @@ export async function restoreInto(
     if (
       archive.info.source !== verifyFor.id ||
       archive.info.agentKeyMode !== verifyFor.agentKeyMode ||
+      archive.info.cloud !== verifyFor.cloud ||
       archive.info.connectSide !== connectSide(verifyFor) ||
       archive.info.tracking?.id !== verifyFor.tracking?.id
     )
       throw new Error('Archive does not belong to this installation')
   } else inactive(archive.info.source)
-  const target = prepare(
-    home,
-    origin,
-    mode,
-    port,
-    offline,
-    false,
-    archive.info.agentKeyMode,
-    archive.info.connectSide,
-  )
+  const target = prepare(home, origin, mode, port, offline, false, {
+    agentKeyMode: archive.info.agentKeyMode,
+    disconnected: archive.info.connectSide,
+    cloud: archive.info.cloud,
+  })
   const record = {
     source: archive.info.source,
     at: archive.info.at,
@@ -169,21 +194,17 @@ export async function restoreInto(
     quarantineTracking(target, archive.info.tracking)
   }
   control(target, { action: 'restore' })
-  const db = control(target, { action: 'status' })
-  if (db.keywordPending)
-    throw new Error(
-      'This archive contains unsettled keyword orders. Reconcile them and use a newer backup.',
-    )
-  if (db.marketPending)
-    throw new Error(
-      'This archive contains unsettled market orders. Reconcile them and use a newer backup.',
-    )
-  requireSettledConnect(target, db)
+  const db = recoveryStatus(target)
   if (!db.paused || db.installed || db.schema !== release.schema)
     throw new Error('Restore quarantine check failed')
+  // A verification copy is deleted right away.
   if (!verifyFor) {
+    secureDatabase(target)
     await makeKey(defaultKey(target))
-    atomicFile(marker, JSON.stringify({ ...record, epoch: target.epoch }))
+    atomicFile(
+      marker,
+      JSON.stringify({ ...record, epoch: target.epoch, fingerprint: archive.fingerprint }),
+    )
   }
   return {
     source: archive.info.source,
@@ -201,6 +222,10 @@ export function recoveryInfo(i: Installation) {
     .strictObject({
       source: z.string().regex(/^cf[a-f0-9]{16}$/),
       at: z.int().positive(),
+      fingerprint: z
+        .string()
+        .regex(/^[0-9a-f]{64}$/)
+        .optional(),
       target: z.literal(i.id),
       epoch: z.literal(i.epoch),
       check: z.literal(false),
@@ -213,8 +238,10 @@ export function retirePrevious(
   sourceDir: string | undefined,
   lost: boolean,
   request: RecoveryRequest,
+  input: ReceiptInput,
 ) {
-  const { source } = recoveryInfo(i)
+  const info = recoveryInfo(i)
+  const { source } = info
   const target = (cmd: Record<string, unknown>) => control(i, cmd)
   if (!sourceDir) {
     const label = 'label=com.docker.compose.project=' + source
@@ -225,11 +252,14 @@ export function retirePrevious(
       execute(['volume', 'ls', '--quiet', '--filter', 'name=^' + source + '_database$'])
     )
       throw new Error('Provide --from DIR for the stopped source')
-    const state = { mode: 'manual' } as const
+    const state = { mode: 'manual', review: readRecoveryReview(request.reviewFile, info) } as const
+    const receipts = reviewedReceipts(i.home, i.epoch, input, state.review)
     const admission = preflightRoles(state, request, target)
     saveRoles(i, source, state)
-    return { receipts: [], admission }
+    return { receipts, admission }
   }
+  if (request.reviewFile !== undefined) throw new Error('Use the stopped source for reconciliation')
+  const supplied = z.array(z.string().regex(/^[0-9a-f]{64}$/)).parse(input.receipt ?? [])
   const old = open(resolve(sourceDir))
   if (source !== old.id || old.id === i.id) throw new Error('Incorrect source installation')
   const lock = join(old.home, 'retired')
@@ -249,7 +279,7 @@ export function retirePrevious(
   }
   inactive(source)
   if (old.preview) compose(old, ['down'])
-  return result
+  return { ...result, receipts: [...result.receipts, ...supplied] }
 }
 async function removeCheck(parent: string, source: string) {
   const marker = join(parent, '.backup-check.json')

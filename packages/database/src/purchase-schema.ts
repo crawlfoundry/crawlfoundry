@@ -14,7 +14,7 @@ import {
   foreignKey,
 } from 'drizzle-orm/pg-core'
 import { jobs, workspace, organization, millis, money, billing } from './tenant-schema.ts'
-import { counters, computePrices, ledgerEvents } from './billing-schema.ts'
+import { counters, computePrices, ledgerEvents, limits } from './billing-schema.ts'
 import { operation } from './audit-schema.ts'
 
 // A standing approval is bound to the exact quote, authority and installation.
@@ -79,6 +79,7 @@ export const keywordOrders = jobs
       actor: text().notNull(),
       sessionHash: text('session_hash'),
       campaignId: uuid('campaign_id').references(() => rankCampaigns.id),
+      automationScheduleId: uuid('automation_schedule_id'),
       campaignConsent: uuid('campaign_consent'),
       scheduledAt: millis('scheduled_at'),
       accessStamp: text('access_stamp').notNull(),
@@ -113,7 +114,10 @@ export const keywordOrders = jobs
       unique('campaign_slot').on(t.campaignId, t.scheduledAt),
       check(
         'keyword_consent',
-        sql`(${t.sessionHash} is null)=(${t.campaignId} is not null) and (${t.campaignId} is null)=(${t.campaignConsent} is null) and (${t.campaignId} is null)=(${t.scheduledAt} is null)`,
+        sql`(${t.sessionHash} is null)=(${t.campaignId} is not null or ${t.automationScheduleId} is not null)
+          and (${t.campaignId} is null)=(${t.campaignConsent} is null)
+          and (${t.campaignId} is null and ${t.automationScheduleId} is null)=(${t.scheduledAt} is null)
+          and not (${t.campaignId} is not null and ${t.automationScheduleId} is not null)`,
       ),
       index('keyword_order_history').on(t.workspaceId, t.createdAt.desc(), t.id),
       index('keyword_order_due')
@@ -300,6 +304,14 @@ export const marketOrders = jobs
         'market_cancel',
         sql`(${t.cancelledAt} is null)=(${t.state}<>'cancelled') and (${t.cancelledAt} is null)=(${t.cancelledBy} is null)`,
       ),
+      // A receipt can retain verified counts independently of the link document.
+      check(
+        'market_backlink_rows',
+        sql`not (${t.receipt} ? 'backlinkRows') or (
+          ${t.kind}='marketLinks' and ${t.state} in ('complete','failed') and ${t.sentAt} is not null
+          and ${t.plan} ? 'pricing' and not (${t.plan} ? 'report') and ${t.plan}->'simulated'='false'::jsonb
+          and jsonb_typeof(${t.receipt}->'backlinkRows')='object') is true`,
+      ),
       check(
         'market_plan',
         sql`${t.scopeKey} ~ '^[0-9a-f]{64}$' and ${t.purchaseKey} ~ '^[0-9a-f]{64}$' and jsonb_typeof(${t.plan})='object' and octet_length(${t.plan}::text)<=8192 and octet_length(${t.receipt}::text)<=4096`,
@@ -365,9 +377,22 @@ export const connectGrants = billing
       expiresAt: millis('expires_at').notNull(),
       redeemedAt: millis('redeemed_at'),
       revokedAt: millis('revoked_at'),
+      // Only a new live relay redemption proves all three decimal strings.
+      eurPerUsd: text('eur_per_usd'),
+      metricsBase: text('metrics_base'),
+      metricsEach: text('metrics_each'),
     },
     (t) => [
       check('connect_side', sql`${t.side} in ('cloud','local')`),
+      check(
+        'connect_tariff',
+        sql`num_nonnulls(${t.eurPerUsd},${t.metricsBase},${t.metricsEach})=0 or
+          (${t.side}='cloud' and ${t.priceVersion}>1 and ${t.redeemedAt} is not null
+           and ${t.agreementId} is not null and ${t.agreementUntil} is not null and ${t.accountHash} is not null
+           and ${t.eurPerUsd} ~ '^(0|[1-9][0-9]{0,3})([.][0-9]{1,18})?$' and ${t.eurPerUsd} ~ '[1-9]'
+           and ${t.metricsBase} ~ '^(0|[1-9][0-9]{0,17})([.][0-9]{1,18})?$'
+           and ${t.metricsEach} ~ '^(0|[1-9][0-9]{0,17})([.][0-9]{1,18})?$') is true`,
+      ),
       check('connect_key', sql`${t.keyHash} ~ '^[0-9a-f]{64}$'`),
       check(
         'connect_limits',
@@ -454,6 +479,8 @@ export const connectSales = billing
       state: text().notNull(),
       receipt: jsonb(),
       result: jsonb(),
+      // The monthly limit that holds the money of this sale, null without one.
+      monthlyBudget: uuid('monthly_budget').references(() => limits.id),
     },
     (t) => [
       unique('connect_request').on(t.grantId, t.operationId),
@@ -520,9 +547,8 @@ export const holds = billing
     ],
   )
   .enableRLS()
-// The second reservation of a priced crawl: its Lighthouse measurement, reserved
-// when the measurement is queued after publication and settled by the measured
-// URLs (lab_charge.sql). Only definer functions read or write it.
+// Lighthouse share by measured URLs. Only legacy offers reserve separately.
+// Definer functions settle open samples, including a lost handoff at publication.
 export const labCharges = billing
   .table(
     'lab_charge',
@@ -547,6 +573,9 @@ export const labCharges = billing
     (t) => [
       primaryKey({ columns: [t.workspaceId, t.auditId] }),
       uniqueIndex('lab_charge_operation').on(t.operationId),
+      index('lab_charge_open')
+        .on(t.createdAt)
+        .where(sql`${t.settledAt} is null`),
       check(
         'lab_charge_amounts',
         sql`${t.maximumCents}>0 and ${t.createdAt}>0

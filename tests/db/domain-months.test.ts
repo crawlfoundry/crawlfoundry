@@ -4,23 +4,15 @@
 // purchase never pays twice for the customer, also on refresh.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { marketReceipt } from './market-channel-fixture.ts'
+import { market, marketReceipt, marketSupplier } from './market-channel-fixture.ts'
 import { test } from 'node:test'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { buyMarket, quoteMarket } from '@crawlfoundry/core'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
-import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { setup, type TestSystem } from '../setup.ts'
 
 const today = new Date().toISOString().slice(0, 10)
-const market = {
-  engine: 'google',
-  market: 'DE',
-  language: 'de',
-  device: 'desktop',
-  location: null,
-} as const
 // The end of the month `back` months before the current one (1 = last completed month).
 const monthEnd = (back: number) => {
   const now = new Date()
@@ -73,23 +65,6 @@ const domainHistory = (domain: string, months: [number, number][]) => ({
     rows: months.map(([back, keywords]) => ({ month: monthStart(back), organic: { keywords } })),
   },
 })
-const supplier = (t: TestSystem, workspaceId: string) =>
-  productionSupplier.parse({
-    organizationId: t.fixture.org,
-    workspaceId,
-    customerId: t.fixture.customerA,
-    grantId: randomUUID(),
-    keepCopy: true,
-    provider: 'dataforseo',
-    login: 'test@example.org',
-    password: randomUUID(),
-    validUntil: Date.now() + 3600000,
-    priceVersion: 4,
-    dailyBudgetCents: 500,
-    eurPerUsd: '0.95',
-    domainSnapshot: { rows: 100 },
-    marketLinks: { rows: 100 },
-  })
 const selection = (kind: 'domainSnapshot' | 'marketLinks', domain: string) =>
   MarketSelection.parse({ kind, domain, from: today, to: today, page: 1, market })
 const code = async (run: () => Promise<unknown>) => {
@@ -117,8 +92,8 @@ await test('monthly histories buy missing months and purchases never pay twice',
       [site],
     )
   await t.admin.query('UPDATE app.customer SET name=id::text WHERE organization_id=$1', [org])
-  const config = supplier(t, a)
-  const config2 = supplier(t, a2)
+  const config = marketSupplier(t, a)
+  const config2 = marketSupplier(t, a2)
   const profile = domainProfileService(t.app)
 
   await suite.test('a stale history buys only the months after the stored ones', async () => {

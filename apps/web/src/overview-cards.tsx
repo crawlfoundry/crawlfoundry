@@ -1,126 +1,118 @@
-import { Button, Icon } from '@crawlfoundry/ui'
+import { CardEmpty } from '@crawlfoundry/ui'
+import type { AuditId } from '@crawlfoundry/contracts/access'
+import { usePage } from './context.ts'
+import { ruleRows, useAuditStats } from './audit-statistics-data.tsx'
+import { LoadProblem } from './evidence.tsx'
+import { overviewTiles, reports, type Area, type OverviewData, type Tile } from './overview-data.ts'
+import { AreaCard, areas, BarList, count, Delta, Rows } from './overview-parts.tsx'
+import { ProfileTile, type OwnProfile } from './overview-profile.tsx'
+import { OverviewSetup } from './overview-setup.tsx'
+import type { useOverviewData } from './overview-sources.ts'
 import { OverviewTrends } from './overview-trend.tsx'
-import { Spark } from './dashboard-metrics.tsx'
-import { usePage, type Route, type Search } from './context.ts'
-import type { Label, Locale } from './messages.ts'
-import { overviewTiles, type Area, type OverviewData } from './overview-data.ts'
-import { overviewMetrics, type Metric } from './overview-metrics.ts'
-import { ProfileTile } from './overview-profile.tsx'
 
-const areas = {
-  monitoring: ['monitoring', 'ovAllVisitors', '/uebersicht', 'besucher'],
-  googleSearch: ['googleSearch', 'ovAllSearch', '/uebersicht', 'google'],
-  rankings: ['rankings', 'ovAllRankings', '/rankings'],
-  audit: ['audit', 'goAudit', '/audit'],
-  keywords: ['kwTotal', 'ovAllKeywords', '/datenbank'],
-  competition: ['ovRivals', 'ovAllRivals', '/domains'],
-  visibility: ['visibility', 'ovAllAI', '/uebersicht', 'ki'],
-  backlinks: ['backlinks', 'ovAllLinks', '/backlinks'],
-} as const satisfies Record<Area, [Label, Label, Route, Search['tab']?]>
+function CommonFindings({ audit }: { audit: AuditId }) {
+  const { t } = usePage()
+  const { data } = useAuditStats({ part: 'run', auditId: audit })
+  const stats = data?.run.stats
+  const rows = stats
+    ? ruleRows(stats)
+        .sort((a, b) => b.count - a.count)
+        .slice(0, 5)
+        .map((row): [string, number] => [t(row.title), row.count])
+    : []
+  return rows.length ? <BarList title={t('ovRules')} rows={rows} /> : null
+}
 
-function Delta({ value, percent = false }: { value: number | undefined; percent?: boolean }) {
+function Figure({ tile }: { tile: Tile }) {
   const { locale } = usePage()
-  if (value == null) return null
-  const rounded = Math.round(value * 10) / 10
   return (
-    <span className={'ov-delta ' + (rounded > 0 ? 'ov-gain' : rounded < 0 ? 'ov-drop' : '')}>
-      {!!rounded && <Icon name={rounded > 0 ? 'up' : 'down'} />}
-      {rounded.toLocaleString(locale, { maximumFractionDigits: 1, signDisplay: 'exceptZero' })}
-      {percent ? ' %' : ''}
-    </span>
+    <div className="ov-stat">
+      <strong>{count(tile.value, locale)}</strong>
+      <span>{tile.unit}</span>
+      <Delta value={tile.change} />
+    </div>
   )
 }
 
-function count(value: number | null, locale: Locale) {
-  return value == null ? '–' : value.toLocaleString(locale, { maximumFractionDigits: 1 })
-}
-
-function Indicator({ item, open }: { item: Metric; open: () => void }) {
-  const { locale } = usePage()
-  const number = count(item.value, locale)
+function AreaTile({ area, tile, wide }: { area: Area; tile: Tile; wide: boolean }) {
+  const { site } = usePage()
+  const audit = area === 'audit' ? site.latest?.auditId : undefined
+  const list = !!tile.list?.rows.length || !!audit
   return (
-    <Button className={'panel ov-metric ov-' + item.icon} onClick={open}>
-      <span className="ov-label">
-        <span>
-          <Icon name={item.icon} />
-        </span>
-        {item.title}
-      </span>
-      <span className="ov-total">
-        <strong>{number}</strong>
-        {item.series && item.series.length > 1 && item.value != null && (
-          <Spark values={item.series} area />
-        )}
-      </span>
-      <span className="ov-compare">
-        <Delta value={item.change} percent={!!item.percent} />
-        <span>{item.source}</span>
-      </span>
-    </Button>
+    <AreaCard area={area} note={tile.note} wide={wide}>
+      {!wide ? (
+        <>
+          <Figure tile={tile} />
+          <Rows rows={tile.rows.slice(0, 3)} />
+        </>
+      ) : (
+        <div className="ov-split">
+          <div className="ov-lead">
+            <Figure tile={tile} />
+            <Rows rows={list ? tile.rows.slice(0, 3) : tile.rows} />
+          </div>
+          {audit ? (
+            <CommonFindings audit={audit} />
+          ) : (
+            list && tile.list && <BarList title={tile.list.title} rows={tile.list.rows} />
+          )}
+        </div>
+      )}
+    </AreaCard>
   )
 }
 
-export function OverviewCards({ data }: { data: OverviewData }) {
-  const { site, t, locale, openSite } = usePage()
-  const metrics = overviewMetrics(t, locale, site, data)
+export function OverviewCards({
+  data,
+  profile,
+}: {
+  data: OverviewData & Pick<ReturnType<typeof useOverviewData>, 'problems' | 'sources'>
+  profile: OwnProfile | null
+}) {
+  const { site, t, locale } = usePage()
   const tiles = overviewTiles(t, locale, site, data)
-  function show(area: Area) {
-    const [, , route, tab] = areas[area]
-    const report = area === 'audit' ? site.latest?.auditId : undefined
-    // The backlinks tile shows the saved link list, so it opens that list.
-    const links: Search = area === 'backlinks' ? { ansicht: 'bestand' } : {}
-    openSite(site, route, tab ? { tab } : report ? { report } : links)
-  }
+  const { traffic, search } = reports(data)
+  const failed = (area: Area) => data.problems.get(area)
+  const charts = (['monitoring', 'googleSearch'] as const).filter(
+    (area) => !failed(area) && (area === 'monitoring' ? traffic : search),
+  )
+  const rest = (Object.keys(areas) as Area[]).filter(
+    (area) => tiles[area] != null && !charts.some((chart) => chart === area),
+  )
+  const cards = rest.length + (profile ? 1 : 0)
   return (
     <div className="stack ov-board">
-      <div className="ov-metrics">
-        {metrics.map((item) => (
-          <Indicator key={item.icon} item={item} open={() => show(item.area)} />
-        ))}
-      </div>
-      <OverviewTrends data={data} />
-      <div className="ov-tiles">
-        {(Object.keys(areas) as Area[]).map((area) => {
-          const tile = tiles[area]
-          if (!tile) return null
-          const [heading, cta] = areas[area]
-          return (
-            <section className="panel ov-tile" key={area} aria-label={t(heading)}>
-              <div className="ov-tile-heading">
-                <h2>{t(heading)}</h2>
-                {typeof tile !== 'string' && tile.note && <span>{tile.note}</span>}
-              </div>
-              {typeof tile === 'string' ? (
-                <p>{tile}</p>
-              ) : (
-                <>
-                  <div className="ov-stat">
-                    <strong>{count(tile.value, locale)}</strong>
-                    <span>{tile.unit}</span>
-                    <Delta value={tile.change} />
-                  </div>
-                  <ul>
-                    {tile.rows.map(([label, value, dot], index) => (
-                      <li key={index}>
-                        {dot && <span aria-hidden="true" className={'ov-dot ov-' + dot} />}
-                        <span className="ov-caption" title={label}>
-                          {label}
-                        </span>
-                        <span>{typeof value === 'string' ? value : count(value, locale)}</span>
-                      </li>
-                    ))}
-                  </ul>
-                </>
-              )}
-              <Button variant="link" className="ov-link" onClick={() => show(area)}>
-                {t(cta)}
-                <Icon name="next" />
-              </Button>
-            </section>
-          )
-        })}
-        <ProfileTile />
-      </div>
+      <OverviewTrends data={data} tiles={tiles} areas={charts} />
+      {cards > 0 && (
+        <div className="ov-tiles" data-count={cards}>
+          {rest.map((area) => {
+            const tile = tiles[area]
+            const problem = failed(area)
+            if (problem)
+              return (
+                <AreaCard key={area} area={area}>
+                  {problem.isFetching ? (
+                    <CardEmpty text={t('loading')} />
+                  ) : (
+                    <div className="ov-problem">
+                      <LoadProblem query={problem} />
+                    </div>
+                  )}
+                </AreaCard>
+              )
+            if (tile == null) return null
+            if (typeof tile === 'string')
+              return (
+                <AreaCard key={area} area={area}>
+                  <CardEmpty text={tile} />
+                </AreaCard>
+              )
+            return <AreaTile key={area} area={area} tile={tile} wide={cards < 3} />
+          })}
+          {profile && <ProfileTile profile={profile} />}
+        </div>
+      )}
+      <OverviewSetup tiles={tiles} data={data} used={charts.length + cards} />
     </div>
   )
 }

@@ -567,4 +567,4 @@ export const rankingsMessages = {
   rkCannibalOpen: ['Gemeinsame Keywords mit {page} öffnen', 'Open the keywords shared with {page}'],
   rkCannibalPair: ['{page} und {other}', '{page} and {other}'],
   rkWithConflict: ['Mit Konflikt', 'With conflict'],
-} as const
+} satisfies Record<string, readonly [string, string]>

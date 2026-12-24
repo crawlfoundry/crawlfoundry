@@ -129,6 +129,7 @@ async function quarantine(conn: Client, { mode, epoch, policy }: Target) {
         UPDATE jobs.market_order SET generation=generation+1,lease_until=NULL
           WHERE settled_at IS NULL;
       END IF;
+      IF to_regclass('jobs.check_order') IS NOT NULL THEN DELETE FROM jobs.check_order WHERE state='quoted'; END IF;
       IF to_regclass('billing.agent_dispatch') IS NOT NULL THEN
         -- Fence an in-flight call exactly once. Receipt matching requires dispatch generation + 1.
         UPDATE jobs.agent_run r SET failure='acceptance_unknown',generation=r.generation+1
@@ -205,11 +206,27 @@ async function bootstrap(conn: Client, pending: Step[]): Promise<Plan> {
   return { pending, compact: { schema: expandCompact(schema, pending.slice(0, compactLevel)), grants } }
 }
 
+async function chooseMode(conn: Client, mode: ServiceMode, epoch: string) {
+  if (mode === 'selfhost') return
+  const initialized = await conn.query(
+    `UPDATE app.installation SET service_mode=$1 WHERE epoch=$2
+      AND NOT EXISTS(SELECT FROM app.provider_setting WHERE kind='dataforseo')
+      AND (EXISTS(${emptyInstallation}) OR ($1 IN ('connect-local','connect-cloud') AND EXISTS(
+        SELECT FROM billing.connect_grant g WHERE g.price_version>1 AND 'connect-'||g.side=$1
+        AND g.epoch=app.installation.epoch)))`,
+    [mode, epoch],
+  )
+  if (initialized.rowCount !== 1) throw new Error('Installation mode mismatch')
+}
+
 async function apply(conn: Client, { mode, epoch, policy }: Target, { pending, compact }: Plan) {
   if (!pending.length) return
   if (compact) {
     await conn.query(compact.schema)
     await conn.query(createInstallation, [epoch, policy])
+    // The prefix can already contain service modes. Its triggers come with the grants.
+    if (pending.slice(0, compactLevel).some(({ name }) => name === serviceModeMigration))
+      await chooseMode(conn, mode, epoch)
     await conn.query(compact.grants)
   }
   for (const { id, name, source } of compact ? pending.slice(compactLevel) : pending) {
@@ -223,17 +240,7 @@ async function apply(conn: Client, { mode, epoch, policy }: Target, { pending, c
       `)
     }
     await conn.query(source)
-    if (name === serviceModeMigration && mode !== 'selfhost') {
-      const initialized = await conn.query(
-        `UPDATE app.installation SET service_mode=$1 WHERE epoch=$2
-        AND NOT EXISTS(SELECT FROM app.provider_setting WHERE kind='dataforseo')
-        AND (EXISTS(${emptyInstallation}) OR ($1 IN ('connect-local','connect-cloud') AND EXISTS(
-          SELECT FROM billing.connect_grant g WHERE g.price_version>1 AND 'connect-'||g.side=$1
-          AND g.epoch=app.installation.epoch)))`,
-        [mode, epoch],
-      )
-      if (initialized.rowCount !== 1) throw new Error('Installation mode mismatch')
-    }
+    if (name === serviceModeMigration) await chooseMode(conn, mode, epoch)
     if (id === 1) await conn.query(createInstallation, [epoch, policy])
   }
   // The compact prefix and its remaining steps form one atomic upgrade.

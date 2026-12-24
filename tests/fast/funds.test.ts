@@ -2,126 +2,178 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Funds } from '@crawlfoundry/contracts/funds'
-import { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { financialRows, ledger } from '../../apps/web/src/funds-data.ts'
+import { SpendingReport } from '@crawlfoundry/contracts/spending-report'
+import {
+  axis,
+  course,
+  jobRows,
+  jobsFilter,
+  jobTone,
+  limits,
+  mark,
+  parts,
+  readFilter,
+  readSort,
+  share,
+  show,
+} from '../../apps/web/src/funds-data.ts'
 import { translator } from '../../apps/web/src/messages.ts'
+import { dayAgo, sampleFunds, sampleSpending, spendingAnswers } from '../browser/funds-fixture.ts'
 
-const funds = Funds.parse({
-  organizationId: randomUUID(),
-  asOf: Date.UTC(2026, 1, 1),
-  wallet: { balanceCents: 950, reservedCents: 100 },
-  usage: { from: Date.UTC(2026, 0, 3), reservations: 29, captures: 1, releases: 0, chargedCents: 50 },
-  bookings: Array.from({ length: 32 }, (_, i) => ({
+const org = randomUUID()
+const sites = [
+  { workspaceId: randomUUID(), domain: 'garten.example' },
+  { workspaceId: randomUUID(), domain: 'radhaus.example' },
+]
+const own = { wallet: false, supplier: true }
+const { report, select } = spendingAnswers(org, own, sampleSpending(sites, own))
+const list = {
+  zone: 'UTC',
+  asOf: report.asOf,
+  sort: 'time',
+  descending: true,
+  page: 1,
+  size: 50,
+} as const
+
+await test('the balance refuses impossible amounts, future dates and extra job details', () => {
+  const booking = {
     reference: randomUUID(),
-    entry: i === 0 ? 'capture' : 'reserve',
-    at: Date.UTC(2026, 1, 1 - i),
+    entry: 'reserve',
+    at: 1,
     domain: null,
     priceVersion: 2,
-    amountCents: i === 0 ? 50 : 100,
-  })),
-  limits: [],
-  more: false,
-})
-
-await test('financial projection rejects impossible balances, invalid dates and extra job details', () => {
-  const row = funds.bookings[0]
-  assert.ok(row)
+    amountCents: 100,
+  }
+  const funds = sampleFunds(org) as object
+  assert.ok(Funds.safeParse({ ...funds, bookings: [booking] }).success)
   for (const changes of [
     { wallet: { balanceCents: 99, reservedCents: 100 } },
     { wallet: { balanceCents: 0, reservedCents: -1 } },
-    { bookings: [{ ...row, amountCents: 0.99 }] },
-    { bookings: [{ ...row, at: funds.asOf + 1 }] },
-    { bookings: [{ ...row, purpose: 'unknown' }] },
-    { bookings: [{ ...row, query: 'private search' }] },
-    { bookings: Array(501).fill(row) },
-    { usage: { ...funds.usage, from: funds.asOf + 1 } },
-  ]) {
+    { bookings: [{ ...booking, amountCents: 0.99 }] },
+    { bookings: [{ ...booking, at: Date.now() * 2 }] },
+    { bookings: [{ ...booking, query: 'private search' }] },
+    { bookings: Array(501).fill(booking) },
+  ])
     assert.equal(Funds.safeParse({ ...funds, ...changes }).success, false)
+})
+
+await test('both breakdowns, the bars and the filtered lists add up to the same total', () => {
+  const t = translator('de')
+  const total = show(report.totals, 'usd', 'de')
+  for (const split of ['tool', 'site'] as const) {
+    const shown = parts(report, split, t)
+    assert.equal(
+      shown.reduce((sum, part) => sum + part.jobs, 0),
+      report.totals.jobs,
+    )
+    for (const part of shown) {
+      const { total } = select({ ...list, ...jobsFilter({ [split]: part.id }) })
+      assert.equal(show(total, 'usd', 'de'), show(part, 'usd', 'de'))
+      assert.equal(total.jobs, part.jobs)
+    }
   }
-})
-
-await test('the filter uses the server UTC cutoff and exports all matching rows across pages', () => {
-  const result = ledger(funds, { filter: 'month', status: 'reserve', direction: 'asc', page: 99 })
-  assert.equal(result.page, 2)
-  assert.equal(result.rows.length, 9)
-  assert.equal(result.filtered[0]?.at, funds.usage.from)
-  assert.equal(result.filtered.at(-1)?.at, funds.asOf - 86400000)
-  const [headers, ...rows] = financialRows(result, translator('de'))
-  assert.deepEqual(headers, [
-    'Zeitpunkt (UTC)',
-    'Buchung',
-    'Auftrags-ID',
-    'Betrag in EUR-Cent',
-    'Preisversion',
-  ])
-  assert.equal(rows.length, 29)
-  assert.deepEqual(rows[0], [
-    '2026-01-03T00:00:00.000Z',
-    'Reservierung',
-    result.filtered[0]?.reference,
-    100,
-    2,
-  ])
-  assert.equal(funds.bookings[0]?.at, funds.asOf)
-  assert.deepEqual(ledger(funds, { status: 'release' }).rows, [])
-})
-
-await test('usage exports omit money and empty website columns, preserving historical charges if present', () => {
-  const local = { ...funds, wallet: null }
-  assert.equal(ledger(local, {}).paid, true)
-  const view = ledger(
-    Funds.parse({ ...local, bookings: local.bookings.map((b) => ({ ...b, amountCents: 0 })) }),
-    {},
+  assert.equal(show(select(list).total, 'usd', 'de'), total)
+  const open = select({ ...list, ...jobsFilter({ result: 'undelivered' }) }).total
+  assert.deepEqual(
+    [open.jobs, open.undeliveredUsd],
+    [report.totals.undelivered, report.totals.undeliveredUsd],
   )
-  assert.equal(view.paid, false)
-  const [headers, ...rows] = financialRows(view, translator('en'))
-  assert.deepEqual(headers, ['Date and time (UTC)', 'Event', 'Job ID'])
-  assert.equal(rows[0]?.[1], 'Job settled')
-  assert.equal(rows[0]?.length, 3)
+  // Costs without a visible website keep a row of their own and no colour of a website.
+  const hidden = parts(report, 'site', t).find((part) => part.id === 'none')
+  assert.equal(hidden?.name, 'Ohne Website')
+  assert.equal(hidden.tone, 'other')
+  assert.ok(hidden.note)
+  const job = select({ ...list, tool: 'none' }).rows[0]!
+  assert.equal(jobTone(report, job, 'site'), 'other')
+  assert.equal(jobTone(report, job, 'tool'), 'other')
 })
 
-await test('site filters keep masked bookings out of exports and fail closed on stale choices', () => {
-  const first = WorkspaceId.parse(randomUUID())
-  const sites = [
-    { workspaceId: first, domain: 'garten.example', customerId: null },
-    { workspaceId: WorkspaceId.parse(randomUUID()), domain: 'unrelated.example', customerId: null },
-  ]
-  const scoped = Funds.parse({
-    ...funds,
-    bookings: funds.bookings.map((row, i) => (i === 0 ? { ...row, domain: 'garten.example' } : row)),
+await test('the address keeps valid filters and drops everything else', () => {
+  const site = sites[0]!.workspaceId
+  const filter = readFilter({ filter: '2026-02-03', term: 'audit', entry: site, status: 'undelivered' })
+  assert.deepEqual(filter, { day: '2026-02-03', tool: 'audit', site, result: 'undelivered' })
+  assert.deepEqual(jobsFilter(filter), { day: '2026-02-03', tool: 'audit', site, undelivered: true })
+  const broken = readFilter({ filter: 'month', term: 'x', entry: 'y', status: 'reserve' })
+  assert.ok(Object.values(broken).every((value) => value === undefined))
+  assert.deepEqual(readSort({}), { sort: 'time', descending: true })
+  assert.deepEqual(readSort({ doSort: 'usd' }), { sort: 'usd', descending: false })
+  assert.deepEqual(readSort({ doSort: '-site' }), { sort: 'site', descending: true })
+  assert.deepEqual(readSort({ doSort: '-volume' }), { sort: 'time', descending: true })
+})
+
+await test('the axis ends at a round value above the highest bar', () => {
+  for (const peak of [0.001, 0.03, 0.42, 1, 7.31, 128, 99999]) {
+    const { top, marks } = axis(peak, 'usd')
+    assert.ok(top >= peak)
+    assert.ok(marks.every((value) => Number.isInteger(value)))
+    assert.equal(marks.at(-1), 0)
+    assert.equal(marks[0], Math.round(top * 100))
+  }
+  assert.equal(axis(3, 'jobs').top, 4)
+  assert.match(mark(50, 'cents', 'de').text, /^0,50$/)
+  assert.equal(share(1, 1000, 'en'), '< 1%')
+  assert.equal(share(0, 0, 'en'), '0%')
+})
+
+await test('the course of the month is drawn only from exact daily totals', () => {
+  assert.equal(course(report), null)
+  const month = {
+    start: Date.now() - 1,
+    end: Date.now() + 1,
+    maximumCents: 1000,
+    consumedCents: 500,
+    reservedCents: 100,
+    days: [2, 1, 0].map((ago, i) => ({ date: dayAgo(ago), cents: [100, 100, 500][i]! })),
+  }
+  const next = course(SpendingReport.parse({ ...report, month }))
+  assert.deepEqual(next, {
+    from: 27,
+    before: 0,
+    totals: [100, 100, 500],
+    maximum: 1000,
+    reserved: 100,
+    taken: 600,
   })
-  const filtered = ledger(scoped, { entry: first }, sites)
-  assert.equal(filtered.choices.length, 1)
-  assert.equal(filtered.filtered.length, 1)
-  assert.equal(financialRows(filtered, translator('de'))[1]?.[2], 'garten.example')
-  assert.deepEqual(ledger(scoped, { entry: randomUUID() }, sites).filtered, [])
-  assert.deepEqual(ledger(funds, {}, sites).choices, [])
+  // A missing day is never filled in.
+  const gap = { ...month, days: [month.days[0]!, month.days[2]!] }
+  assert.equal(course(SpendingReport.parse({ ...report, month: gap })), null)
 })
 
-await test('mixed measurements and audits identify the tool in both paid and unpaid exports', () => {
-  const view = ledger(
-    Funds.parse({
-      ...funds,
-      bookings: funds.bookings.map((row, i) => ({
-        ...row,
-        domain: i === 2 ? null : 'garten.example',
-        ...(i === 0 ? { purpose: 'keywords' } : {}),
-      })),
+await test('limits of the organization are told apart from those of a website', () => {
+  const row = { domain: null, unit: 'cents', maximum: 10, reserved: 0, consumed: 0 }
+  const funds = Funds.parse(
+    sampleFunds(org, {
+      limits: [
+        { ...row, period: 'monthly', domain: 'garten.example' },
+        { ...row, period: 'monthly' },
+        { ...row, period: 'parallel', unit: 'jobs', domain: 'garten.example' },
+      ] as Funds['limits'],
     }),
-    {},
   )
-  const [headers, first, second] = financialRows(view, translator('de'))
-  assert.equal(headers?.[4], 'Werkzeug')
-  assert.equal(first?.[4], 'Keyword-Messung')
-  assert.equal(second?.[4], 'Site Audit')
-  assert.equal(financialRows(view, translator('de'))[3]?.[4], null)
-  const rows = financialRows({ ...view, paid: false }, translator('en'))
-  assert.equal(rows[1]?.[4], 'Keyword measurement')
+  const { monthly, daily, parallel, others } = limits(funds)
+  assert.equal(monthly?.domain, null)
+  assert.equal(daily, undefined)
+  assert.equal(parallel.length, 1)
+  assert.deepEqual(others, [funds.limits[0]])
 })
 
-await test('market bookings include the tool even without keyword transactions', () => {
-  const bookings = [{ ...funds.bookings[0], domain: 'garten.example', purpose: 'market' }]
-  const view = ledger(Funds.parse({ ...funds, bookings }), {})
-  assert.equal(financialRows(view, translator('de'))[1]?.[4], 'Marktdaten')
-  assert.equal(financialRows(view, translator('en'))[1]?.[4], 'Market data')
+await test('the CSV holds exact amounts and only the currencies that exist here', () => {
+  const { rows } = select({ ...list, sort: 'usd' })
+  const [head = [], ...body] = jobRows(rows, report, translator('de'))
+  assert.equal(body.length, rows.length)
+  assert.ok(head.includes('Kosten bei Anbietern (USD)'))
+  assert.ok(!head.some((name) => /EUR/.test(String(name))))
+  assert.ok(body.every((row, i) => row.length === head.length && row.at(-2) === rows[i]?.usd))
+  const paid = jobRows(
+    [{ ...rows[0]!, cents: 5 as never }],
+    { wallet: true, supplier: false },
+    translator('en'),
+  )
+  assert.equal(paid[1]?.at(-2), '0.05')
+  assert.ok(
+    !jobRows(rows, { wallet: false, supplier: false }, translator('en'))[0]!.some((x) =>
+      /EUR|USD/.test(String(x)),
+    ),
+  )
 })

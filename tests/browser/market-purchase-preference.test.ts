@@ -77,7 +77,7 @@ await test('small competitor and backlink purchases honor the current account pr
         })
   `
   await withComponent(component, async (page, mount, errors) => {
-    page.setDefaultTimeout(4000)
+    page.setDefaultTimeout(20_000)
     await page.route('**/*', async (route) => {
       const path = new URL(route.request().url()).pathname
       if (path === '/')

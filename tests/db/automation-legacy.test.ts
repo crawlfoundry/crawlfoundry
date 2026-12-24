@@ -11,7 +11,7 @@ import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 
 const ours = ['automation_tools.sql', 'automation_legacy.sql', 'automation_requested_by.sql']
 const untouched = [
@@ -25,7 +25,7 @@ const untouched = [
 const legacy = [...untouched, 'app.report_schedule']
 
 await test('the shared schedule upgrade moves report schedules once and keeps the other schedules', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { epoch, urls } = await pg.create()
   await migrate(urls.migrate, epoch, policy, { baseline: true })
   const f = await seed(urls.migrate, epoch)

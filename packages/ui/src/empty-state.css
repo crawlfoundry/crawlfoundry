@@ -1,17 +1,29 @@
 /* The empty and first-fetch state (empty-state.tsx). Cheap by rule: the
    backdrop is filtered once for the whole frame, its painting stays inside the
    frame, and the running pulse only steps the opacity of a veil above it. */
+/* One size for all: the height follows from the window alone, never from the page.
+   The start of a block below still shows, also above the bar of a phone. svh keeps the frame
+   still while a phone hides its address bar. */
 .empty-state {
+  --es-size: clamp(440px, 64svh, 760px);
   position: relative;
   display: grid;
-  place-items: center;
-  min-height: var(--es-height, 400px);
+  align-content: start;
+  justify-items: center;
+  align-self: start;
+  width: 100%;
+  min-height: var(--es-size);
+  padding-top: calc(var(--es-size) / 2 - 116px);
   overflow: hidden;
   background: var(--surface);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   min-width: 0;
+}
+/* A block that turned out empty leaves no gap above the state. */
+:empty:has(+ .empty-state) {
+  display: none;
 }
 .es-backdrop {
   /* Labels stay a shade lighter than text, so the blur hides their letters. */
@@ -57,7 +69,7 @@
   display: grid;
   justify-items: center;
   gap: 10px;
-  max-width: min(520px, 100%);
+  max-width: min(740px, 100%);
   padding: 24px 30px;
   text-align: center;
 }
@@ -100,9 +112,11 @@
   margin: 0;
   color: var(--sub);
 }
+/* One line of text keeps its place on a desktop, two on a phone. */
 .es-note {
+  min-height: 20px;
   font-size: 13px;
-  max-width: 52ch;
+  line-height: 20px;
 }
 .es-fine {
   font-size: 12px;
@@ -165,13 +179,16 @@
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 8px;
+  gap: 10px;
+}
+.es-tool .es-progress {
+  width: min(420px, 100%);
 }
 .es-progress-text strong {
   color: var(--fg);
   font-weight: 600;
 }
-.es-parts {
+ul.es-parts {
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
@@ -182,23 +199,23 @@
   font-size: 11.5px;
   color: var(--sub);
 }
-.es-parts li {
+ul.es-parts li {
   display: inline-flex;
   align-items: center;
   gap: 3px;
   white-space: nowrap;
 }
-.es-parts svg {
+ul.es-parts svg {
   width: 12px;
   height: 12px;
 }
-.es-parts .ready {
+ul.es-parts .ready {
   color: var(--fg);
 }
-.es-parts .ready svg {
+ul.es-parts .ready svg {
   color: var(--viz-good-text);
 }
-.es-parts .failed {
+ul.es-parts .failed {
   color: var(--viz-bad-text);
 }
 
@@ -206,6 +223,10 @@
 /* The small form inside a card with data (CardEmpty): no frame of its own, the
    card is the frame. */
 .empty-state.es-card {
+  place-items: center;
+  align-content: center;
+  min-height: 168px;
+  padding-top: 0;
   border: 0;
   border-radius: 0;
   box-shadow: none;
@@ -398,11 +419,10 @@ div.es-card-text > .es-card-note {
 
 @media (max-width: 760px) {
   .empty-state {
-    min-height: max(360px, min(var(--es-height, 400px), 420px));
+    --es-size: clamp(400px, 50svh, 520px);
   }
-  /* The small form of a card keeps its own height on a phone. */
-  .empty-state.es-card {
-    min-height: var(--es-height);
+  .es-note {
+    min-height: 40px;
   }
   .es-backdrop {
     padding: 12px;
@@ -437,5 +457,30 @@ div.es-card-text > .es-card-note {
   }
   .ghost-map i:nth-child(n + 36) {
     display: none;
+  }
+}
+/* The compact frame of a tool. Half the size of a page, the same for all tools and
+   states. The backdrop runs out softly, because it goes on below the frame. */
+.empty-state.es-tool {
+  --es-size: clamp(236px, 32svh, 340px);
+  padding-top: calc(var(--es-size) / 2 - 80px);
+}
+/* The list of own websites opens over the options below. */
+.empty-state.es-tool.es-start {
+  z-index: 2;
+  overflow: visible;
+}
+.es-tool .es-front::before {
+  box-shadow: 0 0 30px 22px var(--es-plate);
+}
+.es-tool .es-backdrop {
+  overflow: hidden;
+  border-radius: inherit;
+  mask-image: linear-gradient(#000 45%, transparent);
+}
+@media (max-width: 760px) {
+  .empty-state.es-tool {
+    --es-size: clamp(256px, 30svh, 290px);
+    padding-top: calc(var(--es-size) / 2 - 108px);
   }
 }

@@ -30,6 +30,8 @@ export function InvitationPage({
   const { t, locale } = shell
   const navigate = useNavigate()
   const [name, setName] = useState('')
+  // The server never says whether the address has an account. The person knows.
+  const [returning, setReturning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Label>()
   const query = useQuery({
@@ -40,6 +42,7 @@ export function InvitationPage({
     retry: false,
   })
   const preview = query.data
+  const mode = preview?.mode === 'guest' ? (returning ? 'login' : 'register') : preview?.mode
   const back = () => {
     navigate({ to: '/', replace: true }).catch(feed.fail)
   }
@@ -51,7 +54,7 @@ export function InvitationPage({
       const value = new FormData(form).get('password')
       const password = typeof value === 'string' ? value : ''
       form.reset()
-      const { mode, permission } = preview
+      const { permission } = preview
       if (mode === 'switch' && session) await api.logout(session)
       else if (mode === 'login') await api.login(preview.email, password)
       else if (mode === 'register' || (mode === 'accept' && session)) {
@@ -78,13 +81,18 @@ export function InvitationPage({
       }
       feed.restart()
     } catch (e) {
-      setError(e instanceof RequestError && e.code === 'not_found' ? 'orgInviteError' : errorLabel(e))
+      setError(
+        e instanceof RequestError && e.code === 'not_found'
+          ? mode === 'register'
+            ? 'orgInviteRefused'
+            : 'orgInviteError'
+          : errorLabel(e),
+      )
       setBusy(false)
     }
   }
   const failure =
     query.error instanceof RequestError && ['network', 'unavailable', 'proxy'].includes(query.error.code)
-  const mode = preview?.mode
   return (
     <div className="entry">
       <div className="entry-controls">
@@ -136,6 +144,25 @@ export function InvitationPage({
                 )}
               </p>
               {mode === 'switch' && <p>{t('orgInviteSwitch')}</p>}
+              {(mode === 'login' || mode === 'register') && (
+                <div className="segment invite-choice" role="group" aria-label={t('orgInviteAccount')}>
+                  {[false, true].map((known) => (
+                    <Button
+                      key={String(known)}
+                      variant="ghost"
+                      active={returning === known}
+                      aria-pressed={returning === known}
+                      disabled={busy}
+                      onClick={() => {
+                        setReturning(known)
+                        setError(undefined)
+                      }}
+                    >
+                      {t(known ? 'orgInviteKnown' : 'orgInviteNew')}
+                    </Button>
+                  ))}
+                </div>
+              )}
               {mode === 'register' && (
                 <Field
                   type="text"
@@ -148,6 +175,7 @@ export function InvitationPage({
               )}
               {(mode === 'login' || mode === 'register') && (
                 <Field
+                  key={mode}
                   type="password"
                   name="password"
                   label={t(mode === 'login' ? 'password' : 'orgInvitePassword')}

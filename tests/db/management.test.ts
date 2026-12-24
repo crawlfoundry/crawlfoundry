@@ -35,6 +35,7 @@ await test('consent cannot be replayed after revocation and equal customer assig
         market: 'DE',
         language: 'de',
         pageLimit: 1,
+        crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
         name: 'wrong site',
       }),
       { code: 'forbidden' },

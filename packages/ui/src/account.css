@@ -28,6 +28,20 @@
 .account-panel .setting-item:first-of-type {
   border-top: 0;
 }
+.account-sessions {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.account-sessions strong {
+  font-weight: 520;
+}
+/* The button stays beside a long address or device. */
+:is(.account-email, .account-sessions li) > div:first-child {
+  flex: 1 1 200px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .account-panel [role='alert'] {
   color: var(--viz-bad-text);
 }

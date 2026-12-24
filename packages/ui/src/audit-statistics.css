@@ -600,15 +600,46 @@
 }
 
 /* Organization */
+/* Fixed columns: date and coverage note need more room than a number. */
+.as-org th:nth-child(1) {
+  width: 50%;
+}
+.as-org th:nth-child(3) {
+  width: 28%;
+}
+.as-org th:nth-child(4) {
+  width: 22%;
+}
+@container (width > 49.3rem) {
+  .as-org th:nth-child(1) {
+    width: 24%;
+  }
+  .as-org th:nth-child(2) {
+    width: 22%;
+  }
+  .as-org th:nth-child(3) {
+    width: 13%;
+  }
+  .as-org th:nth-child(4) {
+    width: 11%;
+  }
+  .as-org th:nth-child(5) {
+    width: 14%;
+  }
+  .as-org th:nth-child(6) {
+    width: 16%;
+  }
+}
 .as-org-run {
   display: inline-flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 8px;
+  gap: 2px 8px;
   white-space: nowrap;
 }
 .as-org-health {
   display: grid;
-  grid-template-columns: 2.4em minmax(60px, 120px);
+  grid-template-columns: 2.4em minmax(0, 120px);
   align-items: center;
   gap: 8px;
   font-variant-numeric: tabular-nums;

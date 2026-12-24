@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { documents, observations } from './domain-profile.ts'
@@ -26,6 +27,11 @@ export async function linkDocuments(
   return z.array(Row).parse(rows)
 }
 
+const nameList = (domain: string) =>
+  sql.join(
+    marketNames(domain).map((name) => sql`${name}`),
+    sql`,`,
+  )
 const linkModule = (module: string) =>
   module === 'links' || module.startsWith('link') || module === 'anchors' || module === 'referrers'
 
@@ -86,7 +92,7 @@ export async function removeLinkState(tx: Tx, s: Scope, domain: string, date: st
     (
       await tx.execute(sql`SELECT id::text AS id,kind,version FROM data.document
           WHERE workspace_id=${s.site} AND kind IN ('linkReport','marketLinks')
-            AND body->>'domain'=${domain} AND body->>'date'=${date} ORDER BY id`)
+            AND body->>'domain' IN (${nameList(domain)}) AND body->>'date'=${date} ORDER BY id`)
     ).rows,
   )
   let removed = 0
@@ -125,7 +131,8 @@ const Referrers = z.object({
 // Link parts of one domain whose newest order failed in the last 30 days.
 export async function linkFailures(tx: Tx, s: Scope, domain: string) {
   const result = await tx.execute(
-    sql`SELECT module,failure,at FROM jobs.market_link_failures(${s.site},${domain})`,
+    sql`SELECT module,failure,at FROM unnest(ARRAY[${nameList(domain)}]::text[]) AS target(name)
+      CROSS JOIN LATERAL jobs.market_link_failures(${s.site},target.name)`,
   )
   return z
     .array(z.object({ module: z.string(), failure: z.string().nullable(), at: z.coerce.number() }))

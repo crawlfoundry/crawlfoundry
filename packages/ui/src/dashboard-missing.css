@@ -1,0 +1,123 @@
+/* What was ordered and is still missing, one row per cause above the order list. */
+.db-board .db-missing {
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  box-shadow: var(--shadow);
+  min-width: 0;
+  overflow: hidden;
+}
+.db-missing > h2 {
+  font-size: 15px;
+  font-weight: 600;
+  margin: 0;
+  padding: 14px 16px 6px;
+}
+.db-missing-row {
+  display: grid;
+  grid-template-columns: 34px minmax(0, 1fr) auto 176px;
+  gap: 4px 14px;
+  align-items: center;
+  padding: 12px 16px;
+}
+.db-missing-row ~ .db-missing-row {
+  border-top: 1px solid var(--line);
+}
+.db-missing-row .db-icon {
+  --tone: var(--viz-warn);
+  width: 34px;
+  height: 34px;
+}
+.db-missing-row .db-icon[data-tone='info'] {
+  --tone: var(--viz-info);
+}
+.db-missing-text {
+  display: grid;
+  justify-items: start;
+  gap: 1px;
+  min-width: 0;
+}
+.db-board .db-missing-text .btn.link {
+  color: var(--fg);
+  font-weight: 600;
+  min-height: 0;
+  padding: 0;
+  text-align: left;
+  white-space: normal;
+}
+.db-missing-cost {
+  font-size: 13.5px;
+  white-space: nowrap;
+}
+.db-missing-action {
+  justify-self: end;
+}
+.db-missing-action .btn {
+  white-space: nowrap;
+}
+.db-missing-progress {
+  display: grid;
+  gap: 5px;
+  font-size: 13.5px;
+  text-align: right;
+  width: 140px;
+}
+.db-missing-progress progress {
+  height: 7px;
+  width: 100%;
+}
+.db-missing-list {
+  max-height: min(46vh, 420px);
+  overflow-y: auto;
+}
+.db-missing-list h3 {
+  font-size: 13.5px;
+  font-weight: 600;
+  margin: 0 0 4px;
+}
+.db-missing-list section + section {
+  margin-top: 16px;
+}
+.db-missing-list dl {
+  display: block;
+  margin: 0;
+}
+.db-missing-list dl > div {
+  border-top: 1px solid var(--line);
+  display: grid;
+  gap: 2px 16px;
+  grid-template-columns: minmax(0, 200px) minmax(0, 1fr);
+  padding: 8px 0;
+}
+.db-missing-list dt {
+  font-weight: 540;
+  overflow-wrap: anywhere;
+}
+.db-missing-list dd {
+  color: var(--sub);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+@media (max-width: 700px) {
+  .db-missing-row {
+    grid-template-columns: 34px minmax(0, 1fr);
+    padding: 13px 14px;
+  }
+  .db-missing-text {
+    grid-column: 2 / -1;
+  }
+  .db-missing-cost {
+    grid-column: 2;
+  }
+  .db-missing-action {
+    grid-column: 2 / -1;
+    justify-self: start;
+    margin-top: 6px;
+  }
+  .db-missing-progress {
+    text-align: left;
+  }
+  .db-missing-list dl > div {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

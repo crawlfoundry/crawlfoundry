@@ -1,7 +1,8 @@
 import { z } from 'zod'
 import { useQueryClient } from '@tanstack/react-query'
-import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
-import { AgentWork, ImpactView, RunsView } from '@crawlfoundry/contracts/agents'
+import { OrganizationId, PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { AgentModelsView, type SetModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
+import { AgentWork, Environment, ImpactView, RunsView } from '@crawlfoundry/contracts/agents'
 import { read, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
@@ -43,6 +44,50 @@ export function useAgents() {
   return useSiteQuery(['agents', site.organizationId], async (signal) => ({
     view: await client.agents(signal),
   }))
+}
+
+// Local copy of the readiness answer (agents/readiness). Reasons stay open text,
+// so a newer server may name more of them.
+const Reasons = z.array(z.string().max(60)).max(20)
+const Readiness = z.object({
+  organizationId: OrganizationId,
+  source: z.object({
+    kind: z.string().max(40),
+    options: z.array(z.object({ kind: z.string().max(40), blockedBy: Reasons })).max(10),
+  }),
+  place: z.object({ kind: Environment, blockedBy: Reasons }),
+})
+// What still keeps the agents from working. Null from a server without the route.
+export type Readiness = z.infer<typeof Readiness>
+export function useReadiness(enabled = true) {
+  const { site } = usePage()
+  const { send } = useActionClient()
+  return useSiteQuery(
+    ['agent-readiness', site.organizationId],
+    async (signal) => {
+      const path = '/organizations/' + site.organizationId + '/agents/readiness'
+      const readiness = await optional(read(send(path, { signal, organization: true }), Readiness))
+      if (readiness && readiness.organizationId !== site.organizationId) throw new RequestError('proxy')
+      return { readiness }
+    },
+    enabled,
+  )
+}
+
+// The models the team may use. Null from a server without a list.
+export function useAgentModels(enabled = true) {
+  const { site } = usePage()
+  const { send } = useActionClient()
+  return useSiteQuery(
+    ['agent-models', site.organizationId],
+    async (signal) => {
+      const path = '/organizations/' + site.organizationId + '/agent-models'
+      const models = await optional(read(send(path, { signal, organization: true }), AgentModelsView))
+      if (models && models.organizationId !== site.organizationId) throw new RequestError('proxy')
+      return { models }
+    },
+    enabled,
+  )
 }
 
 export function useProposers() {
@@ -108,5 +153,17 @@ export function useBasics(enabled = true) {
 }
 
 export function useAgentCommands() {
-  return useActionClient().commands
+  const { site } = usePage()
+  const cache = useQueryClient()
+  const { commands, agents, send } = useActionClient()
+  return {
+    ...commands,
+    // The saved team, read again after a command that changed several agents.
+    agents: () => agents(new AbortController().signal),
+    selectModels: async (body: SetModelSelection) => {
+      const path = '/organizations/' + site.organizationId + '/agent-models'
+      await read(send(path, { method: 'PUT', body, organization: true }), AgentModelsView)
+      await cache.invalidateQueries({ queryKey: ['feature'] })
+    },
+  }
 }

@@ -5,7 +5,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 await test('an imported subdomain snapshot fills the domain overview without a purchase or keyword write', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, screens } = p
   const owner = await featureClient(site, 'owner')
   const day = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)

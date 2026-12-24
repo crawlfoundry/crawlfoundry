@@ -7,6 +7,7 @@ import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { prepareKeywordData, type ProviderRequest } from '@crawlfoundry/core/providers'
 import { accountPace, dataAccount } from '../../packages/core/src/providers/dataforseo-client.ts'
+import { ProviderResponse } from '../../packages/core/src/providers/provider-http.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { checkedSource } from '@crawlfoundry/core/worker'
 
@@ -125,6 +126,27 @@ await test('the account check names its refusal and waits out a rate limit', asy
       await check([priceReply(0.01)]).account.prepare('metrics', '0.01212', permit),
       'balance',
     )
+    // An error page, a cut answer or a server fault is an outage, never a changed tariff.
+    const page = '<html><body><h1>502 Bad Gateway</h1></body></html>'
+    for (const failure of [page, '', priceReply().slice(0, -1), reply(50000), reply(20000, 50000)]) {
+      const down = check(Array.from({ length: 5 }, () => failure))
+      assert.equal(await down.account.prepare('metrics', '0.01212', permit), 'busy')
+      assert.equal(down.account.limited(), false)
+      assert.equal(down.calls.length, accountPace.retries.length + 1)
+      assert.ok(down.calls.every((url) => url.endsWith('/appendix/user_data')))
+      const back = check([failure])
+      assert.equal(typeof (await back.account.prepare('metrics', '0.01212', permit)), 'function')
+      assert.equal(back.calls.length, 2)
+    }
+    const refused = dataAccount(productionSupplier.parse(profile), () =>
+      Promise.reject(new ProviderResponse(503)),
+    )
+    assert.equal(await refused.prepare('metrics', '0.01212', permit), 'busy')
+    assert.equal(refused.limited(), false)
+    // Valid JSON with another tariff still ends at once.
+    const tariff = check([priceReply().replaceAll('0.00012', '0.00013')])
+    assert.equal(await tariff.account.prepare('metrics', '0.01212', permit), 'rates')
+    assert.equal(tariff.calls.length, 1)
     // An unreadable answer is not retried.
     const unreadable = check(['{}'])
     assert.equal(await unreadable.account.prepare('metrics', '0.01212', permit), 'busy')

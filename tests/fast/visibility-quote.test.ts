@@ -20,7 +20,7 @@ const scope: Scope = {
   domain: 'garden.example',
   organization: 'Garden',
 }
-const wallet = { priceVersion: 1, availableCents: 0, dailyRemainingCents: null }
+const wallet = { priceVersion: 1, availableCents: 0, limitRemainingCents: null }
 const key = randomBytes(32)
 const binding = { grantId: randomUUID(), version: 1, priceVersion: 1, validUntil: null }
 const model = { apiKey: 'simulated-only-mock-key', eurPerUsd: '1', binding }
@@ -46,7 +46,8 @@ await test('visibility approvals bind every prompt revision, actor, scope, payer
   const quote = await visibilityQuotes(key).quote(scope, target, offers, wallet, yes)
   assert.equal(quote.approval.expiresAt, now + 1500)
   assert.equal(quote.quantity, 2)
-  assert.equal(quote.approval.externalMaximumCents, 8)
+  // Rounded once for the whole run, not for every answer.
+  assert.equal(quote.approval.externalMaximumCents, 7)
   assert.equal(quote.totalMaximumCents, 0)
   assert.equal(quote.eurPerUsd, null)
   assert.deepEqual(

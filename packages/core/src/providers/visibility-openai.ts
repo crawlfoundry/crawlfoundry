@@ -3,17 +3,17 @@ import { aiReceipt } from './receipt.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
 import {
   ModelId,
-  VISIBILITY_MODEL_DEFAULTS,
+  modelSettings,
   computeUsageUsd,
   openAiInputLimit,
   openAiMaximumUsd,
 } from './visibility-models.ts'
 import {
-  cleanFollowUps,
   cleanResponseText,
   dispatchJsonPost,
   extractBrands,
-  partitionLinks,
+  invalidAnswer,
+  normalizeAnswer,
   safePromptInstruction,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
@@ -116,6 +116,38 @@ function readOutput(data: z.infer<typeof ResponseSchema>) {
   return { joined, rawCitations, rawSources, rawQueries, searchCalls }
 }
 
+function readUsage(
+  usage: z.infer<typeof ResponseSchema>['usage'] = {},
+  model: string,
+  maxOutputTokens: number,
+  webSearch: boolean,
+  searchCalls: number,
+) {
+  const inputTokens = usage.input_tokens
+  const outputTokens = usage.output_tokens
+  const cachedInputTokens = usage.input_tokens_details?.cached_tokens ?? 0
+  const cacheWriteTokens = usage.input_tokens_details?.cache_write_tokens ?? 0
+  if (
+    searchCalls > (webSearch ? 1 : 0) ||
+    (inputTokens ?? 0) > openAiInputLimit(webSearch) ||
+    (outputTokens ?? 0) > maxOutputTokens ||
+    cachedInputTokens + cacheWriteTokens > (inputTokens ?? 0)
+  )
+    return null
+
+  const costUsd =
+    inputTokens === undefined || outputTokens === undefined
+      ? null
+      : computeUsageUsd('openai', model, {
+          inputTokens,
+          cachedInputTokens,
+          cacheWriteTokens,
+          outputTokens,
+          searchCalls,
+        })
+  return { searchCalls, inputTokens, outputTokens, cachedInputTokens, cacheWriteTokens, costUsd }
+}
+
 export async function askOpenAiVisibility(
   config: OpenAiVisibilityConfig,
   prompt: Prompt,
@@ -123,10 +155,7 @@ export async function askOpenAiVisibility(
   authorize: () => Promise<boolean>,
   send?: Transport,
 ): Promise<ProviderOutcome> {
-  const spec = VISIBILITY_MODEL_DEFAULTS.openai
-  const model = config.model ?? spec.defaultModel
-  const webSearch = config.webSearch ?? spec.webSearch
-  const maxOutputTokens = config.maxOutputTokens ?? spec.outputTokens
+  const { spec, model, webSearch, outputTokens: maxOutputTokens } = modelSettings('openai', config)
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
 
   if (config.simulated) {
@@ -185,98 +214,34 @@ export async function askOpenAiVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
-  const supplier = aiReceipt('openai', res.json)
+  const receipt = { provider: 'openai', requestId, supplier: aiReceipt('openai', res.json) } as const
   const parsed = ResponseSchema.safeParse(res.json)
-  if (!parsed.success) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'openai', requestId, supplier },
-    }
-  }
+  if (!parsed.success) return invalidAnswer(receipt)
   const data = parsed.data
-  if (data.status && data.status !== 'completed') {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'openai', requestId, supplier, status: data.status },
-    }
-  }
+  if (data.status && data.status !== 'completed')
+    return invalidAnswer({ ...receipt, status: data.status })
 
-  const { joined, rawCitations, rawSources, rawQueries, searchCalls } = readOutput(data)
-  const inputTokens = data.usage?.input_tokens
-  const outputTokens = data.usage?.output_tokens
-  const cachedInputTokens = data.usage?.input_tokens_details?.cached_tokens ?? 0
-  const cacheWriteTokens = data.usage?.input_tokens_details?.cache_write_tokens ?? 0
+  const output = readOutput(data)
   const usedModel = data.model ?? model
+  const usage = readUsage(data.usage, model, maxOutputTokens, webSearch, output.searchCalls)
   if (
-    !joined ||
+    !usage ||
     (usedModel !== model &&
       !(
         usedModel.startsWith(model + '-') &&
         /^\d{4}-\d{2}-\d{2}$/.test(usedModel.slice(model.length + 1))
       )) ||
-    (data.service_tier != null && data.service_tier !== 'default') ||
-    searchCalls > (webSearch ? 1 : 0) ||
-    (inputTokens ?? 0) > openAiInputLimit(webSearch) ||
-    (outputTokens ?? 0) > maxOutputTokens ||
-    cachedInputTokens + cacheWriteTokens > (inputTokens ?? 0)
-  ) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'openai', requestId, supplier },
-    }
-  }
-
-  let response: string
-  try {
-    response = cleanResponseText(joined)
-  } catch {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'openai', requestId, supplier },
-    }
-  }
-
-  const { citations, sources } = partitionLinks(rawCitations, rawSources)
-  const actualUsd =
-    inputTokens === undefined || outputTokens === undefined
-      ? null
-      : computeUsageUsd('openai', model, {
-          inputTokens,
-          cachedInputTokens,
-          cacheWriteTokens,
-          outputTokens,
-          searchCalls,
-        })
-
+    (data.service_tier != null && data.service_tier !== 'default')
+  )
+    return invalidAnswer(receipt)
+  const answer = normalizeAnswer(prompt.brand, output)
+  if (!answer) return invalidAnswer(receipt)
   return {
     kind: 'completed',
-    provider: 'openai',
+    provider: receipt.provider,
     model,
-    response,
-    citations,
-    sources,
-    followUps: cleanFollowUps(rawQueries),
-    brands: extractBrands(response, prompt.brand),
-    actualUsd,
-    receipt: {
-      provider: 'openai',
-      requestId,
-      supplier,
-      rawModel: usedModel,
-      searchCalls,
-      inputTokens,
-      outputTokens,
-      cachedInputTokens,
-      cacheWriteTokens,
-      costUsd: actualUsd,
-    },
+    ...answer,
+    actualUsd: usage.costUsd,
+    receipt: { ...receipt, rawModel: usedModel, ...usage },
   }
 }

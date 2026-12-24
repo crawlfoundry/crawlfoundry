@@ -7,14 +7,11 @@ import { periodPicker } from './period.ts'
 await test('changing periods discards a failed or pending index history export without losing the URL filter', async () => {
   const { providers, url, calls } = googleFixture()
   await using p = await product(providers, () => 'fixture-gsc')
-  const { page, site, click, accept, dialog, visible } = p
+  const { page, site, click, accept, visible } = p
   await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a)
   await click('Search Console verbinden')
-  await dialog.getByLabel('Name für diesen Zugang').fill('Agentur')
-  await accept('Mit Google verbinden')
-  await accept('Properties abrufen')
-  await dialog.getByLabel('Property auswählen').waitFor()
-  await accept('Property verbinden')
+  await accept('Mit Google anmelden')
+  await accept('Verbinden')
   await visible('rosen pflegen')
   await page.getByLabel('Öffentliche URLs, eine pro Zeile').fill(url + '\n' + url + '/rot')
   await page.getByRole('checkbox', { name: 'Im Prüfverlauf dieser Website speichern' }).check()

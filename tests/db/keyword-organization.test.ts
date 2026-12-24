@@ -129,10 +129,9 @@ await test('list, saved view, and keyword planning constraints + RLS enforce ten
   }
 
   // Delete manual list removes list membership without erasing keywords.
-  const deleted = await modifyKeywords(t.app, editor, a, {
-    kind: 'deleteList',
-    id: manual.list.id,
-  })
+  const removal = { kind: 'deleteList', id: manual.list.id } as const
+  await assert.rejects(modifyKeywords(t.app, editor, a, removal), /forbidden/)
+  const deleted = await modifyKeywords(t.app, owner, a, removal)
   assert.equal(deleted.deleted, true)
   const afterDelete = await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false })
   assert.equal(afterDelete.total, 2)

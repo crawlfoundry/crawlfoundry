@@ -23,6 +23,8 @@ import {
   ScheduleListResponse,
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
+import type { Dashboard } from '@crawlfoundry/contracts/audit'
+import { canInvite } from '@crawlfoundry/contracts/organization'
 import type { AutomationApi } from '@crawlfoundry/server/automation'
 import { read } from './api.ts'
 import { usePage, useSessionPage } from './context.ts'
@@ -66,6 +68,26 @@ export function siteAccess(
 ): string {
   return sites.find((s) => s.workspaceId === workspaceId)?.accessRevision ?? ''
 }
+
+// Buying, deleting and approving belong to the manage level of the website.
+export function managesSite(
+  data: Pick<Dashboard, 'directory'>,
+  site: { organizationId: string; canStart: boolean },
+) {
+  const organization = data.directory?.organizations.find(
+    (entry) => entry.organizationId === site.organizationId,
+  )
+  return site.canStart && (!organization || canInvite(organization))
+}
+// Edit may plan what costs nothing. The server checks the same in jobs.guard_automation_schedule.
+export const plansTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
+  tool === 'audit' || tool === 'reports' ? canStart : manages
+// "Run now" buys data or sends a report to its recipients. Only an audit is free of both.
+export const runsTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
+  tool === 'audit' ? canStart : manages
+// Edit may stop a paid schedule, but not change, start or delete it. AI visibility stays with manage.
+export const pausesTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
+  tool === 'visibility' ? manages : canStart
 
 export const automationApi = {
   policy: (session: string, signal?: AbortSignal) =>

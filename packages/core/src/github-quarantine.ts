@@ -32,7 +32,8 @@ type Target = Readonly<z.input<typeof Target>>
 const Evidence = z.strictObject({
   base: sha,
   createdAt: z.int().positive().max(253402300799999),
-  checks: z.literal('passed'),
+  // passed: a trusted collector ran the checks. pending: GitHub still has to.
+  checks: z.enum(['passed', 'pending']),
   files: RepositoryFiles,
 })
 const Sealed = z.strictObject({ evidence: Evidence, signature: z.string().regex(/^[0-9a-f]{64}$/) })
@@ -54,7 +55,7 @@ function mac(key: KeyObject, target: Target, evidence: z.output<typeof Evidence>
 export function sealGithubQuarantine(key: KeyObject, target: Target, input: z.input<typeof Evidence>) {
   const scope = checked(Target, target)
   const evidence = checked(Evidence, input)
-  requireEvidence(scope.connection.access === 'merge')
+  requireEvidence(scope.connection.access !== 'read')
   patchPaths(
     scope.connection,
     evidence.files.map((f) => f.path),
@@ -151,10 +152,10 @@ export async function absent(api: Api, runId: string) {
 export async function prepare(api: Api, source: GithubQuarantine, target: Target, base: string) {
   const scope = checked(Target, target)
   const c = scope.connection
-  requireEvidence(c.access === 'merge')
+  requireEvidence(c.access !== 'read')
   const { evidence, signature } = checked(Sealed, await source.read(structuredClone(scope)))
   requireEvidence(
-    evidence.base === base &&
+    (evidence.base === base || evidence.checks === 'pending') &&
       timingSafeEqual(mac(source.key, scope, evidence), Buffer.from(signature, 'hex')),
   )
   const paths = patchPaths(
@@ -163,6 +164,14 @@ export async function prepare(api: Api, source: GithubQuarantine, target: Target
   )
   const baseTree = (await gitCommit(api, base)).tree.sha
   const entries = await tree(api, baseTree)
+  // Unrelated work may have landed since the agent read the files. Local checks
+  // only hold for the exact version. GitHub's own checks still run on the result.
+  if (evidence.base !== base) {
+    const read = await tree(api, (await gitCommit(api, evidence.base)).tree.sha)
+    requireEvidence(
+      paths.every((path) => read.has(path) && read.get(path)?.sha === entries.get(path)?.sha),
+    )
+  }
   const originals = []
   const files = []
   for (const path of paths) {
@@ -177,7 +186,14 @@ export async function prepare(api: Api, source: GithubQuarantine, target: Target
   const { head, commit } = commitFor(base, treeId, evidence.createdAt)
   const diffDigest = normalizedPatch(base, head, [before, files])
   requireEvidence(base !== head && treeId !== baseTree && (await tip(api, c.baseBranch)) === base)
-  return { base, head, diffDigest, commit, update: { base_tree: baseTree, tree: files } }
+  return {
+    base,
+    head,
+    diffDigest,
+    checks: evidence.checks,
+    commit,
+    update: { base_tree: baseTree, tree: files },
+  }
 }
 
 // Create only. No PATCH, force update, deletion or caller-supplied ref. The

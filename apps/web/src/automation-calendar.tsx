@@ -8,7 +8,15 @@ import {
 } from '@crawlfoundry/contracts/automation'
 import { Badge, Button, Check, Field, Icon, Notice, Segments, Select, Table } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
-import { automationApi, siteAccess, useAutomationCalendar } from './automation-api.ts'
+import {
+  automationApi,
+  managesSite,
+  pausesTool,
+  plansTool,
+  runsTool,
+  siteAccess,
+  useAutomationCalendar,
+} from './automation-api.ts'
 import {
   PauseGlyph,
   RunStatusBadge,
@@ -20,6 +28,7 @@ import {
   toolLabel,
   toolTone,
 } from './automation-helpers.tsx'
+import { toolRoute } from './automation-job-backref.tsx'
 import { AutomationModal } from './automation-modal.tsx'
 import { displayDate, usePage } from './context.ts'
 import type { Locale, Translate } from './messages.ts'
@@ -320,10 +329,14 @@ export function AutomationPlannedView({
   function openTool(row: UnifiedScheduleRow) {
     const target = data.sites.find((s) => s.workspaceId === row.workspaceId)
     if (target) {
-      openSite(target, row.toolKind === 'tracking' ? '/rankings' : '/audit', {
-        ansicht: 'automation',
-      })
+      openSite(target, toolRoute(row.toolKind), { ansicht: 'automation' })
     }
+  }
+
+  // The schedule of AI visibility is changed next to its questions and prices.
+  function edit(row: UnifiedScheduleRow, schedule: AutomationSchedule) {
+    if (row.toolKind === 'visibility') openTool(row)
+    else setEditing(schedule)
   }
 
   function costCell(row: UnifiedScheduleRow) {
@@ -353,7 +366,10 @@ export function AutomationPlannedView({
     if (!sched) return <Badge tone="neutral">{t('autoLegacyBadge')}</Badge>
     const target = data.sites.find((s) => s.workspaceId === row.workspaceId)
     if (!target?.canStart) return null
+    const manages = managesSite(data, target)
+    const plans = plansTool(sched.toolKind, target.canStart, manages)
     const paused = sched.state !== 'active'
+    if (!plans && (paused || !pausesTool(sched.toolKind, target.canStart, manages))) return null
     const ended = sched.state === 'ended'
     const toggle = ended ? t('autoReactivate') : paused ? t('autoResume') : t('autoPause')
     return (
@@ -366,7 +382,7 @@ export function AutomationPlannedView({
             onClick={() => {
               // An ended schedule runs again with a new end date or none.
               if (ended) {
-                setEditing(sched)
+                edit(row, sched)
                 return
               }
               runOnRow(sched.id, async () => {
@@ -389,56 +405,64 @@ export function AutomationPlannedView({
           >
             {paused ? <Icon name="play" /> : <PauseGlyph />}
           </Button>
-          <Button
-            variant="ghost"
-            icon="refresh"
-            aria-label={t('autoRunNow')}
-            title={t('autoRunNow')}
-            disabled={paused}
-            onClick={() => {
-              runOnRow(
-                sched.id,
-                async () => {
-                  const run = await automationApi.runNow(
+          {plans && (
+            <>
+              {runsTool(sched.toolKind, target.canStart, manages) && (
+                <Button
+                  variant="ghost"
+                  icon="refresh"
+                  aria-label={t('autoRunNow')}
+                  title={t('autoRunNow')}
+                  disabled={paused}
+                  onClick={() => {
+                    runOnRow(
+                      sched.id,
+                      async () => {
+                        const run = await automationApi.runNow(
+                          data.identity.session,
+                          siteAccess(data.sites, sched.workspaceId),
+                          sched.workspaceId,
+                          sched.id,
+                        )
+                        return run.status === 'started' || run.status === 'completed'
+                          ? null
+                          : runReason(run.reason ?? run.status, t)
+                      },
+                      t('autoStartedNotice'),
+                    ).catch(() => undefined)
+                  }}
+                />
+              )}
+              <Button
+                variant="ghost"
+                icon="edit"
+                aria-label={t('autoEditSchedule')}
+                title={t('autoEditSchedule')}
+                onClick={() => edit(row, sched)}
+              />
+            </>
+          )}
+          {manages && (
+            <Button
+              variant="ghost"
+              icon="trash"
+              aria-label={t('autoDelete')}
+              title={t('autoDelete')}
+              onClick={() => {
+                if (!window.confirm(t('autoConfirmDelete'))) return
+                runOnRow(sched.id, async () => {
+                  await automationApi.remove(
                     data.identity.session,
                     siteAccess(data.sites, sched.workspaceId),
                     sched.workspaceId,
                     sched.id,
                   )
-                  return run.status === 'started' || run.status === 'completed'
-                    ? null
-                    : runReason(run.reason ?? run.status, t)
-                },
-                t('autoStartedNotice'),
-              ).catch(() => undefined)
-            }}
-          />
-          <Button
-            variant="ghost"
-            icon="edit"
-            aria-label={t('autoEditSchedule')}
-            title={t('autoEditSchedule')}
-            onClick={() => setEditing(sched)}
-          />
-          <Button
-            variant="ghost"
-            icon="trash"
-            aria-label={t('autoDelete')}
-            title={t('autoDelete')}
-            onClick={() => {
-              if (!window.confirm(t('autoConfirmDelete'))) return
-              runOnRow(sched.id, async () => {
-                await automationApi.remove(
-                  data.identity.session,
-                  siteAccess(data.sites, sched.workspaceId),
-                  sched.workspaceId,
-                  sched.id,
-                )
-                setNotice(t('autoDeletedNotice'))
-                return null
-              }).catch(() => undefined)
-            }}
-          />
+                  setNotice(t('autoDeletedNotice'))
+                  return null
+                }).catch(() => undefined)
+              }}
+            />
+          )}
         </div>
         <RowNote note={rowNotes[sched.id]} />
       </>
@@ -798,15 +822,17 @@ export function AutomationPlannedView({
               >
                 {t('autoRunNow')}
               </Button>
-              <Button
-                variant="ghost"
-                icon="trash"
-                onClick={() => {
-                  handleBulk('delete').catch(() => undefined)
-                }}
-              >
-                {t('autoDelete')}
-              </Button>
+              {data.sites.some((site) => managesSite(data, site)) && (
+                <Button
+                  variant="ghost"
+                  icon="trash"
+                  onClick={() => {
+                    handleBulk('delete').catch(() => undefined)
+                  }}
+                >
+                  {t('autoDelete')}
+                </Button>
+              )}
               <Button variant="link" onClick={() => setSelectedIds(new Set())}>
                 {t('autoClearSelection')}
               </Button>

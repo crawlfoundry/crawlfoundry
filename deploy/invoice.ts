@@ -7,6 +7,7 @@ const args = z.object({
   email: z.email(),
   organization: z.uuid().toLowerCase(),
   workspace: z.uuid().toLowerCase(),
+  grant: Invoice.shape.grant,
   receipt: z.tuple([z.string().min(1)]),
 })
 
@@ -15,6 +16,7 @@ export function checkInvoice(options: unknown, read: (query: Record<string, unkn
     email,
     organization,
     workspace,
+    grant,
     receipt: [file],
   } = args.parse(options)
   const info = statSync(file)
@@ -28,9 +30,24 @@ export function checkInvoice(options: unknown, read: (query: Record<string, unkn
     Object.keys(invoice).length + invoice.items.reduce((n, item) => n + Object.keys(item).length, 0)
   if (source.match(/"(?:[^"\\]|\\.)*"\s*:/g)?.length !== keyCount)
     throw new Error('Repeated invoice field')
-  if (organization !== invoice.organization || workspace !== invoice.workspace)
+  if (
+    organization !== invoice.organization ||
+    workspace !== invoice.workspace ||
+    grant !== invoice.grant
+  )
     throw new Error('Invoice scope mismatch')
-  const { fromMs, untilMs } = invoice
-  const report = compareInvoice(invoice, read({ email, organization, workspace, fromMs, untilMs }))
+  const { fromMs, untilMs, checks } = invoice
+  const report = compareInvoice(
+    invoice,
+    read({
+      email,
+      organization,
+      workspace,
+      fromMs,
+      untilMs,
+      ...(grant && { grant }),
+      ...(checks && { checks }),
+    }),
+  )
   return { evidenceSha256: createHash('sha256').update(bytes).digest('hex'), ...report }
 }

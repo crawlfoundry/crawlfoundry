@@ -1,4 +1,10 @@
-import { RepositoryFiles, RepositoryPaths } from '@crawlfoundry/contracts/repository-source'
+import {
+  fileLimit,
+  RepositoryFiles,
+  RepositoryPath,
+  RepositoryPaths,
+  type RepositoryListing,
+} from '@crawlfoundry/contracts/repository-source'
 import { z } from 'zod'
 import { digest } from './digest.ts'
 import { id, sha, checked, requireEvidence, type GithubConnection, type Api } from './github-app.ts'
@@ -50,7 +56,7 @@ export async function file(api: Api, entry: Entry | undefined) {
     entry?.mode === '100644' &&
       entry.type === 'blob' &&
       entry.size !== undefined &&
-      entry.size <= 16_384,
+      entry.size <= fileLimit(entry.path),
   )
   const blob = checked(
     z.object({
@@ -59,7 +65,7 @@ export async function file(api: Api, entry: Entry | undefined) {
       encoding: z.literal('base64'),
       content: z.string(),
     }),
-    await api('/git/blobs/' + entry.sha, undefined, undefined, 32_768),
+    await api('/git/blobs/' + entry.sha, undefined, undefined, 2 * fileLimit(entry.path)),
   )
   const bytes = Buffer.from(blob.content, 'base64')
   requireEvidence(
@@ -83,10 +89,33 @@ export async function readFiles(
   return checked(RepositoryFiles, files)
 }
 
+// Automation and build files are never offered and never accepted.
+const buildFiles =
+  /(?:^|\/)(?:ci|build|deploy|jenkinsfile|dockerfile|gulpfile|gruntfile|makefile|lock|lockfile)(?:[._/-]|$)/i
+
+export async function listFiles(api: Api, c: GithubConnection): Promise<RepositoryListing> {
+  const base = await tip(api, c.baseBranch)
+  const entries = await tree(api, (await gitCommit(api, base)).tree.sha)
+  const all = [...entries.values()]
+    .filter(
+      (entry) =>
+        entry.type === 'blob' &&
+        entry.mode === '100644' &&
+        (entry.size ?? Infinity) <= fileLimit(entry.path) &&
+        (!c.root || entry.path.startsWith(c.root + '/')) &&
+        !buildFiles.test(entry.path) &&
+        RepositoryPath.safeParse(entry.path).success,
+    )
+    .map((entry) => entry.path)
+    .sort()
+  // The list has to fit into one frame of the local broker socket.
+  let room = 200_000
+  const paths = all.slice(0, 2000).filter((path) => (room -= path.length + 3) >= 0)
+  return { base, paths, truncated: paths.length < all.length }
+}
+
 export function patchPaths(c: GithubConnection, changed: readonly string[]) {
   const sorted = allowedPaths(c, changed).sort()
-  const buildFiles =
-    /(?:^|\/)(?:ci|build|deploy|jenkinsfile|dockerfile|gulpfile|gruntfile|makefile|lock|lockfile)(?:[._/-]|$)/i
   requireEvidence(sorted.every((path) => !buildFiles.test(path)))
   return sorted
 }
@@ -130,7 +159,10 @@ export async function patchDigest(api: Api, c: GithubConnection, base: string, h
   return normalizedPatch(base, head, versions)
 }
 
-export async function passed(api: Api, head: string) {
+export type Checks = 'passed' | 'pending' | 'blocked'
+// pending covers a repository that has not reported any check yet. Only a real
+// success counts, skipped and neutral runs neither prove nor block anything.
+export async function checks(api: Api, head: string): Promise<Checks> {
   const runs = checked(
     z.object({
       total_count: z.int(),
@@ -153,33 +185,63 @@ export async function passed(api: Api, head: string) {
     }),
     await api('/commits/' + head + '/status?per_page=100'),
   )
-  return (
-    runs.total_count + statuses.total_count > 0 &&
-    runs.total_count === runs.check_runs.length &&
-    statuses.total_count === statuses.statuses.length &&
-    runs.check_runs.every((run) => run.status === 'completed' && run.conclusion === 'success') &&
-    (statuses.total_count === 0 || statuses.state === 'success') &&
-    statuses.statuses.every((status) => status.state === 'success')
-  )
+  if (runs.total_count !== runs.check_runs.length || statuses.total_count !== statuses.statuses.length)
+    return 'blocked'
+  const states = [
+    ...runs.check_runs.map((run) => (run.status === 'completed' ? run.conclusion : 'pending')),
+    ...statuses.statuses.map((status) => status.state),
+  ].filter((state) => state !== 'skipped' && state !== 'neutral')
+  if (states.some((state) => state !== 'success' && state !== 'pending')) return 'blocked'
+  return states.length && states.every((state) => state === 'success') ? 'passed' : 'pending'
 }
 
+// GitHub's account of the Vercel app. GitHub names who reported a deployment,
+// so nobody else who may write to the repository can speak for the host.
+const vercel = 35_613_825
+const Author = z.object({ id }).nullish()
+
 export async function deployment(api: Api, head: string, production: boolean) {
-  const environment = production ? 'Production' : 'Preview'
-  const [latest] = checked(
-    z.array(z.object({ id, sha, environment: z.string(), production_environment: z.boolean() })).max(1),
-    await api('/deployments?sha=' + head + '&environment=' + environment + '&per_page=1'),
+  const found = await reported(api, head, production)
+  return found && { url: found.url, head, deploymentId: found.deploymentId }
+}
+
+// The address of a preview that Vercel itself reported for this version.
+export async function vercelPreview(api: Api, head: string) {
+  const found = await reported(api, head, false)
+  return found?.vercel ? new URL(found.url).origin : null
+}
+
+async function reported(api: Api, head: string, production: boolean) {
+  // Hosts name their environments differently ("Preview – shop"). GitHub's own
+  // flag decides which one serves the public website.
+  const list = checked(
+    z
+      .array(
+        z.object({
+          id,
+          sha,
+          environment: z.string(),
+          production_environment: z.boolean(),
+          creator: Author,
+        }),
+      )
+      .max(20),
+    await api('/deployments?sha=' + head + '&per_page=20'),
   )
-  if (
-    !latest ||
-    latest.sha !== head ||
-    latest.environment !== environment ||
-    latest.production_environment !== production
-  )
-    return null
+  // Vercel reports its production without the flag and names it "Production".
+  const live = (item: (typeof list)[number]) =>
+    item.production_environment || /^production(?: |$)/i.test(item.environment)
+  const latest = list.find((item) => live(item) === production)
+  if (!latest || latest.sha !== head) return null
   const [status] = checked(
     z
       .array(
-        z.object({ state: z.string(), environment: z.string(), environment_url: z.string().max(2048) }),
+        z.object({
+          state: z.string(),
+          environment: z.string(),
+          environment_url: z.string().max(2048),
+          creator: Author,
+        }),
       )
       .max(1),
     await api('/deployments/' + latest.id + '/statuses?per_page=1'),
@@ -187,12 +249,16 @@ export async function deployment(api: Api, head: string, production: boolean) {
   if (
     !status ||
     status.state !== 'success' ||
-    status.environment !== environment ||
+    status.environment !== latest.environment ||
     !URL.canParse(status.environment_url)
   )
     return null
   const url = new URL(status.environment_url)
   if (url.protocol !== 'https:' || url.port || url.username || url.password || url.search || url.hash)
     return null
-  return { url: url.href, head, deploymentId: latest.id }
+  return {
+    url: url.href,
+    deploymentId: latest.id,
+    vercel: latest.creator?.id === vercel && status.creator?.id === vercel,
+  }
 }

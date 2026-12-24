@@ -7,6 +7,7 @@ import { storeDocument, readDocument, deleteDocument } from '@crawlfoundry/core'
 import { DocumentId, type MarketLinks } from '@crawlfoundry/contracts/documents'
 import { setup } from '../setup.ts'
 import { visits } from '../measurements.ts'
+import { documentAccess } from './document-access.ts'
 
 await test('shared measurements preserve provenance under owner writes and restore', async (suite) => {
   await using t = await setup()
@@ -67,14 +68,7 @@ await test('shared measurements preserve provenance under owner writes and resto
       id: DocumentId.parse(randomUUID()),
       body,
     })
-    const write = (value: MarketLinks, id: string = randomUUID(), version: number | null = null) =>
-      t.app.write(owner, async (tx) => {
-        const [scope] = await listScopes(tx, a)
-        assert.ok(scope)
-        await bind(tx, scope, 'start')
-        await tx.execute(sql`SELECT data.save_document(${a},${id},'marketLinks','New',
-          ${JSON.stringify(value)}::jsonb,${version},${'f'.repeat(64)})`)
-      })
+    const { write, assertHidden } = documentAccess<MarketLinks>(t, body.kind, 'New')
     for (const value of [
       { ...body, date: '9999-12-31' },
       { ...body, date: '2025-02-31' },
@@ -82,18 +76,7 @@ await test('shared measurements preserve provenance under owner writes and resto
     ])
       await assert.rejects(write(value), { code: 'forbidden' })
     await assert.rejects(write(body, saved.id, saved.version), { code: 'forbidden' })
-    await assert.rejects(readDocument(t.app, apiKey.identity, a, body.kind, saved.id), {
-      code: 'forbidden',
-    })
-    await t.app.read(owner, async (tx) => {
-      const [scope] = await listScopes(tx, b)
-      assert.ok(scope)
-      await bind(tx, scope, 'read')
-      assert.equal(
-        (await tx.execute(sql`SELECT id FROM data.document WHERE id=${saved.id}`)).rows.length,
-        0,
-      )
-    })
+    await assertHidden(saved.id)
     await deleteDocument(t.app, owner, a, {
       id: saved.id,
       kind: body.kind,

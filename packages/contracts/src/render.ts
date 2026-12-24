@@ -1,6 +1,12 @@
 import { z } from 'zod'
 import { reasonEnum } from './errors.ts'
-import { ContentSecurityPolicies, CrawlPath, PublicHttpsOrigin, pathOnly } from './fetch.ts'
+import {
+  ContentSecurityPolicies,
+  CrawlPath,
+  ownedPageLimit,
+  PublicHttpsOrigin,
+  pathOnly,
+} from './fetch.ts'
 
 // Only public website bytes cross the render boundary. No task, tenant or auth identifiers.
 // Same-site scripts per page: the explicit ones of the document and the chunks a page
@@ -199,8 +205,7 @@ export const RenderReason = z.enum([
 export type RenderReason = z.infer<typeof RenderReason>
 // Templates kept with their decision, largest first.
 export const renderGroupLimit = 40
-// auditPageLimit of audit.ts, which this file cannot import.
-const pageCount = z.int().min(0).max(5000)
+const pageCount = z.int().min(0).max(ownedPageLimit)
 // One template: pages sharing a path pattern and a markup skeleton. 'render': its
 // pages are rendered, 'html': its samples matched the raw HTML, 'failed': its samples
 // could not be rendered, 'open': the budget ended before a decision.

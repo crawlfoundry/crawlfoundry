@@ -4,6 +4,7 @@ import type { Scope } from '@crawlfoundry/database'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId, DomainSnapshot, MarketLinks, SnapshotInfo } from '@crawlfoundry/contracts/documents'
 import type { MarketSelection } from '@crawlfoundry/contracts/market-library'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
   DomainReportDocument,
   AnyLinkReportDocument,
@@ -143,7 +144,7 @@ export function createMarketLibrary(input: unknown, options?: { external: boolea
       }
     }
     for (const raw of bodies) {
-      const { item, size } = marketEntry(grant, raw)
+      const { item, size } = marketEntry(grant, { ...raw, domain: marketDomain(raw.domain) })
       bytes += size
       if (bytes > libraryBytes) throw new Error('Market library limit exceeded')
       const { body, info, token } = item

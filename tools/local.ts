@@ -2,6 +2,7 @@ import type { DomainSnapshot, MarketLinks } from '@crawlfoundry/contracts/docume
 import type { SmtpOptions } from '@crawlfoundry/core/mail'
 import { developerGoogle, LocalGoogleFiles } from './developer-google.ts'
 import { readLinkedUmami } from './developer-link.ts'
+import { localGithub } from './github-local.ts'
 import { createHmac, randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
@@ -23,7 +24,8 @@ import { MarketSupplier } from '@crawlfoundry/core/market-supplier'
 import { migrate, type Connections } from '@crawlfoundry/database/migrate'
 import { createApp, type ServerOptions } from '@crawlfoundry/server/app'
 import { sessions, hashPassword } from '@crawlfoundry/server/auth'
-import { developerPostgres, disposablePostgres, freePort, root, secret } from './postgres.ts'
+import { developerPostgres, root, secret } from './postgres.ts'
+import { sharedPostgres } from './shared-postgres.ts'
 
 const LocalCrawl = z.strictObject({ contact: z.email().max(254).optional() })
 // Serves site crawls on a private socket of this process. The gateway keeps SSRF
@@ -54,6 +56,8 @@ async function siteCrawlService(
 
 type LocalOptions = {
   simulatePayments?: boolean
+  // Payment providers in memory (@crawlfoundry/core/payments).
+  payments?: ServerOptions['payments']
   autocomplete?: AutocompleteConfig
   providers?: ServerOptions['providers']
   port?: number
@@ -75,6 +79,8 @@ type StartOptions = LocalOptions & {
   // Starts the site crawl service in-process (ADR 0008). Only for the loopback
   // developer installation, without the operating system isolation of the service.
   siteCrawl?: { contact?: string | undefined }
+  // The private directory of the GitHub service. Only the developer installation has one.
+  github?: string
 }
 // A local restart should retain the cache without exposing a hash of the gateway token.
 export function localSuggestionSet(signing: string, epoch: string, config: AutocompleteConfig) {
@@ -89,6 +95,13 @@ export function localSuggestionSet(signing: string, epoch: string, config: Autoc
     '8' + hash.slice(17, 20),
     hash.slice(20, 32),
   ].join('-')
+}
+// Hashing a password takes about 100 ms on purpose. All demos of one process share one.
+let demoLogin: { password: string; hash: Promise<string> } | undefined
+function demoAccount() {
+  if (demoLogin) return demoLogin
+  const password = secret()
+  return (demoLogin = { password, hash: hashPassword(password) })
 }
 export function local(
   options: LocalOptions & {
@@ -129,8 +142,8 @@ export function local(
       }
     : undefined
   const initial: StartOptions = { ...config, simulatedRates }
-  return environment(initial, true, async (url, epoch, origin, password) => {
-    const user = await seed(url, epoch, { origin, passwordHash: await hashPassword(password) })
+  return environment(initial, true, async (url, epoch, origin) => {
+    const user = await seed(url, epoch, { origin, passwordHash: await demoAccount().hash })
     if (simulatedRates || marketPurchases) {
       // Fund only the fictional payer. The sample audit remains free.
       const db = new Client({ connectionString: url })
@@ -196,10 +209,10 @@ export function blankInstallation(options: LocalOptions = {}) {
 async function environment<T>(
   options: StartOptions,
   demo: boolean,
-  prepare: (url: string, epoch: string, origin: string, password: string) => Promise<T>,
+  prepare: (url: string, epoch: string, origin: string) => Promise<T>,
 ) {
   return start(options, demo, prepare, async (resources) => {
-    const pg = resources.use(await disposablePostgres())
+    const pg = resources.use(await sharedPostgres())
     return { ...(await testDatabase(pg)), signing: secret() }
   })
 }
@@ -223,7 +236,7 @@ export async function developer(home: string, port: number) {
   // DataForSEO comes only from the provider settings. The former file is not read.
   if (await stat(join(home, '..', 'dataforseo.json')).catch(() => undefined))
     console.warn(
-      'dataforseo.json is no longer read. Enter the account under Settings → Instance → Providers or use corepack pnpm providers:import.',
+      'dataforseo.json is no longer read. Enter the account under Admin area → Providers or use corepack pnpm providers:import.',
     )
   const autocomplete = await optionalConfig('autocomplete', AutocompleteConfig)
   const visibility = await optionalConfig('visibility', LocalVisibility)
@@ -240,6 +253,7 @@ export async function developer(home: string, port: number) {
     {
       port,
       web: true,
+      github: join(home, '..', 'github'),
       providers,
       siteCrawl: {
         contact: contact === undefined ? undefined : LocalCrawl.shape.contact.parse(contact),
@@ -296,30 +310,50 @@ function localSources(
       ...(rates && { keywordRates: rates }),
     }
   }
-  if (options.discovery || config)
-    serverOptions.discovery = {
-      ...options.discovery,
-      autocomplete: options.discovery?.autocomplete ?? config,
-    }
+  // The local worker holds the installation key and answers AI questions as well.
+  serverOptions.discovery = {
+    models: true,
+    ...options.discovery,
+    autocomplete: options.discovery?.autocomplete ?? config,
+  }
   return { marketSupplier, rates, suggestionSet: suggestions?.suggestionSet, serverOptions }
 }
 
 async function start<T>(
   options: StartOptions,
   demo: boolean,
-  prepare: (url: string, epoch: string, origin: string, password: string) => Promise<T>,
+  prepare: (url: string, epoch: string, origin: string) => Promise<T>,
   database: (
     resources: AsyncDisposableStack,
   ) => Promise<{ urls: Connections; epoch: string; signing: string }>,
   prefix: 'cf' | 'cfdev' = 'cf',
 ) {
-  const port = options.port ?? (await freePort())
-  const origin = 'http://127.0.0.1:' + port
-  const password = secret()
+  const password = demo ? demoAccount().password : secret()
   const resources = new AsyncDisposableStack()
   try {
+    // Keep the port from the first moment. Preparing the database takes seconds,
+    // and a port that was only looked up can be gone by then.
+    let answer: Awaited<ReturnType<typeof createApp>>['app']['fetch'] = () =>
+      new Response(null, { status: 503 })
+    const server = serve({
+      fetch: (req, env) => answer(req, env),
+      port: options.port ?? 0,
+      hostname: '127.0.0.1',
+    })
+    await once(server, 'listening')
+    const closeServer = async () => {
+      if (!server.listening) return
+      const finished = once(server, 'close')
+      server.close()
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await finished
+    }
+    resources.defer(closeServer)
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('No loopback port available')
+    const origin = 'http://127.0.0.1:' + address.port
     const { urls, epoch, signing } = await database(resources)
-    const fixture = await prepare(urls.migrate, epoch, origin, password)
+    const fixture = await prepare(urls.migrate, epoch, origin)
     const db = await openDatabase({ url: urls.app, role: 'app', epoch, policy })
     resources.defer(() => db.close())
     const auth = await sessions(urls.auth, origin, signing, epoch, prefix)
@@ -330,7 +364,7 @@ async function start<T>(
     const { providerHub, agentKey } = await import('@crawlfoundry/core/provider-settings')
     const installed = providerHub(db, key)
     await installed.refresh().catch(() => console.error('Provider settings could not be loaded'))
-    const config = installed.profile().autocomplete ?? options.autocomplete
+    const config = installed.suggestions(options.autocomplete)
     const { marketSupplier, rates, suggestionSet, serverOptions } = localSources(
       options,
       demo,
@@ -344,10 +378,15 @@ async function start<T>(
         ? await siteCrawlService(options.siteCrawl, resources)
         : undefined
     const { localFetch } = await import('@crawlfoundry/worker/fetch-client')
+    const github =
+      options.github === undefined
+        ? undefined
+        : await localGithub({ origin, epoch, connectionKey: key }, options.github, resources)
     const service = await createApp({
       mapProfile: options.mapProfile ?? { provider: demo ? 'off' : 'openfreemap' },
       ...(fetchSocket && { imagePreview: localFetch(fetchSocket) }),
       ...(demo && options.simulatePayments && { simulatePayments: true }),
+      ...(options.payments && { payments: options.payments }),
       ...(demo && options.marketDemo && !options.marketDemo.manual && { simulateMarketSeries: true }),
       db,
       auth,
@@ -359,6 +398,7 @@ async function start<T>(
           }
         : {}),
       connectionKey: key,
+      ...(github && { github: { ...github, drive: true } }),
       ...(options.supportAddress ? { supportAddress: options.supportAddress } : {}),
       ...(demo && options.connectTest ? { connectTest: options.connectTest } : {}),
       ...serverOptions,
@@ -385,24 +425,49 @@ async function start<T>(
       resources.defer(() => worker.close())
       await mailWorker(worker, mailKey(key), options.mail)
     }
+    if (options.payments) {
+      const { mailKey } = await import('@crawlfoundry/core/mail')
+      const { paymentKey } = await import('@crawlfoundry/core/payments')
+      const { paymentWorker } = await import('@crawlfoundry/worker/payments')
+      const worker = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
+      resources.defer(() => worker.close())
+      resources.defer(
+        paymentWorker(worker, paymentKey(mailKey(key)), { ...options.payments, interval: 100 }),
+      )
+    }
     // Saving the DataForSEO account for the first time, or removing it,
     // switches the supplier worker within 15 seconds.
-    const { runSupplierWorker, runInstallationSupplier } = await import('@crawlfoundry/worker/run')
+    // Keyword research starts with it, exactly as in the market service.
+    const { closeWorker, runSupplierWorker, runInstallationSupplier } =
+      await import('@crawlfoundry/worker/run')
+    const { researchWorker } = await import('@crawlfoundry/worker/discovery')
+    const research = { suggestions: config, test: options.discovery }
+    const { providerKey } = await import('@crawlfoundry/core/provider-settings')
+    const { linkUpkeep } = await import('@crawlfoundry/core/connect-installation')
     const fileSupplier = marketSupplier && !options.marketDemo?.manual ? marketSupplier : undefined
     let stopSupplier: (() => Promise<void>) | undefined
-    let supplierMode: 'file' | 'installation' | undefined
+    let supplierMode: 'file' | 'installation' | 'none' | undefined
     async function alignSupplier() {
-      const want = installed.installation() ? 'installation' : fileSupplier ? 'file' : undefined
+      const want = installed.installation() ? 'installation' : fileSupplier ? 'file' : 'none'
       if (want === supplierMode) return
       await stopSupplier?.()
       stopSupplier = undefined
       supplierMode = undefined
-      if (!want) return
       const worker = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
-      stopSupplier =
-        want === 'installation'
-          ? await runInstallationSupplier(worker, providerHub(worker, key))
-          : await runSupplierWorker(worker, fileSupplier!)
+      const hub = providerHub(worker, key, marketSupplier ? { marketSupplier } : {})
+      if (want === 'installation')
+        stopSupplier = await runInstallationSupplier(
+          worker,
+          hub,
+          research,
+          linkUpkeep(worker, providerKey(key)),
+        )
+      else if (want === 'file')
+        stopSupplier = await runSupplierWorker(worker, fileSupplier!, { ...research, hub })
+      else {
+        const stop = await researchWorker(worker, hub, research)
+        stopSupplier = () => closeWorker(worker, [stop()])
+      }
       supplierMode = want
     }
     await alignSupplier()
@@ -421,43 +486,19 @@ async function start<T>(
       await aligning
       await stopSupplier?.()
     })
-    // Keyword discovery tasks run in the worker role with their own provider view.
-    const { discoveryWorker } = await import('@crawlfoundry/worker/discovery')
     const { limitWorker } = await import('@crawlfoundry/worker/limits')
-    const { installationMeter } = await import('@crawlfoundry/core/provider-settings')
-    const discoveryDb = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
-    resources.defer(() => discoveryDb.close())
-    resources.defer(limitWorker(discoveryDb))
-    const discoveryHub = providerHub(discoveryDb, key, marketSupplier ? { marketSupplier } : {})
-    await discoveryHub.refresh().catch(() => console.error('Provider settings could not be loaded'))
-    resources.defer(
-      await discoveryWorker(
-        discoveryDb,
-        {
-          profile: () => discoveryHub.profile(),
-          autocomplete: () =>
-            options.discovery?.autocomplete ?? discoveryHub.profile().autocomplete ?? config,
-          meter: installationMeter(discoveryDb),
-          supplier: discoveryHub.supplier,
-          send: options.discovery?.send,
-        },
-        { refresh: () => discoveryHub.refresh() },
-      ),
-    )
+    const limitDb = await openDatabase({ url: urls.worker, role: 'worker', epoch, policy })
+    resources.defer(() => limitDb.close())
+    resources.defer(limitWorker(limitDb))
     // The Crawl Foundry agent calls paid models. It starts only with
     // CF_AGENT_WORKER=1, so a local run never spends money by itself.
     if (process.env.CF_AGENT_WORKER === '1') {
       const { installationAgent } = await import('@crawlfoundry/worker/agent')
-      resources.defer(await installationAgent(discoveryDb, agentKey(key)))
+      resources.defer(await installationAgent(limitDb, agentKey(key)))
     }
-    const server = serve({ fetch: service.app.fetch, port, hostname: '127.0.0.1' })
-    await once(server, 'listening')
-    resources.defer(async () => {
-      const finished = once(server, 'close')
-      server.close()
-      if ('closeAllConnections' in server) server.closeAllConnections()
-      await finished
-    })
+    answer = service.app.fetch
+    // Requests end before the services they use are closed.
+    resources.defer(closeServer)
     const dispose = () => resources.disposeAsync()
     return {
       origin,

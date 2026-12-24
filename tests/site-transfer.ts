@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
 import { Dashboard, Accepted, Operation } from '@crawlfoundry/contracts/audit'
 import { OrganizationResult } from '@crawlfoundry/contracts/organization'
@@ -69,7 +70,27 @@ export function confirmed({ blockers, ...proof }: SiteTransfer, code?: string) {
 export async function inspect(t: Local) {
   const pg = new Client({ connectionString: t.urls.migrate })
   await pg.connect()
-  return { pg, [Symbol.asyncDispose]: () => pg.end() }
+  const pin = async (
+    workspace: string,
+    mode: 'ShareLock' | 'ExclusiveLock',
+    granted: boolean,
+    waiting = 1,
+  ) => {
+    const deadline = Date.now() + 6500
+    while (Date.now() < deadline) {
+      const lock = await pg.query(
+        `SELECT FROM pg_locks WHERE locktype='advisory'
+        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND ((classid::bigint << 32) | objid::bigint)=hashtextextended('site-transfer:'||$1::text,0)
+        AND objsubid=1 AND mode=$2 AND granted=$3`,
+        [workspace, mode, granted],
+      )
+      if (lock.rowCount === waiting) return
+      await delay(20)
+    }
+    assert.fail('Timed out waiting for ' + mode + ' granted=' + String(granted))
+  }
+  return { pg, pin, [Symbol.asyncDispose]: () => pg.end() }
 }
 
 type User = Awaited<ReturnType<typeof account>>

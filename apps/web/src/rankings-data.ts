@@ -178,7 +178,7 @@ export function tableQuery(r: Rankings, search: Search, rows?: number): KeywordT
     pageSize: search.rkSize ?? rows ?? keywordPageSize,
   }
 }
-// The same rows without paging, for the export and for measuring by filter.
+// The same rows without paging, for measuring by filter.
 export function exportQuery(query: KeywordTableQuery): ExportQuery {
   const paging = new Set(['page', 'pageSize', 'facets'])
   return ExportQuery.parse(Object.fromEntries(Object.entries(query).filter(([k]) => !paging.has(k))))

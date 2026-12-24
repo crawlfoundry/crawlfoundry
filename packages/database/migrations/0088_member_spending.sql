@@ -1,0 +1,12 @@
+ALTER TABLE "app"."access_request" DROP CONSTRAINT "access_request_values";--> statement-breakpoint
+ALTER TABLE "app"."access_request" DROP CONSTRAINT "access_request_target";--> statement-breakpoint
+ALTER TABLE "billing"."budget" DROP CONSTRAINT "budget_kind";--> statement-breakpoint
+ALTER TABLE "app"."access_request" ADD COLUMN "amount_cents" integer;--> statement-breakpoint
+ALTER TABLE "app"."invitation" ADD COLUMN "spend_cents" integer DEFAULT 0 NOT NULL;--> statement-breakpoint
+ALTER TABLE "billing"."connect_sale" ADD COLUMN "monthly_budget" uuid;--> statement-breakpoint
+ALTER TABLE "billing"."connect_sale" ADD CONSTRAINT "connect_sale_monthly_budget_budget_id_fk" FOREIGN KEY ("monthly_budget") REFERENCES "billing"."budget"("id") ON DELETE no action ON UPDATE no action;--> statement-breakpoint
+ALTER TABLE "app"."access_request" ADD CONSTRAINT "access_request_amount" CHECK ("app"."access_request"."amount_cents" is null or ("app"."access_request"."kind"='spending' and "app"."access_request"."amount_cents" between 1 and 2147483646));--> statement-breakpoint
+ALTER TABLE "app"."access_request" ADD CONSTRAINT "access_request_values" CHECK ("app"."access_request"."kind" in ('site','customer','all','spending') and "app"."access_request"."level" in ('customer','read','edit','manage') and "app"."access_request"."state" in ('open','approved','declined','expired','withdrawn') and ("app"."access_request"."reason" is null or (length("app"."access_request"."reason") between 1 and 280 and "app"."access_request"."reason" !~ '[[:cntrl:]]')) and ("app"."access_request"."decision_reason" is null or (length("app"."access_request"."decision_reason") between 1 and 280 and "app"."access_request"."decision_reason" !~ '[[:cntrl:]]')));--> statement-breakpoint
+ALTER TABLE "app"."access_request" ADD CONSTRAINT "access_request_target" CHECK (("app"."access_request"."kind" in ('all','spending')) = ("app"."access_request"."target_id" is null));--> statement-breakpoint
+ALTER TABLE "app"."invitation" ADD CONSTRAINT "invitation_spending" CHECK ("app"."invitation"."spend_cents">=0);--> statement-breakpoint
+ALTER TABLE "billing"."budget" ADD CONSTRAINT "budget_kind" CHECK ("billing"."budget"."kind" in ('installation','person','organization','customer','workspace','host','member'));

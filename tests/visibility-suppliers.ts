@@ -1,0 +1,53 @@
+import type { ProviderRequest } from '../packages/core/src/providers/provider-http.ts'
+
+// Two AI providers that only exist in memory. No request leaves the computer.
+export type Reply = (request: ProviderRequest) => Promise<string>
+export const chatGpt: Reply = () =>
+  Promise.resolve(
+    JSON.stringify({
+      id: 'resp_1',
+      model: 'gpt-6-luna',
+      status: 'completed',
+      output: [
+        {
+          type: 'message',
+          content: [{ type: 'output_text', text: 'GartenHaus baut Hochbeete.', annotations: [] }],
+        },
+      ],
+      usage: { input_tokens: 5000, output_tokens: 200, input_tokens_details: { cached_tokens: 0 } },
+    }),
+  )
+export const gemini: Reply = () =>
+  Promise.resolve(
+    JSON.stringify({
+      responseId: 'gem_1',
+      modelVersion: 'gemini-2.5-flash-lite',
+      candidates: [
+        {
+          finishReason: 'STOP',
+          content: { parts: [{ text: 'GartenHaus ist bekannt.' }] },
+          groundingMetadata: { webSearchQueries: ['hochbeete'], groundingChunks: [] },
+        },
+      ],
+      usageMetadata: { promptTokenCount: 1000, candidatesTokenCount: 400 },
+    }),
+  )
+
+export function simulatedSuppliers() {
+  const calls: string[] = []
+  const reply = { openai: chatGpt, gemini }
+  const send = (provider: 'openai' | 'gemini') => (request: ProviderRequest) => {
+    calls.push(provider)
+    return reply[provider](request)
+  }
+  const config = {
+    openai: { apiKey: 'simulated-key-for-test' },
+    gemini: { apiKey: 'simulated-key-for-test', model: 'gemini-2.5-flash-lite' },
+    transports: { openai: send('openai'), gemini: send('gemini') },
+  }
+  return { calls, reply, config }
+}
+
+// Half a day away from now in Berlin. Tests set the date of a run to one hour ago. If the chosen time
+// lay in that hour, the planner would count the date as missed.
+export const distantTime = () => `${String((new Date().getUTCHours() + 13) % 24).padStart(2, '0')}:00`

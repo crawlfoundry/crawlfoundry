@@ -30,6 +30,7 @@ import { digest, Fault } from './access.ts'
 import { ProviderError } from './fault.ts'
 import { basis } from './keyword-quote.ts'
 import { ceilingCents } from './pricing.ts'
+import type { AgentRelay } from './connect-agent.ts'
 import {
   providerHttp,
   ProviderResponse,
@@ -317,6 +318,8 @@ export type ConnectClient = ReturnType<typeof connectPeer>
 // general HTTP transport and cannot select a destination or vendor account.
 export function connectTestCloud(
   measure: (input: Pick<MetricsRequest, 'market' | 'language' | 'phrases'>) => Promise<unknown>,
+  // Simulated agent models only (agentRelay). A live relay has none.
+  agents?: AgentRelay,
 ) {
   const identity = connectIdentity()
   const rates = testCard(randomUUID())
@@ -324,6 +327,10 @@ export function connectTestCloud(
     const call = request.call
     const control = (command: ConnectCall) =>
       db.entry((tx) => connect.control(tx, { ...request, call: command }, keyHash))
+    if (call.action.startsWith('agent-')) {
+      if (!agents) throw new Fault('forbidden')
+      return agents(db, request, keyHash)
+    }
     if (call.action !== 'metrics') return control(call)
     const price = basis(rates, 'metrics', null, call.phrases.length)
     if (call.maximumCents !== price.maximumCents || call.priceVersion !== rates.priceVersion)
@@ -354,7 +361,7 @@ export function connectTestCloud(
     }
     return control({ action: 'status', operation: call.operation })
   }
-  return connectRelay({ identity, context: testContext }, handle)
+  return { ...connectRelay({ identity, context: testContext }, handle), agents: !!agents }
 }
 
 export function connectRelay(
@@ -385,6 +392,7 @@ export function connectRelay(
     permit,
     priceVersion,
     publicKey: identity.encoded,
+    agents: false,
     relay,
     cleanup: async (db: Database) => {
       await db.entry(connect.cleanup)

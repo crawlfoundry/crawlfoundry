@@ -9,6 +9,7 @@ import {
   type MarketSelection,
 } from '@crawlfoundry/contracts/market-library'
 import { ConfirmMarket, MarketQuote } from '@crawlfoundry/contracts/market-orders'
+import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
 import { marketKey } from '@crawlfoundry/contracts/domain-profile'
 import type { Blocked } from '@crawlfoundry/contracts/cancellation'
@@ -25,6 +26,7 @@ import {
 } from '@crawlfoundry/database'
 import { digest, Fault, workspaceCommand, resolveScope } from './access.ts'
 import { checkQuietPurchase } from './account.ts'
+import { requireMarketService } from './market-service.ts'
 import { moduleCommand } from './modules.ts'
 import {
   canVary,
@@ -34,7 +36,8 @@ import {
   validateMarketPlan,
   type StoredMonths,
 } from './market-plan.ts'
-import { supplierFor, type SupplierSource } from './providers/market-supplier.ts'
+import { supplierFor, type MarketSupplier, type SupplierSource } from './providers/market-supplier.ts'
+import { limitCode } from './spending.ts'
 
 function current(s: Scope, selection: MarketSelection, source?: SupplierSource) {
   const c = supplierFor(source, s)
@@ -64,7 +67,7 @@ export function supplierReady(s: Scope, kind: MarketSelection['kind'], supplier?
 export async function blockedState(
   tx: Tx,
   s: Scope,
-  canManage: boolean,
+  canBuy: boolean,
   ready: boolean,
 ): Promise<Blocked | null> {
   if (!ready) {
@@ -75,7 +78,7 @@ export async function blockedState(
       contact: operator ? null : await settings.blockedContact(tx, s, 'provider'),
     }
   }
-  if (canManage) return null
+  if (canBuy) return null
   return { reason: 'rights', canSetUp: false, contact: await settings.blockedContact(tx, s, 'rights') }
 }
 export async function purchasing(
@@ -84,7 +87,7 @@ export async function purchasing(
   selection: MarketSelection,
   supplier?: SupplierSource,
 ) {
-  if (!(await settings.preferences(tx, s)).canManage) return {}
+  if (!(await settings.preferences(tx, s)).canBuy) return {}
   const c = current(s, selection, supplier)
   const order = await orders.latest(tx, s, receiptKeys(selection, c), selection.kind)
   if (order?.documentDate && (order.documentDate < selection.from || order.documentDate > selection.to))
@@ -95,7 +98,8 @@ export async function purchasing(
       purchase: {
         host: new URL(c.origin).hostname,
         simulated: c.simulated,
-        ...(c.dataforseo && { direct: true as const, unavailable: unavailable(selection, c) }),
+        ...(c.dataforseo && !c.wallet && { direct: true as const }),
+        ...(c.dataforseo && { unavailable: unavailable(selection, c) }),
         ...(rate && canVary(c) && { maxRows: rate.rows }),
       },
     }),
@@ -144,7 +148,7 @@ export function previewMarket(
     return {
       rows: plan.rows,
       maximumCents: plan.maximumCents,
-      direct: !!config.dataforseo,
+      direct: !!config.dataforseo && !config.wallet,
       previewId: previewId(s, plan),
     }
   } catch {
@@ -168,9 +172,19 @@ export function marketOffer(s: Scope, plan: MarketPlan, offer: MarketQuote, prev
     throw new Fault('conflict')
   return MarketQuote.parse({
     ...offer,
-    ...(plan.pricing && { pricing: plan.pricing }),
+    // Paid from the balance, the buyer sees the price and never our purchase.
+    ...(plan.pricing && !plan.wallet && { pricing: plan.pricing }),
     ...(preview && { matchesPreview: preview === previewId(s, plan) }),
   })
+}
+// Data or an open purchase saved under the www name of the same target costs nothing again.
+async function earlierOffer(tx: Tx, s: Scope, request: QuoteMarket, config: MarketSupplier) {
+  const { selection } = request
+  const domain = marketNames(selection.domain)[1]
+  if (!domain) return undefined
+  const plan = terms({ ...request, selection: { ...selection, domain } }, config)
+  const offer = await orders.reuse(tx, s, plan)
+  return offer && { ...offer, domain: selection.domain }
 }
 export function quoteMarket(
   db: Database,
@@ -181,14 +195,18 @@ export function quoteMarket(
 ) {
   const request = QuoteMarket.parse(input)
   return moduleCommand(ownerOf[request.selection.kind], db, actor, site, async (tx, s) => {
-    if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+    if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
     const config = current(s, request.selection, supplier)
     if (!config || unavailable(request.selection, config)) throw new Fault('unavailable')
+    await requireMarketService(db, tx)
     const stored = await storedMonths(tx, s, request, supplier)
     const plan = terms(request, config, undefined, stored)
+    const saved = await earlierOffer(tx, s, request, config)
+    if (saved) return saved
     const offer = await orders.offer(tx, s, plan)
     if (offer === 'quotes_open') throw new Fault('quotes_open')
-    if (!offer) throw new Fault('limit_reached')
+    if (offer === 'closed') throw new Fault('unavailable')
+    if (!offer) throw new Fault(await limitCode(tx, plan.maximumCents))
     return marketOffer(s, plan, offer, request.previewId)
   })
 }
@@ -202,11 +220,16 @@ export async function buyMarket(
 ) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const consent = ConfirmMarket.parse(input)
-  const hash = digest(JSON.stringify([site, 'market.order', consent]))
+  // The entry it is listed under is no part of what was approved.
+  const approved = { ...consent }
+  delete approved.bundle
+  const hash = digest(JSON.stringify([site, 'market.order', approved]))
+  let refusal: Awaited<ReturnType<typeof limitCode>> = 'limit_reached'
   const order = await workspaceCommand(db, actor, site, async (tx, s, queue) => {
     const prior = await orders.request(tx, s, consent.id, hash)
     if (!prior) throw new Fault('conflict')
     if (prior.denied) return null
+    if (!prior.replay) await requireMarketService(db, tx)
     const { plan } = prior
     if (!prior.replay && quietCents !== undefined)
       await checkQuietPurchase(
@@ -231,18 +254,21 @@ export async function buyMarket(
         !config ||
         unavailable(plan.selection, config) ||
         !validateMarketPlan(plan, config) ||
-        plan.pricing?.externalUsd !== consent.externalUsd
+        (plan.wallet ? undefined : plan.pricing?.externalUsd) !== consent.externalUsd
       )
         throw new Fault('conflict')
       const state = await orders.accept(tx, s, consent)
       if (state === 'conflict') throw new Fault('conflict')
-      if (state === 'denied') return null
+      if (state === 'denied') {
+        refusal = await limitCode(tx, plan.maximumCents)
+        return null
+      }
       await orders.enqueue(tx, queue, s, consent.id)
     }
     const value = await orders.latest(tx, s, [plan.key], plan.selection.kind, consent.id)
     if (!value) throw new Fault('forbidden')
     return value
   })
-  if (!order) throw new Fault('limit_reached')
+  if (!order) throw new Fault(refusal)
   return order
 }

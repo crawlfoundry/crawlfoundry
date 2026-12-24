@@ -51,6 +51,7 @@ await test('a member with write access crawls the workspace website without owne
       origin: 'https://' + garden,
       online: true,
       ownerConfirmed: false,
+      defaults: { pageLimit: 5000, rendering: 'auto', maxDepth: null, exclude: [] },
     })
     await assert.rejects(siteCrawlStatus(t.app, other, a))
     // A reader, another organization and a foreign workspace are refused.

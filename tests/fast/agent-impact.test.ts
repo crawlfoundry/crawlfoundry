@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
-import { AgentId, AgentsView, type StoredBrief, type WorkBrief } from '@crawlfoundry/contracts/agents'
+import {
+  AgentId,
+  AgentsView,
+  impactOnce,
+  type StoredBrief,
+  type WorkBrief,
+} from '@crawlfoundry/contracts/agents'
 import type { GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import type { z } from 'zod'
 import { agents } from '@crawlfoundry/database'
@@ -125,7 +131,7 @@ const site = WorkspaceId.parse(randomUUID())
 const maker = AgentId.parse(randomUUID())
 const metrics = (clicks: number) => ({ clicks, impressions: 1000, ctr: clicks / 1000, position: 8 })
 function measured(
-  state: 'measuring' | 'done',
+  state: 'measuring' | 'done' | 'ended',
   dueAt: number,
   before: number,
   after: number | null,
@@ -133,10 +139,22 @@ function measured(
 ) {
   return {
     packageId: PackageId.parse(randomUUID()),
+    source: 'manual' as const,
+    changedAt: dueAt - 28 * day,
     liveAt: dueAt - 28 * day,
     dueAt,
     pages: ['https://garten.example/beete'],
     state,
+    reason: null,
+    windows: {
+      before: { from: iso(dueAt - 58 * day), to: iso(dueAt - 31 * day) },
+      after: { from: iso(dueAt - 27 * day), to: iso(dueAt) },
+    },
+    days: { before: 28, after: state === 'done' ? 28 : after === null ? 0 : 5 },
+    beforeReadAt: dueAt - 28 * day,
+    readAt: dueAt,
+    failure: null,
+    context: { site: null, lastYear: null, others: [] },
     before: metrics(before),
     after: after === null ? null : metrics(after),
     terms: after === null ? null : [{ term: 'beete planen', position: 8, clicks: after, pageOne: true }],
@@ -150,14 +168,22 @@ await test('impact by agent counts only finished 28-day windows', () => {
     measured('done', Date.UTC(2026, 11, 10), 100, 120, 30),
     measured('done', Date.UTC(2026, 10, 10), 50, 40, 20),
     // Still measuring this month: counted as live, never per agent.
-    measured('measuring', Date.UTC(2026, 11, 30), 10, null, 10),
+    measured('measuring', Date.UTC(2026, 11, 30), 10, 900, 10),
+    // Taken back: listed, but neither live nor a result.
+    measured('ended', Date.UTC(2026, 11, 12), 10, null, 500),
   ]
-  const view = impactView(site, records, null, now)
+  const view = impactView(site, records, [], 'ready', null, now)
+  assert.equal(view.connection, 'ready')
+  assert.deepEqual(
+    view.measurements.map((m) => m.state),
+    ['done', 'done', 'measuring', 'ended'],
+  )
   assert.deepEqual(view.fixes, { live: 3, measuring: 1 })
   assert.deepEqual(view.byAgent, [
     { agentId: maker, live: 1, previousLive: 1, clicksChange: 20, cents: 30 },
   ])
   assert.equal(view.costPerFixCents, 20)
+  // Terms and sums come from finished results, never from interim values.
   assert.deepEqual(
     view.terms.map((t) => t.clicks),
     [120, 40],
@@ -168,9 +194,78 @@ await test('impact by agent counts only finished 28-day windows', () => {
 
 await test('the customer role sees no costs in the impact', () => {
   const records = [measured('done', Date.UTC(2026, 11, 10), 100, 120, null)]
-  const view = impactView(site, records, null, now)
+  const view = impactView(site, records, [], 'missing', null, now)
   assert.equal(view.costPerFixCents, null)
   assert.equal(view.byAgent[0]?.cents, null)
+})
+
+function result(dueAt: number, before: number, after: number, charged: number) {
+  return { ...measured('done', dueAt, before, after, charged), after: metrics(after) }
+}
+await test('a page counts once per sum, however many tasks changed it', () => {
+  const december = Date.UTC(2026, 11, 10)
+  const beds = result(december, 100, 200, 30)
+  const links = {
+    ...result(december + day, 100, 210, 30),
+    // Search Console reads these addresses as one page, so the sums do as well.
+    pages: ['http://www.garten.example/beete/'],
+  }
+  const view = impactView(site, [beds, links], [], 'ready', null, now)
+  // Both tasks went live in November. The page gained 100 clicks, not 200.
+  const clicks = (v: typeof view) => v.months.map((m) => m.clicks).filter((n) => n !== null)
+  assert.deepEqual(clicks(view), [100])
+  assert.equal(view.months.find((m) => m.clicks !== null)?.live, 2)
+  assert.deepEqual(
+    view.byAgent.map((a) => [a.live, a.clicksChange]),
+    [[2, 100]],
+  )
+
+  // Another page and a later window of the same page count on their own.
+  const roses = { ...result(december, 50, 60, 0), pages: ['https://garten.example/rosen'] }
+  const earlier = result(december - 40 * day, 80, 100, 0)
+  const all = [beds, links, roses, earlier]
+  assert.deepEqual(
+    impactOnce(all).map((r) => r.packageId),
+    [beds, roses, earlier].map((r) => r.packageId),
+  )
+  const total = impactOnce(all).reduce((n, r) => n + r.after.clicks - r.before.clicks, 0)
+  assert.equal(
+    clicks(impactView(site, all, [], 'ready', null, now)).reduce((n, c) => n + c, 0),
+    total,
+  )
+
+  // The values of a task cover all its pages together. The smaller change counts.
+  const wide = {
+    ...result(december, 1000, 1100, 0),
+    pages: [...beds.pages, ...roses.pages],
+  }
+  assert.deepEqual(impactOnce([beds, wide, roses]), [wide])
+  // A loss is never hidden behind a gain, a start from zero never wins.
+  const loss = result(december, 100, 40, 0)
+  const fresh = result(december, 0, 90, 0)
+  assert.deepEqual(impactOnce([fresh, beds, loss]), [loss])
+  assert.deepEqual(impactOnce([fresh, beds]), [beds])
+})
+
+await test('the cost per fix counts only tasks an agent worked on', () => {
+  const december = Date.UTC(2026, 11, 10)
+  const paid = measured('done', december, 100, 120, 400)
+  const own = measured('done', december, 10, 10, 0)
+  const manual = [1, 2, 3].map(() => measured('done', december, 10, 10, 0))
+  const cost = (records: (typeof paid)[], runs: { packageId: PackageId | null }[] = []) =>
+    impactView(site, records, runs, 'ready', null, now)
+  const view = cost([paid, ...manual])
+  assert.equal(view.costPerFixCents, 400)
+  assert.deepEqual(
+    view.byAgent.map((a) => [a.live, a.cents]),
+    [[1, 400]],
+  )
+  assert.equal(view.fixes.live, 4)
+  // A run that cost nothing is still the work of an agent.
+  const runs = [{ packageId: own.packageId }, { packageId: null }]
+  assert.equal(cost([paid, own, ...manual], runs).costPerFixCents, 200)
+  assert.equal(cost([own], runs).costPerFixCents, 0)
+  assert.equal(cost(manual).costPerFixCents, null)
 })
 
 await test('the task page sees a summary of the brief, never the brief', () => {
@@ -236,6 +331,11 @@ await test('lanes and requesters of agent work', () => {
   }
   assert.equal(lane(base), 'review')
   assert.equal(lane({ ...base, plannedAt: now }), 'planned')
+  // A merge is not live. Handed back, the change belongs to the agent again.
+  assert.equal(lane({ ...base, decided: true, proposal: 'approved', publication: 'merged' }), 'live')
+  assert.equal(lane({ ...base, proposal: 'ready', publication: 'ready' }), 'live')
+  assert.equal(lane({ ...base, proposal: 'ready', publication: 'stopped', wake: true }), 'working')
+  assert.equal(lane({ ...base, proposal: 'approved', publication: 'live' }), 'done')
   assert.equal(lane({ ...base, plannedAt: now, wake: true }), 'working')
   assert.equal(lane({ ...base, running: true, proposal: 'ready' }), 'review')
   assert.equal(lane({ ...base, waitingForUser: true, running: true }), 'review')

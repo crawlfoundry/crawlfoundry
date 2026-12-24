@@ -108,6 +108,7 @@ services:
       CF_EPOCH: ${CF_EPOCH:?}
       CF_SERVICE_MODE: ${CF_SERVICE_MODE:-selfhost}
       CF_CONNECT_DISABLED: ${CF_CONNECT_DISABLED:-}
+      CF_CONNECT_TICKET: ${CF_CONNECT_TICKET:-}
       CF_DB_HOST: postgres
       CF_ORIGIN: ${CF_ORIGIN:?}
     networks: [frontend, state]

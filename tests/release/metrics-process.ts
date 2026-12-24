@@ -22,7 +22,7 @@ const db = (role: 'app' | 'worker' | 'auth') =>
     .string()
     .regex(
       new RegExp(
-        '^postgresql://cf_' + role + ':[a-f0-9]{64}@127\\.0\\.0\\.1:\\d+/cf_(?:development|successor)$',
+        '^postgresql://cf_' + role + ':[a-f0-9]{64}@127\\.0\\.0\\.1:\\d+/cf_live_[0-9a-f]{24}$',
       ),
     )
 const common = {
@@ -48,6 +48,8 @@ const Input = z.discriminatedUnion('role', [
   }),
 ])
 type Input = z.infer<typeof Input>
+type Report = (message: { action: string } | { interrupted: true } | Ready) => void
+type Ready = { ready: true; endpoint?: Endpoint }
 const hosts = {
   cloud: 'cloud.example.org',
   'connect-cloud': 'relay.example.org',
@@ -56,7 +58,7 @@ const hosts = {
 
 // Hold the reply after a real TLS round trip, before the process can store
 // anything locally. The parent kills this specific fork at that checkpoint.
-function transport(target: Endpoint, interrupt: boolean): Transport {
+function transport(target: Endpoint, interrupt: boolean, report: Report): Transport {
   return async ({ url, method, headers, body }) => {
     const address = new URL(url)
     let action: string
@@ -68,7 +70,7 @@ function transport(target: Endpoint, interrupt: boolean): Transport {
       assert.equal(address.origin, 'https://api.dataforseo.com')
       action = address.pathname
     }
-    process.send?.({ action })
+    report({ action })
     const response = await httpsCall(target, address.pathname + address.search, {
       ...(headers && { headers }),
       ...(method && { method }),
@@ -77,20 +79,20 @@ function transport(target: Endpoint, interrupt: boolean): Transport {
     assert.equal(response.status, 200)
     const result = await response.text()
     if (interrupt && (action === 'metrics' || action.endsWith('/live'))) {
-      process.send?.({ interrupted: true })
+      report({ interrupted: true })
       await once(process, 'disconnect')
     }
     return result
   }
 }
 
-async function serve(input: Input) {
+async function serve(input: Input, report: Report, stopped: () => Promise<unknown>) {
   await using resources = new AsyncDisposableStack()
   const { epoch, role, url, serviceMode, config, target } = input
   const host = hosts[serviceMode]
   const origin = 'https://' + host
   const database = await openDatabase({ url, role, epoch, policy, serviceMode })
-  const send = target && transport(target, input.interrupt === true)
+  const send = target && transport(target, input.interrupt === true, report)
   let stop = () => database.close()
   resources.defer(() => stop())
   assert.equal(
@@ -117,7 +119,7 @@ async function serve(input: Input) {
     })
     resources.defer(() => service.close())
     const app = resources.use(await listen(host, service.app.fetch))
-    process.send?.({ ready: true, endpoint: app.endpoint })
+    report({ ready: true, endpoint: app.endpoint })
   } else {
     assert.ok(send && serviceMode !== 'connect-cloud')
     if (connect) {
@@ -126,33 +128,103 @@ async function serve(input: Input) {
     } else {
       stop = await runCloudWorker(database, cloudKeywordSource(config, origin, epoch, send))
     }
-    process.send?.({ ready: true })
+    report({ ready: true })
   }
-  await once(process, 'message')
+  await stopped()
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const nonce = z.uuid().parse(process.argv[2])
   process.once('disconnect', () => process.exit(1))
+  // The parent moves the minute forward. The app keeps its own timers and calls.
+  const minute: (() => void)[] = []
+  const every = globalThis.setInterval
+  globalThis.setInterval = ((run: () => void, ms?: number) => {
+    if (ms === 60_000) minute.push(run)
+    return every(run, ms)
+  }) as typeof every
+  const stopping = Promise.withResolvers<void>()
   process.send?.({ nonce, pid: process.pid })
   const input: unknown = (await once(process, 'message'))[0]
-  await serve(Input.parse(input))
+  process.on('message', (message) => {
+    if (message === 'stop') stopping.resolve()
+    if (message === 'minute') for (const run of minute) run()
+  })
+  await serve(
+    Input.parse(input),
+    (message) => process.send?.(message),
+    () => stopping.promise,
+  )
   process.exit(0)
 }
 
-export async function launch(resources: AsyncDisposableStack, input: Input) {
+// Serves the same installation over the same TLS connection without another process.
+// Anything that a test kills runs in its own process, see launch.
+export async function launchInside(resources: AsyncDisposableStack, input: Input) {
+  assert.ok(!input.interrupt)
+  const actions: string[] = []
+  const ready = Promise.withResolvers<Ready>()
+  const stopping = Promise.withResolvers<void>()
+  const done = serve(
+    Input.parse(input),
+    (message) => {
+      if ('action' in message) actions.push(message.action)
+      if ('ready' in message) ready.resolve(message)
+    },
+    () => stopping.promise,
+  )
+  const stop = async () => {
+    stopping.resolve()
+    await done
+  }
+  resources.defer(stop)
+  await Promise.race([ready.promise, done])
+  const { endpoint } = await ready.promise
+  const crash = () => Promise.reject(new Error('Only a separate process can crash'))
+  const minute = () => assert.fail('Only a separate process moves its minute')
+  return { pid: process.pid, actions, stop, endpoint, crash, minute }
+}
+
+type Loading = ReturnType<typeof load>
+let waiting: Loading[] | undefined
+
+// Each process loads its whole program first. While the given work runs, the next two always
+// load ahead. Every launch still gets a process of its own.
+export async function loadAhead(work: () => Promise<unknown>) {
+  waiting = [load(), load()]
+  try {
+    await work()
+  } finally {
+    for (const { child } of waiting) child.kill('SIGKILL')
+    waiting = undefined
+  }
+}
+
+function load() {
   const nonce = randomUUID()
   const child = fork(new URL(import.meta.url), [nonce], {
     env: {
       SystemRoot: process.env.SystemRoot,
       ProgramFiles: process.env.ProgramFiles,
       PATH: process.env.PATH,
+      NODE_COMPILE_CACHE: process.env.NODE_COMPILE_CACHE,
     },
     execArgv: [],
     stdio: ['ignore', 'ignore', 'inherit', 'ipc'],
   })
-  const signal = AbortSignal.timeout(60000)
   const exited = once(child, 'exit')
+  const receive = async () =>
+    (
+      await Promise.race([once(child, 'message', { signal: AbortSignal.timeout(60000) }), exited])
+    )[0] as unknown
+  const loaded = receive()
+  loaded.catch(() => undefined)
+  return { nonce, child, exited, receive, loaded }
+}
+
+export async function launch(resources: AsyncDisposableStack, input: Input) {
+  waiting?.push(load())
+  const { nonce, child, exited, receive, loaded } = waiting?.shift() ?? load()
   const actions: string[] = []
   const interrupted = Promise.withResolvers<void>()
   child.on('message', (message) => {
@@ -162,8 +234,6 @@ export async function launch(resources: AsyncDisposableStack, input: Input) {
     if (m.action) actions.push(m.action)
     if (m.interrupted) interrupted.resolve()
   })
-  const receive = async () =>
-    (await Promise.race([once(child, 'message', { signal }), exited]))[0] as unknown
   const stop = async () => {
     if (child.exitCode !== null || child.signalCode !== null) return
     const timeout = setTimeout(() => child.kill('SIGKILL'), 15000)
@@ -176,7 +246,7 @@ export async function launch(resources: AsyncDisposableStack, input: Input) {
   }
   resources.defer(stop)
   assert.ok(child.pid && child.pid !== process.pid)
-  assert.deepEqual(await receive(), { nonce, pid: child.pid })
+  assert.deepEqual(await loaded, { nonce, pid: child.pid })
   child.send(Input.parse(input))
   const ready = z
     .strictObject({ ready: z.literal(true), endpoint: Endpoint.optional() })
@@ -186,6 +256,7 @@ export async function launch(resources: AsyncDisposableStack, input: Input) {
     actions,
     stop,
     endpoint: ready.endpoint,
+    minute: () => void child.send('minute'),
     async crash() {
       assert.ok(input.interrupt)
       const deadline = AbortSignal.timeout(60000)

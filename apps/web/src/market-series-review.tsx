@@ -2,7 +2,8 @@ import type { MarketSeries } from '@crawlfoundry/contracts/market-series'
 import { Badge, Button, Notice } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useDeadlines } from './evidence.tsx'
-import { BudgetAmounts, euro, usd } from './order-money.tsx'
+import { BudgetAmounts, euro, unitPrice, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { CampaignMarket, intervals, utc } from './series-cadence.tsx'
 import type { Target } from './market-series-data.ts'
 
@@ -37,16 +38,16 @@ export function SeriesTerms({ plan, review = false }: { plan: MarketSeries; revi
         {pricing && totalExternalUsd !== null ? (
           <>
             <dt>{t('mlBase')}</dt>
-            <dd>{usd(pricing.baseUsd, locale)}</dd>
+            <dd>{unitPrice(pricing.baseUsd, locale)}</dd>
             <dt>{t('mlPerRow')}</dt>
             <dd>
-              {plan.rows.toLocaleString(locale)} × {usd(pricing.rowUsd, locale)}
+              {plan.rows.toLocaleString(locale)} × {unitPrice(pricing.rowUsd, locale)}
             </dd>
             <dt>{t('rcEstimate')}</dt>
-            <dd>{usd(pricing.externalUsd, locale)}</dd>
+            <dd>{usdCeiling(pricing.externalUsd, locale)}</dd>
             <dt>{t('rcEstimateTotal')}</dt>
             <dd>
-              <strong>{usd(totalExternalUsd, locale)}</strong>
+              <strong>{usdCeiling(totalExternalUsd, locale)}</strong>
             </dd>
             <BudgetAmounts budget={{ maximumCents, eurPerUsd: pricing.eurPerUsd }} />
           </>
@@ -75,7 +76,9 @@ export function SeriesTerms({ plan, review = false }: { plan: MarketSeries; revi
           </>
         )}
       </dl>
-      <p className="sub">{t('rcRate', { date: utc(plan.validUntil, locale) })}</p>
+      <p className="sub">
+        {t('rcRate', { date: utc(plan.validUntil, locale) })} {pricing && t('odRounding')}
+      </p>
       <details>
         <summary>{t('dsDates')}</summary>
         <ol>
@@ -132,18 +135,23 @@ export function SeriesReview({
       </p>
       {!simulated && <p>{plan.pricing ? t('mlNativeConsent') : t('mlConsent', { host: plan.host })}</p>}
       {blocked ? (
-        <Notice
-          tone="amber"
-          title={t(
-            expired
-              ? 'koExpired'
-              : !next
-                ? 'dsComplete'
-                : !preview && !plan.canResume
-                  ? 'rcResumeUnavailable'
-                  : 'mlOverBudget',
-          )}
-        />
+        <OwnLimit
+          needed={expired || !next || (!preview && !plan.canResume) ? undefined : maximumCents}
+          available={availableCents}
+        >
+          <Notice
+            tone="amber"
+            title={t(
+              expired
+                ? 'koExpired'
+                : !next
+                  ? 'dsComplete'
+                  : !preview && !plan.canResume
+                    ? 'rcResumeUnavailable'
+                    : 'mlOverBudget',
+            )}
+          />
+        </OwnLimit>
       ) : (
         <div className="actions end">
           {/* The page keeps its single primary action. Consent stays an explicit second step. */}

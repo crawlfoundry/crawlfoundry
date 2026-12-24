@@ -1,6 +1,8 @@
+import { aiCampaigns } from '@crawlfoundry/contracts/ai-services'
+
 // This function is shipped verbatim. It cannot depend on the app shell or store
 // a visitor identifier, a raw URL, link text, coordinates or form values.
-function bootstrap() {
+function bootstrap(campaigns: Readonly<Record<string, string>>) {
   const tag = document.currentScript
   if (!(tag instanceof HTMLScriptElement)) return
   const id = tag.dataset.websiteId,
@@ -145,6 +147,11 @@ function bootstrap() {
         } catch {
           /* Invalid referrers carry no attribution. */
         }
+      } else {
+        // AI apps often open links without a referrer and only mark them with utm_source.
+        // The value itself never leaves the page: a known service is sent as its own origin.
+        const source = new URLSearchParams(location.search).get('utm_source')?.trim().toLowerCase() ?? ''
+        if (Object.hasOwn(campaigns, source)) payload.referrer = campaigns[source]
       }
       requestAnimationFrame(scroll)
     }
@@ -202,4 +209,4 @@ function bootstrap() {
   })
   grant()
 }
-export const trackingScript = '(' + bootstrap.toString() + ')();'
+export const trackingScript = '(' + bootstrap.toString() + ')(' + JSON.stringify(aiCampaigns) + ');'

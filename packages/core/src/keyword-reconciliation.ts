@@ -4,12 +4,16 @@ import { rateScope } from './keyword-quote.ts'
 import { products } from './providers/dataforseo-products.ts'
 import { keywordAccount } from './providers/dataforseo-keywords.ts'
 import { findReceipts } from './providers/dataforseo-lookup.ts'
+import { reconcileReleasedCloudMetrics } from './cloud-review.ts'
 
 // Accounting survives logout and restore. Do not fetch a SERP, rebuild the
 // purchase, or pass supplier metadata (which may contain terms) into storage.
 export async function reconcileKeywordReceipt(db: Database, source: KeywordSource, stop?: AbortSignal) {
+  if (db.serviceMode === 'cloud' || source.rates.channel === 'cloud')
+    return reconcileReleasedCloudMetrics(db, source, stop)
   const account = keywordAccount(source)
-  if (!account || stop?.aborted) return false
+  // Crawl Foundry books its orders itself when they end.
+  if (!account || account.repeats || stop?.aborted) return false
   const review = keywordReconciliation.keywordReview(db, rateScope(source.rates), source.rates)
   const claim = await review.next()
   if (!claim || stop?.aborted) return false

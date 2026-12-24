@@ -3,6 +3,7 @@ import type { Site } from '@crawlfoundry/contracts/access'
 import { marketPreviewHeader } from '@crawlfoundry/contracts/market-orders'
 import type { CompetitorApi } from '@crawlfoundry/server/competitors'
 import {
+  KnownBrand,
   AnalysisPrices,
   AnalysisQuery,
   CompetitorAnalysis,
@@ -31,6 +32,8 @@ export function competitorPoolApi(session: string, { workspaceId, accessRevision
         ),
         CompetitorPool,
       ),
+    brand: (domain: string, signal: AbortSignal) =>
+      read(route.brand.$post({ param, json: { domain } }, { init: { signal } }), KnownBrand),
     // A full pool answers 409 limit_reached.
     change: (json: PoolChange) =>
       read(route.pool.$put({ param, json: PoolChange.parse(json) }), PoolResult),

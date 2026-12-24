@@ -7,6 +7,21 @@ function known(value: string): value is StructuredType {
   return vocabulary.has(value)
 }
 
+// Null means no type was declared. An empty list means all declared names were unknown.
+function declaredTypes(value: unknown) {
+  const names: unknown[] = Array.isArray(value) ? value : [value]
+  let labels: StructuredType[] | null = null
+  for (const raw of names) {
+    if (typeof raw !== 'string') continue
+    const name = raw.trim()
+    if (!name) continue
+    labels ??= []
+    const label = name.replace(/^(?:https?:\/\/schema\.org\/|schema:)/, '')
+    if (known(label) && !labels.includes(label)) labels.push(label)
+  }
+  return labels
+}
+
 // Inspect JSON as data only. Do not fetch remote contexts, execute scripts or
 // retain values except allowlisted type names and check codes. Traversal is iterative so a
 // deeply nested block cannot exhaust the scanner's call stack.
@@ -18,8 +33,7 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
     untyped = 0,
     entities = 0,
     unknown = 0
-  const types = new Set<StructuredType>()
-  const counts: Partial<Record<StructuredType, number>> = {}
+  const counts = new Map<StructuredType, number>()
   const entries: ProfileNode[] = []
   for (const [index, block] of blocks.entries()) {
     if (index >= 64 || remaining <= 0 || nodes <= 0) {
@@ -55,29 +69,14 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
         context === undefined
           ? entry.schema
           : typeof context === 'string' && /^https?:\/\/schema\.org\/?$/u.test(context)
-      const labels: StructuredType[] = []
-      if ('@type' in current) {
-        const value: unknown = current['@type']
-        const names: unknown[] = Array.isArray(value) ? value : [value]
-        let declared = false,
-          matched = false
-        for (const name of names) {
-          if (typeof name !== 'string' || !name.trim()) continue
-          declared = true
-          const label = name.trim().replace(/^(?:https?:\/\/schema\.org\/|schema:)/, '')
-          if (known(label) && !labels.includes(label)) {
-            matched = true
-            found.set(label, (found.get(label) ?? 0) + 1)
-            labels.push(label)
-          }
-        }
-        if (declared) {
-          typed++
-          if (!matched) other++
-        }
+      const labels = '@type' in current ? declaredTypes(current['@type']) : null
+      if (labels) {
+        typed++
+        if (!labels.length) other++
+        for (const label of labels) found.set(label, (found.get(label) ?? 0) + 1)
       }
       if (!Array.isArray(current))
-        entries.push({ item: current as Record<string, unknown>, schema, types: labels })
+        entries.push({ item: current as Record<string, unknown>, schema, types: labels ?? [] })
       for (const [key, value] of Object.entries(current)) {
         if (key !== '@context' && key !== '@type' && value !== null && typeof value === 'object')
           queue.push({ value, schema })
@@ -91,10 +90,7 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
     if (!typed) untyped++
     entities += typed
     unknown += other
-    for (const [name, n] of found) {
-      types.add(name)
-      counts[name] = Math.min(8192, (counts[name] ?? 0) + n)
-    }
+    for (const [name, n] of found) counts.set(name, Math.min(8192, (counts.get(name) ?? 0) + n))
   }
   const profiles = fieldChecks(entries, skipped > 0 || malformed > 0)
   return {
@@ -105,7 +101,7 @@ export function structuredData(blocks: Tree.Element[]): StructuredFacts {
     untyped,
     entities,
     unknown,
-    types: [...types].sort(),
-    ...(types.size ? { counts } : {}),
+    types: [...counts.keys()].sort(),
+    ...(counts.size ? { counts: Object.fromEntries(counts) } : {}),
   }
 }

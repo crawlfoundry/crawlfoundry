@@ -1,6 +1,14 @@
 import type { z } from 'zod'
-import { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { ImpactView, impactWindowMs, type ImpactMeasurement } from '@crawlfoundry/contracts/agents'
+import { PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import {
+  ChangeImpact,
+  ImpactMeasurement,
+  ImpactView,
+  TaskImpact,
+  impactDays,
+  impactOnce,
+  type ImpactConnection,
+} from '@crawlfoundry/contracts/agents'
 import { searchSummary, type Window } from '@crawlfoundry/contracts/analytics'
 import { searchCoverage } from '@crawlfoundry/contracts/content-signals'
 import {
@@ -9,8 +17,18 @@ import {
   windowEnding,
   type GoogleReport,
 } from '@crawlfoundry/contracts/monitoring'
-import { agents, sources, type Database, type Principal } from '@crawlfoundry/database'
-import { moduleQuery } from './modules.ts'
+import {
+  agents,
+  google,
+  impact,
+  sources,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
+import { Fault } from './access.ts'
+import { moduleCommand, moduleQuery } from './modules.ts'
 
 // What the agents' work brought (ADR 0012, round 4 "Impact"). The search tiles
 // reuse the stored Search Console snapshot: the last 28 delivered days against
@@ -19,10 +37,17 @@ import { moduleQuery } from './modules.ts'
 // come from data.impact_list. "By agent" counts only finished 28-day windows.
 
 const day = 86_400_000
-const span = impactWindowMs / day
+const span = impactDays
 const iso = (at: number) => new Date(at).toISOString().slice(0, 10)
 type Summary = ReturnType<typeof searchSummary>
 type Measured = z.infer<typeof agents.ImpactRecord>
+type Finished = Measured & {
+  before: NonNullable<Measured['before']>
+  after: NonNullable<Measured['after']>
+}
+// Interim values are not a result.
+const finished = (r: Measured): r is Finished =>
+  r.state === 'done' && r.before !== null && r.after !== null
 
 export function searchImpact(report: GoogleReport | null, now: number) {
   const end = report ? Date.parse(report.current.availableTo ?? report.current.period.to) : now - day
@@ -94,24 +119,34 @@ function months(now: number, count: number) {
     month(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() - (count - 1 - i), 1)),
   )
 }
-const gained = (list: readonly Measured[]) =>
-  list.reduce((n, r) => n + (r.after?.clicks ?? 0) - r.before.clicks, 0)
-const sum = (list: readonly Measured[], pick: (r: Measured) => number) =>
-  list.reduce((n, r) => n + pick(r), 0)
+const gained = (list: readonly Finished[]) =>
+  list.reduce((n, r) => n + r.after.clicks - r.before.clicks, 0)
+const sum = <T>(list: readonly T[], pick: (r: T) => number) => list.reduce((n, r) => n + pick(r), 0)
 
 export function impactView(
   workspaceId: WorkspaceId,
-  records: readonly Measured[],
+  all: readonly Measured[],
+  // The latest runs. A run that cost nothing shows only here.
+  runs: readonly { packageId: PackageId | null }[],
+  connection: ImpactConnection,
   report: GoogleReport | null,
   now: number,
 ): ImpactView {
+  // A change that was taken back is not live.
+  const records = all.filter((r) => r.state !== 'ended')
   // The customer role receives every charge as null.
-  const costs = records.length > 0 && records.every((r) => r.chargedCents !== null)
-  const done = records.filter((r) => r.state === 'done' && r.after !== null)
+  const costs = records.every((r) => r.chargedCents !== null)
+  const done = records.filter(finished)
+  const counted = impactOnce(done)
+  const ran = new Set(runs.map((run) => run.packageId))
+  // Tasks people finished on their own cost nothing and are no work of an agent.
+  // Without cost access the charge is null and leaves this open.
+  const worked = (r: Measured) => r.chargedCents !== 0 || ran.has(r.packageId)
+  const fixes = records.filter(worked)
   const [previousMonth, currentMonth] = months(now, 2)
-  const byAgent = new Map<string, { current: Measured[]; previous: Measured[] }>()
+  const byAgent = new Map<string, { current: Finished[]; previous: Finished[] }>()
   for (const r of done) {
-    if (r.agentId === null) continue
+    if (r.agentId === null || !worked(r)) continue
     const entry = byAgent.get(r.agentId) ?? { current: [], previous: [] }
     if (month(r.dueAt) === currentMonth) entry.current.push(r)
     else if (month(r.dueAt) === previousMonth) entry.previous.push(r)
@@ -120,36 +155,29 @@ export function impactView(
   }
   return ImpactView.parse({
     workspaceId,
+    connection,
     ...searchImpact(report, now),
     fixes: {
       live: records.length,
       measuring: records.filter((r) => r.state === 'measuring').length,
     },
     months: months(now, 6).map((key) => {
-      const finished = done.filter((r) => month(r.liveAt) === key)
+      const list = counted.filter((r) => month(r.liveAt) === key)
       return {
         month: key,
         live: records.filter((r) => month(r.liveAt) === key).length,
-        clicks: finished.length ? gained(finished) : null,
+        clicks: list.length ? gained(list) : null,
       }
     }),
-    measurements: records.slice(0, 200).map((r): ImpactMeasurement => ({
-      packageId: r.packageId,
-      liveAt: r.liveAt,
-      dueAt: r.dueAt,
-      pages: r.pages,
-      state: r.state,
-      before: r.before,
-      after: r.after,
-      terms: r.terms,
-    })),
+    measurements: all.slice(0, 200).map((r) => ImpactMeasurement.strip().parse(r)),
     byAgent: [...byAgent].map(([agentId, { current, previous }]) => {
-      const before = sum(current, (r) => r.before.clicks)
+      const clicks = impactOnce(current)
+      const before = sum(clicks, (r) => r.before.clicks)
       return {
         agentId,
         live: current.length,
         previousLive: previous.length,
-        clicksChange: before > 0 ? (100 * gained(current)) / before : null,
+        clicksChange: before > 0 ? (100 * gained(clicks)) / before : null,
         cents: costs ? sum(current, (r) => r.chargedCents ?? 0) : null,
       }
     }),
@@ -157,18 +185,53 @@ export function impactView(
       .flatMap((r) => (r.terms ?? []).map((t) => ({ ...t, packageId: r.packageId })))
       .sort((a, b) => b.clicks - a.clicks)
       .slice(0, 100),
-    costPerFixCents: costs
-      ? Math.round(sum(records, (r) => r.chargedCents ?? 0) / records.length)
-      : null,
+    costPerFixCents:
+      costs && fixes.length ? Math.round(sum(fixes, (r) => r.chargedCents ?? 0) / fixes.length) : null,
   })
 }
 
+// Whether the background reading (impact.sql) can reach Search Console.
+async function connection(tx: Tx, s: Scope): Promise<[ImpactConnection, GoogleReport | null]> {
+  // Without the Search module or a connected property the tiles stay empty.
+  const source = await sources.status(tx, s, 'googleSearch')
+  const report = source?.snapshot?.kind === 'search' ? source.snapshot : null
+  if (source?.provider !== 'gsc') return ['missing', report]
+  const bound = !source.restored && (await google.source(tx, s, 'gsc', source.id))
+  return [bound ? 'ready' : 'failed', report]
+}
 export function agentImpact(db: Database, actor: Principal, site: WorkspaceId) {
   return moduleQuery('agents', db, actor, WorkspaceId.parse(site), ImpactView, async (tx, s) => {
     const records = await agents.impact(tx, s)
-    // Without the Search module or a connected property the tiles stay empty.
-    const source = await sources.status(tx, s, 'googleSearch')
-    const report = source?.snapshot?.kind === 'search' ? source.snapshot : null
-    return impactView(s.site, records, report, Date.now())
+    const { runs } = await agents.runs(tx, s, 200)
+    return impactView(s.site, records, runs, ...(await connection(tx, s)), Date.now())
+  })
+}
+async function view(tx: Tx, s: Scope, id: PackageId): Promise<TaskImpact> {
+  const found = await impact.task(tx, s, id)
+  if (!found) throw new Fault('not_found')
+  const [state] = await connection(tx, s)
+  return { ...found, connection: state }
+}
+// What one task brought, and the pages a person can confirm.
+export function taskImpact(db: Database, actor: Principal, site: WorkspaceId, task: PackageId) {
+  const id = PackageId.parse(task)
+  return moduleQuery('agents', db, actor, WorkspaceId.parse(site), TaskImpact, (tx, s) =>
+    view(tx, s, id),
+  )
+}
+export function changeTaskImpact(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  task: PackageId,
+  raw: ChangeImpact,
+) {
+  const id = PackageId.parse(task)
+  const input = ChangeImpact.parse(raw)
+  return moduleCommand('agents', db, actor, WorkspaceId.parse(site), async (tx, s) => {
+    const outcome = await impact.change(tx, s, id, input)
+    if (outcome === 'invalid') throw new Fault('invalid_request')
+    if (outcome === 'conflict' || outcome === 'not_found') throw new Fault(outcome)
+    return TaskImpact.parse(await view(tx, s, id))
   })
 }

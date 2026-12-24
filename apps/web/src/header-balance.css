@@ -1,0 +1,42 @@
+/* The amount has its place while it loads, so its neighbours stay put. */
+.header-funds [data-pending] {
+  min-width: 8ch;
+}
+/* Language, display and signing out. */
+.top-session {
+  display: contents;
+}
+/* A phone has no room beside the website name. The links still name the amount
+   and their page. */
+@container (max-width:560px) {
+  .header-funds strong,
+  .top-label,
+  .top-session {
+    display: none;
+  }
+  .session-shell .top {
+    align-items: center;
+  }
+  .session-shell .btn.brand {
+    gap: 0;
+    padding-inline: 6px;
+  }
+  .session-shell .utilities {
+    flex: 1;
+    min-width: 0;
+    flex-wrap: nowrap;
+  }
+  .session-shell .utilities > * {
+    flex-shrink: 0;
+  }
+  /* Only the name of the organization gives way. */
+  .session-shell .utilities > :is(.link, .select, select):first-child {
+    flex-shrink: 1;
+    min-width: 0;
+  }
+}
+/* The hint has its own line and the checkbox stays at the end of the row. */
+.account-choice > :first-child {
+  flex: 1;
+  min-width: 0;
+}

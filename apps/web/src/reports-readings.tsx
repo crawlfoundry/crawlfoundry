@@ -11,6 +11,7 @@ import { matchesComparison, overlaps } from './domains-data.ts'
 import { deadline, visibleWork } from './action-data.ts'
 import { useDeadlines } from './evidence.tsx'
 import { usePackages } from './use-packages.ts'
+import { useImpact } from './action-api.ts'
 import { reportWindow, type Readings } from './reports-data.ts'
 import { useRankDepth } from './reports-rankings.ts'
 
@@ -20,6 +21,7 @@ export function useReportReadings() {
   const span = search.zeit ?? '30'
   const since = periodStart(span, now)
   const work = usePackages()
+  const impact = useImpact()
   const expiredThrough = useDeadlines(work.data?.map(deadline) ?? [])
   const monitoring = useReportSource('monitoring')
   const googleSearch = useReportSource('googleSearch')
@@ -99,6 +101,7 @@ export function useReportReadings() {
   function availableReadings(): Readings {
     return {
       work: work.isError ? undefined : visibleWork(work.data ?? [], expiredThrough),
+      impact: impact.isError ? undefined : (impact.data?.view ?? undefined),
       monitoring: monitoring.reading,
       googleSearch: googleSearch.reading,
       keywords: keywords.isError ? undefined : keywords.data,
@@ -114,6 +117,7 @@ export function useReportReadings() {
   }
   const sources = [
     { query: work, label: t('rpWork') },
+    { query: impact, label: t('acImpact') },
     { query: monitoring.query, label: t('monitoring') },
     { query: googleSearch.query, label: t('googleSearch') },
     { query: keywords, label: t('rankings') },

@@ -21,6 +21,7 @@ import {
   evidence,
 } from '@crawlfoundry/contracts/visibility'
 import { covers } from '@crawlfoundry/contracts/analytics'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   documents,
@@ -34,8 +35,16 @@ import {
 import { Fault, digest } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
+// Market data is found under both spellings of the domain. A website's own links, visitors
+// and local measurements keep its name.
+const marketKinds: readonly Kind[] = ['domainSnapshot', 'marketLinks', 'domainReport', 'linkReport']
+
 export function browseDocuments(db: Database, actor: Principal, workspace: WorkspaceId, input: Browse) {
-  const query = Browse.parse(input)
+  const request = Browse.parse(input)
+  const query =
+    request.domain && marketKinds.includes(request.kind)
+      ? { ...request, domain: marketDomain(request.domain) }
+      : request
   return moduleQuery(ownerOf[query.kind], db, actor, workspace, Index, (tx, s) =>
     documents.list(tx, s, query),
   )
@@ -143,8 +152,16 @@ export function storeDocument(
       return prompt
     })
   }
-  const draft = SaveDocument.parse(input)
-  return moduleCommand(ownerOf[draft.body.kind], db, actor, workspace, (tx, s) => store(tx, s, draft))
+  const saved = SaveDocument.parse(input)
+  const { body } = saved
+  return moduleCommand(ownerOf[body.kind], db, actor, workspace, (tx, s) => {
+    if (body.kind !== 'domainSnapshot' && body.kind !== 'marketLinks') return store(tx, s, saved)
+    // Agents look up the website's own data under its full name (data.evidence_domain).
+    // Every other reader takes both names.
+    const target = marketDomain(body.domain)
+    const domain = target === marketDomain(s.domain) ? s.domain : target
+    return store(tx, s, { ...saved, body: { ...body, domain } })
+  })
 }
 
 async function store(

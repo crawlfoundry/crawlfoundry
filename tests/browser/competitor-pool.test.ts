@@ -11,7 +11,7 @@ import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 
 await test('competitor pool: one pool for the analysis and rankings', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page } = p
   const owner = await featureClient(site, 'owner')
   const now = Date.now() - 4000

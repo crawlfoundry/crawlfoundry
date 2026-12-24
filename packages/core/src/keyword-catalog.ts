@@ -16,7 +16,14 @@ import {
   UpdateTagInput,
 } from '@crawlfoundry/contracts/keywords'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { keywords, changed, modules, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  keywords,
+  changed,
+  modules,
+  settings,
+  type Database,
+  type Principal,
+} from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
@@ -65,6 +72,7 @@ export function updateKeywordTag(
 export function deleteKeywordTag(db: Database, actor: Principal, id: WorkspaceId, tag: TagId) {
   const tagId = TagId.parse(tag)
   return moduleCommand('keywords', db, actor, id, async (tx, s) => {
+    if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
     await modules.ensure(tx, s, 'keywords')
     const deleted = await keywords.deleteTag(tx, s, tagId, Date.now())
     if (!deleted) throw new Fault('not_found')

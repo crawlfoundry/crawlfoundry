@@ -13,10 +13,8 @@ await test('a Search Console loss enters the plan without an audit, requires app
   const root = site.origin + '/#/action?site=' + site.fixture.a
   await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a)
   await click('Search Console verbinden')
-  await dialog.getByLabel('Name für diesen Zugang').fill('Suchbeleg')
-  await accept('Mit Google verbinden')
-  await accept('Properties abrufen')
-  await accept('Property verbinden')
+  await accept('Mit Google anmelden')
+  await accept('Verbinden')
   await dialog.waitFor({ state: 'hidden' })
   await visible('rosen pflegen')
   const pg = new Client({ connectionString: site.urls.migrate })
@@ -29,16 +27,13 @@ await test('a Search Console loss enters the plan without an audit, requires app
   } finally {
     await pg.end()
   }
-  await page.reload()
+  await page.goto(page.url())
   const table = page.locator('.measure-table')
   await table.getByRole('button', { name: 'Seiten', exact: true }).click()
   await table.getByRole('button', { name: url, exact: true }).click()
-  // The reload refreshes the connected property in the background. Count the
-  // Google calls once that refresh is over, so later steps must add none.
-  for (let seen = -1; seen !== calls.length;) {
-    seen = calls.length
-    await page.waitForTimeout(1500)
-  }
+  // The visit refreshes the connected property in the background. Its request stays open
+  // until Google has answered, so later steps must add no calls to the ones counted now.
+  await page.waitForLoadState('networkidle')
   const count = calls.length
   const receipt = page.waitForResponse((response) => response.url().endsWith('/work-packages/search'))
   await accept('Suchchance einplanen')

@@ -1,0 +1,40 @@
+# Fehler
+
+REST und MCP lehnen eine Anfrage mit einem der folgenden Codes ab. Verzweige auf `error`, nie auf `title`. Jede Antwort trägt `X-Request-Id`. Nenne diese ID oder ihre ersten acht Zeichen, wenn du ein Problem meldest. Mit `Accept: application/problem+json` erhältst du diesen Medientyp.
+
+```json
+{
+  "type": "https://crawlfoundry.com/docs/errors#unavailable",
+  "title": "Temporarily unavailable",
+  "status": 503,
+  "error": "unavailable",
+  "requestId": "7f3a9c12-5d0e-4b8a-9a11-2f6c0f1e9b40",
+  "retry": "later",
+  "retryAfter": 30
+}
+```
+
+`retry` sagt, wie es weitergeht. `no`: Dieselbe Anfrage scheitert wieder, ändere Eingabe oder Berechtigung. `now`: Es ist nichts passiert, wiederhole sie einmal. `later`: Warte `retryAfter` Sekunden, der Kopf `Retry-After` nennt denselben Wert. `reload`: Lies zuerst den aktuellen Stand und entscheide dann. `invalid_request` kann `fields` mit Pfad und Prüfcode jeder ungültigen Eingabe enthalten. `conflict` kann einen `reason` nennen. `already_sent` heißt: Ein Kauf lässt sich nicht mehr abbrechen, weil die Anfrage schon beim Anbieter ist. Sie ist in Sekunden fertig, zusätzlich berechnet wird nichts. `sale_closed` heißt: Der Betreiber verkauft Antworten eines gewählten Anbieters gerade nicht. Es wurde nichts reserviert und nichts berechnet. Wähle einen anderen Anbieter oder versuche es später.
+
+Ein gescheiterter MCP-Werkzeugaufruf liefert `isError: true`, dieselben Felder in `structuredContent` und eine Zeile mit Hinweis. Ein abgelehnter Kauf, ein zu geringes Guthaben beim Anbieter oder eine Teillieferung sind Ergebnisse des Werkzeugs, keine Fehler.
+
+| Code                  | Status | Wiederholen | Bedeutung                                                                                                      |
+| --------------------- | ------ | ----------- | -------------------------------------------------------------------------------------------------------------- |
+| `invalid_request`     | 400    | no          | Die Eingabe passt nicht zum Schema.                                                                            |
+| `unauthorized`        | 401    | no          | Melde dich erneut an oder nutze einen gültigen Schlüssel.                                                      |
+| `forbidden`           | 403    | no          | Rolle oder Schlüssel erlauben diese Aktion nicht.                                                              |
+| `not_found`           | 404    | no          | Das Ziel gibt es nicht oder du siehst es nicht. Unbekannte, fremde und gelöschte Ziele sehen gleich aus.       |
+| `conflict`            | 409    | reload      | Der Stand hat sich seit dem Lesen geändert.                                                                    |
+| `duplicate`           | 409    | no          | Ein eindeutiger Name oder Eintrag existiert schon. Wähle einen anderen.                                        |
+| `limit_reached`       | 409    | no          | Eine Kapazität ist voll: Einträge, parallele Läufe oder ein Budget. Entferne Einträge oder erhöhe die Grenze.  |
+| `spending_limit`      | 403    | no          | Du darfst diesen Betrag nicht vom Guthaben der Organisation ausgeben. Inhaber oder Admins können das erlauben. |
+| `mail_unavailable`    | 409    | no          | Diese Aktion verschickt eine E-Mail, aber es ist kein Mailserver eingerichtet.                                 |
+| `rate_limited`        | 429    | later       | Zu viele Anfragen in kurzer Zeit. Sende dieselbe Anfrage nach `retryAfter` Sekunden erneut.                    |
+| `quotes_open`         | 429    | later       | Zu viele unbestätigte Preisangebote sind offen. Sie verfallen nach wenigen Minuten.                            |
+| `detail_expired`      | 410    | no          | Die Details dieses Laufs sind abgelaufen.                                                                      |
+| `recovery_required`   | 503    | later       | Die Installation ist für eine Wiederherstellung oder ein Update gesperrt.                                      |
+| `unavailable`         | 503    | later       | Ein für die Anfrage nötiger Dienst ist gerade nicht erreichbar.                                                |
+| `service_stopped`     | 503    | later       | Der Dienst für den Datenkauf läuft nicht. Der Betreiber startet ihn mit `cf.mjs start`.                        |
+| `internal_error`      | 500    | now         | Ein Fehler im Programm. Er wurde unter der Anfrage-ID protokolliert.                                           |
+| `too_large`           | 413    | no          | Die Anfrage ist größer als erlaubt. Teile sie auf.                                                             |
+| `unsupported_version` | 400    | no          | Client- oder Protokollversion werden nicht unterstützt.                                                        |

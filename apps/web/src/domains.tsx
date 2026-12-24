@@ -2,6 +2,7 @@ import { useRef, useState, type RefObject } from 'react'
 import { Badge, Button, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { type Market, comparisonLimit, rivalLimit } from '@crawlfoundry/contracts/keywords'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { RequestError, errorLabel } from './api.ts'
 import { usePage, type Search } from './context.ts'
@@ -10,6 +11,7 @@ import { Library, Pages, RemoveDocument, useDocument, useDocuments } from './doc
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { regionParams } from './keyword-region.ts'
+import { DomainAnswer } from './domain-field.tsx'
 import { candidate, comparisonQuery, matchesComparison, overlaps } from './domains-data.ts'
 import { DomainEditor, DomainPicker, type Draft, type Entry } from './domains-editor.tsx'
 import { Discover } from './domains-suggestions.tsx'
@@ -42,7 +44,9 @@ function comparisonTarget(route: Search, siteDomain: string, record: Entry | und
     route.term && route.term !== siteDomain
       ? candidate(route.term, route.marketDoc || route.rivals !== undefined ? [] : [siteDomain])
       : undefined
-  const basis = target?.domain ?? (!route.term && record ? record.body.domain : siteDomain)
+  const chosen = target?.domain ?? (!route.term && record ? record.body.domain : siteDomain)
+  // The website and its name without www. share one set of market data.
+  const basis = marketDomain(chosen) === marketDomain(siteDomain) ? siteDomain : chosen
   const own = overlaps(basis, [siteDomain]) ? basis : siteDomain
   const firstDomain = record?.body.domain ?? (basis === own ? undefined : basis)
   return { target, basis, own, firstDomain }
@@ -191,7 +195,8 @@ function ComparisonView({
                 autoComplete="off"
               />
             )}
-            {(text.trim() || submitted) && error && <Notice title={t(error)} tone="amber" />}
+            <DomainAnswer t={t} value={text} change={set} row tried={!!text.trim() || submitted} />
+            {error === 'dmDuplicate' && <Notice title={t(error)} tone="amber" />}
             {!active && !text && !submitted && target?.error && (
               <Notice title={t(target.error)} tone="amber" />
             )}
@@ -427,7 +432,13 @@ function ComparisonView({
           action={<Button onClick={() => setPoolProblem(undefined)}>{t('close')}</Button>}
         />
       )}
-      {active && <DomainTrend own={site.domain} rivals={domains} market={market} />}
+      {active && (
+        <DomainTrend
+          own={marketDomain(site.domain)}
+          rivals={domains.map(marketDomain)}
+          market={market}
+        />
+      )}
       <CompetitorPool source="analysis" compare={canAdd ? (host) => add(host) : undefined} />
       {!record && (
         <ResultPanel query={saved}>

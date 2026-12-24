@@ -1,6 +1,12 @@
 // Preserve the original Host, Origin and cookies for session-bound OAuth callbacks.
 // The app validates its exact configured origin and never trusts an inbound visitor header.
-export function proxyDefinition(mode: 'caddy' | 'nginx', origin: string, port: number) {
+export function proxyDefinition(
+  mode: 'caddy' | 'nginx',
+  origin: string,
+  port: number,
+  // false: the definition of an installation from before GitHub sign-ins.
+  github = true,
+) {
   const { hostname, protocol } = new URL(origin)
   if (mode === 'caddy') {
     const tls =
@@ -50,7 +56,15 @@ location = /api/v1/google/callback {
   access_log off;
   error_log /dev/null;
 ${upstream}}
-location / {
+${
+  github
+    ? `location ^~ /api/v1/github/ {
+  access_log off;
+  error_log /dev/null;
+${upstream}}
+`
+    : ''
+}location / {
 ${upstream}}
 `,
   }

@@ -103,7 +103,7 @@ export async function revokeLink(db: Database, actor: Principal, id: WorkspaceId
 type Window = { until: number; used: number }
 const opened = new Map<string, Window>()
 const guesses = new Map<string, Window>()
-function spend(map: Map<string, Window>, key: string, limit: number, span: number, now: number) {
+export function spend(map: Map<string, Window>, key: string, limit: number, span: number, now: number) {
   if (map.size > 20000) for (const [name, entry] of map) if (entry.until <= now) map.delete(name)
   const entry = map.get(key)
   if (!entry || entry.until <= now) {

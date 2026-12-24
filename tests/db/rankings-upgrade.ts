@@ -1,10 +1,5 @@
-import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
-import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
-import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { beforeMigration } from './before-migration.ts'
 
 // Each test replays the original SQL in its own cluster. Insert legacy rows
 // before upgrade() commits the predecessor and applies the remaining changes.
@@ -13,32 +8,10 @@ export async function rankingsBefore(
   migration: string,
   marker: string,
 ) {
-  const pg = resources.use(await disposablePostgres())
-  const { epoch, urls } = await pg.create()
-  await migrate(urls.migrate, epoch, policy, { baseline: true })
-  const f = await seed(urls.migrate, epoch)
-  const db = new Client({ connectionString: urls.migrate })
-  await db.connect()
-  resources.defer(() => db.end())
-  const { pending } = await validateHistory(db)
-  const cut = pending.findIndex(({ name }) => name === migration)
-  assert.ok(cut > 0 && pending[cut]?.source.includes(marker))
-
-  async function apply(steps: typeof pending) {
-    await db.query('BEGIN')
-    for (const { id, source, digest } of steps) {
-      await db.query(source)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
-    }
-  }
-  await apply(pending.slice(0, cut))
+  const { db, f, upgrade: apply } = await beforeMigration(resources, migration, marker)
   async function upgrade() {
     await db.query('COMMIT')
-    const { pending: rest } = await validateHistory(db)
-    assert.equal(rest[0]?.name, migration)
-    assert.ok(rest[0]?.source.includes(marker))
-    await apply(rest)
-    await db.query('COMMIT')
+    await apply('all')
   }
 
   async function keyword(workspace: string, phrase: string, device: 'desktop' | 'mobile' = 'desktop') {

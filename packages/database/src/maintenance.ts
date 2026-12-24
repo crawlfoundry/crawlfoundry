@@ -1,21 +1,34 @@
+import { reconcileCloud } from './maintenance-cloud-invoice.ts'
 import { readerKeyPrefix } from '@crawlfoundry/contracts/settings'
+import { OperatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
+import type { UpdateNotice } from '@crawlfoundry/contracts/update-notice'
 import { Issuance, resourceFor } from './settings.ts'
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { Client } from 'pg'
 import { administer } from './admin.ts'
 import { retireConnect } from './maintenance-handoff.ts'
+import { welcomePeer, welcomeOwner } from './maintenance-welcome.ts'
+import {
+  limitConnect,
+  recordAgreement,
+  revokeAgreement,
+  setPurchaseChannel,
+} from './purchase-channel.ts'
 import { recordSupplierContract, revokeSupplierContract } from './supplier-contract.ts'
 import { validateHistory } from './migrate.ts'
 import { type Command, Maintenance, log } from './maintenance-command.ts'
 import { status, requireKeywordIdle, pendingKeywords, pendingMarket } from './maintenance-status.ts'
+import { pendingChecks } from './maintenance-checks.ts'
+import { pendingDiscovery } from './maintenance-discovery.ts'
 import { pendingAgents, reconcileAgent, type AgentPricing } from './maintenance-agent.ts'
 import { agentSeller } from './maintenance-agent-contract.ts'
-import { invoiceEvidence } from './maintenance-invoice.ts'
+import { invoiceEvidence, invoiceRef } from './maintenance-invoice.ts'
 import {
   cloudFunding,
   continueConnectBook,
   recordBankEntry,
+  reconcileConnect,
   statementEvidence,
 } from './maintenance-bank.ts'
 import {
@@ -44,6 +57,8 @@ export { Maintenance } from './maintenance-command.ts'
 export async function maintain(url: string, epoch: string, input: Command, pricing?: AgentPricing) {
   const cmd = Maintenance.parse(input)
   if (cmd.action === 'check-statement') return statementEvidence(url, epoch, cmd)
+  if (cmd.action === 'check-invoice' && cmd.grant)
+    return administer(url, (db) => invoiceEvidence(db, cmd, epoch), 'read-only')
   return administer(url, async (db) => {
     const checked = await db.query<{ paused: boolean; enabled: boolean }>(
       "SELECT paused,enabled, set_config('cf.epoch',epoch::text,true),set_config('cf.policy',policy,true) FROM app.installation WHERE epoch=$1 FOR UPDATE",
@@ -51,7 +66,7 @@ export async function maintain(url: string, epoch: string, input: Command, prici
     )
     if (checked.rowCount !== 1) throw new Error('Epoch mismatch')
     const paused = z.boolean().parse(checked.rows[0]?.paused)
-    if (cmd.action === 'status') return status(db)
+    if (cmd.action === 'status') return status(db, cmd.recovery)
     if (cmd.action === 'recovery-roles') {
       await requireKeywordIdle(db)
       const current = await recoveryRoles(db, cmd.targetEpoch)
@@ -63,7 +78,8 @@ export async function maintain(url: string, epoch: string, input: Command, prici
     if (cmd.action === 'replay') return replay(db, cmd)
     if (cmd.action === 'retire') return retireInstallation(db, cmd, checked.rows[0]?.enabled)
     if (paused && !['resume', 'restart', 'drain', 'backup', 'verified'].includes(cmd.action))
-      throw new Error('Installation paused')
+      throw new OperatorRefusal('recovery', 'Installation paused')
+    if (managesSales(cmd)) return manageSales(db, epoch, cmd)
     return executeMaintenance(db, epoch, paused, cmd, pricing)
   })
 }
@@ -85,11 +101,19 @@ async function executeMaintenance(
         | 'replay'
         | 'retire'
         | 'status'
+        | SalesAction
     }
   >,
   pricing?: AgentPricing,
 ) {
   switch (cmd.action) {
+    case 'update-notice':
+      await saveNotice(db, epoch, cmd.notice)
+      break
+    case 'welcome-peer':
+      return welcomePeer(db, epoch, cmd)
+    case 'welcome-owner':
+      return welcomeOwner(db, epoch, cmd)
     case 'approve-agent-seller':
     case 'revoke-agent-seller':
       return agentSeller(db, epoch, cmd)
@@ -107,7 +131,12 @@ async function executeMaintenance(
       return cloudFunding(db, epoch, cmd)
     case 'continue-connect-book':
       return continueConnectBook(db, epoch, cmd)
+    case 'reconcile-cloud':
+      return reconcileCloud(db, epoch, cmd)
+    case 'reconcile-connect':
+      return reconcileConnect(db, epoch, cmd)
     case 'credit-cloud-payment':
+    case 'credit-connect-payment':
     case 'record-payment':
       return recordBankEntry(db, epoch, cmd)
     case 'check-redelivery':
@@ -200,6 +229,58 @@ async function executeMaintenance(
   return { ok: true }
 }
 
+const salesActions = [
+  'record-agreement',
+  'end-agreement',
+  'open-sales',
+  'close-sales',
+  'limit-connect',
+] as const
+type SalesAction = (typeof salesActions)[number]
+const managesSales = (cmd: Command): cmd is Extract<Command, { action: SalesAction }> =>
+  salesActions.some((action) => action === cmd.action)
+
+// The supplier's written consent, the switch of each sales channel and our own
+// monthly purchase limit.
+async function manageSales(db: Client, epoch: string, cmd: Extract<Command, { action: SalesAction }>) {
+  switch (cmd.action) {
+    case 'record-agreement': {
+      if (cmd.agreement.epoch !== epoch) throw new Error('Supplier agreement epoch mismatch')
+      const id = await recordAgreement(db, cmd.agreement, cmd.evidenceHash)
+      return { id, endsAt: cmd.agreement.endsAt }
+    }
+    case 'end-agreement':
+      return { ended: await revokeAgreement(db, epoch, cmd.id) }
+    case 'open-sales':
+    case 'close-sales': {
+      const open = cmd.action === 'open-sales'
+      const { channel, supplier } = cmd
+      const changed = await setPurchaseChannel(db, { channel, supplier, open, by: 'operator' })
+      return { open, changed }
+    }
+    case 'limit-connect':
+      await limitConnect(db, cmd.cents, 'operator')
+      return { cents: cmd.cents }
+  }
+}
+
+async function saveNotice(db: Client, epoch: string, notice: UpdateNotice) {
+  if (
+    Math.abs(Date.now() - notice.checkedAt) > 60000 ||
+    (notice.status === 'unknown' && notice.reason === 'stale')
+  )
+    throw new Error('Repeat the update check')
+  const saved = await db.query(
+    `INSERT INTO app.update_notice AS n(epoch,value)
+     SELECT epoch,$2::jsonb FROM app.installation
+     WHERE epoch=$1 AND operator_id IS NOT NULL AND enabled AND NOT paused
+     ON CONFLICT(id) DO UPDATE SET epoch=excluded.epoch,value=excluded.value
+     WHERE n.epoch<>excluded.epoch OR (n.value->>'checkedAt')::bigint <= (excluded.value->>'checkedAt')::bigint`,
+    [epoch, JSON.stringify(notice)],
+  )
+  if (saved.rowCount !== 1) throw new Error('Update preview unavailable')
+}
+
 async function retireInstallation(
   db: Client,
   cmd: Extract<Command, { action: 'retire' }>,
@@ -209,6 +290,8 @@ async function retireInstallation(
     enabled &&
     ((await pendingKeywords(db)) ||
       (await pendingMarket(db)) ||
+      (await pendingChecks(db)) ||
+      (await pendingDiscovery(db)) ||
       (await recoveryRoles(db, cmd.targetEpoch))?.fingerprint !== cmd.fingerprint)
   )
     return {
@@ -284,30 +367,36 @@ async function workspaceEvidence(
   if (cmd.action === 'check-redelivery') {
     // Preflight under the installation operator. The worker rechecks scope,
     // access, original tickets, account and leases on every supplier read.
-    if (cmd.area) {
-      const result = await db.query(
-        `SELECT FROM jobs.area_run r JOIN jobs.area_schedule c ON c.id=r.schedule_id
-         WHERE r.id=$1 AND r.workspace_id=$2 AND r.organization_id=$3 AND r.epoch=app.config('epoch')::uuid
+    const byRef = cmd.order.length === 64
+    const key = byRef ? invoiceRef('r.id') : 'r.id'
+    const query = cmd.discovery
+      ? `SELECT r.id FROM data.discovery_task r JOIN data.discovery_send s ON s.task_id=r.id
+         WHERE ${key}=$1 AND r.workspace_id=$2 AND r.organization_id=$3 AND r.plan->>'epoch'=app.config('epoch')
+           AND app.service_mode()='selfhost' AND r.plan->>'channel'='selfhost' AND r.plan->>'meter'='dataforseo'
+           AND r.kind IN ('metrics','related','competitor') AND r.state='unresolved' AND r.lease IS NULL
+           AND s.state='sent' AND s.part=0 AND s.receipt IS NULL AND s.review_at IS NOT NULL
+           AND s.review_hash=data.discovery_fingerprint(r,s)
+           AND s.review_at<=floor(extract(epoch FROM statement_timestamp())*1000)-300000
+           AND s.sent_at>floor(extract(epoch FROM statement_timestamp())*1000)-30::bigint*86400000`
+      : cmd.area
+        ? `SELECT r.id FROM jobs.area_run r JOIN jobs.area_schedule c ON c.id=r.schedule_id
+         WHERE ${key}=$1 AND r.workspace_id=$2 AND r.organization_id=$3 AND r.epoch=app.config('epoch')::uuid
            AND app.service_mode()='selfhost' AND c.workspace_id=r.workspace_id AND c.organization_id=r.organization_id
            AND c.customer_id=r.customer_id AND c.epoch=r.epoch AND c.approval_hash=r.approval_hash
            AND c.simulated IS FALSE AND r.cost_cents>0 AND r.state IN ('partial','failed','ready')
            AND r.position_index=c.units_per_run
            AND r.accepted_at>floor(extract(epoch FROM statement_timestamp())*1000)-30::bigint*86400000
            AND jobs.area_denial(c,c.approved_rates,floor(extract(epoch FROM statement_timestamp())*1000)::bigint) IS NULL
-           AND jobs.missing_area_points(r) IS NOT NULL`,
-        [cmd.order, cmd.workspace, org],
-      )
-      return { eligible: result.rowCount === 1 }
-    }
-    const result = await db.query(
-      `SELECT FROM jobs.keyword_order
-       WHERE id=$1 AND workspace_id=$2 AND organization_id=$3 AND epoch=app.config('epoch')::uuid
+           AND jobs.missing_area_points(r) IS NOT NULL`
+        : `SELECT r.id FROM jobs.keyword_order r
+       WHERE ${key}=$1 AND workspace_id=$2 AND organization_id=$3 AND epoch=app.config('epoch')::uuid
+         AND app.service_mode()='selfhost' AND sent_at>floor(extract(epoch FROM statement_timestamp())*1000)-30::bigint*86400000
          AND state IN ('partial','failed','completed') AND settled_at IS NOT NULL AND price=0
          AND plan#>>'{quote,kind}' IN ('tracking','serp') AND plan#>>'{quote,channel}'='selfhost'
-         AND plan#>>'{quote,simulated}'='false' AND grant_id IS NULL AND session_hash IS NOT NULL`,
-      [cmd.order, cmd.workspace, org],
-    )
-    return { eligible: result.rowCount === 1 }
+         AND plan#>>'{quote,simulated}'='false' AND grant_id IS NULL AND session_hash IS NOT NULL`
+    const result = await db.query<{ id: string }>(query + ' LIMIT 2', [cmd.order, cmd.workspace, org])
+    if (result.rowCount !== 1) return { eligible: false }
+    return byRef ? { eligible: true, order: result.rows[0]!.id } : { eligible: true }
   }
   if (cmd.action === 'check-invoice') return invoiceEvidence(db, cmd)
   if (cmd.action === 'agent-receipts') return pendingAgents(db, org, cmd.workspace)

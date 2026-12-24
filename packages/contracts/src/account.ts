@@ -36,9 +36,35 @@ export const AccountState = z.strictObject({
   otherSessions: z.int().nonnegative(),
   passwordEnabled: z.boolean(),
   appearance: StoredAppearance.optional(),
+  // Present only when this person hides the amount in the header.
+  balanceHidden: z.literal(true).optional(),
   purchases: PurchasePreference,
+  // Whether this installation can send mail. Without it the address cannot change.
+  mail: z.boolean(),
+  // Waits for the mailed link. Until then the old address stays in use.
+  pendingEmail: z
+    .strictObject({ email: Credentials.shape.email, expiresAt: z.int().positive() })
+    .optional(),
 })
 export type AccountState = z.infer<typeof AccountState>
+// Where the person is signed in. The ID is a hash that no request accepts as a
+// sign-in. usedAt is exact to the hour. No network address is returned.
+export const SessionHandle = z.string().regex(/^[0-9a-f]{64}$/)
+export const AccountSession = z.strictObject({
+  id: SessionHandle,
+  current: z.boolean(),
+  createdAt: z.int().positive(),
+  usedAt: z.int().positive(),
+  expiresAt: z.int().positive(),
+  device: z.strictObject({
+    browser: z.enum(['chrome', 'edge', 'firefox', 'opera', 'safari', 'samsung']).nullable(),
+    system: z.enum(['android', 'chromeos', 'ios', 'linux', 'macos', 'windows']).nullable(),
+  }),
+})
+export type AccountSession = z.infer<typeof AccountSession>
+export const AccountSessions = z.strictObject({ sessions: z.array(AccountSession).min(1).max(100) })
+export type AccountSessions = z.infer<typeof AccountSessions>
+
 export const AccountChange = z.discriminatedUnion('action', [
   z.strictObject({
     action: z.literal('profile'),
@@ -50,11 +76,20 @@ export const AccountChange = z.discriminatedUnion('action', [
       .regex(/^[^\p{Cc}\p{Cs}]+$/u),
   }),
   z.strictObject({ action: z.literal('revoke') }),
+  // One other session. The session in use ends by signing out.
+  z.strictObject({ action: z.literal('endSession'), id: SessionHandle }),
+  z.strictObject({
+    action: z.literal('email'),
+    email: Setup.shape.email,
+    current: Credentials.shape.password,
+  }),
+  z.strictObject({ action: z.literal('cancelEmail') }),
   z.strictObject({
     action: z.literal('appearance'),
     appearance: Appearance.nullable(),
     expected: z.uuid().nullable(),
   }),
+  z.strictObject({ action: z.literal('headerBalance'), visible: z.boolean() }),
   z.strictObject({
     action: z.literal('purchases'),
     purchases: PurchasePreference,
@@ -72,3 +107,8 @@ export const AccountResult = z.discriminatedUnion('ok', [
   z.strictObject({ ok: z.literal(false), issue: z.enum(['current', 'same', 'conflict']) }),
 ])
 export type AccountResult = z.infer<typeof AccountResult>
+// The mailed link, without a session.
+export const EmailConfirmation = z.strictObject({ token: z.string().regex(/^[A-Za-z0-9_-]{43}$/) })
+export type EmailConfirmation = z.infer<typeof EmailConfirmation>
+export const EmailConfirmed = z.strictObject({ email: Credentials.shape.email })
+export type EmailConfirmed = z.infer<typeof EmailConfirmed>

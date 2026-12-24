@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
 import type { agents } from '@crawlfoundry/database'
+import type { AgentModelPrice } from '@crawlfoundry/contracts/agent-model-catalog'
 import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
+import { maximumRequestUsd } from './agent-model-catalog.ts'
 import {
-  callUsd,
   estimateTokens,
   operatorCents,
   runCents,
@@ -58,17 +59,20 @@ export class RunBudget {
   }
 }
 
-type Call = {
+// A run keeps the same model, spending limit and lease across every round.
+export type RunCall = {
   lease: Lease
   budget: RunBudget
   price: RunPrice
-  round: number
   meter: AgentMeter
-  model: { client: ChatModel; eurPerUsd: string }
+  model: { client: ChatModel; price: AgentModelPrice; eurPerUsd: string }
+  renew(): Promise<boolean>
+}
+type Call = RunCall & {
+  round: number
   request: ChatRequest
   specChars: number
   minOutputTokens: number
-  renew(): Promise<boolean>
 }
 
 // The largest answer the rest of the approved budget still covers.
@@ -76,7 +80,7 @@ function reserveOutput({ request, specChars, minOutputTokens, budget, price, mod
   const tokens = estimateTokens(JSON.stringify(request.messages).length + specChars)
   let output = request.maxOutputTokens
   for (;;) {
-    const usd = callUsd(request.model, tokens, output)
+    const usd = maximumRequestUsd(model.price, tokens, output)
     const hold = budget.reserve(runCents(usd, model.eurPerUsd, price))
     if (hold) return { hold, output, operatorMaximum: operatorCents(usd, model.eurPerUsd) }
     if (output <= minOutputTokens) return null
@@ -96,6 +100,7 @@ type Result =
 // Never retry a call or run tools while its payment is unresolved.
 export async function meteredCall(call: Call): Promise<Result> {
   const { budget, price, lease, meter, request, model, round } = call
+  if (request.model !== model.price.model) return 'no_model'
   const reservation = reserveOutput(call)
   if (!reservation) return 'budget'
   const { hold, output, operatorMaximum } = reservation
@@ -143,7 +148,7 @@ export async function meteredCall(call: Call): Promise<Result> {
         outcome.usage?.costUsd !== outcome.receipt.usd)
     )
       return 'unknown'
-    const usd = outcome.ok && outcome.usage ? usageUsd(request.model, outcome.usage) : null
+    const usd = outcome.ok && outcome.usage ? usageUsd(model.price, outcome.usage) : null
     const actual = usd ? operatorCents(usd, model.eurPerUsd) : 0
     const charge = usd ? runCents(usd, model.eurPerUsd, price) : 0
     // A usage-only response can also exceed the estimate. Never turn either

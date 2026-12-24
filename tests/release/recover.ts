@@ -9,7 +9,7 @@ type Controller = (
   action: string,
   args?: string[],
   options?: { status?: number; input?: string },
-) => string
+) => string | Promise<string>
 
 type Recovery = {
   source: string
@@ -29,7 +29,7 @@ type Recovery = {
 
 // Use the controller matching the archive for the entire handoff. Keep the
 // stopped source until its roles and erasures have been reconciled.
-export function recover(cli: Controller, input: Recovery, removeContainers: () => void) {
+export async function recover(cli: Controller, input: Recovery, removeContainers: () => void) {
   const { source, restored, old, origin, archive, key, email, organization, password } = input
   const restore = [
     '--origin',
@@ -44,10 +44,10 @@ export function recover(cli: Controller, input: Recovery, removeContainers: () =
     key,
     '--offline',
   ]
-  cli(restored, 'restore', restore, { status: 1 })
+  await cli(restored, 'restore', restore, { status: 1 })
   assert.ok(!existsSync(restored))
-  cli(source, 'stop')
-  const response = cli(restored, 'restore', restore)
+  await cli(source, 'stop')
+  const response = await cli(restored, 'restore', restore)
   const proof = z
     .object({
       source: z.literal(old.id),
@@ -72,32 +72,32 @@ export function recover(cli: Controller, input: Recovery, removeContainers: () =
     .parse(JSON.parse(readFileSync(join(restored, 'instance.json'), 'utf8')))
   assert.notEqual(target.epoch, old.epoch)
   assert.notEqual(target.id, old.id)
-  cli(restored, 'start', [], { status: 1 })
-  cli(restored, 'stop')
+  await cli(restored, 'start', [], { status: 1 })
+  await cli(restored, 'stop')
   const owners = z
     .object({ organizations: z.array(z.object({ id: z.uuid() })) })
-    .parse(JSON.parse(cli(restored, 'candidates', ['--email', email])))
+    .parse(JSON.parse(await cli(restored, 'candidates', ['--email', email])))
   assert.equal(owners.organizations[0]?.id, organization)
   const resume = ['--from', source, '--email', email, '--organization', organization]
-  cli(restored, 'resume', resume, { input: password, status: 1 })
+  await cli(restored, 'resume', resume, { input: password, status: 1 })
   removeContainers()
-  cli(
+  await cli(
     restored,
     'resume',
     ['--source-lost', '--email', email, '--organization', organization, '--reconciled'],
     { status: 1, input: password },
   )
   const receipts = input.receipts.flatMap((id) => ['--receipt', id])
-  cli(restored, 'resume', [...resume, '--reconciled', ...receipts], { input: password })
+  await cli(restored, 'resume', [...resume, '--reconciled', ...receipts], { input: password })
   assert.equal(readFileSync(join(source, 'retired'), 'utf8'), target.id)
-  cli(restored, 'stop')
+  await cli(restored, 'stop')
   // Recreate a stop after approval committed and before the marker was persisted.
   unlinkSync(join(restored, 'approved'))
-  cli(restored, 'resume', [...resume, '--reconciled'], {
+  await cli(restored, 'resume', [...resume, '--reconciled'], {
     status: 1,
     input: randomBytes(24).toString('hex'),
   })
-  cli(restored, 'start')
-  cli(restored, 'resume', [...resume, '--reconciled'], { status: 1, input: password })
-  cli(source, 'start', [], { status: 1 })
+  await cli(restored, 'start')
+  await cli(restored, 'resume', [...resume, '--reconciled'], { status: 1, input: password })
+  await cli(source, 'start', [], { status: 1 })
 }

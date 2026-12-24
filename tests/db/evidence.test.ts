@@ -18,6 +18,7 @@ import {
 import { processAudit, type AuditSource } from '@crawlfoundry/core/worker'
 import { sampleSource, samples } from '@crawlfoundry/worker/sample'
 import type { StartInput } from '@crawlfoundry/contracts/audit'
+import { Rule, ruleSeverity } from '@crawlfoundry/contracts/evidence'
 import { setup, standard } from '../setup.ts'
 
 const day = 86400000
@@ -49,6 +50,23 @@ await test('four daily audits keep the frozen observation after raw details expi
     assert.ok(issue)
     assert.equal(issue.path, '/garten/')
     assert.equal(issue.count, 0)
+    // Exercise every rule against a fully measured page, including rules with no finding here.
+    const { rows } = await t.admin.query<{
+      rule: Rule
+      proof: { rule: Rule; severity: string; count: number }
+      foreign_proof: unknown
+    }>(
+      `SELECT k AS rule,data.page_observation($1,$2,$3,k) AS proof,
+         data.page_observation($4,$2,$3,k) AS foreign_proof FROM unnest($5::text[]) k`,
+      [a, first.auditId, issue.urlId, b, Rule.options],
+    )
+    assert.equal(rows.length, Rule.options.length)
+    for (const { rule, proof, foreign_proof } of rows) {
+      assert.equal(foreign_proof, null)
+      assert.equal(proof.rule, rule)
+      assert.equal(proof.severity, ruleSeverity(rule), rule)
+      assert.ok(Number.isInteger(proof.count), rule)
+    }
     const pick = { auditId: first.auditId, urlId: issue.urlId, rule: issue.rule }
     await assert.rejects(createPackage(t.app, reader, a, pick), { code: 'forbidden' })
     await assert.rejects(createPackage(t.app, editor, b, pick), { code: 'not_found' })

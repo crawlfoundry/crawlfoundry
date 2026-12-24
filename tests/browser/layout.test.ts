@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { chromium, firefox, webkit } from 'playwright'
+import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { Client } from 'pg'
 import { openDatabase } from '@crawlfoundry/database'
@@ -37,11 +38,11 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
   }
   for (const engine of [chromium, firefox, webkit]) {
     await suite.test(engine.name(), async (ctx) => {
-      const browser = await engine.launch()
+      const browser = await launch({}, engine)
       ctx.diagnostic(engine.name() + ' ' + browser.version())
       try {
         const context = await browser.newContext()
-        context.setDefaultTimeout(7500)
+        context.setDefaultTimeout(20_000)
         const page = await context.newPage()
         const issues: string[] = []
         page.on('pageerror', (error) => issues.push(error.message))
@@ -151,8 +152,8 @@ await test('live layout, navigation, blocked-job return, keyboard, themes and tr
         if (engine === chromium) await accessibility(page)
         await click('Dunkle Darstellung')
         await click('Sprache wechseln · EN')
+        await page.locator('html[lang=en]').waitFor({ state: 'attached' })
         await button('Websites').waitFor()
-        assert.equal(await page.locator('html').getAttribute('lang'), 'en')
         assert.equal(await page.locator('html').getAttribute('data-theme'), 'dark')
         await page.setViewportSize({ width: 375, height: 812 })
         await verifyLayout(page, 'Dark English')

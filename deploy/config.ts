@@ -1,3 +1,4 @@
+import { AllowedOrigin } from '@crawlfoundry/core/connect-profile'
 import { randomBytes, randomUUID } from 'node:crypto'
 import {
   mkdirSync,
@@ -16,7 +17,7 @@ import { PreviewOrigin, Slot, previewNetwork } from '@crawlfoundry/contracts/fet
 import { buildImages, templates, release, execute, localTag } from './docker.ts'
 
 import { ImageRef } from './attestation.ts'
-import { checkConnectFile, ProviderSet, providerTemplates } from './providers.ts'
+import { checkMarketFiles, prepareProviders, ProviderSet, providerTemplates } from './providers.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { Tracking } from './tracking.ts'
 import { RendererImage, rendererReady, startRenderer } from './renderer.ts'
@@ -25,6 +26,9 @@ import { proxyDefinition } from './proxy.ts'
 import { derivedMailKey, derivedProviderKey } from './mail.ts'
 const image = z.union([ImageRef, z.string().regex(/^crawlfoundry\.local\/[a-z]+:[0-9a-f]{16,20}$/)])
 export const Mode = z.enum(['caddy', 'nginx'])
+export const ConnectTicket = z
+  .string()
+  .regex(/^[2-9A-HJ-NP-Z]{4}(?:-[2-9A-HJ-NP-Z]{4}){2}$/, 'Copy the complete command from Crawl Foundry')
 export const Instance = z.strictObject({
   id: z.string().regex(/^cf[a-f0-9]{16}$/),
   origin: z.url(),
@@ -32,14 +36,21 @@ export const Instance = z.strictObject({
   port: z.int().min(1).max(65535),
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   epoch: z.uuid(),
+  // Newer installations use start.yaml. The service definitions of older ones stay unchanged.
+  fastStart: z.literal(true).optional(),
   agentKeyMode: z.literal('isolated').optional(),
+  cloud: z.literal(true).optional(),
   disconnected: z.enum(['local', 'cloud']).optional(),
+  // The one-time code of install --connect. It is worthless after one hour.
+  connectTicket: ConnectTicket.optional(),
   providers: ProviderSet.optional(),
   mapProfile: MapProfile.optional(),
   tracking: Tracking.optional(),
   renderer: RendererImage.optional(),
   // Site crawls of every workspace website through site-crawl.yaml (ADR 0008).
   siteCrawl: z.strictObject({ contact: z.email().max(254) }).optional(),
+  // Website changes through GitHub. The keys live only in the volume of the service.
+  github: z.literal(true).optional(),
   preview: z
     .strictObject({
       organization: z.uuid(),
@@ -58,14 +69,27 @@ export const Instance = z.strictObject({
   }),
 })
 export type Installation = z.infer<typeof Instance> & { home: string }
+function requireCloudOrigin(origin: string) {
+  if (!AllowedOrigin.safeParse(origin).success)
+    throw new Error('Use a dedicated HTTPS origin on port 443 for Cloud')
+}
+
 export function connectSide(config: z.infer<typeof Instance>) {
-  if (config.disconnected && (config.providers?.connect || config.providers?.external))
+  if (config.cloud) requireCloudOrigin(config.origin)
+  const set = config.providers
+  if (
+    config.cloud
+      ? config.disconnected || set?.connect || set?.external || set?.marketLibrary
+      : set?.cloudMetrics
+  )
+    throw new Error('Review the Cloud installation and market profile')
+  if (config.disconnected && (set?.connect || set?.external))
     throw new Error('Review the disconnected Connect profile')
   return config.providers?.connect?.side ?? config.disconnected
 }
 export function serviceMode(config: z.infer<typeof Instance>) {
   const side = connectSide(config)
-  return side ? 'connect-' + side : 'selfhost'
+  return config.cloud ? 'cloud' : side ? 'connect-' + side : 'selfhost'
 }
 export function address(input: string) {
   const url = new URL(input)
@@ -89,6 +113,7 @@ export function address(input: string) {
 }
 export function environment(config: z.infer<typeof Instance>) {
   const { origin, port } = config
+  const mode = serviceMode(config)
   const { local, port: publicPort } = address(origin)
   const network = config.preview ? previewNetwork(config.preview.slot) : undefined
   const env = {
@@ -113,8 +138,9 @@ export function environment(config: z.infer<typeof Instance>) {
       CF_MAP_MAX_USD: config.mapProfile.maximumUsd,
     }),
     CF_EPOCH: config.epoch,
-    ...(connectSide(config) && { CF_SERVICE_MODE: serviceMode(config) }),
+    ...(mode !== 'selfhost' && { CF_SERVICE_MODE: mode }),
     ...(config.disconnected && { CF_CONNECT_DISABLED: '1' }),
+    ...(config.connectTicket && { CF_CONNECT_TICKET: config.connectTicket }),
     ...(config.providers ? { CF_PROVIDER_SET: config.providers.id } : {}),
     ...(config.providers?.connect ? { CF_CONNECT_PROFILE: config.providers.connect.id } : {}),
     ...(config.providers?.direct ? { CF_SUGGESTION_SOURCE: config.providers.direct } : {}),
@@ -133,17 +159,31 @@ export function configure(home: string, config: z.infer<typeof Instance>) {
   atomicFile(join(home, '.env'), environment(config))
   atomicFile(join(home, 'instance.json'), JSON.stringify(config, null, 2) + '\n')
 }
-export function checkProviderFiles(i: Installation, mode: boolean | 'replace' | 'inspect' = false) {
+export function checkProviderFiles(
+  i: Installation,
+  mode: boolean | 'replace' | 'inspect' | 'staged' = false,
+) {
   // An expired agreement must prevent a restart, but never prevent removal.
-  if (mode !== 'replace') checkConnectFile(i)
+  if (mode !== 'replace') checkMarketFiles(i)
   const prepare = mode === true
   const overlays = optionalFiles(i)
-  if (!i.providers && !overlays.length) return
+  if (!i.providers && !overlays.length) {
+    const file = join(i.home, '.env')
+    if (
+      !prepare &&
+      mode !== 'staged' &&
+      existsSync(file) &&
+      /^CF_PROVIDER_SET=/m.test(readFileSync(file, 'utf8'))
+    )
+      throw new Error('Review the environment for optional services')
+    return
+  }
   // The market worker of the installation account opens the provider
   // settings with a derived key. Older installations receive it here.
   const providerKey = join(i.home, 'secrets', 'providers-key')
   if (providerTemplates(i.providers).includes('market-installation.yaml') && !existsSync(providerKey)) {
-    if (mode === 'inspect') throw new Error('Review the missing provider key before continuing')
+    if (mode === 'inspect' || mode === 'staged')
+      throw new Error('Review the missing provider key before continuing')
     localFile(
       providerKey,
       derivedProviderKey(readFileSync(join(i.home, 'secrets', 'signing'), 'utf8').trim(), i.epoch) +
@@ -165,12 +205,16 @@ export function checkProviderFiles(i: Installation, mode: boolean | 'replace' | 
     if (!lstatSync(file).isFile() || readFileSync(file, 'utf8') !== source)
       throw new Error('Review changed service definitions before enabling optional services')
   }
-  if (!prepare && readFileSync(join(i.home, '.env'), 'utf8') !== environment(i))
+  if (!prepare && mode !== 'staged' && readFileSync(join(i.home, '.env'), 'utf8') !== environment(i))
     throw new Error('Review the environment for optional services')
   if (i.providers?.google) {
     const proxy = proxyDefinition(i.mode, i.origin, i.port)
+    const earlier = proxyDefinition(i.mode, i.origin, i.port, false)
     const file = join(i.home, proxy.name)
-    if (!lstatSync(file).isFile() || readFileSync(file, 'utf8') !== proxy.content)
+    if (
+      !lstatSync(file).isFile() ||
+      ![proxy.content, earlier.content].includes(readFileSync(file, 'utf8'))
+    )
       throw new Error('Review the generated proxy configuration before enabling Google callbacks')
   }
 }
@@ -181,10 +225,14 @@ export function prepare(
   port: number,
   offline: boolean,
   initialize = false,
-  agentKeyMode?: 'isolated',
-  disconnected?: 'local' | 'cloud',
+  profile: Pick<Installation, 'agentKeyMode' | 'disconnected' | 'cloud' | 'connectTicket'> = {},
 ): Installation {
+  const { agentKeyMode, disconnected, cloud, connectTicket } = profile
   const { port: publicPort } = address(origin)
+  if (cloud) requireCloudOrigin(origin)
+  if (connectTicket && (cloud || disconnected))
+    throw new Error('Use --connect only for a self-hosted installation')
+  if (cloud && disconnected) throw new Error('Cannot combine Cloud and Connect')
   if (existsSync(home) || resolve(home) === resolve('.') || home.includes(',') || /[\r\n]/.test(home))
     throw new Error('Use a new empty installation path')
   if (mode === 'nginx' && port === publicPort) throw new Error('Use a distinct local upstream port')
@@ -200,10 +248,13 @@ export function prepare(
     mode,
     port,
     epoch: randomUUID(),
+    fastStart: true,
     agentKeyMode,
     disconnected,
+    cloud,
+    connectTicket,
     // Restores and offline installs need an explicit choice before contacting a tile service.
-    ...((!initialize || offline) && { mapProfile: { provider: 'off' } }),
+    ...((!initialize || offline || cloud) && { mapProfile: { provider: 'off' } }),
     images,
   })
   const destination = home
@@ -212,8 +263,12 @@ export function prepare(
   const secrets = join(home, 'secrets')
   mkdirSync(secrets, { mode: 0o700 })
   stageWeb(home)
+  // A new installation can buy data as soon as the operator enters an account in
+  // the app. Restores, Cloud and Connect select their providers explicitly.
+  if (initialize && !cloud && !disconnected)
+    config.providers = prepareProviders({ home, epoch: config.epoch, origin }, { external: true })
   configure(home, config)
-  for (const file of ['compose.yaml', 'preview.yaml', 'site-crawl.yaml', mode + '.yaml'])
+  for (const file of ['compose.yaml', 'start.yaml', 'preview.yaml', 'site-crawl.yaml', mode + '.yaml'])
     copyFileSync(join(templates, file), join(home, file))
   for (const name of ['app', 'auth', 'worker', 'signing', 'postgres', 'migrate', 'valkey']) {
     const value = randomBytes(32).toString('hex')
@@ -234,6 +289,7 @@ export function prepare(
   localFile(join(home, proxy.name), proxy.content, proxy.mode)
   if (config.mapProfile) copyFileSync(join(templates, 'maps.yaml'), join(home, 'maps.yaml'))
   if (config.agentKeyMode) copyFileSync(join(templates, 'agent.yaml'), join(home, 'agent.yaml'))
+  if (config.providers) checkProviderFiles({ home, ...config }, true)
   if (initialize) localFile(join(home, 'initializing'), config.id)
   if (existsSync(destination)) throw new Error('Installation directory already exists')
   renameSync(home, destination)
@@ -264,12 +320,14 @@ export const composeArgs = (i: Installation) => [
   'compose.yaml',
   '-f',
   i.mode + '.yaml',
+  ...(i.fastStart ? ['-f', 'start.yaml'] : []),
   ...providerTemplates(i.providers).flatMap((name) => ['-f', name]),
   ...(i.tracking?.state === 'enabled' ? ['-f', 'tracking.yaml'] : []),
   ...(i.renderer ? ['-f', 'renderer.yaml'] : []),
   ...(i.mapProfile ? ['-f', 'maps.yaml'] : []),
   ...(i.preview ? ['-f', 'preview.yaml'] : []),
   ...(i.siteCrawl ? ['-f', 'site-crawl.yaml'] : []),
+  ...(i.github ? ['-f', 'github.yaml'] : []),
   ...(i.agentKeyMode ? ['-f', 'agent.yaml'] : []),
 ]
 export function compose(i: Installation, args: string[], input?: string) {
@@ -279,6 +337,9 @@ export function compose(i: Installation, args: string[], input?: string) {
     wait: 600000,
   })
 }
+// The final checkpoint can outlast the grace period of the other services on a
+// slow disk. A killed database has to replay its log at the next start.
+export const stopDatabase = (i: Installation) => compose(i, ['stop', '--timeout', '300', 'postgres'])
 // Drop only the runtime overlay on failure. A later explicit start retries the saved image.
 export function rendererRuntime(i: Installation, start = false): Installation {
   if (!i.renderer) return i

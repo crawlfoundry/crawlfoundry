@@ -103,6 +103,7 @@ await test('legacy limits: open work, ranking history and measurement markets', 
       market: current.market,
       language: current.language,
       pageLimit: current.pageLimit,
+      crawl: current.crawl,
       revision: current.revision,
     }
     const saved = await updateSettings(t.app, owner, a, { ...preferences, market: 'PT' })

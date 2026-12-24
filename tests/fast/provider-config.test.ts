@@ -304,9 +304,10 @@ await test('generated proxies protect OAuth queries, preserve host and browser h
     nginx,
     /location = \/api\/v1\/google\/callback \{\s+access_log off;\s+error_log \/dev\/null;/,
   )
-  assert.equal(nginx.match(/proxy_set_header Host \$http_host;/g)?.length, 2)
-  assert.equal(nginx.match(/proxy_set_header X-Crawl-Visitor "";/g)?.length, 2)
-  assert.equal(nginx.match(/proxy_pass http:\/\/127\.0\.0\.1:3110;/g)?.length, 2)
+  assert.match(nginx, /location \^~ \/api\/v1\/github\/ \{\s+access_log off;\s+error_log \/dev\/null;/)
+  assert.equal(nginx.match(/proxy_set_header Host \$http_host;/g)?.length, 3)
+  assert.equal(nginx.match(/proxy_set_header X-Crawl-Visitor "";/g)?.length, 3)
+  assert.equal(nginx.match(/proxy_pass http:\/\/127\.0\.0\.1:3110;/g)?.length, 3)
   for (const proxy of [nginx, caddy])
     assert.doesNotMatch(proxy, /(?:proxy_set_header|header_up)\s+(?:Origin|Cookie|Set-Cookie)\b/i)
 })

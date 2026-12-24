@@ -1,0 +1,213 @@
+// Crawl Foundry Connect on both sides: the operator of an installation and the payer.
+// Invented answers, no server. The flow with a database: tests/db/connect-installation.test.ts.
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import type { ConnectAction, ConnectView } from '@crawlfoundry/contracts/connect-installation'
+import type { ConnectedInstallation, PairDecision } from '@crawlfoundry/contracts/connect-link'
+import { withComponent } from './component-page.ts'
+
+const session = 'a'.repeat(64)
+const org = randomUUID(),
+  request = randomUUID(),
+  link = randomUUID()
+const now = Date.now()
+
+const component = `
+  import {createRoot} from 'react-dom/client'
+  import {QueryClient,QueryClientProvider} from '@tanstack/react-query'
+  import {SessionContext} from './context.ts'
+  import {translator} from './messages.ts'
+  import {toPath} from './paths.ts'
+  import {addressBook} from './address-book.ts'
+  import {useConnect} from './connect-api.ts'
+  import {AdminConnect} from './admin-connect.tsx'
+  import {ConnectRequestPage} from './connect-request.tsx'
+  import {ConnectedPanel} from './connect-installations.tsx'
+  import {ConnectReturn} from './connect-return.tsx'
+  const root=createRoot(document.getElementById('root'))
+  const organization={organizationId:'${org}',name:'Studio Nord',accessRevision:'${session}',
+    revision:'${session}',role:'owner',scope:'all',level:'manage',billing:true,solo:false,slug:'studio-nord'}
+  const data={identity:{subject:'one',name:'Rhea Kern',session:'${session}'},sites:[],
+    directory:{organizations:[organization],operator:true,canCreate:false}}
+  const feed={getSnapshot:()=>({generation:1}),fail(error){throw error},restart(){},refresh(){},subscribe:()=>()=>{}}
+  const shell={t:translator('de'),linked:false,locale:'de',dark:false,toggleTheme(){},toggleLocale(){}}
+  const page={...shell,feed,data,generation:1,connected:true,demo:false,sellsConnect:true,formerConnect:false,path:'/betreiber',search:{},
+    go(){},openSite(){},href:(path,search)=>toPath(path,search??{},addressBook(data,0)).href}
+  const Installation=()=><AdminConnect connect={useConnect()}/>
+  let key=0
+  window.addEventListener('show',({detail})=>root.render(
+    <QueryClientProvider client={new QueryClient({defaultOptions:{queries:{retry:false}}})} key={++key}>
+      <SessionContext.Provider value={page}>
+        {detail==='installation'?<Installation/>:detail==='request'
+          ?<ConnectRequestPage id="${request}" shell={shell} feed={feed} data={data}/>
+          :detail==='payer'?<ConnectedPanel organization={organization}/>
+          :<ConnectReturn {...page} view={{organization}} search={detail==='topup'?{connect:'${link}'}:{}}/>}
+      </SessionContext.Provider>
+    </QueryClientProvider>))
+`
+
+await test('connect, set a limit, disconnect, confirm and see the state on a phone', async () => {
+  const none: ConnectView = {
+    at: now,
+    available: true,
+    reachable: true,
+    attempt: null,
+    link: null,
+    monthCents: 0,
+    waiting: 0,
+    organizations: [],
+    uses: {},
+    sources: {
+      data: { source: 'own_key', revision: 0, login: null },
+      answers: { source: 'own_key', revision: 0, stored: false },
+    },
+  }
+  const connected: ConnectView = {
+    ...none,
+    link: {
+      id: link,
+      payer: 'Studio Nord',
+      state: 'active',
+      ended: null,
+      since: now - 86_400_000,
+      contactAt: now,
+      availableCents: 0,
+      stopped: 'balance',
+      fundsUrl: 'https://app.crawlfoundry.com/o/studio-nord/funds',
+      monthlyLimit: 10000,
+      payerLimit: 10000,
+      products: ['organic'],
+    },
+    organizations: [{ id: org, name: 'Studio Nord', limit: 10000, revision: 1, usedCents: 0 }],
+    sources: {
+      data: { source: 'connect', revision: 1, login: null },
+      answers: { source: 'connect', revision: 1, stored: false },
+    },
+  }
+  const item: ConnectedInstallation = {
+    id: link,
+    label: 'seo.studio-nord.example',
+    origin: 'https://seo.studio-nord.example',
+    state: 'paused',
+    monthlyLimit: 10000,
+    dailyLimit: null,
+    seenAt: now,
+    since: now,
+    monthCents: 0,
+  }
+  let view = none
+  const actions: ConnectAction[] = []
+  const decisions: PairDecision[] = []
+  await withComponent(component, async (page, mount) => {
+    page.setDefaultTimeout(20_000)
+    await page.route('**/*', async (route) => {
+      const call = route.request(),
+        path = new URL(call.url()).pathname,
+        posted = call.method() === 'POST'
+      if (path === '/')
+        return route.fulfill({
+          contentType: 'text/html',
+          body: '<!doctype html><html lang="de"><title>Connect</title><body><div id="root"></div>',
+        })
+      if (path.endsWith('/connect/orders')) return route.fulfill({ json: { items: [] } })
+      if (path === '/api/v1/operator/connect') {
+        if (!posted) return route.fulfill({ json: view })
+        const action = call.postDataJSON() as ConnectAction
+        actions.push(action)
+        if (action.action === 'start')
+          view = { ...none, attempt: { url: 'http://cf.test/#asked', expiresAt: now + 3_600_000 } }
+        if (action.action === 'collect') view = connected
+        if (action.action === 'end')
+          view = { ...connected, link: { ...connected.link!, state: 'ended', ended: 'installation' } }
+        return route.fulfill({ json: { issue: null, view } })
+      }
+      if (path.endsWith('/connect-requests/' + request)) {
+        if (posted) {
+          const decision = call.postDataJSON() as PairDecision
+          decisions.push(decision)
+          return route.fulfill({ json: { state: decision.approve ? 'approved' : 'denied' } })
+        }
+        return route.fulfill({
+          json: {
+            id: request,
+            origin: item.origin,
+            createdAt: now,
+            expiresAt: now + 3_600_000,
+            state: 'open',
+            renews: null,
+          },
+        })
+      }
+      if (path.endsWith(`/installations/${link}/origin`))
+        return route.fulfill({ json: { origin: item.origin } })
+      if (path.endsWith('/installations'))
+        return route.fulfill({ json: { at: now, stopped: 'held', items: [item] } })
+      if (path.endsWith('/header-balance'))
+        return route.fulfill({
+          json: { organizationId: org, balance: { source: 'wallet', availableCents: 500 } },
+        })
+      return route.abort()
+    })
+    await page.goto('http://cf.test/')
+    await mount()
+    const show = (detail: string) =>
+      page.evaluate((what) => window.dispatchEvent(new CustomEvent('show', { detail: what })), detail)
+    const button = (name: string | RegExp) => page.getByRole('button', { name })
+    const dialog = page.getByRole('dialog')
+
+    await show('installation')
+    await button('Mit Crawl Foundry verbinden').click()
+    // The page asks by itself until the payer has decided.
+    await page.getByText('Kein Guthaben bei Crawl Foundry').waitFor()
+    assert.deepEqual(actions.map((a) => a.action).slice(0, 2), ['start', 'collect'])
+    await button('Limit ändern').first().click()
+    await dialog.getByLabel('Höchstens im Monat, in Euro').fill('25')
+    await dialog.getByRole('button', { name: 'Speichern' }).click()
+    await dialog.waitFor({ state: 'detached' })
+    await button('Trennen').click()
+    await dialog.getByRole('button', { name: 'Trennen' }).click()
+    await button('Wieder verbinden').waitFor()
+    // While the balance is empty the page also asks for the current state.
+    assert.deepEqual(actions.filter((a) => a.action !== 'refresh').slice(2), [
+      { action: 'limit', link, cents: 2500 },
+      { action: 'end', link },
+    ])
+
+    // A used up limit names itself and offers no payment.
+    view = { ...connected, link: { ...connected.link!, availableCents: 5000, stopped: 'month' } }
+    await show('installation')
+    await page.getByText('Monatslimit verbraucht').waitFor()
+    assert.equal(await page.locator('.cn-trouble a').count(), 0)
+
+    // Crawl Foundry sells nothing now. That is neither a missing payment nor a task.
+    view = { ...connected, link: { ...connected.link!, availableCents: 5000, stopped: 'sales' } }
+    await show('installation')
+    await page.getByText('Crawl Foundry verkauft gerade keine Daten').waitFor()
+    assert.equal(await page.locator('.cn-trouble a').count(), 0)
+
+    // From the top-up page back, also after the page of the payment provider.
+    for (const from of ['topup', 'returned']) {
+      await show(from)
+      const back = page.getByRole('link', { name: 'Zurück zur Installation' })
+      await back.waitFor()
+      assert.ok((await back.getAttribute('href'))?.startsWith(item.origin + '/'))
+    }
+
+    // The address of the asking installation stands above every decision.
+    await show('request')
+    await page.getByText('seo.studio-nord.example', { exact: true }).waitFor()
+    await button('Verbinden').click()
+    await page.getByRole('link', { name: 'Zurück zur Installation' }).waitFor()
+    assert.deepEqual(decisions, [
+      { approve: true, label: 'seo.studio-nord.example', monthlyLimit: 10000, dailyLimit: null },
+    ])
+
+    await show('payer')
+    await button('Bearbeiten: seo.studio-nord.example').waitFor()
+    assert.ok(await page.getByText('Angehalten').count())
+    // A disputed payment is named, and adding funds is not offered as the way out.
+    await page.getByText('Guthaben bei Crawl Foundry gesperrt').waitFor()
+    assert.equal(await page.getByText('Aufladen', { exact: true }).count(), 0)
+  })
+})

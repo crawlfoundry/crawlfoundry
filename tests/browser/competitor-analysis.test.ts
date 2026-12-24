@@ -408,7 +408,6 @@ await test('competitor analysis: overview, topics, keywords and the duel of the 
   // Dark: overview and duel.
   await page.evaluate(() => localStorage.setItem('cf.theme', 'dark'))
   await page.goto(base + '&zeit=90')
-  await page.reload()
   await page.locator('html[data-theme=dark]').waitFor()
   await table.waitFor()
   await page.locator('.ca-history svg.ca-plot').waitFor()
@@ -545,10 +544,23 @@ await test('competitor analysis without rankings: market data, full analysis, du
     await links.check()
     await dialog.getByRole('checkbox', { name: 'Link-Kennzahlen für rosenhof.example' }).isChecked()
     if (shots) await page.screenshot({ path: `${shots}/kauf-matrix-light.png` })
+    // The simulated supplier can deliver before the page paints the running state.
+    // Hold the page's next read until that state was seen.
+    const seen = Promise.withResolvers<void>()
+    const modules = '**/domain-profile/modules'
+    await page.route(modules, async (route) => {
+      await seen.promise
+      await route.continue().catch(() => undefined)
+    })
     await dialog.getByRole('button', { name: /^Für .* kaufen$/ }).click()
-    await dialog.waitFor({ state: 'hidden' })
+    try {
+      await dialog.waitFor({ state: 'hidden' })
+      await page.getByRole('button', { name: /Abruf läuft/ }).waitFor()
+    } finally {
+      seen.resolve()
+    }
+    await page.unroute(modules)
     // The values arrive without a reload.
-    await page.getByRole('button', { name: /Abruf läuft/ }).waitFor()
     await table.getByText(/€/).first().waitFor({ timeout: 90000 })
     await complete.waitFor({ state: 'hidden', timeout: 90000 })
     await page.locator('.ca-cards .ca-bands').first().waitFor()

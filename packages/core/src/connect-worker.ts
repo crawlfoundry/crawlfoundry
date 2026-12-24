@@ -90,5 +90,7 @@ export async function connectOrder(
       }
     }),
   }
-  return work.save(db, job, generation, update(claim, at, value), receipt)
+  // Refused before anything was reserved, by either kind of limit.
+  const reason = receipt.state === 'denied' ? 'declined' : undefined
+  return work.save(db, job, generation, update(claim, at, value), receipt, reason)
 }

@@ -50,7 +50,8 @@ const block = new Set([
 type Stats = NonNullable<Observations['content']>
 type Chunk = { main: boolean; paragraph: boolean; heading: boolean; text: string }
 const words = /[\p{L}\p{N}][\p{L}\p{N}\p{M}]*(?:[’'-][\p{L}\p{N}\p{M}]+)*/gu
-const sentences = new Intl.Segmenter('de', { granularity: 'sentence' })
+// Loading the language rules takes longer than the rest of this package, so only the first page pays.
+let sentences: Intl.Segmenter | undefined
 
 // Inspect only the static page. No body text is retained with the crawl.
 // Prefer <main> when present. Separating blocks keeps inline markup from
@@ -142,7 +143,9 @@ export function contentStats(doc: Tree.Document, signals?: PageSignals): Stats {
       result.longestParagraph = Math.max(result.longestParagraph, n)
     }
     if (part.heading) result.subheadings++
-    for (const segment of sentences.segment(part.text))
+    for (const segment of (sentences ??= new Intl.Segmenter('de', { granularity: 'sentence' })).segment(
+      part.text,
+    ))
       if (/[\p{L}\p{N}]/u.test(segment.segment)) result.sentences++
   }
   if (signals && result.words >= contentWordMinimum) {

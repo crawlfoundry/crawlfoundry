@@ -3,11 +3,10 @@ import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
-import { migrate } from '@crawlfoundry/database/migrate'
 import { maintain } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { BankCommand, ContinueConnectBook, StatementCommand } from '@crawlfoundry/contracts/bank'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { setup } from '../setup.ts'
 import { cloudBank } from '../cloud-funding.ts'
 import { connectDeposit } from '../connect-installation.ts'
@@ -82,11 +81,9 @@ await test('a simulated payer cannot accept or check live bank receipts', async 
 })
 
 await test('manual EUR evidence isolates Cloud and Connect, freezes a return and settles a prior order through a chargeback', async () => {
-  // A new disposable loopback cluster exercises the non-simulation database profile.
-  await using pg = await disposablePostgres()
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  await migrate(urls.migrate, epoch, policy, { serviceMode: 'connect-cloud' })
+  // A live copy follows the rules for real money.
+  await using pg = await sharedPostgres()
+  const { urls, epoch } = await pg.live('connect-cloud')
   const { owner, org, a, foreignOrg } = await seed(urls.migrate, epoch)
   const db = new Client({ connectionString: urls.migrate })
   await db.connect()
@@ -250,7 +247,12 @@ await test('manual EUR evidence isolates Cloud and Connect, freezes a return and
   assert.deepEqual(await read('cloud'), cloudRead)
   await assert.rejects(db.query('UPDATE billing.bank_entry SET tax=1'), { code: '55000' })
   await assert.rejects(db.query('DELETE FROM billing.bank_entry'), { code: '55000' })
+  // The shared book is open here. Pausing the installation closes it, and no service role opens it.
+  await db.query('SELECT billing.lock_book($1)', [org])
+  await db.query('BEGIN')
+  await db.query('UPDATE app.installation SET paused=true')
   await assert.rejects(db.query('SELECT billing.lock_book($1)', [org]), { code: '42501' })
+  await db.query('ROLLBACK')
   for (const url of [urls.app, urls.worker]) {
     const client = new Client({ connectionString: url })
     await client.connect()
@@ -258,9 +260,8 @@ await test('manual EUR evidence isolates Cloud and Connect, freezes a return and
       await assert.rejects(client.query('SELECT * FROM billing.bank_entry'), { code: '42501' })
       await assert.rejects(client.query('SELECT * FROM billing.connect_handoff'), { code: '42501' })
       await assert.rejects(client.query('SELECT * FROM billing.connect_continuation'), { code: '42501' })
-      await assert.rejects(client.query('SELECT billing.connect_book_hash($1)', [org]), {
-        code: '42501',
-      })
+      for (const internal of ['connect_book_hash', 'lock_book', 'lock_wallet'])
+        await assert.rejects(client.query(`SELECT billing.${internal}($1)`, [org]), { code: '42501' })
       await assert.rejects(client.query('SELECT billing.record_bank_entry(NULL,NULL)'), {
         code: '42501',
       })

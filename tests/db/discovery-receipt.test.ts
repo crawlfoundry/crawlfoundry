@@ -3,30 +3,16 @@ import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
-import { fanout, world } from './keyword-discovery-fixture.ts'
-
-type Live = {
-  tasks: [{ id?: string; cost: number; path: string[]; data: Record<string, unknown>; result?: unknown }]
-}
-function listing(task: Live['tasks'][0], id: string) {
-  const free = { status_code: 20000, cost: 0 }
-  const result = [
-    {
-      id,
-      url: task.path.join('/'),
-      status: '20000',
-      cost: task.cost,
-      metadata: task.data,
-      datetime_posted: new Date().toISOString().slice(0, 19).replace('T', ' ') + ' +00:00',
-    },
-  ]
-  return JSON.stringify({
-    ...free,
-    tasks_count: 1,
-    tasks_error: 0,
-    tasks: [{ ...free, path: ['v3', 'dataforseo_labs', 'id_list'], result_count: 1, result }],
-  })
-}
+import {
+  fanout,
+  quoteAllModels,
+  world,
+  listing,
+  type Live,
+  interrupted,
+  confirmedReceipt,
+  openReceipt,
+} from './keyword-discovery-fixture.ts'
 
 await test('only a matching free lookup can bill an incomplete Labs response, never deliver its rows', async () => {
   await using t = await setup()
@@ -56,6 +42,12 @@ await test('only a matching free lookup can bill an incomplete Labs response, ne
     assert.equal(result?.chargedCents, recovered ? 2 : 0)
     assert.equal(result?.heldCents, recovered ? 0 : quote.maximumCents)
     assert.equal((await w.discovery.get(owner, a, 1)).measured, 0)
+    if (!recovered) {
+      const row = await t.admin.query('SELECT review_at FROM data.discovery_send WHERE task_id=$1', [
+        order,
+      ])
+      assert.deepEqual(row.rows, [{ review_at: null }])
+    }
     const sends = await t.admin.query('SELECT state,receipt FROM data.discovery_send WHERE task_id=$1', [
       order,
     ])
@@ -129,12 +121,7 @@ for (const takeover of [false, true]) {
       },
     })
     await w.start()
-    const { models } = await w.discovery.models(owner, a)
-    const quote = await w.discovery.quote(owner, a, 1, {
-      ...fanout,
-      models: models.map(({ provider, model }) => ({ provider, model })),
-      prompts: ['Welche Maschine?', 'Wie entkalken?'],
-    })
+    const { models, quote } = await quoteAllModels(w, t.fixture, ['Welche Maschine?', 'Wie entkalken?'])
     assert.equal(quote.purchased, 4)
     order = (await w.confirm(owner, a, 1, quote)).id
     await w.drain()
@@ -202,11 +189,7 @@ await test('a late AI bill settles once without replacing a delivered cell after
     },
   })
   await w.start()
-  const { models } = await w.discovery.models(owner, a)
-  const quote = await w.discovery.quote(owner, a, 1, {
-    ...fanout,
-    models: models.map(({ provider, model }) => ({ provider, model })),
-  })
+  const { quote } = await quoteAllModels(w, t.fixture)
   order = (await w.confirm(owner, a, 1, quote)).id
   await w.drain()
   assert.equal(w.ai.length, 2)
@@ -250,4 +233,54 @@ await test('the worker can record only a priced AI cell with no pending dispatch
   assert.equal(await permit(2), 'revoked')
   assert.deepEqual((await Promise.all([permit(0), permit(1)])).sort(), ['ok', 'sent'])
   assert.equal(w.ai.length, 0)
+})
+
+await test('a failed settlement rolls back the receipt and only a fresh review can confirm an explicit zero', async () => {
+  await using t = await setup()
+  await using w = await interrupted(t)
+  const { job, item } = w
+  const amount = listing({ ...item, cost: 0 }, item.id!)
+  const previous = await w.current()
+  await t.admin.query(`CREATE FUNCTION app.stop_review() RETURNS trigger LANGUAGE plpgsql AS $$
+   BEGIN RAISE EXCEPTION 'synthetic meter failure'; END $$;
+   CREATE TRIGGER stop_review BEFORE UPDATE OF cost_cents ON app.provider_usage
+   FOR EACH ROW EXECUTE FUNCTION app.stop_review()`)
+  await assert.rejects(w.review(job, undefined, amount))
+  await t.admin.query('DROP TRIGGER stop_review ON app.provider_usage')
+  assert.deepEqual(await w.current(), previous)
+  const pending = await t.admin.query(
+    'SELECT state,receipt,cost_eur FROM data.discovery_send WHERE task_id=$1',
+    [job.id],
+  )
+  assert.deepEqual(pending.rows, [{ state: 'sent', receipt: null, cost_eur: null }])
+  assert.equal(await w.review(), null)
+  await t.admin.query('UPDATE data.discovery_send SET review_at=1 WHERE task_id=$1', [job.id])
+  assert.deepEqual(await w.review(job, undefined, amount), confirmedReceipt)
+  const closed = await w.current()
+  assert.deepEqual([closed?.chargedCents, closed?.heldCents], [0, 0])
+  const zero = await t.admin.query(
+    `SELECT u.cost_cents,s.receipt->>'usd' AS usd FROM app.provider_usage u JOIN data.discovery_send s ON s.task_id=u.id WHERE u.id=$1`,
+    [job.id],
+  )
+  assert.deepEqual(zero.rows, [{ cost_cents: 0, usd: '0' }])
+  assert.equal(w.posts(), 2)
+  assert.equal(w.reads.length, 2)
+})
+
+await test('deleting the research during a review never authorizes writing into its invoice archive', async () => {
+  await using t = await setup()
+  await using w = await interrupted(t)
+  await t.admin.query('UPDATE data.discovery_task SET held_until=1 WHERE id=$1', [w.job.id])
+  assert.equal((await w.runner.sweep()).released, 1)
+  const remove = async () => {
+    await w.discovery.remove(t.fixture.owner, t.fixture.a, 1)
+  }
+  assert.deepEqual(await w.review(w.job, remove), openReceipt)
+  const archived = await t.admin.query(
+    'SELECT receipt,cost_eur FROM billing.discovery_archive_line WHERE task_id=$1',
+    [w.job.id],
+  )
+  assert.deepEqual(archived.rows, [{ receipt: null, cost_eur: null }])
+  assert.equal(await w.review(), null)
+  assert.equal(w.reads.length, 1)
 })

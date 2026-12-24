@@ -20,6 +20,10 @@ export const emptyStateMessages = {
     'Stopped · {charged} charged, {released} released',
   ],
   esAskName: ['Freischalten kann {name}.', '{name} can unlock this.'],
+  esAskOwner: [
+    'Das kann nur ein Inhaber der Organisation einrichten.',
+    'Only an owner of the organization can set this up.',
+  ],
   esAskAdmin: [
     'Freischalten kann eine Person mit Verwaltungsrechten.',
     'A person with admin rights can unlock this.',

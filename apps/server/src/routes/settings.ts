@@ -19,6 +19,7 @@ import {
   getSettings,
   getConnections,
   removeConnection,
+  arrangeOverview,
   getModules,
   changeModule,
   registerSite,
@@ -27,7 +28,7 @@ import {
   issueReader,
   revokeReader,
 } from '@crawlfoundry/core'
-import { Modules, Toggle } from '@crawlfoundry/contracts/modules'
+import { ArrangedOverview, ArrangeOverview, Modules, Toggle } from '@crawlfoundry/contracts/modules'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
@@ -123,6 +124,22 @@ export function settingsRoutes({ db, actor }: Services, origin: string) {
           c,
           Modules,
           await changeModule(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/overview',
+      validator('json', (raw) => input(ArrangeOverview, raw)),
+      async (c) =>
+        respond(
+          c,
+          ArrangedOverview,
+          await arrangeOverview(
             db,
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),

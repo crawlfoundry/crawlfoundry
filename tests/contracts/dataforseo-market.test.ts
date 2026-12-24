@@ -253,6 +253,18 @@ await test('direct market invoice, lost Live data and a late receipt never debit
   const complete = await confirm(fresh)
   assert.equal(complete.actualUsd, '0.024036')
   assert.ok(complete.documentId)
+  assert.ok(!('backlinkRows' in complete))
+  const counts = async (id: string) =>
+    (
+      await db.query<{ counts: unknown }>(
+        `SELECT receipt->'backlinkRows' AS counts FROM jobs.market_order WHERE id=$1`,
+        [id],
+      )
+    ).rows[0]?.counts
+  assert.deepEqual(await counts(fresh.id), { index: 2, received: 1, valid: 1 })
+  assert.equal(await counts(done.id), null)
+  await processor().processOrder(fresh.id)
+  assert.equal(purchases.length, 2)
   assert.partialDeepStrictEqual(await quote(otherMarket), {
     documentId: complete.documentId,
     maximumCents: 0,
@@ -324,6 +336,8 @@ await test('direct market invoice, lost Live data and a late receipt never debit
     actualUsd: '0.024036',
     chargedCents: 3,
   })
+  // A read-only cost lookup has no page. It can never prove a zero-sized delivery.
+  assert.equal(await counts(lost.id), null)
   assert.equal((await quote(links, true)).pending, false)
   assert.equal((await quote(links, true)).availableCents, 40)
   assert.deepEqual(
@@ -338,7 +352,6 @@ await test('direct market invoice, lost Live data and a late receipt never debit
     priceReply(0),
     priceReply().replace('3.6e-5', '3.7e-5'),
     priceReply().replace('0.024', '0.0241'),
-    '{}',
   ]) {
     const stale = await quote(links, true)
     await confirm(stale)
@@ -363,6 +376,66 @@ await test('direct market invoice, lost Live data and a late receipt never debit
     )
     assert.equal((await quote(links, true)).availableCents, 40)
   }
+  // An unreadable account check counts as an outage. The order waits unsent, asks again
+  // for free after 5 minutes, 30 minutes and 3 hours and then ends without any cost.
+  const waiting = await quote(links, true)
+  await confirm(waiting)
+  const requests: string[] = []
+  const unreadable = marketProcessor(worker, new AbortController().signal, {
+    config,
+    send: (req) => {
+      requests.push(req.method + ' ' + req.url)
+      return Promise.resolve('{}')
+    },
+  })
+  const stored = async () =>
+    (
+      await db.query<Record<string, unknown>>(
+        'SELECT state,failure,sent_at,receipt FROM jobs.market_order WHERE id=$1',
+        [waiting.id],
+      )
+    ).rows
+  const pauses = async () =>
+    (
+      await db.query<{ tries: number; ended: boolean }>(
+        'SELECT tries,ended_at IS NOT NULL AS ended FROM jobs.supplier_pause',
+      )
+    ).rows
+  const budget = async () => (await quote({ ...links, domain: 'another.example' }, true)).availableCents
+  const due = async () => {
+    await db.query('UPDATE jobs.supplier_pause SET until=1 WHERE ended_at IS NULL')
+    await db.query('UPDATE jobs.market_order SET next_check_at=1 WHERE id=$1', [waiting.id])
+  }
+  await unreadable.processOrder(waiting.id)
+  for (let tries = 0; ; tries++) {
+    assert.equal(requests.length, tries + 1)
+    assert.deepEqual(await pauses(), [{ tries, ended: tries === 3 }])
+    assert.deepEqual(await stored(), [{ state: 'queued', failure: null, sent_at: null, receipt: null }])
+    assert.partialDeepStrictEqual(await confirm(waiting), { state: 'queued', chargedCents: null })
+    assert.equal(await budget(), 37)
+    if (tries === 3) break
+    // Nobody asks before the pause is over.
+    await unreadable.processOrder(waiting.id)
+    assert.equal(requests.length, tries + 1)
+    await due()
+    await unreadable.processOrder(waiting.id)
+  }
+  await due()
+  await unreadable.processOrder(waiting.id)
+  assert.partialDeepStrictEqual(await confirm(waiting), {
+    state: 'failed',
+    documentId: null,
+    chargedCents: 0,
+    actualUsd: '0',
+  })
+  assert.deepEqual(await stored(), [{ state: 'failed', failure: 'busy', sent_at: null, receipt: null }])
+  assert.equal(await budget(), 40)
+  // Even a working supplier never gets the ended order again.
+  mode = 'ok'
+  await due()
+  await processor().processOrder(waiting.id)
+  assert.equal(purchases.length, count)
+  assert.deepEqual(requests, Array(4).fill('GET https://api.dataforseo.com/v3/appendix/user_data'))
   const orders = await db.query('SELECT plan,receipt FROM jobs.market_order')
   assert.doesNotMatch(JSON.stringify(orders.rows), /only-a-test|test@example|private|Basic /)
 })

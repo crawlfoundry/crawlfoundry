@@ -15,19 +15,21 @@ import {
   type OrganizationChange,
   type CreateOrganization,
 } from '@crawlfoundry/contracts/organization'
+import { directoryRow } from './access.ts'
 import { StorageError, type Tx } from './connection.ts'
+import { spendCents } from './spending.ts'
 
 async function read<S extends z.ZodType>(tx: Tx, schema: S, statement: SQL): Promise<z.output<S>> {
   const value = (await tx.execute(statement)).rows[0]?.value
   return schema.parse(value)
 }
-export const directory = (tx: Tx) => read(tx, Directory, sql`SELECT app.directory() AS value`)
+export const directory = (tx: Tx) => read(tx, Directory, sql`SELECT ${directoryRow} AS value`)
 export const info = (tx: Tx, id: OrganizationId) =>
   read(tx, Organization.nullable(), sql`SELECT app.org_info(${id}) AS value`)
 export const view = (tx: Tx, id: OrganizationId) =>
   read(tx, OrgView, sql`SELECT app.org_view(${id}) AS value`)
 export const members = (tx: Tx, id: OrganizationId) =>
-  read(tx, TeamView, sql`SELECT app.org_team(${id}) AS value`)
+  read(tx, TeamView.omit({ mail: true }), sql`SELECT app.org_team(${id}) AS value`)
 export const log = (tx: Tx, id: OrganizationId, page: number) =>
   read(tx, ActivityPage, sql`SELECT app.org_history(${id},${page}) AS value`)
 export const timelineStamp = (tx: Tx, id: OrganizationId) =>
@@ -91,6 +93,8 @@ export async function change(
         Result,
         sql`SELECT billing.monthly_limit(${args},${cmd.maximumCents}::integer,${cmd.zone ?? null}::text) AS value`,
       )
+    case 'pdfStyle':
+      return read(tx, Result, sql`SELECT app.set_pdf_style(${args},${cmd.style}::integer) AS value`)
     case 'assign': {
       const parameters = sql`${args},${cmd.workspaceId},${cmd.customerId}`
       const current = await read(
@@ -118,7 +122,21 @@ export async function change(
         Result,
         sql`SELECT app.organization_command(${args},${JSON.stringify(cmd)}::jsonb) AS value`,
       )
-    case 'invite':
+    case 'spending':
+      return read(
+        tx,
+        Result,
+        sql`SELECT app.set_spending(${args},${cmd.userId},${spendCents(cmd.spending)}::integer) AS value`,
+      )
+    case 'invite': {
+      const { spending, ...invite } = cmd
+      const input = { ...invite, spendCents: spending ? spendCents(spending) : 0 }
+      return read(
+        tx,
+        Result,
+        sql`SELECT app.membership_command(${args},${JSON.stringify(input)}::jsonb,${ticket}) AS value`,
+      )
+    }
     case 'leave':
     case 'permissions':
     case 'remove':

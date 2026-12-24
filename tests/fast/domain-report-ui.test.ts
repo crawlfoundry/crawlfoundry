@@ -235,6 +235,8 @@ await test('a recovered receipt confirms only the quoted module', () => {
             rows: 40,
             refresh: false,
             documentId,
+            failure: null,
+            kept: false,
             ...(report && { report }),
           },
         },

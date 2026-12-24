@@ -416,4 +416,4 @@ export const contentMessages = {
     '{count, plural, one {In paragraph} other {In paragraphs}} {places}',
   ],
   ctLinkCount: ['Erkannte Markdown-Links', 'Markdown links found'],
-} as const
+} satisfies Record<string, readonly [string, string]>

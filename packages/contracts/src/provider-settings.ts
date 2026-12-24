@@ -152,6 +152,9 @@ export const ProviderSettings = z.strictObject({
   items: z.array(ProviderSetting).max(ProviderKind.options.length),
   // A file profile from an earlier setup is used while no setting exists here.
   fallback: z.array(ProviderKind).max(ProviderKind.options.length),
+  // The service that buys SEO data, only for installations that run it separately.
+  // stopped: configured but not running. missing: not part of this installation yet.
+  market: z.enum(['ready', 'stopped', 'missing']).optional(),
 })
 export type ProviderSettings = z.infer<typeof ProviderSettings>
 export const ProviderResult = z.discriminatedUnion('ok', [

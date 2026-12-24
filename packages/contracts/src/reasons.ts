@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import type { FailureFamily } from './errors.ts'
 import { marketFailureFamily } from './backlinks.ts'
+import { keywordFailureFamily } from './keyword-orders.ts'
 import { moduleReasonFamily } from './domain-profile.ts'
 import { sourceFailureFamily } from './analytics.ts'
 import { mailFailureFamily } from './mail.ts'
@@ -10,12 +11,14 @@ import { labFailureFamily } from './audit-performance.ts'
 import { discoveryIssueFamily, sourceIssueFamily } from './keyword-discovery.ts'
 import { visibilityFailureFamily } from './orders.ts'
 import { blockedFamily } from './cancellation.ts'
+import { impactReasonFamily } from './agents.ts'
 
 // Every stored failure reason by area, with its family (docs/adr/0013-errors.md).
 // Each enum is derived from its map where it is defined. This index lets the
 // worker, the operator notice and the database parity test read all of them.
 export const reasonFamilies = {
   market: marketFailureFamily,
+  keyword: keywordFailureFamily,
   module: moduleReasonFamily,
   source: sourceFailureFamily,
   mail: mailFailureFamily,
@@ -26,6 +29,7 @@ export const reasonFamilies = {
   discoverySource: sourceIssueFamily,
   visibility: visibilityFailureFamily,
   blocked: blockedFamily,
+  impact: impactReasonFamily,
 } as const satisfies Record<string, Readonly<Record<string, FailureFamily>>>
 export type ReasonArea = keyof typeof reasonFamilies
 export type Reason<A extends ReasonArea> = keyof (typeof reasonFamilies)[A] & string

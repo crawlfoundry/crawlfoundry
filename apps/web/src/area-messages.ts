@@ -18,7 +18,7 @@ export const areaMessages = {
     'Vergleiche lokale Suchergebnisse an den Messpunkten eines Gebiets.',
     'Compare local search results at the measured locations in an area.',
   ],
-  arEmpty: ['Keine Gebietsmessung in diesem Zeitraum', 'No area measurements in this period'],
+  arEmpty: ['Keine Messung im Zeitraum', 'No measurements in this period'],
   arImport: ['Gebietsmessung importieren', 'Import area measurement'],
   arFile: ['JSON-Datei', 'JSON file'],
   arFormat: [

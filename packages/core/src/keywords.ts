@@ -37,6 +37,8 @@ import {
   type Keyword,
   type Reading,
   type ReadingInput,
+  type ImportResult,
+  RefusedEntry,
 } from '@crawlfoundry/contracts/keywords'
 import { UrlInput } from '@crawlfoundry/contracts/reader'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
@@ -168,6 +170,24 @@ function track(entry: Keyword, enabled: boolean) {
   entry.tracked = enabled
   return true
 }
+// Adds what an import brings to a saved keyword and tells whether it changed.
+function merge(entry: Keyword, request: ImportKeywords, topic: string | null) {
+  let dirty = false
+  if (request.list && include(entry, request.list)) dirty = true
+  if (request.tracked && track(entry, true)) dirty = true
+  const tags = entry.tags ?? []
+  const extra = (request.tags ?? []).filter((tag) => !tags.includes(tag))
+  if (extra.length) {
+    if (tags.length + extra.length > tagLimit) throw new Fault('limit_reached')
+    entry.tags = [...tags, ...extra]
+    dirty = true
+  }
+  if (!entry.topic && topic) {
+    entry.topic = topic
+    dirty = true
+  }
+  return dirty
+}
 function apply(entry: Keyword, change: ModifyKeywords['change']) {
   switch (change.type) {
     case 'add':
@@ -225,19 +245,21 @@ export function bestOrganic(domain: string, reading: Reading) {
     return host === domain || host.endsWith('.' + domain)
   })
 }
-async function measure(tx: Tx, s: Scope, id: KeywordId, reading: ReadingInput, now: number) {
+function dated(reading: ReadingInput, now: number) {
   if (reading.observedAt > now) throw new Fault('invalid_request')
   if (
     reading.kind === 'metrics' &&
     reading.value.trend.some((month) => Date.parse(month.month) > reading.observedAt)
   )
     throw new Fault('invalid_request')
-  const result = await keywords.record(tx, s, id, reading, bestOrganic(s.domain, reading))
-  if (result === 'conflict') throw new Fault('conflict')
-  return result === 'stored'
 }
 async function save(tx: Tx, s: Scope, term: Keyword, now: number) {
   if (!(await keywords.replace(tx, s, term, now))) throw new Fault('conflict')
+}
+function refusal(error: unknown) {
+  const reason = error instanceof Fault ? RefusedEntry.shape.reason.safeParse(error.code) : undefined
+  if (!reason?.success) throw error
+  return reason.data
 }
 async function complete(tx: Tx, s: Scope, ids: KeywordId[], count: number) {
   await modules.ensure(tx, s, 'keywords')
@@ -250,7 +272,7 @@ export function importKeywords(
   actor: Principal,
   workspace: WorkspaceId,
   input: ImportKeywords,
-) {
+): Promise<ImportResult> {
   const request = ImportKeywords.parse(input)
   return moduleCommand('keywords', db, actor, workspace, async (tx, s) => {
     const now = Date.now()
@@ -270,35 +292,52 @@ export function importKeywords(
       request.entries.map((e) => e.phrase),
     )
     const lookup = new Map(current.map((k) => [normalize(k.phrase), k]))
-    let count = 0
-    const ids = []
-    for (const entry of request.entries) {
+    const refused: RefusedEntry[] = []
+    // An entry is decided before anything of it is written, so it can be left
+    // out alone. Its phrase occurs only once in the request.
+    const accepted = request.entries.flatMap((entry, index) => {
       const term = lookup.get(normalize(entry.phrase))
-      const id = term?.id ?? (await keywords.add(tx, s, request, entry, now))
-      ids.push(id)
-      let dirty = !term
-      if (term) {
-        if (request.list && include(term, request.list)) dirty = true
-        if (request.tracked && track(term, true)) dirty = true
-        const tags = term.tags ?? []
-        const extra = (request.tags ?? []).filter((tag) => !tags.includes(tag))
-        if (extra.length) {
-          if (tags.length + extra.length > tagLimit) throw new Fault('limit_reached')
-          term.tags = [...tags, ...extra]
-          dirty = true
-        }
-        if (!term.topic && entry.topic) {
-          term.topic = entry.topic
-          dirty = true
-        }
+      try {
+        if (entry.metrics) dated(entry.metrics, now)
+        return [{ index, entry, term, dirty: term ? merge(term, request, entry.topic) : true }]
+      } catch (error) {
+        refused.push({ index, reason: refusal(error) })
+        return []
       }
-      if (entry.metrics && (await measure(tx, s, id, entry.metrics, now))) dirty = true
-      if (dirty) {
-        if (term) await save(tx, s, term, now)
-        count++
-      }
-    }
-    return complete(tx, s, ids, count)
+    })
+    const fresh = accepted.filter((e) => !e.term)
+    const added = await keywords.add(
+      tx,
+      s,
+      request,
+      fresh.map((e) => e.entry),
+      now,
+    )
+    const created = new Map(fresh.map((e, i) => [e.index, added[i]]))
+    const known = accepted.map((e) => ({
+      ...e,
+      id: KeywordId.parse(e.term?.id ?? created.get(e.index)),
+    }))
+    const measured = known.flatMap(({ index, id, entry: { phrase, metrics } }) =>
+      metrics ? [{ index, id, phrase, reading: metrics }] : [],
+    )
+    const recorded = await keywords.record(tx, s, measured)
+    const readings = new Map(measured.map((e, i) => [e.index, recorded[i]]))
+    const changes = known.flatMap(({ index, term, dirty }) => {
+      const reading = readings.get(index)
+      return term && reading !== 'conflict' && (dirty || reading === 'stored') ? [term] : []
+    })
+    const saved = await keywords.replaceBatch(tx, s, changes, now)
+    const lost = new Set(changes.flatMap((term) => (saved.has(term.id) ? [] : [term.id])))
+    const ids: KeywordId[] = []
+    for (const { index, id } of known)
+      if (readings.get(index) === 'conflict' || lost.has(id)) refused.push({ index, reason: 'conflict' })
+      else ids.push(id)
+    refused.sort((a, b) => a.index - b.index)
+    if (refused[0] && !request.skipRefused) throw new Fault(refused[0].reason)
+    const count = fresh.length + saved.size
+    const result = await complete(tx, s, ids, count)
+    return request.skipRefused ? { ...result, refused } : result
   })
 }
 export type KeywordAction =
@@ -403,7 +442,7 @@ export function modifyKeywords(
             const dirty = rows.filter((row) => apply(row, req.change))
             if (dirty.length > 0) {
               const saved = await keywords.replaceBatch(tx, s, dirty, now)
-              if (saved !== dirty.length) throw new Fault('conflict')
+              if (saved.size !== dirty.length) throw new Fault('conflict')
               count = dirty.length
               affectedIds = dirty.slice(0, importLimit).map((r) => r.id)
             }
@@ -435,6 +474,7 @@ export function modifyKeywords(
           return ListMutationResult.parse({ workspaceId: s.site, list: KeywordList.parse(updated.list) })
         }
         case 'deleteList': {
+          if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
           const id = ListId.parse(input.id)
           const deleted = await keywords.deleteList(tx, s, id, now)
           if (!deleted) throw new Fault('not_found')
@@ -481,7 +521,7 @@ export function modifyKeywords(
     if (rows.length !== targets.length) throw new Fault('not_found')
     if (rows.some((row) => targets.find((t) => t.id === row.id)?.version !== row.version))
       throw new Fault('conflict')
-    let count = 0
+    let count: number
     if (change.type === 'delete') {
       if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
       if (!(await keywords.remove(tx, s, ids))) throw new Fault('conflict')
@@ -489,11 +529,10 @@ export function modifyKeywords(
     } else {
       const now = Date.now()
       await ensureManualForChange(tx, s, change, now)
-      for (const row of rows) {
-        if (!apply(row, change)) continue
-        await save(tx, s, row, now)
-        count++
-      }
+      const dirty = rows.filter((row) => apply(row, change))
+      const saved = await keywords.replaceBatch(tx, s, dirty, now)
+      if (saved.size !== dirty.length) throw new Fault('conflict')
+      count = dirty.length
     }
     return complete(tx, s, ids, count)
   })
@@ -504,7 +543,11 @@ export function addReading(db: Database, actor: Principal, workspace: WorkspaceI
     const [entry] = await keywords.selected(tx, s, [id])
     if (!entry) throw new Fault('not_found')
     const now = Date.now()
-    const stored = await measure(tx, s, id, reading, now)
+    dated(reading, now)
+    const best = bestOrganic(s.domain, reading)
+    const [result] = await keywords.record(tx, s, [{ id, phrase: entry.phrase, reading, best }])
+    if (result === 'conflict') throw new Fault('conflict')
+    const stored = result === 'stored'
     if (stored) await save(tx, s, entry, now)
     return complete(tx, s, [id], stored ? 1 : 0)
   })

@@ -4,6 +4,8 @@
 @import './brand-check.css';
 @import './help.css';
 @import './dashboard.css';
+@import './dashboard-narrow.css';
+@import './dashboard-missing.css';
 @import './audit.css';
 @import './audit-structure.css';
 @import './audit-inventory.css';
@@ -26,7 +28,6 @@
 @import './organizations.css';
 @import './customers.css';
 @import './funds.css';
-@import './checkout.css';
 @import './account.css';
 @import './action.css';
 @import './action-impact.css';
@@ -58,6 +59,7 @@
 @import './backlinks-situation.css';
 @import './backlinks-analysis.css';
 @import './backlinks-entry.css';
+@import './checks.css';
 @import './automation.css';
 @import './automation-planner.css';
 @import './competitors.css';
@@ -70,3 +72,4 @@
 @import './theme-layout.css';
 @import './workspace-tasks.css';
 @import './page-header.css';
+@import './tools.css';

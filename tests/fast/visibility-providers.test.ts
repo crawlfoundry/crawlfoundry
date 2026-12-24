@@ -45,7 +45,7 @@ const scope = {
 
 await test('central provider defaults use current consumer models with web search and 1-line overrides', () => {
   assert.equal(VISIBILITY_MODEL_DEFAULTS.openai.defaultModel, 'gpt-6-luna')
-  assert.equal(VISIBILITY_MODEL_DEFAULTS.gemini.defaultModel, 'gemini-3.8-flash')
+  assert.equal(VISIBILITY_MODEL_DEFAULTS.gemini.defaultModel, 'gemini-2.5-flash-lite')
   assert.equal(VISIBILITY_MODEL_DEFAULTS.perplexity.defaultModel, 'perplexity/sonar')
   assert.equal(VISIBILITY_MODEL_DEFAULTS.anthropic.defaultModel, 'claude-sonnet-5-5')
   assert.equal(VISIBILITY_MODEL_DEFAULTS.google_ai_overview.defaultModel, 'google-ai-overview')

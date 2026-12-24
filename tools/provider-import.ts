@@ -1,7 +1,6 @@
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
-import { pathToFileURL } from 'node:url'
 import { z } from 'zod'
 import { connectionKey } from '@crawlfoundry/core'
 import {
@@ -17,7 +16,7 @@ import {
 } from '@crawlfoundry/contracts/provider-settings'
 
 // Stores provider accounts from KEY=VALUE lines through the same validation
-// and sealing as Settings → Instance → Providers. Values come from stdin or,
+// and sealing as Admin area → Providers. Values come from stdin or,
 // with --env, from the environment. The output names providers and limits,
 // never a value. See docs/providers.md.
 
@@ -189,7 +188,7 @@ export async function runImport(text: string, args: string[], target: () => Prom
   }
 }
 
-async function developerTarget(): Promise<Target> {
+export async function developerTarget(): Promise<Target> {
   const { runningDeveloper } = await import('./postgres.ts')
   const base =
     process.platform === 'win32' && process.env.LOCALAPPDATA
@@ -197,7 +196,7 @@ async function developerTarget(): Promise<Target> {
       : join(homedir(), '.local', 'share')
   return runningDeveloper(join(base, 'CrawlFoundry', 'developer', 'postgres'))
 }
-async function productionTarget(): Promise<Target> {
+export async function productionTarget(): Promise<Target> {
   const { configuration, secretFile } = await import('@crawlfoundry/database/runtime')
   const { url, epoch, serviceMode } = await configuration('migrate')
   return { migrate: url, epoch, serviceMode, signing: await secretFile('signing') }
@@ -227,7 +226,7 @@ async function main() {
   if (failed) process.exitCode = 1
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href)
+if (import.meta.main)
   // Only a fixed message is printed. An error object could carry a value.
   main().catch((error: unknown) => {
     console.error(

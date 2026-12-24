@@ -97,17 +97,56 @@ for (const simulated of [true, false]) {
     }
 
     const denied = { code: '42501' }
-    const redeem = { action: 'redeem', terms }
+    const tariff = {
+      payer: fixture.org,
+      reference: agreement,
+      validUntil: terms.expiresAt,
+      accountHash: 'd'.repeat(64),
+      priceVersion: terms.priceVersion,
+      eurPerUsd: '0.95',
+      metricsBase: '0.012',
+      metricsEach: '0.00012',
+    }
+    const redeem = { action: 'redeem', terms, ...(!simulated && { tariff }) }
     const approved = { kind: 'approved', terms }
     await assert.rejects(call({}), denied)
     await assert.rejects(call(redeem, '0'.repeat(64)), denied)
-    await assert.rejects(call({ action: 'redeem', terms: { ...terms, dailyLimit: 501 } }), denied)
+    await assert.rejects(call({ ...redeem, terms: { ...terms, dailyLimit: 501 } }), denied)
+    if (!simulated) {
+      await assert.rejects(call({ action: 'redeem', terms }), denied)
+      for (const change of [
+        { payer: randomUUID() },
+        { reference: randomUUID() },
+        { validUntil: terms.expiresAt + 1 },
+        { accountHash: 'a'.repeat(64) },
+        { priceVersion: 3 },
+        { metricsEach: null },
+      ])
+        await assert.rejects(call({ ...redeem, tariff: { ...tariff, ...change } }), denied)
+    }
     await assert.rejects(call({ action: 'balance' }), denied)
     assert.deepEqual(await call(redeem), approved)
-    const stamp = () => db.query('SELECT redeemed_at FROM billing.connect_grant WHERE id=$1', [terms.id])
+    const stamp = () =>
+      db.query(
+        'SELECT redeemed_at,eur_per_usd,metrics_base,metrics_each FROM billing.connect_grant WHERE id=$1',
+        [terms.id],
+      )
     const original = await stamp()
     assert.deepEqual(await call(redeem), approved)
     assert.deepEqual((await stamp()).rows, original.rows)
+    assert.partialDeepStrictEqual(original.rows[0], {
+      eur_per_usd: simulated ? null : tariff.eurPerUsd,
+      metrics_base: simulated ? null : tariff.metricsBase,
+      metrics_each: simulated ? null : tariff.metricsEach,
+    })
+    if (!simulated) {
+      await assert.rejects(call({ ...redeem, tariff: { ...tariff, eurPerUsd: '0.96' } }), denied)
+      await assert.rejects(
+        db.query("UPDATE billing.connect_grant SET metrics_each='0' WHERE id=$1", [terms.id]),
+        { code: '55000' },
+      )
+      assert.deepEqual((await stamp()).rows, original.rows)
+    }
     await assert.rejects(call({ action: 'status', operation: 'invalid' }), { code: '22P02' })
 
     const rotation = { action: 'rotate', next: 'f'.repeat(64) }

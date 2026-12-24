@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { statSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
+import { cloudReceipt, connectReceipt } from '@crawlfoundry/core/invoice'
 import {
   bankHash,
   bankLine,
@@ -14,6 +15,9 @@ import {
   ApproveCloud,
   BankCommand,
   CreditCloud,
+  CreditConnect,
+  ReconcileConnect,
+  ReconcileCloud,
   RevokeCloud,
   StatementCommand,
   statementPeriod,
@@ -68,7 +72,7 @@ const sha = (v: string | Buffer) => createHash('sha256').update(v).digest('hex')
 function document(file: string) {
   const info = statSync(file)
   if (!info.isFile() || !info.size || info.size > 2 * 1024 * 1024)
-    throw new Error('Supply one EUR document of up to 2 MiB')
+    throw new Error('Supply one receipt of up to 2 MiB')
   const bytes = readFileSync(file)
   const source = new TextDecoder('utf-8', { fatal: true }).decode(bytes)
   let fields = (source.match(/"(?:[^"\\]|\\.)*"\s*:/g)?.length ?? 0) + 1
@@ -90,6 +94,9 @@ export function prepareBankCommand(
     | 'record-payment'
     | 'check-statement'
     | 'credit-cloud-payment'
+    | 'credit-connect-payment'
+    | 'reconcile-connect'
+    | 'reconcile-cloud'
     | 'continue-connect-book'
     | 'approve-cloud-funding'
     | 'revoke-cloud-funding',
@@ -114,10 +121,41 @@ export function prepareBankCommand(
   } = args.parse(options)
   if (action !== 'check-statement' && !confirm)
     throw new Error('Verify the settled original before using --confirm')
-  if ((action === 'credit-cloud-payment' || action === 'continue-connect-book') !== Boolean(grant))
-    throw new Error('Supply --grant only for Cloud wallet credits or Connect book continuation')
+  const needsGrant = [
+    'credit-cloud-payment',
+    'credit-connect-payment',
+    'reconcile-connect',
+    'continue-connect-book',
+  ].includes(action)
+  if (needsGrant !== Boolean(grant))
+    throw new Error('Supply --grant only for wallet credits or Connect reconciliation')
   if (action === 'check-statement' && confirm) throw new Error('Read-only checks take no confirmation')
   const { value, evidenceHash } = document(file)
+  if (action === 'reconcile-cloud') {
+    const receipt = cloudReceipt(value)
+    if (receipt.organization !== organization || receipt.workspace !== workspace)
+      throw new Error('Supplier invoice scope mismatch')
+    return {
+      action,
+      command: ReconcileCloud.parse({ action, email, confirmed: true, ...receipt, evidenceHash }),
+    }
+  }
+  if (action === 'reconcile-connect') {
+    const receipt = connectReceipt(value)
+    if (receipt.organization !== organization || receipt.workspace !== workspace)
+      throw new Error('Supplier invoice scope mismatch')
+    return {
+      action,
+      command: ReconcileConnect.parse({
+        action,
+        email,
+        grant,
+        confirmed: true,
+        ...receipt,
+        evidenceHash,
+      }),
+    }
+  }
   const scope = z.object(bankScope).parse(value)
   if (scope.organization !== organization || scope.workspace !== workspace)
     throw new Error('Payment scope mismatch')
@@ -156,14 +194,22 @@ export function prepareBankCommand(
       }),
     }
   }
-  if (action === 'record-payment' || action === 'credit-cloud-payment') {
-    const { reference, ...entry } = receipt.parse(value)
+  if (
+    action === 'record-payment' ||
+    action === 'credit-cloud-payment' ||
+    action === 'credit-connect-payment'
+  ) {
+    const schema =
+      action === 'credit-connect-payment' ? receipt.extend({ agreement: z.uuid() }) : receipt
+    const { reference, ...entry } = schema.parse(value)
     const input = {
       action,
       email,
       confirmed: true,
       entry: { ...entry, bankReference: sha(reference), evidenceHash },
     }
+    if (action === 'credit-connect-payment')
+      return { action, command: CreditConnect.parse({ ...input, grant }) }
     return action === 'credit-cloud-payment'
       ? { action, command: CreditCloud.parse({ ...input, grant }) }
       : { action, command: BankCommand.parse(input) }

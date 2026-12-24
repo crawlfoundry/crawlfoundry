@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import type { DocumentId, Report } from '@crawlfoundry/contracts/documents'
 import { Day, Window } from '@crawlfoundry/contracts/analytics'
+import { ImpactMeasurement } from '@crawlfoundry/contracts/agents'
 import { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { Vitals } from '@crawlfoundry/contracts/monitoring'
 import {
@@ -226,6 +227,9 @@ export const EditionParts = z.strictObject({
       ]),
     )
     .max(100),
+  impact: z.array(
+    ImpactMeasurement.pick({ state: true, readAt: true, before: true, after: true }).strict(),
+  ),
   vitals: z.strictObject({ fetchedAt: time, period: Window, vitals: Vitals }).nullable(),
 })
 export type EditionParts = z.infer<typeof EditionParts>

@@ -11,6 +11,7 @@ import {
   check,
   foreignKey,
 } from 'drizzle-orm/pg-core'
+import type { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import { data, workspace, organization, millis, users, jobs, app } from './tenant-schema.ts'
 import { keywordOrders } from './purchase-schema.ts'
 import { operation } from './audit-schema.ts'
@@ -284,6 +285,7 @@ export const googleRequests = app
       label: text().notNull(),
       shared: boolean().notNull(),
       expiresAt: millis('expires_at').notNull(),
+      renews: uuid().references(() => googleAccounts.id, { onDelete: 'cascade' }),
     },
     (t) => [
       check(
@@ -333,12 +335,20 @@ export const documents = data
     ],
   )
   .enableRLS()
+const visibilityProviders = sql`('openai','gemini','perplexity','anthropic','openrouter','google_ai_overview','google_ai_mode','local')`
+const visibilityPricing = () => ({
+  provider: text().$type<VisibilityProvider>().notNull().default('local'),
+  maximumCents: integer('maximum_cents').notNull().default(0),
+  priceVersion: integer('price_version'),
+})
+
 export const visibilityPlans = data
   .table(
     'visibility_plan',
     {
       workspaceId: workspace(),
       prompt: uuid().notNull(),
+      ...visibilityPricing(),
       version: uuid().notNull().defaultRandom(),
       actor: text()
         .notNull()
@@ -351,7 +361,7 @@ export const visibilityPlans = data
       nextAt: millis('next_at'),
     },
     (t) => [
-      primaryKey({ columns: [t.workspaceId, t.prompt] }),
+      primaryKey({ name: 'visibility_plan_pk', columns: [t.workspaceId, t.prompt, t.provider] }),
       foreignKey({
         name: 'visibility_prompt',
         columns: [t.workspaceId, t.prompt],
@@ -360,7 +370,11 @@ export const visibilityPlans = data
       index('visibility_due').on(t.nextAt),
       check(
         'visibility_plan_bound',
-        sql`${t.intervalDays} in (1,7) and ${t.remaining} between 0 and 30 and (${t.remaining}=0)=(${t.nextAt} is null) and length(${t.model}) between 1 and 100 and ${t.authority} ~ '^[0-9a-f]{64}$' and ${t.profile} ~ '^[0-9a-f]{64}$'`,
+        sql`${t.provider} in ${visibilityProviders}
+          and ${t.intervalDays} in (1,7) and ${t.remaining} between 0 and 30 and (${t.remaining}=0)=(${t.nextAt} is null)
+          and length(${t.model}) between 1 and 100 and ${t.maximumCents} between 0 and 1000000
+          and (${t.priceVersion} is null or ${t.priceVersion}>0) and (${t.provider}<>'local' or ${t.maximumCents}=0)
+          and ${t.authority} ~ '^[0-9a-f]{64}$' and ${t.profile} ~ '^[0-9a-f]{64}$'`,
       ),
     ],
   )
@@ -381,6 +395,8 @@ export const visibilityRuns = data
       profile: text().notNull(),
       queryHash: text('query_hash'),
       model: text().notNull(),
+      ...visibilityPricing(),
+      chargedCents: integer('charged_cents'),
       startedAt: millis('started_at').notNull(),
       finishedAt: millis('finished_at'),
       failure: text(),
@@ -391,7 +407,11 @@ export const visibilityRuns = data
       index('visibility_history').on(t.workspaceId, t.prompt, t.startedAt),
       check(
         'visibility_run_bound',
-        sql`(${t.request} is null)<>(${t.plan} is null) and length(${t.model}) between 1 and 100 and ${t.authority} ~ '^[0-9a-f]{64}$' and ${t.profile} ~ '^[0-9a-f]{64}$' and (${t.failure} is null or (${t.finishedAt} is not null and ${t.failure} in ('unavailable','invalid','interrupted','revoked')))`,
+        sql`(${t.request} is null)<>(${t.plan} is null) and ${t.provider} in ${visibilityProviders}
+          and length(${t.model}) between 1 and 100 and ${t.authority} ~ '^[0-9a-f]{64}$' and ${t.profile} ~ '^[0-9a-f]{64}$'
+          and ${t.maximumCents} between 0 and 1000000 and (${t.chargedCents} is null or ${t.chargedCents} between 0 and ${t.maximumCents})
+          and (${t.priceVersion} is null or ${t.priceVersion}>0)
+          and (${t.failure} is null or (${t.finishedAt} is not null and ${t.failure} in ('unavailable','invalid','interrupted','revoked','unresolved')))`,
       ),
     ],
   )

@@ -76,6 +76,7 @@ await test('customer CSV preserves decimal receipts, excludes incomplete positio
     markupBps: 1000,
     baseCents: 2,
     totalCents: 2,
+    undeliveredCents: 0,
     lines: [line, { ...line, basis: 'unpriced', costEur: null }],
   })
   const request = { customerId: customer.id, month: '2024-02', markupBps: 0 }

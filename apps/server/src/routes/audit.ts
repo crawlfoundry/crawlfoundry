@@ -1,5 +1,7 @@
 import { OrderPage, OrderQuery } from '@crawlfoundry/contracts/orders'
-import { ordersPage } from '@crawlfoundry/core'
+import { AttentionQuery, OrderAttention } from '@crawlfoundry/contracts/order-attention'
+import { ordersAttention, ordersPage } from '@crawlfoundry/core'
+import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
@@ -39,6 +41,7 @@ import {
   DataWorkPackage,
 } from '@crawlfoundry/contracts/evidence'
 import {
+  WorkspaceBinding,
   WebsiteContext,
   FindingQuery,
   FindingsInput,
@@ -53,6 +56,7 @@ import {
 } from '@crawlfoundry/contracts/reader'
 import {
   Fault,
+  workspaceBinding,
   websiteContext,
   urlEvidence,
   auditUrls,
@@ -91,7 +95,7 @@ function noFilters(address: string) {
 function pageFilter({ limit, ...query }: FindingQuery) {
   return { ...query, ...(limit === undefined ? {} : { limit: Number(limit) }) }
 }
-export function auditRoutes(services: Services) {
+export function auditRoutes(services: Services, supplier?: SupplierSource) {
   const { db, actor } = services
   return new Hono()
     .basePath('/api/v1')
@@ -121,6 +125,25 @@ export function auditRoutes(services: Services) {
         )
       },
     )
+    .post(
+      '/dashboard/orders/attention',
+      validator('json', (raw) => input(AttentionQuery, raw)),
+      async (c) => {
+        // Ordered data that is still missing, one entry per cause with its price.
+        noFilters(c.req.url)
+        if (!c.req.header('X-Crawl-Session')) throw new Fault('forbidden')
+        return respond(
+          c,
+          OrderAttention,
+          await ordersAttention(db, await actor(c.req.raw), c.req.valid('json'), supplier),
+          200,
+        )
+      },
+    )
+    .get('/workspace-binding', async (c) => {
+      noFilters(c.req.url)
+      return respond(c, WorkspaceBinding, await workspaceBinding(db, await actor(c.req.raw)), 200)
+    })
     .get('/workspaces/:workspaceId/context', async (c) => {
       noFilters(c.req.url)
       const workspaceId = input(WorkspaceId, c.req.param('workspaceId'))

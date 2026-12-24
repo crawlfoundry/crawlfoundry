@@ -9,6 +9,7 @@ import {
   MutationResult,
   KeywordId,
   ImportKeywords,
+  importLimit,
   rivalLimit,
 } from '@crawlfoundry/contracts/keywords'
 import { Modules } from '@crawlfoundry/contracts/modules'
@@ -199,13 +200,11 @@ await test('an imported library and SERP history belong to one explicitly chosen
   ])
   await expectProblem(await manager.call(lookup, matching, c), 404)
   await expectProblem(await manager.call(lookup, matching, a, { 'X-Crawl-Access': '' }), 403)
-  await expectProblem(
-    await manager.call(lookup, {
-      ...matching,
-      phrases: Array.from({ length: 21 }, (_, i) => 'query ' + i),
-    }),
-    400,
-  )
+  // One request covers as many phrases as one import, and not a single one more.
+  const many = (length: number) =>
+    manager.call(lookup, { ...matching, phrases: Array.from({ length }, (_, i) => 'query ' + i) })
+  assert.equal(KeywordMatches.parse(await ok(await many(importLimit))).ids.length, importLimit)
+  await expectProblem(await many(importLimit + 1), 400)
   const detail = 'keywords/' + id
   const overview = Library.parse(await ok(await viewer.call(read, query)))
   assert.equal(overview.total, 21)

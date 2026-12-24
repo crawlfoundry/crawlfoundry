@@ -181,10 +181,25 @@ export function tokens(text: string, language: DiscoveryLanguage) {
     .split(' ')
     .filter((t) => t.length > 1 && !stopwords[language].has(t))
 }
-export function matchesSeed(phrase: string, seed: string, language: DiscoveryLanguage) {
-  const words = new Set(tokens(phrase, language).map(stem))
-  const needed = tokens(seed, language).map(stem)
+function stems(text: string, language: DiscoveryLanguage) {
+  return tokens(text, language).map(stem)
+}
+function covered(words: Set<string>, needed: string[]) {
   return needed.length > 0 && needed.every((t) => words.has(t))
+}
+
+export function matchesSeed(phrase: string, seed: string, language: DiscoveryLanguage) {
+  return covered(new Set(stems(phrase, language)), stems(seed, language))
+}
+
+// A run can match 20,000 saved phrases. Tokenize each seed and each phrase
+// once, keeping the first matching seed as the source of a phrase.
+export function seedMatcher(seeds: readonly string[], language: DiscoveryLanguage) {
+  const inputs = seeds.map((seed) => ({ seed, needed: stems(seed, language) }))
+  return (phrase: string) => {
+    const words = new Set(stems(phrase, language))
+    return inputs.find(({ needed }) => covered(words, needed))?.seed
+  }
 }
 
 // Autocomplete falls back to shorter prefixes when a long word has few

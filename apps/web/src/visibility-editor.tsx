@@ -167,7 +167,7 @@ export function AddPrompt({
   return global ? (
     <Destination title={t('visAdd')} feature="visibility" close={close}>
       {(target, action) => (
-        <PromptForm action={action} initial={text} tracked={tracked} target={target} />
+        <PromptForm action={action} initial={text} tracked={tracked} target={target} preset={preset} />
       )}
     </Destination>
   ) : (

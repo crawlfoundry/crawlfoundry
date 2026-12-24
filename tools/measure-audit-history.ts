@@ -22,8 +22,17 @@ import { z } from 'zod'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import { AuditInsightQuery, type PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { Rule, ruleSeverity, type Edge } from '@crawlfoundry/contracts/evidence'
-import { getAuditDetails, getAuditInsights, getOperation, startAudit } from '@crawlfoundry/core'
-import { processAudit } from '@crawlfoundry/core/worker'
+import {
+  createPackage,
+  dashboard,
+  getAuditSummary,
+  getAuditDetails,
+  getAuditInsights,
+  getOperation,
+  startAudit,
+  workList,
+} from '@crawlfoundry/core'
+import { fillLinkMetrics, processAudit } from '@crawlfoundry/core/worker'
 import { installation, listScopes } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { samples } from '@crawlfoundry/worker/sample'
@@ -92,7 +101,7 @@ const step: Step = async (name, run) => {
 }
 const total = large ? 10000 : 400
 const stands = 5
-const retainedComplete = 3
+const fullStands = 3
 const batchPages = large ? 1000 : 100
 const repeats = large ? 10 : 3
 const days = 86400000
@@ -275,7 +284,14 @@ for (let stand = 0; stand < stands; stand++) {
   await step(label + 'Aggregation (eingehende Links, Zähler)', () => finish(db, p, warnings))
   const countsMs = performance.now() - start
   start = performance.now()
-  await step(label + 'Statistiken Zähler (ANALYZE)', () => analyze(db, ['audit', 'audit_page']))
+  await step(label + 'Linkkennzahlen des projizierten Stands speichern', async () => {
+    assert.equal(await fillLinkMetrics(worker), 1)
+  })
+  const linkMetricsMs = performance.now() - start
+  start = performance.now()
+  await step(label + 'Statistiken Zähler (ANALYZE)', () =>
+    analyze(db, ['audit', 'audit_page', 'audit_link_page', 'audit_link_run']),
+  )
   analyzeMs += performance.now() - start
 
   const physical = await step(label + 'Stand prüfen', async () => {
@@ -310,6 +326,7 @@ for (let stand = 0; stand < stands; stand++) {
     projectPagesMs: round(pagesMs),
     projectLinksMs: round(linksMs),
     countsMs: round(countsMs),
+    linkMetricsMs: round(linkMetricsMs),
     analyzeMs: round(analyzeMs),
     storedEdgeRows: physical.edges,
     templateRows: physical.templates,
@@ -320,23 +337,32 @@ const standTotals = wholeStand
 assert.ok(standTotals)
 const crawledOccurrences = standTotals.occurrences - expectedOccurrences
 
-// Cleanup: only the three most recent complete stands keep page details.
+// The newest three runs keep individual links. All five retain pages and metrics.
 const current = history.at(-1)
 const previous = history.at(-2)
 assert.ok(current && previous)
-const kept = history.slice(-retainedComplete)
-const expired = history.slice(0, -retainedComplete)
-const live = new Set(kept.flatMap((run) => standPaths(run.stand, total)))
+const reduced = history.slice(0, -fullStands)
+const live = new Set(history.flatMap((run) => standPaths(run.stand, total)))
 const actualUrls = await step('Bereinigung prüfen', async () => {
-  for (const run of kept) assert.equal(await pagesOf(run.auditId), total)
-  for (const run of expired) {
-    assert.equal(await pagesOf(run.auditId), 0)
-    await assert.rejects(getAuditDetails(t.app, editor, { workspaceId, auditId: run.auditId }), {
-      code: 'detail_expired',
-    })
+  for (const run of history) {
+    const key = [workspaceId, run.auditId]
+    assert.equal(await pagesOf(run.auditId), total)
+    assert.equal(
+      await one(
+        'SELECT count(*) AS n FROM data.audit_link_page WHERE workspace_id=$1 AND audit_id=$2',
+        key,
+      ),
+      total,
+    )
+    const result = await db.query(
+      'SELECT links_removed_at IS NOT NULL AS reduced FROM data.audit_link_run WHERE workspace_id=$1 AND audit_id=$2',
+      key,
+    )
+    assert.deepEqual(result.rows, [{ reduced: reduced.includes(run) }])
+    if (reduced.includes(run)) assert.deepEqual(await edgeState(run.auditId), { edges: 0, templates: 0 })
   }
   const urls = await urlRefs()
-  assert.equal(urls, initialUrls + live.size, 'URL references of trimmed stands remain')
+  assert.equal(urls, initialUrls + live.size, 'Unexpected URL references after retention')
   return urls
 })
 
@@ -385,6 +411,16 @@ assert.equal(
   links(focusIndex, total).reduce((sum, link) => sum + link.copies, 0),
 )
 const urlId = focus.urlId
+// Match measure-audit.ts on the projected data, including a nonempty work list.
+// The local sequential samples do not certify concurrent production traffic.
+const details = await getAuditDetails(t.app, editor, target)
+const finding = details.pages.flatMap((p) => p.findings)[0]
+assert.ok(finding)
+const task = await createPackage(t.app, editor, workspaceId, {
+  auditId: target.auditId,
+  urlId: finding.urlId,
+  rule: finding.rule,
+})
 const actions = {
   overview: () => ask('overview', { part: 'overview' }),
   inventoryLate: () => ask('inventoryLate', { part: 'inventory', page: String(lastPage) }),
@@ -394,8 +430,15 @@ const actions = {
   linkChanges: () => ask('linkChanges', { part: 'linkChanges', before: previous.auditId }),
   directories: () => ask('directories', { part: 'directories' }),
   depth: () => ask('depth', { part: 'depth' }),
-  // Last, so the order of the previous actions stays unchanged.
   linksAll: () => ask('linksAll', { part: 'links' }),
+  dashboard: async () =>
+    assert.ok((await dashboard(t.app, editor)).sites.some((s) => s.latest?.auditId === target.auditId)),
+  summary: async () => assert.equal((await getAuditSummary(t.app, editor, target)).pagesChecked, total),
+  details: async () => assert.deepEqual(await getAuditDetails(t.app, editor, target), details),
+  board: async () =>
+    assert.ok(
+      (await workList(t.app, editor, workspaceId)).packages.some((p) => p.packageId === task.packageId),
+    ),
 }
 const samplesMs: Record<string, number[]> = {}
 const last: Record<string, Awaited<ReturnType<typeof ask>>> = {}
@@ -403,7 +446,8 @@ for (let i = 0; i < repeats; i++)
   for (const [name, load] of Object.entries(actions))
     await step('Leser Durchlauf ' + (i + 1) + '/' + repeats + ': ' + name, async () => {
       const start = performance.now()
-      last[name] = await load()
+      const result = await load()
+      if (result) last[name] = result
       ;(samplesMs[name] ??= []).push(performance.now() - start)
     })
 const detail = last.page
@@ -464,7 +508,7 @@ const auditBytes = tables.reduce((sum, table) => sum + table.heap + table.indexe
 // Last phase. Releases every lab client and proves the restore on a local clone.
 const restored = await t.restoreCopy(
   workspaceId,
-  kept.map((run) => run.auditId),
+  history.map((run) => run.auditId),
   step,
 )
 
@@ -497,8 +541,9 @@ console.log(
       ms: Object.fromEntries(Object.entries(samplesMs).map(([name, v]) => [name, distribution(v)])),
     },
     cleanup: {
-      retainedStands: kept.map((run) => run.stand),
-      expiredStands: expired.map((run) => run.stand),
+      retainedStands: history.map((run) => run.stand),
+      reducedStands: reduced.map((run) => run.stand),
+      expiredStands: [],
       retainedPages,
       urlRefs: actualUrls,
       orphanUrlRefs: actualUrls - initialUrls - live.size,

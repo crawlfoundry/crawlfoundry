@@ -96,7 +96,7 @@ await test('link strength filters keep the selection in history and lead to the 
   await button('Ohne Link aus dem Inhalt').waitFor()
 
   candidates = 1
-  await page.reload()
+  await page.goto(page.url())
   await button('1 Sitemap-URL ohne eingehende Links').click()
   await page.waitForURL(/filter=orphans/)
   await show(/^Diese URLs stehen in der Sitemap/)

@@ -3,17 +3,20 @@ import type { Socket } from 'node:net'
 import { z } from 'zod'
 import { PackageId } from '@crawlfoundry/contracts/access'
 import { Instruction, ProposalId } from '@crawlfoundry/contracts/agents'
-import { RepositoryConnection } from '@crawlfoundry/contracts/repository'
+import { GithubAccount, PreviewSecret, RepositoryConnection } from '@crawlfoundry/contracts/repository'
 import {
+  RepositoryDraft,
   RepositoryFiles,
+  RepositoryListing,
   RepositoryPaths,
   RepositoryPermit,
 } from '@crawlfoundry/contracts/repository-source'
 import { Fault } from '@crawlfoundry/core'
 import { GithubChange, GithubProposalSchema } from '@crawlfoundry/core/github-forge'
 import { frame } from '@crawlfoundry/core/socket-frame'
-import { HttpsOrigin } from './github-runtime-http.ts'
+import { OwnOrigin } from './github-runtime-http.ts'
 import { Binding, Challenge } from './github-runtime-site.ts'
+import { GithubApp } from './github-store.ts'
 
 export const directory = '/run/cf-github'
 export const endpoint = directory + '/broker.sock'
@@ -31,13 +34,18 @@ export async function checkSocketDirectory() {
 }
 
 export const Profile = z.strictObject({
-  origin: HttpsOrigin,
+  origin: OwnOrigin,
   epoch: z.uuid(),
   appId: z.int().positive(),
   clientId: z.string().regex(/^[a-zA-Z0-9._-]{1,128}$/),
   repositories: z.array(Binding).min(1).max(100),
 })
 export type Profile = z.output<typeof Profile>
+// The broker keeps the app and its connections itself. Null: not registered yet.
+export const StoreProfile = Profile.pick({ origin: true, epoch: true }).extend({
+  app: GithubApp.pick({ appId: true, clientId: true, slug: true }).nullable(),
+})
+export type StoreProfile = z.output<typeof StoreProfile>
 const connection = RepositoryConnection
 const sha = RepositoryPermit.shape.commit
 const change = GithubChange.strict()
@@ -49,17 +57,50 @@ const check = z.strictObject({
   packageId: PackageId,
   proposalId: ProposalId,
   instruction: Instruction,
-  deployment,
+  deployment: deployment.nullable(),
 })
+const oauth = {
+  actorId: z.uuid(),
+  verifier: z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
+  code: z.string().regex(/^[a-zA-Z0-9_-]{1,512}$/),
+}
 const Command = z.discriminatedUnion('op', [
-  z.strictObject({ op: z.literal('hello'), origin: HttpsOrigin, epoch: z.uuid() }),
+  z.strictObject({ op: z.literal('hello'), origin: OwnOrigin, epoch: z.uuid() }),
   z.strictObject({
     op: z.literal('verify'),
     connection,
-    actorId: z.uuid(),
-    verifier: z.string().regex(/^[a-zA-Z0-9_-]{43}$/),
-    code: z.string().regex(/^[a-zA-Z0-9_-]{1,512}$/),
+    ...oauth,
   }),
+  z.strictObject({ op: z.literal('register'), code: oauth.code }),
+  z.strictObject({ op: z.literal('choices'), ...oauth }),
+  // Keeps the listed accounts for one organization under the person who confirmed
+  // them, a customer under the website of the link. The projects never travel back.
+  z.strictObject({
+    op: z.literal('share'),
+    actorId: oauth.actorId,
+    grant: z.uuid(),
+    organizationId: connection.shape.organizationId,
+    person: z.uuid(),
+    installations: z.array(connection.shape.installationId).min(1).max(5000),
+  }),
+  z.strictObject({ op: z.literal('bind'), connection }),
+  // Whether the service still has this connection and which of these accounts it can
+  // reach. Neither asks GitHub.
+  z.strictObject({ op: z.literal('bound'), connection }),
+  z.strictObject({
+    op: z.literal('known'),
+    organizationId: connection.shape.organizationId,
+    installations: z.array(connection.shape.installationId).min(1).max(5000),
+  }),
+  // Ends the access to one account at GitHub too.
+  z.strictObject({
+    op: z.literal('release'),
+    organizationId: connection.shape.organizationId,
+    installationId: connection.shape.installationId,
+  }),
+  z.strictObject({ op: z.literal('unbind'), workspaceId: connection.shape.workspaceId }),
+  z.strictObject({ op: z.literal('protect'), connection, secret: PreviewSecret.nullable() }),
+  z.strictObject({ op: z.literal('list'), connection }),
   z.strictObject({ op: z.literal('version'), connection }),
   z.strictObject({ op: z.literal('files'), connection, commit: sha, paths: RepositoryPaths }),
   z.strictObject({
@@ -67,10 +108,22 @@ const Command = z.discriminatedUnion('op', [
     connection,
     runId: z.uuid(),
     proposal: GithubProposalSchema.optional(),
+    draft: RepositoryDraft.optional(),
+  }),
+  z.strictObject({
+    op: z.literal('pull'),
+    connection,
+    runId: z.uuid(),
+    pullNumber: z.int().positive().nullable(),
   }),
   z.strictObject({ op: z.literal('preview'), connection, head: sha }),
   z.strictObject({ op: z.literal('deployment'), connection, head: sha }),
-  z.strictObject({ op: z.literal('apply'), connection, change }),
+  z.strictObject({
+    op: z.literal('apply'),
+    connection,
+    change,
+    draft: RepositoryDraft.optional(),
+  }),
   z.strictObject({ op: z.literal('recover'), connection, change }),
   z.strictObject({ op: z.literal('check'), check }),
 ])
@@ -90,20 +143,39 @@ const inspection = z.strictObject({
   base: sha,
   head: sha,
   diffDigest: z.string().regex(/^[0-9a-f]{64}$/),
-  checks: z.enum(['passed', 'blocked']),
+  checks: z.enum(['passed', 'pending', 'blocked']),
   pullStatus: z.enum(['absent', 'draft', 'ready', 'closed', 'merged']),
 })
 export const results = {
-  hello: Profile,
+  hello: z.union([Profile, StoreProfile]),
   verify: z.literal(true),
+  register: z.literal(true),
+  choices: z.strictObject({ accounts: z.array(GithubAccount).max(5000), grant: z.uuid() }),
+  share: z.literal(true),
+  release: z.literal(true),
+  bind: z.literal(true),
+  bound: z.boolean(),
+  known: z.array(connection.shape.installationId).max(5000),
+  unbind: z.literal(true),
+  protect: z.literal(true),
+  list: RepositoryListing,
   version: sha,
   files: RepositoryFiles,
   inspect: z.union([inspection, inspection.extend({ quarantined: z.literal(true) })]),
+  pull: z
+    .strictObject({
+      status: z.enum(['open', 'closed', 'merged']),
+      number: z.int().positive(),
+      base: sha,
+      head: sha,
+      mergeCommit: sha.nullable(),
+    })
+    .nullable(),
   preview: deployment.nullable(),
   deployment: deployment.nullable(),
   apply: effect,
   recover: effect,
-  check: z.boolean(),
+  check: z.union([z.boolean(), z.literal('cached')]).nullable(),
 }
 export const Prompt = z.strictObject({ authorize: z.uuid() })
 export const Answer = z.strictObject({ nonce: z.uuid(), allowed: z.boolean() })
@@ -137,11 +209,11 @@ export function channel(socket: Socket, signal?: AbortSignal) {
   return {
     active,
     signal: deadline,
-    async receive() {
+    async receive(max?: number) {
       active()
       waiting = true
       try {
-        const raw = await frame(socket, deadline)
+        const raw = await frame(socket, deadline, max)
         const value: unknown = JSON.parse(raw)
         if (JSON.stringify(value) !== raw) throw new Fault('unavailable')
         return value

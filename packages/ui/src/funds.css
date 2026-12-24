@@ -1,24 +1,21 @@
-.funds-page .funds-note {
-  margin: calc(var(--gap) * -0.5) 0 0;
+/* The monthly statement of a client (billing-report.tsx). */
+dialog:has(.billing-report) {
+  width: min(46rem, calc(100vw - 28px));
 }
 .br-controls {
   display: grid;
-  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--gap);
   align-items: end;
 }
-.br-controls > .select {
+.br-controls .select {
   max-width: none;
 }
 .billing-report td {
   overflow-wrap: anywhere;
 }
-@container (max-width: 53rem) {
-  .br-controls {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-@container (max-width: 35rem) {
+/* Dialogs moved to the body are outside of the container #root. */
+@media (max-width: 40rem) {
   .br-controls {
     grid-template-columns: minmax(0, 1fr);
   }
@@ -26,34 +23,6 @@
 .funds-info {
   padding: 10px var(--pad);
   margin: 0;
-}
-.funds-entry > summary {
-  padding: 0;
-  min-height: 34px;
-  gap: 7px;
-}
-.funds-entry > summary .badge {
-  white-space: normal;
-  overflow-wrap: anywhere;
-}
-.funds-entry code {
-  font-size: 0.82rem;
-  user-select: all;
-}
-.funds-history th:first-child {
-  width: 31%;
-}
-.funds-history th:last-child {
-  width: 22%;
-}
-.funds-amount {
-  font-weight: 570;
-}
-.funds-reserve {
-  color: var(--sub);
-}
-.funds-release {
-  color: var(--teal);
 }
 .funds-pages {
   border-top: 1px solid var(--line);
@@ -67,77 +36,6 @@
   display: grid;
   align-items: center;
   gap: var(--gap);
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr) auto;
   overflow-wrap: anywhere;
-}
-.funds-limit + .funds-limit,
-.funds-limits > details {
-  border-top: 1px solid var(--line);
-}
-.funds-meter {
-  font-weight: 570;
-  font-variant-numeric: tabular-nums;
-}
-.funds-meter meter {
-  display: block;
-  width: 100%;
-  margin: 2px 0;
-  height: 12px;
-  accent-color: var(--teal);
-}
-.funds-mobile {
-  display: none;
-}
-@container (max-width:49.3rem) {
-  .funds-history .filters {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
-  }
-  .funds-history .filters .select {
-    max-width: none;
-  }
-  .funds-history .filters > :first-child:nth-last-child(4),
-  .funds-history .filters .btn {
-    grid-column: 1 / -1;
-  }
-  .funds-page .metrics {
-    display: flex;
-    flex-wrap: wrap;
-  }
-  .funds-page .metric {
-    flex: 1 1 40%;
-    min-width: min-content;
-  }
-  .funds-page .metric:last-child {
-    flex-wrap: wrap;
-    flex-basis: 100%;
-  }
-  .funds-history th:first-child {
-    width: 59%;
-  }
-  .funds-history th:last-child {
-    width: 41%;
-  }
-  .funds-mobile {
-    display: block;
-    padding-left: 17px;
-  }
-  .funds-limit {
-    grid-template-columns: minmax(0, 1fr);
-    gap: 6px;
-  }
-}
-@container (max-width:34rem) {
-  .funds-history .filters {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-@container (max-width:26rem) {
-  .funds-page .metric {
-    flex-basis: 100%;
-    flex-flow: row wrap;
-    align-items: center;
-    justify-content: space-between;
-  }
 }

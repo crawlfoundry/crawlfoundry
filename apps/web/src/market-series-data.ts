@@ -1,6 +1,7 @@
 import { Cents } from '@crawlfoundry/contracts/access'
 import { sameMarket } from '@crawlfoundry/contracts/documents'
 import type { Market } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { MarketSeries, QuoteMarketSeries } from '@crawlfoundry/contracts/market-series'
 import { campaignBudget } from '@crawlfoundry/contracts/rank-campaigns'
@@ -9,11 +10,18 @@ export type Target = { domain: string; market: Market }
 
 export function selection({ domain, market }: Target): MarketSelection {
   const today = new Date().toISOString().slice(0, 10)
-  return { kind: 'domainSnapshot', domain, market, from: today, to: today, page: 1 }
+  return {
+    kind: 'domainSnapshot',
+    domain: marketDomain(domain),
+    market,
+    from: today,
+    to: today,
+    page: 1,
+  }
 }
 
 export function sameTarget(a: Target, b: Target) {
-  return a.domain === b.domain && sameMarket(a.market, b.market)
+  return marketDomain(a.domain) === marketDomain(b.domain) && sameMarket(a.market, b.market)
 }
 
 export function validSeries(plan: MarketSeries, workspaceId: string) {

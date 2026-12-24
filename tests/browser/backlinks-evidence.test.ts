@@ -14,7 +14,7 @@ import { product } from './product.ts'
 import { periodPicker } from './period.ts'
 
 await test('saved backlinks reveal only comparable URL changes and exact HTTP audit targets', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, click, dialog, screens } = p
   const { a, owner } = site.fixture
   await using cleanup = new AsyncDisposableStack()
@@ -83,7 +83,6 @@ await test('saved backlinks reveal only comparable URL changes and exact HTTP au
   })
   const route = site.origin + '/#/backlinks?site=' + a + '&entry=' + id
   await page.goto(site.origin + '/#/uebersicht?site=' + a)
-  await page.reload()
   const tile = page.locator('.ov-board').getByRole('region', { name: 'Backlinks', exact: true })
   await tile.getByText('rosen.wordpress.com').waitFor()
   assert.doesNotMatch(await tile.innerText(), /archiv\.example/)

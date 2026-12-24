@@ -11,7 +11,7 @@ import {
 } from '@crawlfoundry/contracts/keyword-discovery'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { DomainKeyword } from '@crawlfoundry/contracts/market-snapshots'
-import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
   keywordDiscovery as store,
   type Database,
@@ -20,21 +20,28 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
+import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents, quotePrice, type PriceInput } from './pricing.ts'
 import { decimal } from './amount.ts'
 import { products } from './providers/dataforseo-products.ts'
 import { maximumUsd, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
 import { fanoutModels } from './keyword-discovery-fanout.ts'
-import { fanoutPrompts, fold, merge, questionOf } from './keyword-discovery-text.ts'
-import { candidateFilter, metricInput } from './keyword-discovery-enrich.ts'
-import { discoveryBinding } from './keyword-discovery-grant.ts'
+import { fanoutPrompts, fold } from './keyword-discovery-text.ts'
+import { candidateFilter } from './keyword-discovery-enrich.ts'
+import { storeDiscoveryRows } from './keyword-discovery-rows.ts'
+import { discoveryBinding, hostedBinding } from './keyword-discovery-grant.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 
 const day = 86400000
 const quoteMinutes = 10
 // Quotes per person and minute.
 const quotesPerMinute = 20
+// Rows of a competitor order without a wish, and the fewest one can ask for.
+const competitorRows = 500
+const fewestRows = 10
+// The supplier sells at most this many rows of one domain per request.
+const hostedRows = 1000
 
 // "All results" follows the same filters and order as the candidate table.
 // Explicit keys are checked against this run, even across several pages.
@@ -116,33 +123,8 @@ export async function applyRows(
   provenance: Record<string, unknown> & { source: string },
   at: number,
 ) {
-  const { rows: merged } = merge(
-    [],
-    rows.map((r) => ({ phrase: r.phrase, provenance })),
-  )
-  const keep = new Set(merged.map((r) => r.key))
-  await store.upsertCandidates(
-    tx,
-    s.site,
-    run.id,
-    merged.map((r) => ({
-      key: r.key,
-      phrase: r.phrase,
-      words: r.words,
-      question: questionOf(r.phrase, run.language),
-      sources: [provenance.source],
-      provenance: r.provenance,
-    })),
-    at,
-    runLimits.candidates,
-  )
-  const metrics = rows.flatMap((r) => {
-    const key = fold(r.phrase)
-    return keep.has(key) ? (metricInput(key, r.phrase, r.stats, at) ?? []) : []
-  })
-  await store.upsertMetrics(tx, s.site, run.market, run.language, metrics)
-  await store.updateRun(tx, s.site, run.id, {}, at)
-  return merged.length
+  const result = await storeDiscoveryRows(tx, s.site, run, rows, provenance, at)
+  return result.merged
 }
 
 export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
@@ -152,7 +134,11 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
 
   // Current tariff of a purchase kind. A changed account, rate or model list
   // starts a new version and invalidates older quotes.
-  function tariff(kind: 'dataforseo' | 'ai') {
+  function tariff(kind: 'dataforseo' | 'ai', s: Scope) {
+    if (channelOf(s) === 'cloud')
+      return kind === 'dataforseo'
+        ? hostedBinding(deps.hosted?.({ org: s.org, site: s.site, customer: s.customer }))
+        : null
     const profile = deps.profile()
     if (kind === 'dataforseo') {
       const account = profile.dataforseo
@@ -161,6 +147,14 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
     }
     const versions = Object.values(profile.ai).map((entry) => entry.version)
     return versions.length ? { priceVersion: Math.max(...versions), eurPerUsd: null } : null
+  }
+
+  // Rows of a competitor order: the wish, or as many as the operator allows.
+  // null: the operator has not enabled domain data. SQL checks the wish again.
+  function rowLimit(wish: number | undefined, s: Scope) {
+    const allowed =
+      channelOf(s) === 'cloud' ? hostedRows : (deps.profile().dataforseo?.settings.domainRows ?? 0)
+    return allowed < fewestRows ? null : (wish ?? Math.min(competitorRows, allowed))
   }
 
   function usdLines(requests: DiscoveryRequest[]) {
@@ -185,13 +179,14 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
     return async (tx: Tx, s: Scope) => {
       const run = await store.runByNumber(tx, s.site, number)
       if (!run) throw new Fault('not_found')
-      // Discovery has no wallet yet: only the self-hosted channel can buy.
+      // Connect buys through its own service, which offers no research yet.
       const channel = channelOf(s)
-      if (channel !== 'selfhost') throw new Fault('unavailable')
+      if (channel === 'connect') throw new Fault('unavailable')
+      const wallet = channel === 'cloud'
       const at = now()
       const budget = await budgetOf(tx, s)
       const empty = { lines: [] as DiscoveryQuote['lines'], externalUsd: null, eurPerUsd: null }
-      const result = (
+      const result = async (
         fields: {
           reused: number
           purchased: number
@@ -204,6 +199,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         },
         plan?: object,
         apply?: () => Promise<number>,
+        blocked?: 'unavailable',
       ) => ({
         run: run.id,
         plan,
@@ -226,15 +222,18 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           kind: request.kind,
           ...fields,
           subjects: fields.subjects ?? [],
-          payer: 'operator',
-          walletCents: 0,
+          payer: wallet ? 'wallet' : 'operator',
+          walletCents: wallet ? fields.maximumCents : 0,
           createdAt: at,
           expiresAt: at + quoteMinutes * 60000,
           budget,
           blocked:
-            budget.remainingCents !== null && fields.maximumCents > budget.remainingCents
+            blocked ??
+            (budget.remainingCents !== null && fields.maximumCents > budget.remainingCents
               ? 'budget'
-              : null,
+              : wallet && fields.maximumCents && !(await store.affordable(tx, s, fields.maximumCents))
+                ? 'balance'
+                : null),
           blocking: blockingOf(budget, fields.maximumCents),
         }),
       })
@@ -254,9 +253,12 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         reused: number,
         subjects: string[] = [],
       ) => {
-        const t = tariff('dataforseo')
+        const t = tariff('dataforseo', s)
         if (!t?.eurPerUsd) throw new Fault('unavailable')
-        const domainRows = request.kind === 'competitor' ? request.limit : 0
+        const domainRows = requests.reduce(
+          (n, r) => (r.product === 'domainSnapshot' || r.product === 'gap' ? Math.max(n, r.limit) : n),
+          0,
+        )
         const epoch = await store.discoveryEpoch(tx, t, domainRows)
         if (!epoch) throw new Fault('unavailable')
         const lines = usdLines(requests)
@@ -287,10 +289,11 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
               (n, r) => n + (r.product === 'metrics' ? r.keywords.length : r.limit),
               0,
             ),
-            lines: lines.map((l) => ({ ...l, currency: 'USD' as const })),
+            // Paid from the balance, the buyer sees the price and never our purchase.
+            lines: wallet ? [] : lines.map((l) => ({ ...l, currency: 'USD' as const })),
             maximumCents,
-            externalUsd: offer.purchase.total,
-            eurPerUsd: t.eurPerUsd,
+            externalUsd: wallet ? null : offer.purchase.total,
+            eurPerUsd: wallet ? null : t.eurPerUsd,
             priceVersion: t.priceVersion,
           },
           plan,
@@ -330,8 +333,9 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         }
         case 'competitor': {
           // The address is a domain name for the supplier. It is never fetched here.
-          const domain = WebsiteDomain.parse(request.domain)
-          if (domain === s.domain && request.gapOnly) throw new Fault('invalid_request')
+          const { domain } = request
+          const ownDomain = marketDomain(s.domain)
+          if (domain === ownDomain && request.gapOnly) throw new Fault('invalid_request')
           const language = run.language === 'de' || run.language === 'en' ? run.language : null
           const since = new Date(at - 30 * day).toISOString().slice(0, 10)
           const stored = language
@@ -339,7 +343,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             : null
           const own =
             language && request.gapOnly
-              ? await store.storedSnapshot(tx, s.site, s.domain, run.market, language, since)
+              ? await store.storedSnapshot(tx, s.site, ownDomain, run.market, language, since)
               : null
           if (stored && (!request.gapOnly || own)) {
             // The domain analysis already bought these rows. Reuse them at no cost.
@@ -349,7 +353,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             const rows = stored
               .flatMap((r) => DomainKeyword.safeParse(r).data ?? [])
               .filter((r) => !ownKeys.has(fold(r.phrase)))
-              .slice(0, request.limit)
+              .slice(0, request.limit ?? competitorRows)
             return free(rows.length, () =>
               applyRows(
                 tx,
@@ -361,18 +365,28 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
               ),
             )
           }
+          const t = tariff('dataforseo', s)
+          if (!t) throw new Fault('unavailable')
+          const limit = rowLimit(request.limit, s)
+          if (limit === null)
+            return result(
+              { reused: 0, purchased: 0, ...empty, maximumCents: 0, priceVersion: t.priceVersion },
+              undefined,
+              undefined,
+              'unavailable',
+            )
           return dataforseo(
             [
               request.gapOnly
-                ? { product: 'gap', domain, own: s.domain, limit: request.limit }
-                : { product: 'domainSnapshot', domain, limit: request.limit },
+                ? { product: 'gap', domain, own: ownDomain, limit }
+                : { product: 'domainSnapshot', domain, limit },
             ],
             { market: run.market, language: run.language, domain },
             0,
           )
         }
         case 'fanout': {
-          const t = tariff('ai')
+          const t = tariff('ai', s)
           if (!t) throw new Fault('unavailable')
           const available = fanoutModels(deps.profile())
           const models = request.models.map((m) => {
@@ -446,6 +460,8 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         throw new Fault('rate_limited', { retryAfter: 60 })
       const { run, preview, plan, apply } = await load(tx, s)
       const { previewId, ...value } = preview
+      if (value.blocked === 'unavailable') throw new Fault('unavailable')
+      if (plan) await requireMarketService(db, tx)
       const id = randomUUID()
       if (plan) {
         if (expected !== undefined && (previewId !== expected || value.blocked))
@@ -464,35 +480,53 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
     return moduleQuery('keywords', db, actor, site, DiscoveryPrice, async (tx, s) => {
       const run = await store.runByNumber(tx, s.site, number)
       if (!run) throw new Fault('not_found')
-      if (channelOf(s) !== 'selfhost') throw new Fault('unavailable')
-      const t = tariff('dataforseo')
-      if (!t?.eurPerUsd || !(await store.discoveryEpoch(tx, t, request.limit)))
+      const channel = channelOf(s)
+      if (channel === 'connect') throw new Fault('unavailable')
+      const wallet = channel === 'cloud'
+      const t = tariff('dataforseo', s)
+      const limit = rowLimit(request.limit, s)
+      if (!t?.eurPerUsd || !(await store.discoveryEpoch(tx, t, limit ?? 0)))
         throw new Fault('unavailable')
+      const budget = await budgetOf(tx, s)
+      if (limit === null)
+        return {
+          kind: 'competitor' as const,
+          maximumCents: 0,
+          lines: [],
+          externalUsd: '0',
+          eurPerUsd: t.eurPerUsd,
+          priceVersion: t.priceVersion,
+          budget,
+          blocked: 'unavailable' as const,
+          blocking: null,
+        }
+      const domain = marketDomain(s.domain)
       const lines = usdLines([
         request.gapOnly
-          ? { product: 'gap', domain: s.domain, own: s.domain, limit: request.limit }
-          : { product: 'domainSnapshot', domain: s.domain, limit: request.limit },
+          ? { product: 'gap', domain, own: domain, limit }
+          : { product: 'domainSnapshot', domain, limit },
       ])
       const { offer, maximumCents } = discoveryPrice({
         priceVersion: t.priceVersion,
-        channel: 'selfhost',
+        channel,
         currency: 'USD',
         eurPerUnit: t.eurPerUsd,
         lines,
       })
-      const budget = await budgetOf(tx, s)
       return {
         kind: 'competitor' as const,
         maximumCents,
-        lines: lines.map((l) => ({ ...l, currency: 'USD' as const })),
-        externalUsd: offer.purchase.total,
-        eurPerUsd: t.eurPerUsd,
+        lines: wallet ? [] : lines.map((l) => ({ ...l, currency: 'USD' as const })),
+        externalUsd: wallet ? null : offer.purchase.total,
+        eurPerUsd: wallet ? null : t.eurPerUsd,
         priceVersion: t.priceVersion,
         budget,
         blocked:
           budget.remainingCents !== null && maximumCents > budget.remainingCents
             ? ('budget' as const)
-            : null,
+            : wallet && !(await store.affordable(tx, s, maximumCents))
+              ? ('balance' as const)
+              : null,
         blocking: blockingOf(budget, maximumCents),
       }
     })

@@ -3,27 +3,10 @@
   min-width: 0;
   overflow-wrap: anywhere;
 }
-.brand-check .vis-explorer .actions > .sub {
-  font-size: 13px;
-}
-.brand-check .bc-ideas.data-columns {
-  align-items: stretch;
-}
-.brand-check .bc-ideas .panel-title,
 .brand-check .bc-report .panel-title {
   padding-inline: 20px;
   min-height: 53px;
   padding-block: 12px;
-}
-.brand-check .bc-ideas .feature-list .btn.row {
-  line-height: 1.35;
-  min-height: 61px;
-}
-.brand-check .bc-ideas .feature-list .btn.row:last-child {
-  border-radius: 0 0 var(--radius) var(--radius);
-}
-.bc-ideas.data-columns > .panel {
-  justify-content: flex-start;
 }
 .brand-check meter {
   appearance: none;
@@ -48,18 +31,11 @@
   background: var(--primary);
   border-radius: 4px;
 }
-.brand-check .bc-selection {
-  padding: 24px;
+.bc-form {
+  padding: 14px var(--pad);
   min-width: 0;
   display: grid;
-  gap: 18px;
-}
-.bc-selection .select {
-  max-width: min(100%, 520px);
-}
-.bc-selection h2 {
-  min-width: 0;
-  overflow-wrap: anywhere;
+  gap: 14px;
 }
 .bc-options {
   gap: 12px;
@@ -112,14 +88,6 @@
   padding: var(--pad);
 }
 @container (max-width:640px) {
-  .bc-preview,
-  .brand-check .bc-selection {
-    padding: 17px;
-  }
-  .bc-selection .bc-preview {
-    padding: 0;
-  }
-  .bc-selection .select,
   .bc-options .btn:not(.link) {
     width: 100%;
   }
@@ -130,16 +98,9 @@
   .bc-report > details > summary meter {
     display: none;
   }
-  .bc-preview > div {
-    gap: 8px;
-  }
 }
 @container (max-width:430px) {
-  .brand-check .bc-ideas .panel-title,
   .brand-check .bc-report .panel-title {
     padding-inline: 18px;
-  }
-  .brand-check .vis-explorer .actions.end > .sub {
-    font-size: 14px;
   }
 }

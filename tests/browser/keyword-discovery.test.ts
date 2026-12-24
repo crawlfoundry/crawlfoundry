@@ -6,7 +6,7 @@
 // CF_WEB_DIST serves a separately built web bundle (the shared dist stays untouched).
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { Page } from 'playwright'
+import type { Page, Request } from 'playwright'
 import { product } from './product.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { discovery, seed, topicIds, topicNames } from './keyword-discovery-fixture.ts'
@@ -484,7 +484,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await dialog.getByText('Abruf ungeklärt', { exact: true }).waitFor()
   await dialog.getByText('Reserviert', { exact: true }).waitFor()
   // Own provider access: costs are labeled as such, nothing charged yet shows a dash.
-  const charged = dialog.locator('.kd-receipt-facts div').filter({ hasText: 'Anbieterkosten' })
+  const charged = dialog.locator('.kd-receipt-facts div').filter({ hasText: 'Berechnet' })
   assert.equal((await charged.locator('dd').innerText()).trim(), '–')
   await shot(page, 'receipt-light')
   await verifyLayout(page, 'receipt')
@@ -605,7 +605,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   // Without Search Console data the card keeps its height and connects in place:
   // the connection dialog opens as a modal, the page stays.
   fake.limit.unconnected = true
-  await page.reload()
+  await page.goto(page.url())
   await fromConsole.getByText('Keine Daten aus der Search Console').waitFor()
   await level('unconnected')
   await fromConsole.getByRole('button', { name: 'Search Console verbinden' }).click()
@@ -622,18 +622,41 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await page.waitForURL((url) => url.pathname.endsWith('/keywords/r/7'))
   assert.deepEqual(fake.started.at(-1), [seed])
 
+  // Without a model the card for AI searches names the reason and cannot be chosen.
+  // The other purchases stay.
+  const byAi = cards.filter({ hasText: 'KI-Suchanfragen' })
+  const choice = main.locator('button.kd-card')
+  await choice.filter({ hasText: 'KI-Suchanfragen' }).waitFor()
+  fake.limit.noModels = true
+  await page.goto(page.url())
+  await byAi.getByText('Nicht verfügbar').waitFor()
+  await byAi.getByText('Diese Installation bietet dafür derzeit keine KI-Modelle').waitFor()
+  await choice.filter({ hasText: 'Verwandte' }).waitFor()
+  assert.equal(await choice.filter({ hasText: 'KI-Suchanfragen' }).count(), 0)
+  await verifyLayout(page, 'without models')
+  fake.limit.noModels = false
+
   // Leaving while a search still starts: the answer must not pull the app back.
   await page.getByRole('link', { name: 'Alle Recherchen' }).click()
   await page.waitForURL((url) => url.pathname.endsWith('/keywords'))
   fake.limit.slow = 1500
   const startedBefore = fake.started.length
   await field.fill(seed)
+  const starting = (request: Request) =>
+    request.method() === 'POST' && request.url().endsWith('/keyword-discovery/runs')
+  const answered = Promise.race([
+    page.waitForEvent('requestfinished', starting),
+    page.waitForEvent('requestfailed', starting),
+  ])
   await page.keyboard.press('Enter')
-  await page.getByRole('link', { name: 'Dashboard', exact: true }).click()
+  // The breadcrumb leads to the dashboard as well, so this uses the navigation.
+  await nav.getByRole('link', { name: 'Dashboard', exact: true }).click()
   await page.waitForURL((url) => !url.pathname.includes('/keywords'))
   const away = page.url()
   moves.length = 0
-  await page.waitForTimeout(5000)
+  // Left alone, the request may end before its answer. That one comes after the full delay.
+  await Promise.all([answered, page.waitForTimeout(fake.limit.slow)])
+  await page.waitForTimeout(500)
   assert.equal(fake.started.length, startedBefore + 1)
   assert.equal(page.url(), away)
   assert.deepEqual(moves, [])

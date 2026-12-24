@@ -8,7 +8,8 @@ import { displayDate, usePage } from './context.ts'
 import { type useCommand, useSiteQuery } from './feature-state.tsx'
 import { useOrderUpdates } from './keyword-orders.tsx'
 import { marketReceipt } from './market-library-data.ts'
-import { BudgetAmounts, euro, usd } from './order-money.tsx'
+import { BudgetAmounts, euro, unitPrice, usd, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { MarketRows, validRows } from './market-series-rows.tsx'
 import {
   reportHints,
@@ -49,7 +50,7 @@ function DirectReceipt({ order }: { order: MarketOrder }) {
     <>
       <dl className="confirmation">
         <dt>{t('odEstimate')}</dt>
-        <dd>{usd(externalUsd, locale)}</dd>
+        <dd>{usdCeiling(externalUsd, locale)}</dd>
         <dt>{t('odExternal')}</dt>
         <dd>
           <strong>{actualUsd == null ? missing : usd(actualUsd, locale)}</strong>
@@ -246,7 +247,7 @@ export function MarketPurchase({
   finish,
   report,
 }: Props) {
-  const { client, site, t, locale, feed, generation } = usePage()
+  const { client, site, t, locale, feed, generation, linked } = usePage()
   const [quote, show] = useState<MarketQuote | undefined>(retryQuote)
   const [expired, expire] = useState(false)
   const [refresh, setRefresh] = useState(false)
@@ -413,10 +414,12 @@ export function MarketPurchase({
   function renderConfirmation(quote: MarketQuote) {
     return expired || short ? (
       <>
-        <Notice
-          tone="amber"
-          title={t(expired ? 'koExpired' : quote.simulated ? 'koLimit' : 'mlOverBudget')}
-        />
+        <OwnLimit needed={expired ? undefined : quote.maximumCents} available={quote.availableCents}>
+          <Notice
+            tone="amber"
+            title={t(expired ? 'koExpired' : quote.simulated ? 'koLimit' : 'mlOverBudget')}
+          />
+        </OwnLimit>
         {!retryQuote && reviewButton(refresh)}
       </>
     ) : (
@@ -427,8 +430,10 @@ export function MarketPurchase({
           !quote.simulated && <p>{t('mlConsent', { host: quote.host })}</p>
         )}
         <Button icon="check" disabled={busy || !quote.maximumCents} onClick={confirm}>
-          {pricing
-            ? t(retryQuote ? 'mlReplayUsd' : 'mlBuyUsd', { price: usd(pricing.externalUsd, locale) })
+          {pricing && !linked
+            ? t(retryQuote ? 'mlReplayUsd' : 'mlBuyUsd', {
+                price: usdCeiling(pricing.externalUsd, locale),
+              })
             : t(retryQuote ? 'mlReplay' : quote.simulated ? 'mlTestBuy' : 'mlBuy', { price })}
         </Button>
       </>
@@ -453,14 +458,14 @@ export function MarketPurchase({
         {pricing && (
           <>
             <dt>{t('mlBase')}</dt>
-            <dd>{usd(pricing.baseUsd, locale)}</dd>
+            <dd>{unitPrice(pricing.baseUsd, locale)}</dd>
             <dt>{t('mlPerRow')}</dt>
             <dd>
-              {quote.rows.toLocaleString(locale)} × {usd(pricing.rowUsd, locale)}
+              {quote.rows.toLocaleString(locale)} × {unitPrice(pricing.rowUsd, locale)}
             </dd>
             <dt>{t('mlEstimatedTotal')}</dt>
             <dd>
-              <strong>{usd(pricing.externalUsd, locale)}</strong>
+              <strong>{usdCeiling(pricing.externalUsd, locale)}</strong>
             </dd>
             <BudgetAmounts budget={{ maximumCents: quote.maximumCents, eurPerUsd: pricing.eurPerUsd }} />
           </>
@@ -482,7 +487,7 @@ export function MarketPurchase({
       </dl>
       <p className="sub">
         {pricing
-          ? t('mlUsdBilling')
+          ? t('mlUsdBilling') + ' ' + t('odRounding')
           : quote.simulated
             ? t('mlTestBudget', { host: quote.host })
             : t('mlDirectBilling')}

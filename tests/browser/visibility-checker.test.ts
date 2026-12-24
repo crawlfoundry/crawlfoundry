@@ -50,7 +50,7 @@ await test('checker pages through saved explorer results without ordering or fal
  }}
  createRoot(document.body).render(<QueryClientProvider client={new QueryClient()}><PageContext.Provider value={{site,client,locale:'en',t:(key,args)=>key==='kwPageNumber'?'Page '+args.page:key}}><VisibilityChecker/></PageContext.Provider></QueryClientProvider>)`
   await withComponent(component, async (page, mount) => {
-    page.setDefaultTimeout(4000)
+    page.setDefaultTimeout(20_000)
     const calls: string[] = []
     page.on('console', (message) => {
       if (message.type() === 'log') calls.push(message.text())

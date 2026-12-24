@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import { AssetPath, ProofPath, auditPageLimit } from './fetch.ts'
+import { AssetPath, ProofPath, ownedPageLimit } from './fetch.ts'
 
 // The fetch boundary owns path safety. Keep the previous entry point readable.
 export { AssetPath, ProofPath }
@@ -21,7 +21,7 @@ export const thinContentWords = 150
 const peerCount = z
   .int()
   .positive()
-  .max(auditPageLimit - 1)
+  .max(ownedPageLimit - 1)
 const fields = z.enum(['title', 'description', 'h1', 'content'])
 const peer = z.strictObject({
   path: ProofPath,

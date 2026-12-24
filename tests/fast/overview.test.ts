@@ -3,34 +3,15 @@ import { test } from 'node:test'
 import { Connection } from '@crawlfoundry/contracts/sources'
 import { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { translator } from '../../apps/web/src/messages.ts'
-import { overviewMetrics, trend, change } from '../../apps/web/src/overview-metrics.ts'
-import { overviewTiles } from '../../apps/web/src/overview-data.ts'
+import { missingAreas, overviewTiles } from '../../apps/web/src/overview-data.ts'
 
 const t = translator('de')
-
-await test('the overview never invents a baseline or draws across a gap in daily measurements', () => {
-  assert.equal(change(19, 0), undefined)
-  assert.equal(change(0, 5), -100)
-  assert.equal(change(null, 4), undefined)
-  assert.equal(change(6, 10, true), 4)
-  const period = { from: '2026-03-31', to: '2026-04-01' }
-  const day = { date: period.from, count: 0 }
-  const last = { date: period.to, count: 2 }
-  const read = (d: { count: number | null }) => d.count
-  assert.deepEqual(trend({ period, days: [day, last] }, read), [0, 2])
-  assert.deepEqual(trend({ period, days: [day] }, read), [])
-  assert.deepEqual(trend({ period, days: [day, day] }, read), [])
-  assert.deepEqual(trend({ period, days: [day, { ...last, count: null }] }, read), [])
-})
 
 await test('only admitted tools appear and unavailable visitor counts stay unknown', () => {
   const site = { latest: null, modules: ['monitoring' as const] }
   const empty = {}
   assert.deepEqual(Object.keys(overviewTiles(t, 'de', site, empty)), ['monitoring', 'audit'])
-  assert.deepEqual(
-    overviewMetrics(t, 'de', site, empty).map((m) => m.area),
-    ['monitoring', 'audit'],
-  )
+  assert.deepEqual(missingAreas(overviewTiles(t, 'de', site, empty)), ['audit', 'monitoring'])
   const traffic = Connection.parse({
     id: crypto.randomUUID(),
     provider: 'cloudflare',
@@ -58,10 +39,6 @@ await test('only admitted tools appear and unavailable visitor counts stay unkno
     },
   })
   const data = { traffic }
-  const [kpi] = overviewMetrics(t, 'de', site, data)
-  assert.equal(kpi?.title, 'Besuche')
-  assert.equal(kpi?.value, 0)
-  assert.equal(kpi?.change, undefined)
   const card = overviewTiles(t, 'de', site, data).monitoring
   assert.ok(card && typeof card !== 'string')
   assert.equal(card.value, null)
@@ -87,7 +64,7 @@ await test('a linked property awaiting search data shows neither invented clicks
   })
   const data = { search }
   assert.equal(overviewTiles(t, 'de', site, data).googleSearch, t('ovFirstGoogle'))
-  assert.equal(overviewMetrics(t, 'de', site, data)[0]?.value, null)
+  assert.ok(!missingAreas(overviewTiles(t, 'de', site, data)).includes('googleSearch'))
 })
 
 await test('a completed audit reports its measured pages and findings, with no synthetic score', () => {
@@ -107,11 +84,6 @@ await test('a completed audit reports its measured pages and findings, with no s
   })
   const site = { latest }
   const data = {}
-  const metrics = overviewMetrics(t, 'de', site, data)
-  assert.deepEqual(
-    metrics.map((m) => [m.title, m.value]),
-    [['Geprüfte Seiten', 3]],
-  )
   const tile = overviewTiles(t, 'de', site, data).audit
   assert.ok(tile && typeof tile !== 'string')
   assert.equal(tile.value, 5)
@@ -120,4 +92,20 @@ await test('a completed audit reports its measured pages and findings, with no s
     tile.rows.map((row) => row[1]),
     [2, 3, 3],
   )
+})
+
+await test('a failed read counts neither as set up nor as missing, and rankings follow saved keywords', () => {
+  const modules = ['keywords' as const, 'competition' as const]
+  const site = { latest: null, modules }
+  const failed = overviewTiles(t, 'de', site, { unavailable: ['keywords'] })
+  assert.equal(failed.keywords, t('scFailed'))
+  assert.deepEqual(missingAreas(failed), ['audit', 'competition'])
+  assert.deepEqual(missingAreas(overviewTiles(t, 'de', site, {})), [
+    'audit',
+    'keywords',
+    'rankings',
+    'competition',
+  ])
+  const saved = { audit: null, keywords: { value: 3, unit: '', rows: [] }, rankings: null }
+  assert.deepEqual(missingAreas(saved), ['rankings', 'audit'])
 })

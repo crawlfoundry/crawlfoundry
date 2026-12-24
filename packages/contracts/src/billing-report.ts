@@ -23,8 +23,19 @@ export type BillingRequest = z.infer<typeof BillingRequest>
 const line = z
   .strictObject({
     date: z.iso.date(),
-    service: z.enum(['audit', 'market', ...Measurement.options]),
-    basis: z.enum(['platform', 'direct', 'unpriced']),
+    service: z.enum([
+      'audit',
+      'market',
+      'visibility',
+      'agent',
+      'discovery',
+      'area',
+      'brief',
+      ...Measurement.options,
+    ]),
+    // undelivered: the supplier billed an answer that never arrived as data. The
+    // organization carries it, it never reaches the customer amount.
+    basis: z.enum(['platform', 'direct', 'undelivered', 'unpriced']),
     priceVersion: z.int().positive(),
     count: z.int().positive(),
     costEur: z
@@ -46,6 +57,7 @@ export const BillingReport = MonthlyUsage.extend({
   markupBps: BillingRequest.shape.markupBps,
   baseCents: Cents,
   totalCents: Cents,
+  undeliveredCents: Cents,
 }).refine(
   (report) =>
     report.totalCents >= report.baseCents &&

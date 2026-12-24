@@ -1,0 +1,167 @@
+import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import type { DiscoveryQuote } from '@crawlfoundry/contracts/keyword-discovery'
+import { discoveryRunner, keywordDiscoveryService } from '@crawlfoundry/core'
+import { installationMeter, providerHub } from '@crawlfoundry/core/provider-settings'
+import type { ProviderRequest, Transport } from '@crawlfoundry/core/providers'
+import { agreedCloud } from '../cloud-purchase.ts'
+import { priceReply } from '../dataforseo-rates.ts'
+import { code, overview } from './keyword-discovery-fixture.ts'
+
+await test('the Cloud sells keyword research from the balance', async () => {
+  await using resources = new AsyncDisposableStack()
+  const cloud = await agreedCloud(resources)
+  const { app, worker, owner, a, org, other, foreignOrg, profile, cash, wallet, hosted, paid } = cloud
+  const autocomplete = () => ({ direct: 'google-web' as const })
+  const posts: string[] = []
+  let answer: 'reply' | 'lost' = 'reply'
+  const dataforseo: Transport = (request: ProviderRequest) => {
+    if (request.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
+    if (request.url.endsWith('/id_list')) return Promise.reject(new Error('No receipt yet'))
+    posts.push(new URL(request.url).pathname.split('/').at(-2) ?? '')
+    return answer === 'lost'
+      ? Promise.reject(new Error('Lost supplier response'))
+      : Promise.resolve(overview(request))
+  }
+  const send = {
+    dataforseo,
+    autocomplete: (request: ProviderRequest) => {
+      const q = new URL(request.url).searchParams.get('q') ?? ''
+      return Promise.resolve(JSON.stringify([q, [q + ' test', q + ' 2026']]))
+    },
+  }
+  const shop = providerHub(app, undefined, { hosted: { scope: profile, supplier: hosted } })
+  const discovery = keywordDiscoveryService(app, {
+    profile: () => shop.profile(),
+    autocomplete,
+    meter: installationMeter(app),
+    channel: () => 'cloud',
+    hosted: shop.hosted,
+    send,
+  })
+  const hub = providerHub(worker, undefined, { hosted: { scope: profile, supplier: paid } })
+  const runner = discoveryRunner(worker, {
+    profile: () => hub.profile(),
+    supplier: hub.supplier,
+    autocomplete,
+    meter: installationMeter(worker),
+    send,
+  })
+  const drain = async () => {
+    for (let i = 0; i < 50; i++) if (!(await runner.step())) return
+    throw new Error('Research did not settle')
+  }
+  await discovery.create(owner, a, {
+    seeds: ['Kaffeemaschine', 'Espressomaschine', 'Filterkaffee', 'Kaffeebohnen'],
+    market: 'DE',
+    language: 'de',
+    groups: ['base'],
+  })
+  await drain()
+  const related = (seed: string, actor = owner) =>
+    discovery.quote(actor, a, 1, { kind: 'related', modes: ['related'], seeds: [seed], limit: 10 })
+  const confirm = (q: DiscoveryQuote, key = randomUUID(), maximumCents: number = q.maximumCents) =>
+    discovery.confirm(owner, a, 1, key, {
+      id: q.id,
+      maximumCents: maximumCents as never,
+      priceVersion: q.priceVersion,
+      confirmed: true,
+    })
+  const task = async (id: string) =>
+    (
+      await cash.query<{ state: string; maximum: number; charged: number | null; held: number }>(
+        `SELECT state,maximum_cents AS maximum,charged_cents AS charged,held_cents AS held
+         FROM data.discovery_task WHERE id=$1`,
+        [id],
+      )
+    ).rows[0]
+
+  // No switch, no agreement, no price.
+  assert.equal(await code(() => related('Kaffeemaschine')), 'unavailable')
+  await cloud.sell(true)
+  assert.equal(await code(() => related('Kaffeemaschine')), 'unavailable')
+  await cloud.agree()
+
+  // The buyer sees one price and never what we pay.
+  const first = await related('Kaffeemaschine')
+  assert.equal(first.payer, 'wallet')
+  assert.equal(first.walletCents, first.maximumCents)
+  assert.deepEqual([first.externalUsd, first.eurPerUsd, first.lines], [null, null, []])
+  assert.equal(first.blocked, null)
+  assert.notEqual(await code(() => confirm(first, randomUUID(), first.maximumCents - 1)), 'ok')
+  const key = randomUUID()
+  await confirm(first, key)
+  await confirm(first, key)
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: first.maximumCents })
+  await drain()
+  await drain()
+  assert.equal(posts.length, 1)
+  // The reply costs 0.0125 USD: 1.875 cents with the markup, rounded up once.
+  const done = await task(first.id)
+  assert.deepEqual([done?.state, done?.charged, done?.held], ['completed', 2, 0])
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+  assert.deepEqual(await cloud.spent(first.id), [{ kind: 'paid', cents: 2 }])
+  assert.equal((await cash.query('SELECT FROM app.provider_usage')).rowCount, 0)
+
+  // The operator reconciles the supplier invoice with the balance of the customer.
+  const period = {
+    organization: org,
+    workspace: a,
+    fromMs: Date.now() - 600000,
+    untilMs: Date.now() + 1000,
+  }
+  assert.partialDeepStrictEqual(
+    await cloud.call({ action: 'check-invoice', email: 'owner@demo.example', ...period }),
+    {
+      wallet: true,
+      orders: [{ valid: true, pending: false, reserved: 2, charged: 2, captured: 2, operator: 2 }],
+    },
+  )
+
+  // The price stays visible when the balance is too low.
+  await cash.query("SELECT billing.purchase_reserve($1,'audit',$2,$3,997,2,$4)", [
+    org,
+    randomUUID(),
+    owner.subject,
+    Date.now(),
+  ])
+  const short = await related('Espressomaschine')
+  assert.equal(short.blocked, 'balance')
+  assert.equal(await code(() => confirm(short)), 'limit_reached')
+  assert.equal(posts.length, 1)
+  await cash.query(
+    `SELECT billing.purchase_settle($1,'audit',source_id,0,$2) FROM billing.ledger_event
+     WHERE kind='reserve' AND cents=997`,
+    [org, Date.now()],
+  )
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+
+  // A lost answer is never bought again. The hold ends after a day.
+  answer = 'lost'
+  const lost = await related('Filterkaffee')
+  await confirm(lost)
+  await drain()
+  assert.equal(posts.length, 2)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: lost.maximumCents })
+  await cash.query('UPDATE data.discovery_task SET held_until=1 WHERE id=$1', [lost.id])
+  await runner.sweep()
+  await drain()
+  assert.equal(posts.length, 2)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+  answer = 'reply'
+
+  // A foreign member finds nothing and the other organization pays nothing.
+  assert.equal(await code(() => related('Kaffeemaschine', other)), 'not_found')
+  assert.deepEqual(await wallet(foreignOrg), { balance: 0, reserved: 0 })
+
+  // The switch stops what was accepted but not sent.
+  const waiting = await related('Kaffeebohnen')
+  await confirm(waiting)
+  await cloud.sell(false)
+  await drain()
+  assert.equal(posts.length, 2)
+  assert.equal((await task(waiting.id))?.charged, 0)
+  assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+  assert.equal(await code(() => related('Kaffeebohnen')), 'unavailable')
+})

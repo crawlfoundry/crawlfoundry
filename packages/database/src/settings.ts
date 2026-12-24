@@ -31,7 +31,7 @@ export async function blockedContact(tx: Tx, s: Scope, reason: 'provider' | 'rig
 }
 export async function save(tx: Tx, s: Scope, p: Preferences) {
   const result = await tx.execute(
-    sql`SELECT app.save_preferences(${s.site},${p.revision},${p.name},${p.market},${p.language},${p.pageLimit}) AS saved`,
+    sql`SELECT app.save_preferences(${s.site},${p.revision},${p.name},${p.market},${p.language},${p.pageLimit},${JSON.stringify(p.crawl)}::jsonb) AS saved`,
   )
   if (result.rows[0]?.saved !== true) return undefined
   return preferences(tx, s)

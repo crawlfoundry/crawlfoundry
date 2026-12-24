@@ -11,6 +11,7 @@ import { LoadProblem } from './evidence.tsx'
 import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { ToastLine, type Toast } from './keyword-discovery-buy.tsx'
 import { rangeOptions } from './period-range.ts'
+import { useRankingExport } from './rankings-export.tsx'
 import { Overview } from './rankings-overview.tsx'
 import {
   exportQuery,
@@ -89,6 +90,16 @@ export function Rankings() {
   // guessed them would fold its title away and then lose them again.
   const tools = summary.isError || (ready && !empty)
   const progress = measure.progress
+  const output = useRankingExport(r, {
+    query,
+    filtered,
+    total,
+    table: tab === 'keywords' ? table.data : undefined,
+    // The other tabs list something else.
+    offered: tools && (tab === 'keywords' ? !!table.data : tab === 'overview' && !search.ansicht),
+    // Without market data the page shows its empty state.
+    blocked: !!provider && !summary.data?.current.measured,
+  })
   const device = (
     <span className="segment rk-device" role="group" aria-label={t('rkDevice')}>
       {(['desktop', 'mobile'] as const).map((d) => (
@@ -152,7 +163,13 @@ export function Rankings() {
         icon={measure.busy ? 'loading' : 'refresh'}
         className="rk-price-button"
         disabled={!measure.allowed || measure.busy || !matches}
-        title={filtered ? t('rkMeasureMatchesHint', { count: matches ?? 0 }) : undefined}
+        // A tight head hides name and price, the hint keeps both.
+        title={[
+          filtered ? t('rkMeasureMatchesHint', { count: matches ?? 0 }) : t('rkMeasure'),
+          price !== undefined && priceText(price, locale, t),
+        ]
+          .filter(Boolean)
+          .join(' · ')}
         onClick={() => measure.start.query(exportQuery(query), measure.approve(price))}
       >
         <span className="rk-head-label">
@@ -215,11 +232,20 @@ export function Rankings() {
           )
         }
         actions={
-          site.canStart &&
           tools && (
-            <Button variant="primary" icon="plus" onClick={() => setAdding(true)}>
-              <span className="rk-head-label">{t('rkKeywords')}</span>
-            </Button>
+            <>
+              {output.button}
+              {site.canStart && (
+                <Button
+                  variant="primary"
+                  icon="plus"
+                  title={t('rkAddTitle')}
+                  onClick={() => setAdding(true)}
+                >
+                  <span className="rk-head-label">{t('rkKeywords')}</span>
+                </Button>
+              )}
+            </>
           )
         }
         status={
@@ -276,7 +302,14 @@ export function Rankings() {
               ask={provider.ask}
             />
           ) : tab === 'keywords' ? (
-            <KeywordsTab r={r} summary={summary.data} measure={measure} table={table} fit={fit} />
+            <KeywordsTab
+              r={r}
+              summary={summary.data}
+              measure={measure}
+              table={table}
+              picked={output.picked}
+              fit={fit}
+            />
           ) : tab === 'pages' ? (
             <RankingPages r={r} fit={fit} />
           ) : tab === 'serp' ? (
@@ -284,24 +317,34 @@ export function Rankings() {
           ) : tab === 'rivals' ? (
             <RankingRivals r={r} fit={fit} />
           ) : (
-            <OverviewTab r={r} summary={summary.data} measure={measure} table={table} />
+            <OverviewTab
+              r={r}
+              summary={summary.data}
+              measure={measure}
+              table={table}
+              picked={output.picked}
+            />
           )}
         </>
       )}
       {adding && <AddDialog r={r} measure={measure} close={() => setAdding(false)} />}
+      {output.dialog}
       {runs && <RunsDialog r={r} measure={measure} close={() => setRuns(false)} />}
       {measure.elements}
     </div>
   )
 }
 
+// The page keeps the ticked rows, because its export dialog needs them too.
+type Picked = ReturnType<typeof useRankingExport>['picked']
+
 // Everything the keyword table needs on any tab: selection with prices,
-// bulk changes, export, saved views, the detail and their messages.
-function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof useTable>) {
+// bulk changes, saved views, the detail and their messages.
+function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof useTable>, picked: Picked) {
   const { t, locale, search, go, path, site, client, generation } = usePage()
   const queries = useQueryClient()
   const [detail, setDetail] = useState<{ rows: RankingRow[]; index: number }>()
-  const [selection, select] = useState<Set<string>>(new Set())
+  const { selection, select } = picked
   // The preview and the binding request use the same known row revisions.
   const versions = new Map(
     [...(table.data?.items ?? []), ...(detail?.rows ?? [])].map((row) => [row.id, row.version]),
@@ -351,18 +394,6 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
       setProblem(error)
     }
   }
-  async function exportCsv() {
-    const text = await r.api.exportCsv(exportQuery(query)).catch((error: unknown) => {
-      setProblem(error)
-      return ''
-    })
-    if (!text) return
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv' }))
-    link.download = 'rankings.csv'
-    link.click()
-    URL.revokeObjectURL(link.href)
-  }
   const open = (rows: RankingRow[], index: number) => setDetail({ rows, index })
   // A keyword from a chart: its row comes from the table page or a search for it.
   const openKeyword = (keyword: { id: string; phrase: string }) => {
@@ -393,9 +424,7 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
       : undefined,
     measurePrice: selectionPrice,
     canEdit,
-    exportCsv: () => {
-      exportCsv().catch(() => undefined)
-    },
+    exportSelection: picked.export,
     bulk: (change: { type: 'tag'; list: string } | { type: 'untrack' }) => {
       bulk(change, [...selection]).catch(() => undefined)
     },
@@ -487,13 +516,15 @@ function OverviewTab({
   summary,
   measure,
   table,
+  picked,
 }: {
   r: Model
   summary: RankingSummary
   measure: Measure
   table: ReturnType<typeof useTable>
+  picked: Picked
 }) {
-  const work = useKeywordWork(r, measure, table)
+  const work = useKeywordWork(r, measure, table, picked)
   return (
     <>
       {work.notice}
@@ -516,16 +547,18 @@ function KeywordsTab({
   summary,
   measure,
   table,
+  picked,
   fit,
 }: {
   r: Model
   summary: RankingSummary
   measure: Measure
   table: ReturnType<typeof useTable>
+  picked: Picked
   fit: Fit
 }) {
   const { search, go, path } = usePage()
-  const work = useKeywordWork(r, measure, table)
+  const work = useKeywordWork(r, measure, table, picked)
   const { counts } = useCounts(r, summary)
   const layout: Layout =
     search.rkLayout === 'heatmap' ? 'heatmap' : search.rkLayout === 'streuung' ? 'scatter' : 'table'

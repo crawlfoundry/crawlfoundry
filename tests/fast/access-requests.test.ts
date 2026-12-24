@@ -35,6 +35,7 @@ const view = TeamView.parse({
   ],
   members: [],
   invitations: [],
+  mail: false,
 })
 const site = (workspaceId: string) => ({ kind: 'site' as const, workspaceId: workspaceId as never })
 const current = (

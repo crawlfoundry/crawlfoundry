@@ -36,7 +36,6 @@ export function ContentEmpty() {
   return (
     <EmptyState
       state={site.canStart ? 'start' : 'locked'}
-      height={440}
       backdrop={
         <GhostTable
           label={t('ctTitle')}

@@ -23,6 +23,8 @@ import type {
   RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import { normalizeDomainInput } from './domain-input.ts'
 import { errorLabel } from './api.ts'
 import { hundredths } from './billing-report-data.ts'
 import { displayDate, usePage } from './context.ts'
@@ -41,7 +43,8 @@ import { useProfileApi } from './domain-profile-api.ts'
 import { formatDay } from './analytics-labels.ts'
 import { Market } from '@crawlfoundry/contracts/keywords'
 import { orgApi } from './organization-api.ts'
-import { cost, decimal, euro, usd } from './order-money.tsx'
+import { cost, decimal, euro, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { CancelOrder } from './order-cancel.tsx'
 import { blockedPrice, changedPrice, useDiscoveryCheckout } from './keyword-discovery-checkout.ts'
 import { usePurchasePreference } from './purchase-preference.ts'
@@ -118,7 +121,8 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
   }, [number, discovery.scope, run?.id])
   function orderText(order: DiscoveryOrder) {
     const price = euro(order.chargedCents ?? order.maximumCents, locale)
-    if (order.state === 'failed') return t('kdOrderFailed')
+    if (order.state === 'failed')
+      return order.chargedCents ? t('kdOrderFailedCharged', { price }) : t('kdOrderFailed')
     if (order.state === 'unresolved')
       return order.heldUntil
         ? t('kdOrderUnresolved', {
@@ -201,12 +205,14 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
         />
       )}
       {problem !== undefined && (
-        <Notice
-          alert
-          tone="red"
-          title={t(errorLabel(problem))}
-          action={<Button onClick={() => setProblem(undefined)}>{t('close')}</Button>}
-        />
+        <OwnLimit error={problem} close={() => setProblem(undefined)}>
+          <Notice
+            alert
+            tone="red"
+            title={t(errorLabel(problem))}
+            action={<Button onClick={() => setProblem(undefined)}>{t('close')}</Button>}
+          />
+        </OwnLimit>
       )}
       {toast && (
         <ToastLine
@@ -322,12 +328,7 @@ function BuyDialog({
   // The server lists only the standard models, one per maker.
   const standard = list
   const selected = standard.map(modelId)
-  const validDomain = WebsiteDomain.safeParse(
-    domain
-      .trim()
-      .toLowerCase()
-      .replace(/^www\./, ''),
-  )
+  const validDomain = WebsiteDomain.safeParse(marketDomain(normalizeDomainInput(domain) ?? ''))
   // Rankings of the competitor that other areas already saved.
   const known = useKnownRankings(kind === 'competitor' ? validDomain.data : undefined, run)
   function buildRequest(): QuoteDiscovery | undefined {
@@ -378,6 +379,8 @@ function BuyDialog({
   const price = current ? euro(current.maximumCents, locale) : undefined
   const rest = current?.budget.remainingCents ?? null
   const blocked = current && blockedPrice(current)
+  // The operator has not enabled the purchase, and nothing stored replaces it.
+  const off = current?.blocked === 'unavailable'
   const nothing = current && current.purchased === 0 && current.maximumCents === 0
   const blocking = current?.blocked === 'budget' ? current.blocking : null
   // Raising happens in place: a small modal, then back to this confirmation.
@@ -395,7 +398,8 @@ function BuyDialog({
     )
   function renderOrder() {
     return (
-      current && (
+      current &&
+      !off && (
         <div className="kd-order">
           <span className={'tile ' + (blocked ? 'amber' : 'teal')}>
             <Icon name={icons[kind]} />
@@ -410,12 +414,14 @@ function BuyDialog({
                   : t('kdPricePreview')}
               {current.externalUsd &&
                 current.eurPerUsd &&
-                ` · ${usd(current.externalUsd, locale)} · 1 USD = ${decimal(current.eurPerUsd, locale)} EUR`}
+                ` · ${usdCeiling(current.externalUsd, locale)} · 1 USD = ${decimal(current.eurPerUsd, locale)} EUR`}
             </span>
           </div>
           <span className="kd-price">
             <b>{price}</b>
-            <span className="sub">{t('kdOperatorCost')}</span>
+            <span className="sub">
+              {t(current.payer === 'wallet' ? 'kdFromBalance' : 'kdOperatorCost')}
+            </span>
           </span>
         </div>
       )
@@ -423,18 +429,23 @@ function BuyDialog({
   }
 
   function renderBudgetWarning() {
+    if (off) return <p className="kd-short">{t('kdCompetitorOff')}</p>
+    if (current?.blocked === 'balance')
+      return <p className="kd-short">{t('kdBalanceShort', { price: price ?? '' })}</p>
     return (
       current &&
       blocked && (
-        <p className="kd-short">
-          {rest === null
-            ? t('kdLimitReached', { price: price ?? '' })
-            : t('kdBudgetShort', { price: price ?? '', rest: euro(rest, locale) })}{' '}
-          {blocking && t(limitNames[blocking.scope][blocking.period])}
-          {blocking?.resetsAt != null &&
-            ' ' + t('kdLimitResets', { date: displayDate(blocking.resetsAt, locale) })}{' '}
-          {!blocking?.canRaise && t(whoRaises(blocking))}
-        </p>
+        <OwnLimit needed={current.maximumCents} available={rest}>
+          <p className="kd-short">
+            {rest === null
+              ? t('kdLimitReached', { price: price ?? '' })
+              : t('kdBudgetShort', { price: price ?? '', rest: euro(rest, locale) })}{' '}
+            {blocking && t(limitNames[blocking.scope][blocking.period])}
+            {blocking?.resetsAt != null &&
+              ' ' + t('kdLimitResets', { date: displayDate(blocking.resetsAt, locale) })}{' '}
+            {!blocking?.canRaise && t(whoRaises(blocking))}
+          </p>
+        </OwnLimit>
       )
     )
   }
@@ -533,7 +544,11 @@ function BuyDialog({
             change={setSkipSmall}
           />
         )}
-        {error !== undefined && <Notice tone="red" alert title={t(errorLabel(error))} />}
+        {error !== undefined && (
+          <OwnLimit error={error}>
+            <Notice tone="red" alert title={t(errorLabel(error))} />
+          </OwnLimit>
+        )}
         {renderActions()}
       </div>
     </Dialog>
@@ -545,6 +560,7 @@ const limitNames: Record<DiscoveryLimit['scope'], Record<DiscoveryLimit['period'
   installation: { daily: 'kdLimitHost', monthly: 'kdLimitHost', lifetime: 'kdLimitHost' },
   host: { daily: 'kdLimitHost', monthly: 'kdLimitHost', lifetime: 'kdLimitHost' },
   person: { daily: 'kdLimitOther', monthly: 'kdLimitOther', lifetime: 'kdLimitOther' },
+  member: { daily: 'kdLimitMember', monthly: 'kdLimitMember', lifetime: 'kdLimitMember' },
   customer: { daily: 'kdLimitOther', monthly: 'kdLimitOther', lifetime: 'kdLimitOther' },
   workspace: { daily: 'kdLimitOther', monthly: 'kdLimitOther', lifetime: 'kdLimitOther' },
 }
@@ -697,7 +713,10 @@ function orderLine(
       })
     }
     case 'competitor':
-      return t('kdLineCompetitor', { domain: request.domain, count: request.limit ?? 500 })
+      return t('kdLineCompetitor', {
+        domain: request.domain,
+        count: quote.purchased || quote.reused,
+      })
     case 'fanout':
       return quote.subjects.length && request.keys
         ? t('kdLineFanoutSelected', {
@@ -811,7 +830,7 @@ function ReceiptDialog({
                     </span>
                   </span>
                   <span className="kd-receipt-price">
-                    <b title={t('kdOperatorCost')}>
+                    <b title={t(order.chargedCents === null ? 'kdReceiptMaximum' : 'kdReceiptCharged')}>
                       {order.state === 'cancelled' && order.chargedCents !== null
                         ? order.chargedCents === 0
                           ? t('koNothingCharged')

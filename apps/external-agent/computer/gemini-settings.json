@@ -1,0 +1,20 @@
+{
+  "general": { "enableAutoUpdate": false },
+  "privacy": { "usageStatisticsEnabled": false },
+  "telemetry": { "enabled": false },
+  "security": {
+    "disableYoloMode": true,
+    "folderTrust": { "enabled": false },
+    "auth": { "selectedType": "gemini-api-key", "enforcedType": "gemini-api-key" }
+  },
+  "model": { "maxSessionTurns": 60 },
+  "tools": { "core": [] },
+  "mcp": { "allowed": ["crawlfoundry"] },
+  "mcpServers": {
+    "crawlfoundry": {
+      "httpUrl": "http://gate:8700/mcp",
+      "headers": { "Authorization": "Bearer ${CF_RUN_TOKEN}" },
+      "trust": true
+    }
+  }
+}

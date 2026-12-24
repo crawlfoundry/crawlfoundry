@@ -4,6 +4,7 @@ import { Day } from './analytics.ts'
 import { Description, Market, PublicPage } from './keywords.ts'
 import { periodSteps } from './monitoring.ts'
 import { WebsiteDomain } from './settings.ts'
+import { MarketDomain, secondLevel } from './market-domain.ts'
 import { LinkAttribute, LinkPosition, LinkType } from './documents.ts'
 import { MarketPreviewId } from './market-orders.ts'
 import { LinkReportType } from './market-reports.ts'
@@ -17,7 +18,7 @@ const score = z.int().min(0).max(100)
 const span = z.literal(periodSteps)
 
 export const BacklinkQuery = z.strictObject({
-  domain: WebsiteDomain,
+  domain: MarketDomain,
   span,
   // An earlier day to read the situation as of. Absent means today.
   at: Day.optional(),
@@ -37,6 +38,9 @@ export function pageKey(url: string) {
 // (supplier rate card differs from the catalogue), tariff (area not enabled by the
 // operator), account (login refused or account suspended), busy (account check
 // throttled or unanswered, try again). unfunded marks older orders without reason.
+// expired: its turn did not come within a day. revoked: access, module or session
+// ended first. undelivered: the supplier answered, but the report was not stored.
+// declined: Crawl Foundry did not accept the purchase, nothing was reserved there.
 // SQL check: jobs.market_order market_failure.
 export const marketFailureFamily = {
   unfunded: 'user',
@@ -49,6 +53,10 @@ export const marketFailureFamily = {
   rates: 'operator',
   account: 'operator',
   busy: 'transient',
+  expired: 'transient',
+  revoked: 'user',
+  undelivered: 'internal',
+  declined: 'transient',
 } as const
 export const MarketFailure = reasonEnum(marketFailureFamily)
 export type MarketFailure = z.infer<typeof MarketFailure>
@@ -393,41 +401,6 @@ export const directStartCents = 10
 
 // ---------------------------------------------------------------- entry (docs/backlinks.md)
 
-const secondLevel = new Set([
-  'co.uk',
-  'org.uk',
-  'ac.uk',
-  'gov.uk',
-  'me.uk',
-  'ltd.uk',
-  'plc.uk',
-  'co.at',
-  'or.at',
-  'ac.at',
-  'gv.at',
-  'com.au',
-  'net.au',
-  'org.au',
-  'co.nz',
-  'co.jp',
-  'ne.jp',
-  'or.jp',
-  'com.br',
-  'com.mx',
-  'com.tr',
-  'co.za',
-  'co.in',
-  'com.cn',
-  'com.tw',
-  'com.hk',
-  'com.sg',
-  'co.kr',
-  'com.ar',
-  'com.es',
-  'com.pl',
-  'co.il',
-  'com.ua',
-])
 // The key of one referring domain across all sources: the registrable domain in
 // lower case and punycode, without www and a trailing dot. Accepts a host or an address.
 export function domainKey(value: string): string | undefined {

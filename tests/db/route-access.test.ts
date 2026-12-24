@@ -1,0 +1,201 @@
+import assert from 'node:assert/strict'
+import { globSync, readFileSync } from 'node:fs'
+import { test } from 'node:test'
+import { setup } from '../setup.ts'
+import { people, signIn, undoing, type Person } from './route-access-fixture.ts'
+import { routeObjects } from './route-access-objects.ts'
+import { requests, type RouteRequest } from './route-access-requests.ts'
+import { accessServer } from './route-access-server.ts'
+import { gaps, table, unfinished } from './route-access-table.ts'
+
+// Every route the server registers, asked by everyone who can stand in front of it. The
+// expectations are in route-access-table.ts, one valid request per route is in
+// route-access-requests.ts. Writes run to their end and are rolled back.
+
+type Reply = { status: number; error: string }
+
+const rows = new Map(table.flatMap((row) => row.routes.map((key) => [key, row.who] as const)))
+const routeOf = (key: string) => key.replace(/ \(.+\)$/, '')
+const refused = (reply: Reply) => [401, 403, 404].includes(reply.status)
+// An answer from behind the check, also "conflict" or "unavailable". An invalid request
+// proves nothing and an error even less.
+const passed = (reply: Reply) => !refused(reply) && reply.status !== 400 && reply.status !== 500
+const show = (reply: Reply) => String(reply.status) + (reply.error && ' ' + reply.error)
+
+await test('access to every route', async (ctx) => {
+  await using t = await setup()
+  const sessions = await signIn(t)
+  const { db, state } = undoing(t.app)
+  // Closed before the database, also after a failure. An open server keeps the process alive.
+  await using servers = new AsyncDisposableStack()
+  const full = await accessServer(t, db, sessions, 'full')
+  servers.defer(() => full.close())
+  const objects = await routeObjects(t, sessions, full.send)
+  const connect = await accessServer(t, db, sessions, 'connect')
+  servers.defer(() => connect.close())
+  const samples = requests(objects)
+  const registered = new Set([...full.routes, ...connect.routes])
+  // Path parameters are taken by name from the prepared objects.
+  const named = Object.fromEntries(
+    Object.entries(objects).filter((entry): entry is [string, string] => typeof entry[1] === 'string'),
+  )
+
+  async function ask(who: Person, key: string, more: RouteRequest = {}): Promise<Reply> {
+    const route = routeOf(key)
+    const sample = samples[key]
+    const request = { ...sample, ...more, at: { ...named, ...sample?.at } }
+    // Two rolled back writes can meet in a deadlock. Only that is worth another try.
+    for (let left = unfinished.includes(key) ? 0 : 2; ; left--) {
+      const reply = await (full.routes.includes(route) ? full : connect).ask(who, route, request)
+      if (reply.status !== 500 || left === 0) return reply
+    }
+  }
+
+  await ctx.test('each registered route has one row and no row is left over', () => {
+    const known = new Set([...rows.keys()].map(routeOf))
+    assert.deepEqual(
+      [...registered].filter((route) => !known.has(route)),
+      [],
+      'routes without a row in route-access-table.ts',
+    )
+    assert.deepEqual(
+      [...known].filter((route) => !registered.has(route)),
+      [],
+      'rows for routes that no longer exist',
+    )
+    const listed = table.flatMap((row) => row.routes)
+    assert.deepEqual(
+      listed.filter((key, index) => listed.indexOf(key) !== index),
+      [],
+      'routes with two rows',
+    )
+    for (const key of [...Object.keys(samples), ...Object.keys(gaps), ...unfinished])
+      assert.ok(rows.has(key), key + ' has no row')
+  })
+
+  // A route behind an option of the server would otherwise stay out of sight.
+  await ctx.test('the server under test offers every route of the source', () => {
+    const paths = [...registered].map((route) =>
+      route
+        .replace(/^\S+ /, '')
+        .replace(/^site\//, '/api/v1/workspaces/:workspaceId/')
+        .replace(/^team(?=\/|$)/, '/api/v1/organizations/:organizationId'),
+    )
+    const written = globSync('apps/server/src/**/*.ts')
+      // The simulated checkout pages exist in the disposable demo only.
+      // The Connect relay is a service of its own without people and roles. It admits signed
+      // requests only, see connect-relay.test.ts in tests/fast and tests/db.
+      .filter((file) => !/(?:payment-demo|connect-relay)\.ts$/.test(file))
+      .flatMap((file) => [
+        ...readFileSync(file, 'utf8').matchAll(/\.(?:get|post|put|patch|delete|all)\(\s*'(\/[^'*]*)'/g),
+      ])
+      .map((found) => (found[1] ?? '').replace(/\/$/, ''))
+    assert.deepEqual(
+      written.filter((path) => !paths.some((known) => known.endsWith(path))),
+      [],
+    )
+  })
+
+  const replies = new Map<string, Map<Person, Reply>>()
+  state.keep = false
+  const waiting = [...rows.keys()].filter((key) => registered.has(routeOf(key)))
+  await Promise.all(
+    Array.from({ length: 8 }, async () => {
+      for (let key = waiting.shift(); key; key = waiting.shift()) {
+        const found = new Map<Person, Reply>()
+        replies.set(key, found)
+        // One after the other, so nobody waits for the same rows.
+        for (const who of people) found.set(who, await ask(who, key))
+      }
+    }),
+  )
+
+  await ctx.test('everyone is refused or admitted as the table says', () => {
+    const wrong: string[] = []
+    for (const [key, found] of replies) {
+      const who = rows.get(key) ?? []
+      for (const [person, reply] of found) {
+        if (unfinished.includes(key) && reply.status === 500) continue
+        const gap = gaps[key]?.who.includes(person) ?? false
+        const expected = who.includes(person) !== gap
+        // Without anyone to admit, a wrong secret may also be an invalid request.
+        if (expected ? passed(reply) : refused(reply) || (!who.length && reply.status === 400)) continue
+        wrong.push(
+          `${key}: ${person} should ${expected ? 'get past the check' : 'be refused'}, got ${show(reply)}` +
+            (gap ? ' (listed in gaps)' : ''),
+        )
+      }
+    }
+    assert.deepEqual(wrong, [])
+    assert.deepEqual(
+      unfinished.filter((key) => [...(replies.get(key)?.values() ?? [])].every((r) => r.status !== 500)),
+      [],
+      'these work now, take them out of unfinished',
+    )
+  })
+
+  // These lists answer everyone who reads the website, only their content differs.
+  await ctx.test('Lesen sees no purchases', async () => {
+    const lists: [string, string][] = [
+      ['site/keywords/orders', objects.keywordOrderId],
+      ['site/keyword-discovery/runs/1/orders', objects.discoveryOrderId],
+    ]
+    for (const [path, id] of lists) {
+      const seen = await Promise.all(
+        [sessions.editor, sessions.reader].map((who) => full.send(who, 'GET', path)),
+      )
+      assert.deepEqual(
+        seen.map((reply) => [reply.status, reply.text.includes(id)]),
+        [
+          [200, true],
+          [200, false],
+        ],
+        path,
+      )
+    }
+  })
+
+  await ctx.test('only public routes answer without a sign-in', () => {
+    const open: string[] = []
+    for (const [key, found] of replies) {
+      const who = rows.get(key) ?? []
+      const reply = found.get('guest')
+      if (who.length && !who.includes('guest') && reply?.status !== 401)
+        open.push(key + ': ' + (reply ? show(reply) : 'not asked'))
+    }
+    assert.deepEqual(open, [])
+  })
+
+  await ctx.test('machines get in with their own key only', async () => {
+    const mcp = {
+      Accept: 'application/json, text/event-stream',
+      'X-Crawl-Client': 'claude-desktop',
+      'MCP-Protocol-Version': '2026-07-28',
+      'Mcp-Method': 'tools/list',
+    }
+    const keys: [string, string, Record<string, string>?][] = [
+      ['POST /api/v1/computer/beat', objects.computerKey],
+      ['POST /api/v1/computer/runs/:runId/tools', objects.computerKey],
+      ['POST /api/v1/computer/runs/:runId/end', objects.computerKey],
+      ['GET /api/v1/workspace-binding', objects.readerToken, { 'X-Crawl-Client': 'reader' }],
+      ['POST /mcp', objects.proposerToken, mcp],
+    ]
+    for (const [key, secret, headers] of keys) {
+      const present = (value: string) =>
+        ask('guest', key, { bare: true, headers: { ...headers, Authorization: 'Bearer ' + value } })
+      const right = await present(secret)
+      const wrong = await present(secret.replace(/.{8}$/, '00000000'))
+      // An unknown run is only looked up for a known computer.
+      assert.ok(passed(right) || right.status === 404, `${key} with its key: ${show(right)}`)
+      assert.equal(wrong.status, 401, `${key} with a wrong key: ${show(wrong)}`)
+    }
+  })
+
+  await ctx.test('the agent source changes only for an owner who runs the installation', async () => {
+    await t.admin.query('UPDATE app.installation SET operator_id=$1', [sessions.owner.subject])
+    const key = 'PUT team/agents/source'
+    const reply = await ask('owner', key)
+    assert.ok(passed(reply), show(reply))
+    assert.equal((await ask('admin', key)).status, 403)
+  })
+})

@@ -1,5 +1,7 @@
 # Durable reader keys · Dauerhafte Leseschlüssel
 
+> The section on OAuth is replaced by [ADR 0009](0009-mcp-oauth.md). The keys described here remain valid. · Der Abschnitt zu OAuth ist durch ADR 0009 ersetzt. Die hier beschriebenen Schlüssel gelten weiter.
+
 ## English
 
 **Decision.** An MCP or REST read key stays valid until its owner revokes it. The owner may choose an end date of 30, 90 or 365 days when issuing it. The key starts with `cfk_`, is shown once and is stored only as a SHA-256 digest. Every request still resolves the digest, client name, resource, scope, installation epoch, membership and site authority in PostgreSQL. Revocation therefore takes effect on the next request. Changes to the membership, role, assignment, website or installation rules revoke the affected keys, and restoring a role never revives them. An issued grant may only be revoked or given an earlier end date. Each person may hold 20 live keys per website. Each key may send 300 requests per minute in one server process. Last use is stored in a separate row and written at most once a minute, so reading never changes a grant or a workspace revision.

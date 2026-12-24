@@ -7,7 +7,7 @@ import { importKeywords, keyword, library, policy } from '@crawlfoundry/core'
 import { openDatabase } from '@crawlfoundry/database'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 
 async function connect(url: string, run: (db: Client) => Promise<void>) {
   const db = new Client({ connectionString: url })
@@ -34,7 +34,7 @@ const batch = (source: ImportKeywords['source'], ...phrases: string[]) =>
   }) satisfies ImportKeywords
 
 await test('a saved keyword keeps its origin and adoption time across the upgrade', async (suite) => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { epoch, urls } = await pg.create()
   await migrate(urls.migrate, epoch, policy, { baseline: true })
   const f = await seed(urls.migrate, epoch)

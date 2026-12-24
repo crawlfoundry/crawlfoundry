@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import {
   type BacklinkModule,
   type BacklinkPart,
@@ -8,6 +8,7 @@ import {
   directStartCents,
 } from '@crawlfoundry/contracts/backlinks'
 import type { QuoteMarket } from '@crawlfoundry/contracts/market-library'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { Button, Dialog, Notice, Table } from '@crawlfoundry/ui'
 import { useProfileApi } from './domain-profile-api.ts'
 import { buyTracked, checkedOffer, reviewOffers, type buyReviewed } from './domain-view-purchase.ts'
@@ -15,9 +16,12 @@ import { useExpired } from './evidence.tsx'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
+import { blockNote, priceBlock, type FetchBlock } from './fetch-block.ts'
+import type { Label } from './messages.ts'
 import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
 import { isLimit, LimitNotice } from './backlinks-limit.tsx'
-import { decimal, euro, usd } from './order-money.tsx'
+import { decimal, euro, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { reportNames } from './market-report-data.ts'
 import { Mark } from './backlinks-charts.tsx'
 import type { BacklinkTarget } from './backlinks-state.ts'
@@ -68,12 +72,54 @@ const arrived = (wait: Waiting, have: Saved | undefined) => {
   )
 }
 
+// The rest of a confirmed order that was cut short, as a notice. A changed right
+// rebuilds the whole page (live.ts), so the notice cannot live in the page. Only
+// the same session, website and tool see it.
+let cut: string | undefined
+const readers = new Set<() => void>()
+function setCut(next: string | undefined) {
+  cut = next
+  for (const read of readers) read()
+}
+export const accessLost = (error: unknown) =>
+  error instanceof RequestError && ['unauthorized', 'forbidden', 'not_found'].includes(error.code)
+export function useCutOrder(tool: 'backlinks' | 'competitors', canBuy: boolean | undefined) {
+  const { t, data, site } = usePage()
+  const key = [data.identity.session, site.workspaceId, tool].join('/')
+  const shown =
+    useSyncExternalStore(
+      (read) => {
+        readers.add(read)
+        return () => readers.delete(read)
+      },
+      () => cut,
+    ) === key
+  const clear = () => {
+    if (cut === key) setCut(undefined)
+  }
+  const notice = shown && (
+    <Notice
+      alert
+      tone="amber"
+      title={t(canBuy === false ? 'forbidden' : 'dvBuyStopped')}
+      description={canBuy === false && t('dvBuyStopped')}
+      action={<Button onClick={clear}>{t('close')}</Button>}
+    />
+  )
+  return { shown, notice, clear, note: () => setCut(key) }
+}
+
 type Review = ReturnType<typeof reviewOffers> & {
   parts: BacklinkPart[]
   changed: boolean
   scope: string
   active: () => boolean
 }
+const backlinkBlock = {
+  ...blockNote,
+  rights: 'b2NoBuyRight',
+  provider: 'esProviderTitle',
+} as const satisfies Record<FetchBlock, Label>
 export type Fetch = ReturnType<typeof useFetch>
 export function useFetch(
   target: Pick<BacklinkTarget, 'domain'> & { draft?: string },
@@ -101,7 +147,22 @@ export function useFetch(
   const [daily, setDaily] = useState(false)
   const matches = prices?.workspaceId === site.workspaceId && prices?.domain === target.domain
   const canBuy = matches && !!prices?.canBuy
+  const stop = useCutOrder('backlinks', matches ? canBuy : undefined)
+  // The running parts of a cut order stay locked against a second purchase.
+  useEffect(() => {
+    if (stop.shown) setWaiting((now) => now ?? storedWait(target.domain))
+  }, [stop.shown, target.domain])
   const sources = matches ? prices.sources : []
+  // Why nothing can be fetched, once the prices of this domain are known.
+  const block =
+    matches &&
+    priceBlock(
+      { canManage: prices.canBuy, offered: sources.length > 0 },
+      prices.domain,
+      prices.market,
+      false,
+    )
+  const reason = block ? t(backlinkBlock[block]) : undefined
   const chosen = sources.filter((s) => !off.includes(s.id))
   const partsOf = (s: BacklinkPrices['sources'][number]) =>
     s.id === 'rivals' && daily ? [...s.parts, ...s.detail] : s.parts
@@ -117,17 +178,17 @@ export function useFetch(
     }, 4000)
     return () => window.clearInterval(timer)
   }, [waiting, refresh, target.domain])
-  // A new draft, price list, permission or workspace invalidates a request in
-  // flight as well as an already open review. A price can expire between parts.
+  // A new draft, selection, permission or workspace invalidates a request in
+  // flight as well as an already open review. The site revision and the price
+  // list must not: every delivered part changes both, and the rest of a confirmed
+  // order would be dropped. The quotes carry their exact price and expiry.
   const scope = JSON.stringify([
     site.workspaceId,
     site.organizationId,
-    site.revision,
     site.accessRevision,
     generation,
     target.domain,
     target.draft,
-    prices,
     off,
     daily,
   ])
@@ -149,32 +210,84 @@ export function useFetch(
     command.clear()
   }
 
-  async function buy(order: Review, quiet?: QuietPurchase) {
-    const { outcome, running, declined } = await buyTracked(order, order.active, client.buyMarket, quiet)
-    if (!order.active()) return
-    if (running.size) {
-      const wait = {
-        since: waiting?.since ?? Date.now(),
-        modules: [
-          ...(waiting?.modules ?? []),
-          ...order.parts.flatMap((p, i) =>
-            p.domain === target.domain && running.has(order.offers[i]!.quote.id) ? [p.module] : [],
-          ),
-        ],
-      }
-      sessionStorage.setItem(waitKey(target.domain), JSON.stringify(wait))
-      setWaiting(wait)
+  const quoteParts = (list: BacklinkPart[], market: BacklinkPrices['market'], day: string) =>
+    Promise.all(
+      list.map(async (part) => {
+        const request: QuoteMarket = {
+          selection: {
+            kind: 'marketLinks',
+            domain: part.domain,
+            market,
+            from: day,
+            to: day,
+            page: 1,
+          },
+          refresh: true,
+          rows: part.rows,
+          ...(part.previewId && { previewId: part.previewId }),
+          ...(part.module !== 'links' && { report: { type: part.module } }),
+        }
+        return checkedOffer(request, await client.quoteMarket(request))
+      }),
+    )
+  function keepWaiting(order: Review, running: ReadonlySet<string>) {
+    const wait = {
+      since: waiting?.since ?? Date.now(),
+      modules: [
+        ...(waiting?.modules ?? []),
+        ...order.parts.flatMap((p, i) =>
+          p.domain === target.domain && running.has(order.offers[i]!.quote.id) ? [p.module] : [],
+        ),
+      ],
     }
-    if (declined) {
-      const remaining = order.offers.flatMap(({ quote }, i) =>
-        running.has(quote.id) || quote.documentId ? [] : [i],
-      )
+    sessionStorage.setItem(waitKey(target.domain), JSON.stringify(wait))
+    return wait
+  }
+  async function buy(order: Review, quiet?: QuietPurchase) {
+    const accepted = new Set<string>()
+    const { outcome, running, declined } = await buyTracked(
+      order,
+      order.active,
+      async (consent, cents) => {
+        const result = await client.buyMarket(consent, cents)
+        accepted.add(consent.id)
+        return result
+      },
+      'links',
+      quiet,
+    ).catch((error: unknown) => {
+      if (accessLost(error)) {
+        if (accepted.size) keepWaiting(order, accepted)
+        stop.note()
+      }
+      throw error
+    })
+    const wait = running.size ? keepWaiting(order, running) : undefined
+    if (!order.active()) {
+      // A lost right, a closed dialog or another page. The rest was not ordered.
+      if (outcome !== 'done' && (wait || feed.getSnapshot().generation !== generation)) stop.note()
+      return
+    }
+    if (wait) setWaiting(wait)
+    const remaining = order.offers.flatMap(({ quote }, i) =>
+      running.has(quote.id) || quote.documentId ? [] : [i],
+    )
+    const parts = remaining.map((i) => order.parts[i]!)
+    if (declined)
       return setReview({
         ...order,
         ...reviewOffers(remaining.map((i) => order.offers[i]!)),
-        parts: remaining.map((i) => order.parts[i]!),
+        parts,
         changed: running.size > 0,
       })
+    // A price moved after the first parts were ordered. Only the open parts get a
+    // new offer, and only a new confirmation buys them. Ordered parts never return.
+    const market = order.offers[0]?.request.selection.market
+    if (outcome === 'changed' && running.size && market) {
+      const terms = reviewOffers(await quoteParts(parts, market, today()))
+      if (!order.active()) return stop.note()
+      if (!terms.invalid && terms.maximumCents)
+        return setReview({ ...order, ...terms, parts, changed: true })
     }
     if (outcome !== 'done') return setBlocked(outcome)
     setReview(undefined)
@@ -191,13 +304,14 @@ export function useFetch(
       ticket.current === requestId && feed.getSnapshot().generation === generation && today() === day
     setOrigin(from)
     setBlocked(undefined)
+    stop.clear()
     command.run(async () => {
       if (!active()) return
       // Partial fetches may select only parts of this site's current preview.
       const offered = sources.flatMap((s) =>
         [...s.parts, ...s.detail].filter((p) =>
           s.id === 'rivals'
-            ? target.domain === site.domain && p.domain !== target.domain
+            ? target.domain === marketDomain(site.domain) && p.domain !== target.domain
             : p.domain === target.domain,
         ),
       )
@@ -210,25 +324,7 @@ export function useFetch(
       if (!active()) return
       if (opened.workspaceId !== site.workspaceId || opened.domain !== target.domain)
         throw new RequestError('proxy')
-      const offers = await Promise.all(
-        list.map(async (part) => {
-          const request: QuoteMarket = {
-            selection: {
-              kind: 'marketLinks',
-              domain: part.domain,
-              market: prices.market,
-              from: day,
-              to: day,
-              page: 1,
-            },
-            refresh: true,
-            rows: part.rows,
-            ...(part.previewId && { previewId: part.previewId }),
-            ...(part.module !== 'links' && { report: { type: part.module } }),
-          }
-          return checkedOffer(request, await client.quoteMarket(request))
-        }),
-      )
+      const offers = await quoteParts(list, prices.market, day)
       if (!active()) return
       const terms = reviewOffers(offers)
       if (terms.invalid) return setBlocked('changed')
@@ -265,6 +361,14 @@ export function useFetch(
   const problem =
     blocked === 'budget' || isLimit(command.error) ? (
       <LimitNotice close={cancel} />
+    ) : blocked === 'spending' ? (
+      <OwnLimit refused close={cancel}>
+        <Notice
+          tone="amber"
+          title={t('spendingLimit')}
+          action={<Button onClick={cancel}>{t('close')}</Button>}
+        />
+      </OwnLimit>
     ) : blocked ? (
       <Notice
         tone="amber"
@@ -274,7 +378,7 @@ export function useFetch(
         action={<Button onClick={cancel}>{t('close')}</Button>}
       />
     ) : (
-      command.problem
+      command.problem || stop.notice
     )
   return {
     sources,
@@ -297,6 +401,7 @@ export function useFetch(
     problem,
     origin,
     canBuy,
+    reason,
     label: t('b2Fetch'),
   }
 }
@@ -308,10 +413,14 @@ export function FetchButton({ fetch }: { fetch: Fetch }) {
       variant="primary"
       icon={fetch.waiting || fetch.pending ? 'loading' : 'refresh'}
       disabled={!fetch.canBuy || !fetch.parts.length || fetch.pending || fetch.waiting}
-      title={fetch.canBuy ? undefined : t('b2NoBuyRight')}
+      title={fetch.reason}
       onClick={() => fetch.start()}
     >
-      {fetch.waiting ? t('b2Fetching') : t('b2FetchPrice', { price: euro(fetch.total, locale) })}
+      {fetch.waiting
+        ? t('b2Fetching')
+        : fetch.reason
+          ? t('b2Fetch')
+          : t('b2FetchPrice', { price: euro(fetch.total, locale) })}
     </Button>
   )
 }
@@ -331,7 +440,7 @@ const partHints = {
 
 // One line per chosen part (Baustein) with its domains, request count and summed price.
 export function ReviewDialog({ fetch }: { fetch: Fetch }) {
-  const { t, locale, site } = usePage()
+  const { t, locale, site, linked } = usePage()
   const review = fetch.review
   if (!review) return null
   const { maximumCents: total, availableCents, expiresAt, short, simulated, externalUsd } = review
@@ -356,7 +465,7 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
         </p>
         {rate && externalUsd && (
           <p className="sub">
-            {t('dvBuyMax')} {usd(externalUsd, locale)} · 1 USD = {decimal(rate, locale)} EUR ·{' '}
+            {t('dvBuyMax')} {usdCeiling(externalUsd, locale)} · 1 USD = {decimal(rate, locale)} EUR ·{' '}
             {t('mlReserve')} {euro(total, locale)}
           </p>
         )}
@@ -405,7 +514,11 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
           </Table>
         </div>
         {fetch.expired && <Notice tone="amber" title={t('koExpired')} />}
-        {short && <Notice tone="amber" title={t('mlOverBudget')} />}
+        {short && (
+          <OwnLimit needed={total} available={availableCents}>
+            <Notice tone="amber" title={t('mlOverBudget')} />
+          </OwnLimit>
+        )}
         {fetch.problem}
         <div className="bl2-review-foot">
           <span className="sub">
@@ -424,7 +537,8 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
             onClick={fetch.confirm}
           >
             {t('b2BuyFor', {
-              price: externalUsd === null ? euro(total, locale) : usd(externalUsd, locale),
+              price:
+                externalUsd === null || linked ? euro(total, locale) : usdCeiling(externalUsd, locale),
             })}
           </Button>
         </div>

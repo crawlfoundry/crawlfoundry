@@ -5,6 +5,9 @@ import { Button, Dialog, Field, Icon, Notice, PageHeader, Panel, Table } from '@
 import { RequestError, errorLabel } from './api.ts'
 import {
   automationApi,
+  managesSite,
+  plansTool,
+  runsTool,
   siteAccess,
   useAutomationCalendar,
   useAutomationPolicy,
@@ -20,6 +23,7 @@ import {
   runReason,
   AutoMeter,
 } from './automation-helpers.tsx'
+import { limitText } from './automation-alert-text.ts'
 import { AutomationModal } from './automation-modal.tsx'
 import { usePage } from './context.ts'
 
@@ -240,14 +244,19 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
     .flatMap((s) => s.recentRuns.map((r) => ({ ...r, scheduleName: s.name })))
     .sort((a, b) => b.slotAt - a.slotAt)
   const runs = allRuns.slice(0, 4)
-  const rules = schedules.flatMap((s) => s.rules.filter((r) => r.enabled))
+  const rules = schedules.flatMap((s) =>
+    s.rules.filter((r) => r.enabled).map((r) => ({ ...r, toolKind: s.toolKind })),
+  )
   const upcoming = nextSlots(calendar.data?.days)
   const spent = schedules.reduce((sum, s) => sum + s.monthSpentCents, 0)
   const cap = schedules.reduce((sum, s) => sum + (s.capPerMonthCents ?? 0), 0)
-  const canEdit = site.canStart
+  const manages = managesSite(data, site)
+  const canEdit = plansTool(tool, site.canStart, manages)
+  const canRun = runsTool(tool, site.canStart, manages)
   const first = schedules[0]
   // Reports are scheduled from the report itself, which names the report.
-  const canCreate = canEdit && tool !== 'reports'
+  // A website has one backlink check. A second one would buy the same list.
+  const canCreate = canEdit && tool !== 'reports' && !(tool === 'links' && items.length > 0)
 
   async function runOnRow(id: string, fn: () => Promise<string | null>, done?: string) {
     setRowNote(null)
@@ -382,7 +391,7 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                           </div>
                         </td>
                         <td className="auto-col-actions">
-                          {canEdit && (
+                          {(canEdit || (active && site.canStart)) && (
                             <>
                               <div className="auto-row-icons">
                                 <Button
@@ -427,37 +436,44 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                                 >
                                   {active ? <PauseGlyph /> : <Icon name="play" />}
                                 </Button>
-                                <Button
-                                  variant="ghost"
-                                  icon="refresh"
-                                  disabled={!active}
-                                  aria-label={t('autoRunNow')}
-                                  title={t('autoRunNow')}
-                                  onClick={() => {
-                                    runOnRow(
-                                      s.id,
-                                      async () => {
-                                        const run = await automationApi.runNow(
-                                          data.identity.session,
-                                          access,
-                                          site.workspaceId,
-                                          s.id,
-                                        )
-                                        return run.status === 'started' || run.status === 'completed'
-                                          ? null
-                                          : runReason(run.reason ?? run.status, t)
-                                      },
-                                      t('autoStartedNotice'),
-                                    ).catch(() => undefined)
-                                  }}
-                                />
-                                <Button
-                                  variant="ghost"
-                                  icon="edit"
-                                  aria-label={t('autoEditSchedule')}
-                                  title={t('autoEditSchedule')}
-                                  onClick={() => setEditing(s)}
-                                />
+                                {canEdit && (
+                                  <>
+                                    {canRun && (
+                                      <Button
+                                        variant="ghost"
+                                        icon="refresh"
+                                        disabled={!active}
+                                        aria-label={t('autoRunNow')}
+                                        title={t('autoRunNow')}
+                                        onClick={() => {
+                                          runOnRow(
+                                            s.id,
+                                            async () => {
+                                              const run = await automationApi.runNow(
+                                                data.identity.session,
+                                                access,
+                                                site.workspaceId,
+                                                s.id,
+                                              )
+                                              return run.status === 'started' ||
+                                                run.status === 'completed'
+                                                ? null
+                                                : runReason(run.reason ?? run.status, t)
+                                            },
+                                            t('autoStartedNotice'),
+                                          ).catch(() => undefined)
+                                        }}
+                                      />
+                                    )}
+                                    <Button
+                                      variant="ghost"
+                                      icon="edit"
+                                      aria-label={t('autoEditSchedule')}
+                                      title={t('autoEditSchedule')}
+                                      onClick={() => setEditing(s)}
+                                    />
+                                  </>
+                                )}
                               </div>
                               {rowNote?.id === s.id && (
                                 <span
@@ -623,6 +639,9 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                   <span className="auto-ctl-dot" />
                   <span className="auto-stack-sm">
                     <b>{t(eventKeys[r.event])}</b>
+                    {r.event === 'threshold_reached' && (
+                      <small>{limitText(r.toolKind, r.threshold, locale, t)}</small>
+                    )}
                     <small>{t(bundlingKeys[r.bundling])}</small>
                   </span>
                   <span className="auto-widget-channels">

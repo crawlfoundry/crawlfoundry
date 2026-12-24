@@ -5,7 +5,7 @@ import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { usePage, type Search } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { auditGroups, Delta, IssueTable, PriorGroups } from './audit-issues.tsx'
-import { auditTime } from './audit-runs.tsx'
+import { auditTime } from './audit-time.ts'
 import {
   levelCounts,
   runHealth,

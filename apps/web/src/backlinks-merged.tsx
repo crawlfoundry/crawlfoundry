@@ -8,21 +8,12 @@ import {
 import { Button, DataTable, Field, Loading, Pager, Share, type Column } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { RequestError } from './api.ts'
-import { downloadText } from './delimited.ts'
-import { useMarketExport } from './market-export.tsx'
+import { metricNames } from './export-backlinks.ts'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
 import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import type { Fetch } from './backlinks-purchase.tsx'
-import {
-  authorityTone,
-  longDay,
-  number,
-  percent,
-  type useBacklinkMerged,
-  useBacklinks,
-} from './backlinks-state.ts'
+import { authorityTone, longDay, number, percent, type useBacklinkMerged } from './backlinks-state.ts'
 
 const dayMs = 86400000
 
@@ -33,7 +24,6 @@ const filterNames = {
   visits: 'b3FilterVisits',
   conflict: 'b3FilterConflict',
 } as const
-const metricNames = { visitors: 'b3Visitors', visits: 'b3Visits', views: 'b3Views' } as const
 
 // ---------------------------------------------------------------- own sources
 
@@ -86,10 +76,13 @@ export function SourcesCard({
   merged,
   ownFetch,
   importFile,
+  first = false,
 }: {
   merged: BacklinkMerged | undefined
   ownFetch: Fetch
   importFile: () => void
+  // Before the first check the shares of an empty list say nothing.
+  first?: boolean
 }) {
   const { t, locale, site, go } = usePage()
   if (!merged)
@@ -126,11 +119,14 @@ export function SourcesCard({
               <Button
                 icon={busy ? 'loading' : 'refresh'}
                 disabled={!ownFetch.canBuy || !ownFetch.parts.length || busy}
+                title={ownFetch.reason}
                 onClick={() => ownFetch.start()}
               >
-                {t(sources.links.date ? 'b3Refresh' : 'b3Check', {
-                  price: euro(ownFetch.total, locale),
-                })}
+                {ownFetch.reason
+                  ? t(sources.links.date ? 'dvRefresh' : 'b2Check')
+                  : t(sources.links.date ? 'b3Refresh' : 'b3Check', {
+                      price: euro(ownFetch.total, locale),
+                    })}
               </Button>
             }
           />
@@ -182,56 +178,60 @@ export function SourcesCard({
             }
           />
         </ul>
-        <div className="bl3-total">
-          <span className="bl3-big">
-            <b className="bl2-num">{number(overlap.merged, locale)}</b>
-            <span className="sub">{t('b3Merged')}</span>
-          </span>
-          <span className="sub bl3-total-note">
-            {empty ? (
-              t('b3MergedEmpty')
-            ) : (
-              <>
-                <strong>
-                  {t('b3Entries', {
-                    entries: number(overlap.entries, locale),
-                    duplicates: number(overlap.entries - overlap.merged, locale),
-                  })}
-                </strong>
-                <br />
-                {t('b3Active', {
-                  active: number(overlap.active, locale),
-                  conflict: number(overlap.conflict, locale),
-                })}
-              </>
-            )}
-          </span>
-        </div>
-        <div className="bl3-stack" role="img" aria-label={t('b3Split')}>
-          {empty ? (
-            <span className="bl3-seg none" />
-          ) : (
-            shareKeys.map((key) =>
-              overlap[key] ? (
-                <Share key={key} size="grow" value={overlap[key]} className={'bl3-seg ' + key} />
-              ) : null,
-            )
-          )}
-        </div>
-        <ul className="bl2-share-list bl3-split">
-          {shareKeys.map((key) => (
-            <li key={key}>
-              <span className="bl3-split-row">
-                <span className={'bl2-swatch bl3-seg ' + key} aria-hidden="true" />
-                <span>{t(shareNames[key])}</span>
-                <b className="bl2-num">{empty ? '–' : number(overlap[key], locale)}</b>
-                <span className="sub bl2-num">
-                  {empty ? '' : percent(overlap[key], overlap.merged, locale)}
-                </span>
+        {!(first && empty) && (
+          <>
+            <div className="bl3-total">
+              <span className="bl3-big">
+                <b className="bl2-num">{number(overlap.merged, locale)}</b>
+                <span className="sub">{t('b3Merged')}</span>
               </span>
-            </li>
-          ))}
-        </ul>
+              <span className="sub bl3-total-note">
+                {empty ? (
+                  t('b3MergedEmpty')
+                ) : (
+                  <>
+                    <strong>
+                      {t('b3Entries', {
+                        entries: number(overlap.entries, locale),
+                        duplicates: number(overlap.entries - overlap.merged, locale),
+                      })}
+                    </strong>
+                    <br />
+                    {t('b3Active', {
+                      active: number(overlap.active, locale),
+                      conflict: number(overlap.conflict, locale),
+                    })}
+                  </>
+                )}
+              </span>
+            </div>
+            <div className="bl3-stack" role="img" aria-label={t('b3Split')}>
+              {empty ? (
+                <span className="bl3-seg none" />
+              ) : (
+                shareKeys.map((key) =>
+                  overlap[key] ? (
+                    <Share key={key} size="grow" value={overlap[key]} className={'bl3-seg ' + key} />
+                  ) : null,
+                )
+              )}
+            </div>
+            <ul className="bl2-share-list bl3-split">
+              {shareKeys.map((key) => (
+                <li key={key}>
+                  <span className="bl3-split-row">
+                    <span className={'bl2-swatch bl3-seg ' + key} aria-hidden="true" />
+                    <span>{t(shareNames[key])}</span>
+                    <b className="bl2-num">{empty ? '–' : number(overlap[key], locale)}</b>
+                    <span className="sub bl2-num">
+                      {empty ? '' : percent(overlap[key], overlap.merged, locale)}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          </>
+        )}
       </div>
     </section>
   )
@@ -288,11 +288,9 @@ export function MergedList({
   refetch: () => void
 }) {
   const { t, locale, search, go } = usePage()
-  const api = useBacklinks()
   const data = merged.data
   const { filter, sort, descending, size } = mergedQuery(search)
   const [text, setText] = useState(search.blText ?? '')
-  const output = useMarketExport(data?.sources.links.date ?? undefined)
   useEffect(() => setText(search.blText ?? ''), [search.blText])
   const change = (patch: Partial<Search>) =>
     go(
@@ -373,50 +371,6 @@ export function MergedList({
     col('last', t('b3LastSeen'), (row) => <Seen day={row.last} from={row.lastFrom} />),
     { id: 'state', title: t('b2State'), display: (row) => <MergedState state={row.state} /> },
   ]
-  function download() {
-    if (!data) return
-    output.run(async (signal) => {
-      const rows: MergedRow[] = []
-      const pages = Math.min(50, Math.ceil(data.total / 100))
-      for (let page = 1; page <= pages; page++) {
-        const batch = await api.merged(
-          { filter, sort, descending, text: search.blText ?? '', page, size: 100 },
-          signal,
-        )
-        if (
-          batch.domain !== data.domain ||
-          batch.sources.links.date !== data.sources.links.date ||
-          batch.total !== data.total
-        )
-          throw new RequestError('conflict')
-        rows.push(...batch.rows)
-      }
-      const head = ['domain', 'sources', 'authority', 'links', 'visits', 'first', 'last', 'state']
-      const cell = (value: unknown) =>
-        '"' +
-        (typeof value === 'string' || typeof value === 'number' ? String(value) : '').replaceAll(
-          '"',
-          '""',
-        ) +
-        '"'
-      const lines = rows.map((r) =>
-        [r.domain, r.origins.join(' '), r.authority, r.links, r.visits, r.first, r.last, r.state]
-          .map(cell)
-          .join(';'),
-      )
-      return {
-        checks: rows.some((r) => r.origins.includes('links'))
-          ? [{ kind: 'backlinks', table: 'merged', domain: data.domain, date: data.sources.links.date }]
-          : [],
-        write: () =>
-          downloadText(
-            `backlinks-${data.domain}-merged.csv`,
-            '\ufeff' + [head.join(';'), ...lines].join('\n'),
-            'text/csv;charset=utf-8',
-          ),
-      }
-    })
-  }
   return (
     <section className="panel bl2-table bl3-merged" aria-label={t('b3MergedList')}>
       <div className="table-filters compact bl2-tools">
@@ -445,18 +399,8 @@ export function MergedList({
               </Button>
             ))}
           </span>
-          <span className="table-filter-end">
-            <Button
-              icon={output.pending ? 'loading' : 'download'}
-              disabled={!data.total || output.pending}
-              onClick={download}
-            >
-              {t('b2CsvShort')}
-            </Button>
-          </span>
         </div>
       </div>
-      {output.problem}
       <DataTable<MergedRow>
         caption={t('b3MergedList')}
         rows={data.rows}

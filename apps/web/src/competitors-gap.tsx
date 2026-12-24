@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, EmptyState, GhostTable, Notice, Table } from '@crawlfoundry/ui'
+import { Button, CardEmpty, Notice, Table } from '@crawlfoundry/ui'
 import { platformHosts, poolHost, poolLimit } from '@crawlfoundry/contracts/competitors'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
@@ -443,18 +443,8 @@ export function EmptyPool({ shared, changed }: { shared: Shared; changed: () => 
             </div>
           ) : (
             // The pool beside it adds a competitor by hand, so nothing leads elsewhere.
-            <EmptyState
-              state={rivalsDoc ? 'empty' : 'start'}
-              height={300}
-              className="ca-empty-state"
-              backdrop={
-                <GhostTable
-                  label={t('caSuggestTitle')}
-                  columns={[t('caDomain'), t('caCommon'), t('caKeywordsCol')]}
-                  rows={6}
-                />
-              }
-              title={rivalsDoc ? t('caSuggestNone') : t('caEmptyTitle')}
+            <CardEmpty
+              text={rivalsDoc ? t('caSuggestNone') : t('caEmptyTitle')}
               note={t('caSuggestText')}
             />
           )}

@@ -8,6 +8,7 @@ import { ProviderResponse } from './provider-http.ts'
 import { ProviderError } from '../fault.ts'
 import type { SupplierSource } from './market-supplier.ts'
 import { usdCostCents } from '../pricing.ts'
+import type { PurchaseChannel } from '../wallet-purchase.ts'
 import { units } from '../amount.ts'
 import { AnthropicVisibilityConfig, askAnthropicVisibility } from './visibility-anthropic.ts'
 import {
@@ -21,14 +22,24 @@ import {
   DEFAULT_EUR_PER_USD,
   VISIBILITY_MODEL_DEFAULTS,
   buildProviderOffer,
+  modelSettings,
   openAiMaximumUsd,
   openRouterMaximumUsd,
+  openRouterTariff,
+  routedModels,
 } from './visibility-models.ts'
 import { extractBrands, type ProviderOutcome } from './visibility-normalize.ts'
 import { OpenAiVisibilityConfig, askOpenAiVisibility } from './visibility-openai.ts'
 import { PerplexityVisibilityConfig, askPerplexityVisibility } from './visibility-perplexity.ts'
 import { OpenRouterVisibilityConfig, askOpenRouterVisibility } from './visibility-openrouter.ts'
 import { LocalVisibility, localVisibility } from './visibility-local.ts'
+import {
+  answerAccount,
+  staleAnswer,
+  type AnswerPart,
+  type AnswerPlace,
+  type AnswerSeller,
+} from '../connect-relay/answers.ts'
 
 export const VisibilityProviders = z.strictObject({
   eurPerUsd: DecimalAmount.optional(),
@@ -101,6 +112,14 @@ export type VisibilityBinding = {
 type OperatorKind = (typeof modelProviders)[number] | 'dataforseo'
 export type InstallationVisibility = {
   [K in OperatorKind]?: NonNullable<VisibilityProviders[K]> & { binding?: VisibilityBinding }
+} & { connect?: LinkedAnswers }
+// Answers from the balance at Crawl Foundry, chosen separately for Google and for the models.
+export type LinkedAnswers = {
+  binding: VisibilityBinding
+  eurPerUsd: string
+  google: boolean
+  models: boolean
+  secret: string
 }
 export type VisibilityMeter = {
   reserve: (
@@ -123,13 +142,28 @@ export type VisibilityMeter = {
   ) => Promise<boolean>
   settlesWithResult?: true
   settle: (ref: string, costCents: number) => Promise<unknown>
+  // Each answer is one part of an order at Crawl Foundry. The database stores both before sending.
+  connect?: {
+    open: (
+      ref: string,
+      seller: AnswerSeller,
+      maximumCents: number,
+      binding: VisibilityBinding,
+    ) => Promise<AnswerPlace | 'limit' | 'stale' | 'conflict'>
+    find: (ref: string) => Promise<AnswerPart | null>
+  }
 }
 const meterKind = (provider: VisibilityProvider) =>
   provider === 'google_ai_overview' || provider === 'google_ai_mode' ? 'dataforseo' : provider
 
-export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupplier?: SupplierSource) {
+export function createVisibilityRegistry(
+  initial?: VisibilityConfig,
+  initialSupplier?: SupplierSource,
+  channel: PurchaseChannel = 'selfhost',
+) {
   let supplier = initialSupplier
   let operator: InstallationVisibility = {}
+  let linked: (LinkedAnswers & { account: ReturnType<typeof answerAccount> }) | undefined
   let meter: VisibilityMeter | undefined
   const base: VisibilityProviders & {
     transports?: Partial<Record<VisibilityProvider, Transport>> | undefined
@@ -151,12 +185,25 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
   let normalized = base
   const paidByOperator = new Set<VisibilityProvider>()
   function configure(next: InstallationVisibility, nextMeter?: VisibilityMeter) {
-    operator = next
+    // The seller's OpenRouter account serves all customers and is paid from their balance. The makers'
+    // own accounts are for one organization and are never resold.
+    const { connect, ...accounts } = next
+    operator = channel === 'selfhost' ? accounts : next.openrouter ? { openrouter: next.openrouter } : {}
+    linked =
+      channel === 'selfhost' && connect
+        ? { ...connect, account: answerAccount(connect.secret) }
+        : undefined
+    // The adapters need an account. These names are never sent, Crawl Foundry uses its own.
+    const name = linked && { eurPerUsd: linked.eurPerUsd, binding: linked.binding }
+    const login = 'connect.' + linked?.binding.grantId
+    if (name && linked?.google) operator.dataforseo = { ...name, login, password: login }
+    if (name && linked?.models) operator.openrouter = { ...name, apiKey: login }
     if (nextMeter) meter = nextMeter
     paidByOperator.clear()
-    for (const key of modelProviders) if (next[key]) paidByOperator.add(key)
-    if (next.dataforseo) paidByOperator.add('google_ai_overview').add('google_ai_mode')
     normalized = { ...base, ...operator }
+    if (channel !== 'selfhost') return
+    for (const key of modelProviders) if (operator[key]) paidByOperator.add(key)
+    if (operator.dataforseo) paidByOperator.add('google_ai_overview').add('google_ai_mode')
   }
   const payer = (provider: VisibilityProvider) =>
     paidByOperator.has(provider) ? ({ payer: 'operator' } as const) : {}
@@ -181,27 +228,35 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     return supplierToDataForSeo(supplier, scope, now)
   }
 
+  // One OpenRouter account also answers for makers without a usable direct maximum.
+  function routed(provider: VisibilityProvider) {
+    const model = routedModels[provider]
+    return model && normalized.openrouter
+      ? { ...normalized.openrouter, model, webSearch: true }
+      : undefined
+  }
+
   function modelOffer(
     provider: (typeof modelProviders)[number],
     priceVersion: number | null,
     now: number,
   ) {
-    const config = normalized[provider]
+    const route = routed(provider)
+    const account = route ? 'openrouter' : provider
+    const config = route ?? normalized[provider]
     if (!config) return undefined
-    const binding = operator[provider]?.binding
+    const via = account === 'openrouter' && linked?.models ? 'connect' : route && 'openrouter'
+    const binding = operator[account]?.binding
     if (binding?.validUntil != null && binding.validUntil <= now) return undefined
-    const spec = VISIBILITY_MODEL_DEFAULTS[provider]
-    const model = config.model ?? spec.defaultModel
-    const webSearch = config.webSearch ?? spec.webSearch
-    const outputTokens = config.maxOutputTokens ?? spec.outputTokens
+    const { spec, model, webSearch, outputTokens } = modelSettings(account, config)
     const simulated = Boolean(config.simulated ?? normalized.simulated)
     let maximumUsd: string | null = spec.maximumUsd
     if (!simulated) {
-      if (provider === 'openai') maximumUsd = openAiMaximumUsd(model, outputTokens, webSearch)
-      else if (provider === 'openrouter')
+      if (account === 'openai') maximumUsd = openAiMaximumUsd(model, outputTokens, webSearch)
+      else if (account === 'openrouter')
         maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch)
       else
-        maximumUsd = visibilityMaximumUsd(provider, model, outputTokens, webSearch, {
+        maximumUsd = visibilityMaximumUsd(account, model, outputTokens, webSearch, {
           maxSearchUses: normalized.anthropic?.maxSearchUses,
           webSearchToolType: normalized.anthropic?.webSearchToolType,
           preset: normalized.perplexity?.preset,
@@ -209,12 +264,15 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     }
     if (!maximumUsd) return undefined
     return buildProviderOffer({
-      ...payer(provider),
+      ...payer(account),
+      channel,
+      account,
+      ...(via && { via }),
       provider,
       model,
       outputTokens,
       maximumUsd,
-      ...(provider === 'openrouter' && model === 'openai/gpt-4o-mini' && { estimatedUsd: '0.015' }),
+      ...(account === 'openrouter' && { estimatedUsd: openRouterTariff(model)?.estimatedUsd ?? null }),
       webSearch,
       eurPerUsd: config.eurPerUsd ?? normalized.eurPerUsd ?? DEFAULT_EUR_PER_USD,
       validUntil: binding?.validUntil,
@@ -223,9 +281,10 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         provider,
         model,
         binding,
+        ...(via && { via }),
         ...(provider === 'openai' && { forceSearch: normalized.openai?.forceSearch }),
-        ...(provider === 'perplexity' && { preset: normalized.perplexity?.preset ?? null }),
-        ...(provider === 'anthropic' && {
+        ...(account === 'perplexity' && { preset: normalized.perplexity?.preset ?? null }),
+        ...(account === 'anthropic' && {
           tool: normalized.anthropic?.webSearchToolType ?? 'web_search_20250305',
           maxSearchUses: normalized.anthropic?.maxSearchUses ?? 3,
         }),
@@ -260,6 +319,8 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         offers.push(
           buildProviderOffer({
             ...payer(provider),
+            channel,
+            ...(linked?.google && { via: 'connect' as const }),
             provider,
             model,
             outputTokens: spec.outputTokens,
@@ -269,6 +330,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
             priceVersion,
             profileInput: {
               provider,
+              ...(linked?.google && { via: 'connect' }),
               binding: dfs.binding,
               model,
               origin: dfs.origin ?? null,
@@ -286,16 +348,19 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     return offers
   }
 
+  const bindingOf = (kind: OperatorKind | 'connect') =>
+    kind === 'connect' ? linked?.binding : operator[kind]?.binding
+
   async function available(tx: Tx, lines: VisibilityOffer[], quantity: number) {
     // Both Google search modes draw from one installation account.
-    const totals = new Map<OperatorKind, number>()
+    const totals = new Map<OperatorKind | 'connect', number>()
     for (const line of lines) {
-      const kind = meterKind(line.provider)
+      const kind = line.via ?? meterKind(line.provider)
       if (kind === 'local' || line.payer !== 'operator') continue
       totals.set(kind, (totals.get(kind) ?? 0) + (line.externalMaximumCents ?? 0) * quantity)
     }
     for (const [kind, maximum] of totals) {
-      const binding = operator[kind]?.binding
+      const binding = bindingOf(kind)
       if (binding && !(await meter?.available?.(kind, maximum, binding, tx))) return false
     }
     return true
@@ -316,30 +381,67 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
       return { kind: 'failed', issue: 'access', confirmedUnbilled: true }
     const matches = () => Date.now() < expiresAt && current()?.profile === offer.profile
     const active = async () => (await authorize()) && matches()
-    const kind = meterKind(provider)
+    const kind = offer.via ?? meterKind(provider)
     if (kind === 'local' || offer.payer !== 'operator')
       return dispatch(provider, prompt, requestId, active, scope)
     const cap = offer.externalMaximumCents
     const account = meter
-    const binding = operator[kind]?.binding
+    const binding = bindingOf(kind)
     if (!account || !offer.eurPerUsd || cap === undefined || (binding && !expectedProfile))
       return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
-    const decision = await account.reserve(kind, requestId, cap, binding)
-    if (decision !== 'ok')
-      return {
-        kind: 'failed',
-        issue: 'unavailable',
-        confirmedUnbilled: true,
-        receipt: { payer: 'operator', limit: decision },
-      }
+    let line: AnswerLine | undefined
+    if (kind === 'connect') {
+      const link = linked
+      if (!link || !binding || !account.connect)
+        return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
+      const seller = sellerOf(provider)
+      const place = await account.connect.open(requestId, seller, cap, binding)
+      if (place === 'stale')
+        return {
+          kind: 'failed',
+          issue: staleAnswer.issue,
+          confirmedUnbilled: true,
+          receipt: { payer: 'operator', ...staleAnswer.receipt },
+        }
+      if (typeof place === 'string') return refusedBy(place)
+      line = link.account.buy(seller, place)
+    } else {
+      const decision = await account.reserve(kind, requestId, cap, binding)
+      if (decision !== 'ok') return refusedBy(decision)
+    }
     const authorized = async () =>
       (await active()) &&
       (!binding || (await account.current?.(kind, requestId, cap, binding)) === true) &&
       matches()
     const outcome: ProviderOutcome = matches()
-      ? await dispatch(provider, prompt, requestId, authorized, scope)
+      ? await dispatch(provider, prompt, requestId, authorized, scope, line?.send)
       : { kind: 'failed', issue: 'access', confirmedUnbilled: true }
-    return settleOperator(account, requestId, outcome, offer.eurPerUsd, cap, provider, offer.maximumUsd)
+    return settleOperator(
+      account,
+      requestId,
+      certain(outcome, line),
+      offer.eurPerUsd,
+      cap,
+      provider,
+      offer.maximumUsd,
+    )
+  }
+
+  type AnswerLine = ReturnType<ReturnType<typeof answerAccount>['buy']>
+  const sellerOf = (provider: VisibilityProvider): AnswerSeller =>
+    meterKind(provider) === 'dataforseo' ? 'dataforseo' : 'openrouter'
+  const refusedBy = (limit: string): ProviderOutcome => ({
+    kind: 'failed',
+    issue: 'unavailable',
+    confirmedUnbilled: true,
+    receipt: { payer: 'operator', limit },
+  })
+  // Crawl Foundry says for certain when nothing was bought. The adapter only sees a missing reply.
+  function certain(outcome: ProviderOutcome, line?: AnswerLine): ProviderOutcome {
+    const nothing = line?.nothing()
+    return nothing && outcome.kind === 'failed'
+      ? { kind: 'failed', confirmedUnbilled: true, ...nothing }
+      : outcome
   }
 
   async function settleOperator(
@@ -414,9 +516,21 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     requestId: string,
     authorize: () => Promise<boolean>,
     scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
+    through?: Transport,
   ): Promise<ProviderOutcome> {
-    const send = normalized.transports?.[provider]
+    const send = through ?? normalized.transports?.[provider]
     const simulated = normalized.simulated
+    const route = routed(provider)
+    if (route) {
+      const outcome = await askOpenRouterVisibility(
+        { ...route, simulated: route.simulated ?? simulated },
+        prompt,
+        requestId,
+        authorize,
+        through ?? normalized.transports?.openrouter,
+      )
+      return outcome.kind === 'completed' ? { ...outcome, provider } : outcome
+    }
     switch (provider) {
       case 'openai': {
         if (!normalized.openai) return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
@@ -508,6 +622,38 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     }
   }
 
+  // Reads what Crawl Foundry stored for this answer. It never buys anything.
+  async function lookAgain(
+    provider: VisibilityProvider,
+    prompt: Prompt,
+    requestId: string,
+    authorize: () => Promise<boolean>,
+    scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
+    expectedProfile?: string,
+  ): Promise<ProviderOutcome | 'pending'> {
+    const current = () => offersForScope(scope).find((o) => o.provider === provider)
+    const offer = current()
+    const link = linked
+    const account = meter
+    const cap = offer?.externalMaximumCents
+    if (!offer?.eurPerUsd || offer.profile !== expectedProfile || !link || cap === undefined)
+      return 'pending'
+    const part = await account?.connect?.find(requestId)
+    if (!account || !part) return 'pending'
+    const line = link.account.look(part)
+    const authorized = async () =>
+      (await authorize()) &&
+      (await account.current?.('connect', requestId, cap, link.binding)) === true &&
+      current()?.profile === offer.profile
+    const outcome = certain(
+      await dispatch(provider, prompt, requestId, authorized, scope, line.send),
+      line,
+    )
+    // Without a reply of Crawl Foundry the answer stays open.
+    if (outcome.kind === 'failed' && !line.nothing()) return 'pending'
+    return settleOperator(account, requestId, outcome, offer.eurPerUsd, cap, provider, offer.maximumUsd)
+  }
+
   async function reconcile(
     provider: VisibilityProvider,
     prompt: Prompt,
@@ -517,6 +663,8 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
     scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
     expectedProfile?: string,
   ): Promise<ProviderOutcome | 'pending' | null> {
+    if (offersForScope(scope).find((o) => o.provider === provider)?.via === 'connect')
+      return lookAgain(provider, prompt, requestId, authorize, scope, expectedProfile)
     if (provider !== 'google_ai_overview' && provider !== 'google_ai_mode') return null
     const dfs = dataForSeoFor(scope)
     if (!dfs) return null
@@ -570,6 +718,7 @@ export function createVisibilityRegistry(initial?: VisibilityConfig, initialSupp
         supplier ||
         localRunner,
       ),
+    googleLinked: () => linked?.google === true,
     setSupplier,
     configure,
     offersForScope,

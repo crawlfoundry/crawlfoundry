@@ -199,7 +199,8 @@ await test('all orders show accepted purchases, actual costs and free runs only 
     const result = await limited.page()
     assert.deepEqual(
       result.rows.map((row) => row.kind),
-      person === 'other' ? [] : ['visibility'],
+      // Whoever may buy sees the purchases of the website.
+      person === 'other' ? [] : person === 'editor' ? all.rows.map((row) => row.kind) : ['visibility'],
     )
     assert.equal((await limited.page({ mine: true })).total, 0)
   }

@@ -5,7 +5,11 @@ import type { Server } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import type { TestContext } from 'node:test'
-import { githubClient, githubRuntime as applicationRuntime } from '../apps/server/src/github-runtime.ts'
+import {
+  githubClient,
+  githubRuntime as applicationRuntime,
+  type GithubRuntime,
+} from '../apps/server/src/github-runtime.ts'
 import { githubBroker, githubServer } from '../apps/server/src/github-broker.ts'
 import type { Exchange } from '../apps/server/src/github-runtime-http.ts'
 export async function githubRuntime(
@@ -13,7 +17,7 @@ export async function githubRuntime(
   ctx: { origin: string; epoch: string; connectionKey: Buffer },
   env: NodeJS.ProcessEnv,
   send: Exchange,
-) {
+): Promise<GithubRuntime | undefined> {
   if (!env.CF_GITHUB_APP) return applicationRuntime(ctx, env)
   const server = githubServer(await githubBroker({ origin: ctx.origin, epoch: ctx.epoch }, env, send))
   return githubClient(ctx, await listen(t, server))

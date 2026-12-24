@@ -1,0 +1,70 @@
+import type { ReactNode } from 'react'
+import { Button } from '@crawlfoundry/ui'
+import type { Admin } from './admin-state.ts'
+import type { Check } from './admin-checks.ts'
+import { displayDate, useSessionPage } from './context.ts'
+
+export function StateText({ check }: { check: Check }) {
+  const { t } = useSessionPage()
+  return <span className={'state-text ' + check.tone}>{t(check.state)}</span>
+}
+export function Two({ top, sub }: { top: ReactNode; sub?: ReactNode }) {
+  return (
+    <span className="cell-label">
+      <strong>{top}</strong>
+      {sub && <span className="sub">{sub}</span>}
+    </span>
+  )
+}
+export function Row({ top, sub, children }: { top: ReactNode; sub?: ReactNode; children?: ReactNode }) {
+  return (
+    <li>
+      <Two top={top} sub={sub} />
+      <span className="ad-end">{children}</span>
+    </li>
+  )
+}
+// One line says whether it is fine. The details unfold.
+export function Fold({
+  top,
+  sub,
+  end,
+  open,
+  children,
+}: {
+  top: ReactNode
+  sub?: ReactNode
+  end?: ReactNode
+  open?: boolean
+  children: ReactNode
+}) {
+  return (
+    <li className="ad-fold">
+      <details open={open}>
+        <summary>
+          <Two top={top} sub={sub} />
+          <span className="ad-end">{end}</span>
+        </summary>
+        {children}
+      </details>
+    </li>
+  )
+}
+export function Stamp({ at }: { at: number }) {
+  const { locale } = useSessionPage()
+  return <time dateTime={new Date(at).toISOString()}>{displayDate(at, locale)}</time>
+}
+export function Refresh({ admin }: { admin: Admin }) {
+  const { t } = useSessionPage()
+  return (
+    <Button
+      icon="refresh"
+      disabled={admin.busy}
+      onClick={() => {
+        admin.refresh().catch(() => undefined)
+      }}
+    >
+      {t('adRefresh')}
+    </Button>
+  )
+}

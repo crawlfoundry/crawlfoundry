@@ -12,6 +12,7 @@ import {
 import { Button, Loading, Notice, Select } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { type Search, displayDate, usePage } from './context.ts'
+import { BundleDetails } from './order-bundle.tsx'
 import { JobRows } from './dashboard-jobs.tsx'
 import { useBatchJobLinks } from './automation-job-backref.tsx'
 import {
@@ -21,6 +22,7 @@ import {
   orderOriginLabel,
   orderTitle,
 } from './order-details.tsx'
+import { answerCount } from './visibility-run-lines.tsx'
 
 const emptyAgents: OrderConnection[] = []
 
@@ -135,6 +137,7 @@ export function useOrders(active: boolean) {
   const counts: Record<string, number | undefined> = result?.counts ?? {}
   return {
     rows: result?.rows ?? [],
+    agentChosen: selectedAgent !== undefined,
     total: result?.total,
     counts,
     previous: result?.previous,
@@ -247,7 +250,10 @@ const service = {
   domainSnapshot: 'reports',
   marketLinks: 'backlinks',
   visibility: 'visibility',
+  companyBrief: 'content',
 } as const
+const serviceOf = (order: Order) =>
+  order.kind !== 'bundle' ? service[order.kind] : order.detail.name === 'links' ? 'backlinks' : 'reports'
 const orderKey = (job: Order) => [job.workspaceId, job.kind, job.operationId].join(':')
 export function OrderRows({ rows }: { rows: Order[] }) {
   const { data, locale, t, openSite, path, search } = usePage()
@@ -262,7 +268,13 @@ export function OrderRows({ rows }: { rows: Order[] }) {
     const short = order.operationId.slice(0, 8)
     const { detail } = order
     const target =
-      detail.channel === 'market' ? detail.domain : detail.channel === 'visibility' ? detail.model : null
+      detail.channel === 'market' || detail.channel === 'bundle'
+        ? detail.domain
+        : detail.channel === 'visibility'
+          ? detail.model
+          : detail.channel === 'visibilityRun'
+            ? t('vsAnswersOf', answerCount(detail.lines))
+            : null
     const rival = detail.channel === 'market' && detail.report?.rival
     const slot = detail.channel === 'market' ? detail.scheduledAt : undefined
     const scheduleLink = links.get(order.operationId)
@@ -273,12 +285,14 @@ export function OrderRows({ rows }: { rows: Order[] }) {
         site,
         ...(scheduleLink ? { scheduleLink } : {}),
         state: order.status,
-        service: service[order.kind],
+        service: serviceOf(order),
         title,
         label: site.domain,
         description: [
           target,
           rival && t('mrGapFor', { rival }),
+          detail.channel === 'bundle' &&
+            t('odBundleDone', { done: detail.delivered, total: detail.ordered }),
           t(orderOriginLabel(order.origin)),
           order.agent ? order.agent.client : t('odPerson'),
           slot !== undefined && t('odScheduled') + ' ' + displayDate(slot, locale),
@@ -306,15 +320,23 @@ export function OrderRows({ rows }: { rows: Order[] }) {
   return (
     <>
       <JobRows rows={entries} />
-      {current && (
-        <OrderDetails
-          key={current.id}
-          order={current.order}
-          site={current.site}
-          close={() => choose(undefined)}
-          openAudit={current.openRun ?? (() => choose(undefined))}
-        />
-      )}
+      {current &&
+        (current.order.kind === 'bundle' ? (
+          <BundleDetails
+            key={current.id}
+            order={current.order}
+            site={current.site}
+            close={() => choose(undefined)}
+          />
+        ) : (
+          <OrderDetails
+            key={current.id}
+            order={current.order}
+            site={current.site}
+            close={() => choose(undefined)}
+            openAudit={current.openRun ?? (() => choose(undefined))}
+          />
+        ))}
     </>
   )
 }

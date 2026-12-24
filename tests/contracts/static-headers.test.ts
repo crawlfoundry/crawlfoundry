@@ -60,6 +60,10 @@ await test('the shell, bundled files and API answers keep their cache, compressi
       "base-uri 'none'",
     ])
       assert.ok(csp.includes(directive), directive)
+    // Without a rule of their own, scripts follow the default one. No rule may loosen that.
+    for (const rule of csp.split(';').map((part) => part.trim()))
+      if (/^(?:default|script)-src/i.test(rule))
+        assert.doesNotMatch(rule, /'unsafe-(?:inline|eval|hashes)'|\*|\b(?:data|blob|https?):(?:\s|$)/i)
     assert.equal(response.headers.get('X-Crawl-Build'), 'index-Abc123XY.js')
   }
   const json404 = async (response: Response, path = '') => {

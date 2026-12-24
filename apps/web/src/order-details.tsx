@@ -3,14 +3,22 @@ import { useQuery } from '@tanstack/react-query'
 import { api } from './api.ts'
 import { Badge, Button, Dialog, Loading } from '@crawlfoundry/ui'
 import { dashboardStart, reportSpans } from '@crawlfoundry/contracts/monitoring'
-import type { Order, OrderKind, OrderOrigin, OrderStatus } from '@crawlfoundry/contracts/orders'
+import type {
+  BundleOrder,
+  Order,
+  OrderKind,
+  OrderOrigin,
+  OrderStatus,
+} from '@crawlfoundry/contracts/orders'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { displayDate, elapsed, statusTone, usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
 import { channels } from './keyword-orders-history.tsx'
 import type { Label, Translate } from './messages.ts'
-import { BudgetAmounts, euro, usd } from './order-money.tsx'
+import { BudgetAmounts, euro, usd, usdCeiling } from './order-money.tsx'
 import { reportLink, reportNames, reportOwner } from './market-report-data.ts'
+import { useFailureLabel } from './failure-reasons.ts'
+import { RunLines } from './visibility-run-lines.tsx'
 import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
 
 const kinds = {
@@ -21,13 +29,23 @@ const kinds = {
   domainSnapshot: 'odDomain',
   marketLinks: 'odLinks',
   visibility: 'odQuery',
+  companyBrief: 'odBrief',
 } as const
-const origins = { manual: 'odManual', schedule: 'odSchedule' } as const
+const origins = { manual: 'odManual', schedule: 'odSchedule', automatic: 'odAutomatic' } as const
 const states = { waiting: 'koWaiting', partial: 'koPartial', checking: 'mlChecking' } as const
 const tones = { ...statusTone, waiting: 'blue', partial: 'amber', checking: 'blue' } as const
 export const orderKindLabel = (kind: OrderKind) => kinds[kind]
+export type SingleOrder = Exclude<Order, BundleOrder>
+const bundles = {
+  domain: 'odBundleDomain',
+  links: 'odBundleLinks',
+  competitors: 'odBundleCompetitors',
+  missing: 'odBundleMissing',
+} as const
 // A module order names its exact module instead of the generic purchase kind.
-export function orderTitle({ kind, detail }: Order, t: Translate) {
+export function orderTitle(order: Order, t: Translate) {
+  if (order.kind === 'bundle') return t(bundles[order.detail.name])
+  const { kind, detail } = order
   return detail.channel === 'market' && detail.report
     ? t(reportNames[detail.report.type])
     : t(orderKindLabel(kind))
@@ -41,10 +59,13 @@ export function OrderStatusBadge({ status }: { status: OrderStatus }) {
   return <Badge tone={tones[status]}>{t(orderStatusLabel(status))}</Badge>
 }
 
-type Detail = Order['detail']
-const testOrder = (d: Detail) => 'simulated' in d && d.simulated
+type Detail = SingleOrder['detail']
+const testOrder = (d: Order['detail']) => 'simulated' in d && d.simulated
+const fromBalance = (d: Detail) => d.channel === 'brief' && d.priceVersion !== null
 function billingLabel(d: Detail): Label | null {
   if (d.channel === 'audit' || d.channel === 'visibility') return null
+  if (d.channel === 'brief') return fromBalance(d) ? channels.cloud : 'odDirect'
+  if (d.channel === 'visibilityRun') return d.payer === 'operator' ? 'odDirect' : null
   if (d.channel === 'market') return d.simulated ? null : 'odDirect'
   return channels[d.channel]
 }
@@ -53,11 +74,11 @@ export function OrderCost({ order }: { order: Order }) {
   const { locale, t } = usePage()
   const d = order.detail
   function amount() {
-    if (d.channel === 'selfhost' || (d.channel === 'market' && d.externalUsd != null)) {
+    const market = d.channel === 'market' || d.channel === 'bundle'
+    if (d.channel === 'selfhost' || (market && d.externalUsd != null)) {
       if (d.actualUsd != null) return usd(d.actualUsd, locale)
-      if (order.status === 'unresolved' || (d.channel === 'market' && d.finishedAt !== null))
-        return t('odNoAmount')
-      return d.externalUsd == null ? t('odNoAmount') : '≈ ' + usd(d.externalUsd, locale)
+      if (order.status === 'unresolved' || (market && d.finishedAt !== null)) return t('odNoAmount')
+      return d.externalUsd == null ? t('odNoAmount') : '≈ ' + usdCeiling(d.externalUsd, locale)
     }
     if (d.chargedCents !== null) return euro(d.chargedCents, locale)
     if (d.maximumCents === null) return t('odHidden')
@@ -72,7 +93,7 @@ export function OrderCost({ order }: { order: Order }) {
   )
 }
 
-function Charges({ order }: { order: Order }) {
+function Charges({ order }: { order: SingleOrder }) {
   const { t, locale } = usePage()
   const d = order.detail
   const { chargedCents, maximumCents } = d
@@ -80,11 +101,18 @@ function Charges({ order }: { order: Order }) {
   const released =
     d.channel === 'audit'
       ? d.releasedCents
-      : chargedCents !== null && 'simulated' in d && (d.simulated || d.channel === 'cloud')
-        ? maximumCents - chargedCents
-        : null
+      : d.channel === 'visibilityRun'
+        ? chargedCents !== null && d.payer === 'wallet'
+          ? maximumCents - chargedCents - (d.restCents ?? 0)
+          : null
+        : chargedCents !== null &&
+            (fromBalance(d) || ('simulated' in d && (d.simulated || d.channel === 'cloud')))
+          ? maximumCents - chargedCents
+          : null
   const budget = 'budget' in d ? d.budget : undefined
-  const directMarket = d.channel === 'market' && (!!budget || d.externalUsd != null)
+  const directMarket =
+    (d.channel === 'brief' && !fromBalance(d)) ||
+    (d.channel === 'market' && (!!budget || d.externalUsd != null))
   const own = d.channel === 'selfhost' || directMarket
   const platformCharge = directMarket ? 0 : chargedCents
   const pending = ['queued', 'running', 'checking', 'waiting', 'acceptance_unknown'].includes(
@@ -119,12 +147,12 @@ function Charges({ order }: { order: Order }) {
             )}
           </>
         )}
-        {own && (
+        {own && d.channel !== 'brief' && (
           <>
             {d.externalUsd != null && (
               <>
                 <dt>{t('odEstimate')}</dt>
-                <dd>{usd(d.externalUsd, locale)}</dd>
+                <dd>{usdCeiling(d.externalUsd, locale)}</dd>
               </>
             )}
             <dt>{t('odExternal')}</dt>
@@ -157,15 +185,32 @@ function Charges({ order }: { order: Order }) {
   )
 }
 
+const briefSources = { stored: 'audit', address: 'abPage', document: 'abFile' } as const
 function Scope({ detail: d }: { detail: Detail }) {
   const { t, locale } = usePage()
   if (d.channel === 'audit') return null
+  if (d.channel === 'brief')
+    return (
+      <>
+        <dt>{t('odBriefSource')}</dt>
+        <dd>{t(briefSources[d.source])}</dd>
+      </>
+    )
   if (d.channel === 'visibility')
     return (
       <>
         <dt>{t('visModel')}</dt>
         <dd>
           <bdi>{d.model}</bdi>
+        </dd>
+      </>
+    )
+  if (d.channel === 'visibilityRun')
+    return (
+      <>
+        <dt>{t('vsAnswers')}</dt>
+        <dd>
+          <RunLines lines={d.lines} running={d.finishedAt === null} />
         </dd>
       </>
     )
@@ -250,7 +295,12 @@ function Scope({ detail: d }: { detail: Detail }) {
   )
 }
 
-function hint({ detail: d, status }: Order): Label | null {
+export function orderHint(
+  { detail: d, status }: SingleOrder,
+  failure: ReturnType<typeof useFailureLabel>,
+): Label | null {
+  if (d.channel === 'brief')
+    return status === 'unresolved' ? 'odBriefOpen' : d.result === 'little' ? 'odBriefLittle' : null
   if (d.channel === 'visibility') {
     if (d.failure)
       return (
@@ -264,6 +314,8 @@ function hint({ detail: d, status }: Order): Label | null {
       )[d.failure]
     return status === 'completed' && !d.answerId ? 'visRunRemoved' : null
   }
+  if (d.channel === 'visibilityRun')
+    return status === 'unresolved' ? 'vsRestHint' : status === 'partial' ? 'vsPartialHint' : null
   if (d.channel === 'audit') {
     if (d.cancelRequested && status !== 'cancelled') return 'cancellingAudit'
     if (d.reason === 'access_changed') return 'accessChanged'
@@ -274,17 +326,21 @@ function hint({ detail: d, status }: Order): Label | null {
   if (d.channel === 'market') {
     if (status === 'checking') return 'odChecking'
     if (status === 'unresolved') return 'mlUnresolved'
+    if (d.kept) return 'odAnswerKept'
     if (status === 'failed' && /[1-9]/.test(d.actualUsd ?? '')) return 'odChargedWithoutData'
+    // The same plain reason the website shows in place of the missing report.
+    if (d.failure) return failure(d.failure)
     if (status === 'completed' && !d.documentId) return 'mkUnavailable'
     return null
   }
   if (status === 'partial') return 'koPartialHint'
-  if (status === 'blocked') return 'koBlockedHint'
+  if (status === 'blocked') return d.failure ? failure(d.failure) : 'koBlockedHint'
+  if (d.failure) return failure(d.failure)
   if (status === 'acceptance_unknown' || status === 'waiting') return 'koAwait'
   return status === 'unresolved' || status === 'failed' ? 'koFollowUp' : null
 }
 
-type Props = { order: Order; site: WorkspaceOverview; close: () => void; openAudit: () => void }
+type Props = { order: SingleOrder; site: WorkspaceOverview; close: () => void; openAudit: () => void }
 function KeywordTargets({ order, site }: Pick<Props, 'order' | 'site'>) {
   const { data, t, openSite, generation } = usePage()
   const request = useQuery({
@@ -357,6 +413,12 @@ function Result({ order, site, openAudit }: Props) {
       </Button>
     )
   }
+  if (d.channel === 'visibilityRun' && site.modules?.includes('visibility'))
+    return (
+      <Button icon="next" onClick={() => openSite(site, '/ki/tracking', { ansicht: 'automation' })}>
+        {t('vsOpenRuns')}
+      </Button>
+    )
   if ('targets' in d) return <KeywordTargets order={order} site={site} />
   if (d.channel !== 'market' || !d.documentId) return null
   const links = order.kind === 'marketLinks'
@@ -404,10 +466,11 @@ function Result({ order, site, openAudit }: Props) {
 export function OrderDetails(props: Props) {
   const { order, site, close } = props
   const { t, locale } = usePage()
+  const failure = useFailureLabel()
   const [notice, setNotice] = useState<'copied' | 'copyFailed'>()
   if (order.workspaceId !== site.workspaceId) return null
   const d = order.detail
-  const note = hint(order)
+  const note = orderHint(order, failure)
   const copy = () => {
     if (!navigator.clipboard) return setNotice('copyFailed')
     navigator.clipboard.writeText(order.operationId).then(

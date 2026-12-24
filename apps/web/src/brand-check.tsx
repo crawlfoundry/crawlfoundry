@@ -1,58 +1,15 @@
-import { useState, type ReactNode } from 'react'
+import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { Prompt } from '@crawlfoundry/contracts/documents'
 import { Badge, Button, Field, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { RequestError, workspaceApi } from './api.ts'
+import { brandOfDomain } from './brand-input.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { SelectedWebsite } from './destination.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
 import { brandReport, type BrandReport } from './brand-check-data.ts'
-
-const canCheck = (site: WorkspaceOverview) => site.modules?.includes('visibility')
-
-// Brand names of the user's own websites, so the first check needs no typing.
-function Ideas({ choose }: { choose: (value: string) => void }) {
-  const { t, data } = useSessionPage()
-  const sites = data.sites.filter(canCheck)
-  const brands = [
-    ...new Map(
-      sites.map((site) => {
-        const name = site.displayName ?? site.organization
-        return [name.toLowerCase(), { name, domain: site.domain }] as const
-      }),
-    ).values(),
-  ].slice(0, 3)
-  const hint = (
-    <Notice
-      title={t('bcDifferent')}
-      icon="bot"
-      description={t(sites.length ? 'bcSelectHint' : 'bcNoSite')}
-    />
-  )
-  if (!brands.length) return <Panel title={t('bcSource')}>{hint}</Panel>
-  return (
-    <div className="vis-ideas data-columns bc-ideas">
-      <Panel title={t('bcSites')}>
-        <div className="feature-list">
-          {brands.map(({ name, domain }) => (
-            <Button key={name} icon="search" variant="row" onClick={() => choose(name)}>
-              <span>
-                <bdi>{name}</bdi>
-                <span className="sub">
-                  <bdi>{domain}</bdi>
-                </span>
-              </span>
-              <Icon name="next" />
-            </Button>
-          ))}
-        </div>
-      </Panel>
-      <Panel title={t('bcSource')}>{hint}</Panel>
-    </div>
-  )
-}
 
 function Measurements({ report, site }: { report: BrandReport; site: WorkspaceOverview }) {
   const { t, locale, openSite } = useSessionPage()
@@ -129,28 +86,33 @@ function Measurements({ report, site }: { report: BrandReport; site: WorkspaceOv
           <p className="sub bc-note">{t('bcBasis')}</p>
         </>
       ) : (
-        <Notice icon="bot" title={t('bcNone')} description={t(partial ? 'bcExcerpt' : 'bcMissing')} />
+        <Notice
+          icon="bot"
+          title={t('bcNone')}
+          description={t(partial ? 'bcExcerpt' : 'bcMissing')}
+          action={
+            <Button variant="link" onClick={() => openSite(site, '/ki/prompts')}>
+              {t('bcExisting')}
+            </Button>
+          }
+        />
       )}
     </Panel>
   )
 }
 
-// The check of one chosen website. Its actions stand in the selection card, so
-// no button row floats between the cards.
-function SiteCheck({
-  brand,
-  site,
-  selection,
-}: {
-  brand: string
-  site: WorkspaceOverview
-  selection: ReactNode
-}) {
-  const { t, generation, data, openSite } = useSessionPage()
-  const [draft, setDraft] = useState(false)
+function Answers({ brand, site, asked }: { brand: string; site: WorkspaceOverview; asked: number }) {
+  const { generation, data } = useSessionPage()
   const query = useQuery({
-    queryKey: ['brand-check', generation, site.workspaceId, site.accessRevision, site.revision, brand],
-    enabled: false,
+    queryKey: [
+      'brand-check',
+      generation,
+      site.workspaceId,
+      site.accessRevision,
+      site.revision,
+      brand,
+      asked,
+    ],
     retry: false,
     gcTime: 0,
     queryFn: async ({ signal }) => {
@@ -164,140 +126,97 @@ function SiteCheck({
     },
   })
   return (
-    <>
-      <Panel className="bc-selection">
-        {selection}
-        <div className="feature-row bc-options">
-          <Button
-            variant={draft ? 'plain' : 'primary'}
-            icon={query.isFetching ? 'loading' : 'checked'}
-            disabled={query.isFetching}
-            onClick={() => {
-              query.refetch().catch(() => undefined)
-            }}
-          >
-            {t('bcSaved')}
-          </Button>
-          {site.canStart && (
-            <Button icon="plus" onClick={() => setDraft(true)}>
-              {t('bcDraft')}
-            </Button>
-          )}
-          <Button variant="link" onClick={() => openSite(site, '/ki/prompts')}>
-            {t('bcExisting')}
-          </Button>
-        </div>
-      </Panel>
-      {(query.isFetching || query.isFetchedAfterMount) && (
-        <ResultPanel query={query}>
-          {(report) => <Measurements site={site} report={report} />}
-        </ResultPanel>
-      )}
-      {site.canStart && draft && (
-        <SelectedWebsite site={site}>
-          <AddPrompt preset={{ brand }} close={() => setDraft(false)} />
-        </SelectedWebsite>
-      )}
-    </>
+    <ResultPanel query={query}>{(report) => <Measurements site={site} report={report} />}</ResultPanel>
   )
 }
 
-function Sources({ brand }: { brand: string }) {
-  const { data, t, generation, go } = useSessionPage()
-  const sites = data.sites.filter(canCheck)
+// Free of charge and without a purchase dialog: the answers a website has already
+// stored, counted for one brand. Only for websites whose AI visibility the person sees.
+export function SavedAnswers() {
+  const { t, data } = useSessionPage()
+  const sites = data.sites.filter((site) => site.modules?.includes('visibility'))
   const [choice, choose] = useState<Pick<WorkspaceOverview, 'workspaceId' | 'accessRevision'>>()
-  const selected = sites.find(
-    (site) => site.workspaceId === choice?.workspaceId && site.accessRevision === choice.accessRevision,
-  )
-  const selection = (
-    <>
-      <div className="feature-row split">
-        <h2>
-          <bdi>{brand}</bdi>
-        </h2>
-        {sites.length > 0 && <span className="sub">{t(selected ? 'bcLocal' : 'bcSelectHint')}</span>}
-      </div>
-      {sites.length ? (
-        <div className="feature-row">
-          <strong>{t('bcSource')}</strong>
-          <Select
-            label={t('bcChoose')}
-            value={selected?.workspaceId ?? ''}
-            options={[
-              { value: '', label: t('bcChoose') },
-              ...sites.map((site) => ({
-                value: site.workspaceId,
-                label: site.organization + ' · ' + site.domain,
-              })),
-            ]}
-            change={(id) => {
-              const target = sites.find((site) => site.workspaceId === id)
-              choose(
-                target
-                  ? { workspaceId: target.workspaceId, accessRevision: target.accessRevision }
-                  : undefined,
-              )
-            }}
-          />
-        </div>
-      ) : (
-        <div className="feature-row split">
-          <p className="sub">{t('bcNoSite')}</p>
-          <Button variant="link" onClick={() => go('/dashboard')}>
-            {t('bcBack')}
-          </Button>
-        </div>
-      )}
-      {choice && !selected && <Notice title={t('notAvailable')} icon="shield" />}
-    </>
-  )
-  return selected ? (
-    <SiteCheck
-      key={[generation, selected.workspaceId, selected.accessRevision].join('/')}
-      site={selected}
-      brand={brand}
-      selection={selection}
-    />
-  ) : (
-    <Panel className="bc-selection">{selection}</Panel>
-  )
-}
-
-export function BrandCheck() {
-  const { t, generation } = useSessionPage()
-  const [value, setValue] = useState('')
-  const [confirmed, confirm] = useState('')
-  const [invalid, warn] = useState(false)
-  function change(text: string) {
-    setValue(text)
-    confirm('')
-    warn(false)
-  }
+  const [typed, type] = useState<string>()
+  // Counts the requests. Zero hides the result of an earlier brand or website.
+  const [asked, ask] = useState(0)
+  const [drafting, draft] = useState(false)
+  if (!sites.length) return null
+  const only = sites.length === 1 ? sites[0] : undefined
+  const selected = choice
+    ? sites.find(
+        (site) =>
+          site.workspaceId === choice.workspaceId && site.accessRevision === choice.accessRevision,
+      )
+    : only
+  const value = typed ?? (selected ? (selected.displayName ?? brandOfDomain(selected.domain)) : '')
+  const brand = Prompt.shape.brand.safeParse(value).data
   return (
     <div className="stack brand-check">
-      <div>
-        <Panel className="query-box vis-explorer">
-          <form
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (confirmed) return change('')
-              const parsed = Prompt.shape.brand.safeParse(value)
-              if (parsed.success) confirm(parsed.data)
-              else warn(true)
-            }}
-          >
-            <Field label={t('bcBrand')} maxLength={120} value={value} change={change} />
-            <div className="actions end">
-              <p className="vis-hint sub">{t('bcIntro')}</p>
-              <Button type="submit" variant={confirmed ? 'plain' : 'primary'}>
-                {t(confirmed ? 'bcReset' : 'bcCheck')}
-              </Button>
+      <Panel title={t('bcOwn')}>
+        <form
+          className="bc-form"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (selected && brand) ask(asked + 1)
+          }}
+        >
+          <p className="sub">{t('bcLocal')}</p>
+          <div className="dc-options">
+            <div className="dc-label">
+              <span aria-hidden="true">{t('site')}</span>
+              <Select
+                label={t('bcChoose')}
+                value={selected?.workspaceId ?? ''}
+                options={[
+                  ...(only ? [] : [{ value: '', label: t('bcChoose') }]),
+                  ...sites.map((site) => ({
+                    value: site.workspaceId,
+                    label: site.organization + ' · ' + site.domain,
+                  })),
+                ]}
+                change={(id) => {
+                  const site = sites.find((item) => item.workspaceId === id)
+                  choose(site && { workspaceId: site.workspaceId, accessRevision: site.accessRevision })
+                  ask(0)
+                }}
+              />
             </div>
-          </form>
-        </Panel>
-      </div>
-      {invalid && <Notice title={t('bcInvalid')} tone="amber" alert />}
-      {confirmed ? <Sources key={generation} brand={confirmed} /> : <Ideas choose={change} />}
+            <Field
+              type="text"
+              label={t('bcBrand')}
+              maxLength={120}
+              value={value}
+              change={(text) => {
+                type(text)
+                ask(0)
+              }}
+            />
+          </div>
+          {choice && !selected && <Notice title={t('notAvailable')} icon="shield" />}
+          <div className="feature-row bc-options">
+            <Button type="submit" icon="checked" disabled={!selected || !brand}>
+              {t('bcSaved')}
+            </Button>
+            {selected?.canStart && brand && (
+              <Button icon="plus" onClick={() => draft(true)}>
+                {t('bcDraft')}
+              </Button>
+            )}
+          </div>
+        </form>
+      </Panel>
+      {asked > 0 && selected && brand && (
+        <Answers
+          key={[selected.workspaceId, selected.accessRevision, brand].join('/')}
+          {...{ brand, asked }}
+          site={selected}
+        />
+      )}
+      {drafting && selected?.canStart && brand && (
+        <SelectedWebsite site={selected}>
+          <AddPrompt preset={{ brand }} close={() => draft(false)} />
+        </SelectedWebsite>
+      )}
     </div>
   )
 }

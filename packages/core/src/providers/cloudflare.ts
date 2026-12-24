@@ -4,7 +4,8 @@ import type { AnalyticsValues, Rankings, TrafficReport } from '@crawlfoundry/con
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { sameWebsite, type Destination, type Login } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
-import { breakdown, periodDays, type Breakdown } from './external-analytics.ts'
+import { aiDays, aiHosts, aiRowLimit, aiVisits, optionalAiVisits } from './ai-visits.ts'
+import { breakdown, label, periodDays, type Breakdown } from './external-analytics.ts'
 import {
   dayName,
   dashboardWindows,
@@ -62,11 +63,12 @@ function check(issues: z.infer<typeof errors>) {
   throw new ProviderError('invalid')
 }
 
-function filter(from: number, to: number, host: string) {
+function filter(from: number, to: number, host: string, referrers?: string[]) {
   const conditions = [
     '{datetime_geq:"' + timestamp(from) + '",datetime_lt:"' + timestamp(to) + '"}',
     '{requestHost:' + JSON.stringify(host) + '}',
     '{bot:0}',
+    ...(referrers ? ['{refererHost_in:' + JSON.stringify(referrers) + '}'] : []),
   ]
   return '{AND:[' + conditions.join(',') + ']}'
 }
@@ -152,10 +154,10 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
     )
       throw new ProviderError('mismatch')
     if (!(await hasHost(account, host, now))) throw new ProviderError('mismatch')
-    const windowFilter = (period: Window) =>
+    const windowFilter = (period: Window, referrers?: string[]) =>
       // Whole days. A report saved while the running day still counted ends at its
       // measurement.
-      filter(Date.parse(period.from), Math.min(now, Date.parse(period.to) + dayMs), host)
+      filter(Date.parse(period.from), Math.min(now, Date.parse(period.to) + dayMs), host, referrers)
     async function periodData(period: Window) {
       const criteria = windowFilter(period)
       const read = await query(account, {
@@ -210,11 +212,43 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
     } catch (e) {
       if (!(e instanceof RetentionLimit)) throw e
     }
-    return { current, previous, lists, account, host }
+    return { current, previous, lists, account, host, windowFilter }
   }
   async function history(target: string, domain: string, now: number, periods: Windows) {
-    const { current, previous } = await summaries(target, domain, now, periods)
-    return { kind: 'traffic' as const, current, previous }
+    const { current, previous, account, windowFilter } = await summaries(target, domain, now, periods)
+    // A Cloudflare visit is a page view opened from elsewhere, so the path of one
+    // with this referrer is the page the visit started on.
+    const ai = await optionalAiVisits(async () => {
+      const list = (limit: number, order: string, criteria: string, dimension: string) =>
+        `(limit:${limit},filter:${criteria},orderBy:[${order}]){count sum{visits} dimensions{value:${dimension}}}`
+      async function reading(period: Window) {
+        const criteria = windowFilter(period, aiHosts)
+        const read = await query(account, {
+          sources: list(aiRowLimit, 'sum_visits_DESC', criteria, 'refererHost'),
+          pages: list(aiRowLimit, 'sum_visits_DESC', criteria, 'requestPath'),
+          days: list(windowLength(period), 'date_ASC', criteria, 'date'),
+        })
+        const rows = (key: string) =>
+          read(key).map((item): [string | null, number] => {
+            const visits = item.sum?.visits
+            if (visits == null) throw new ProviderError('invalid')
+            return [item.dimensions?.value ?? null, visits]
+          })
+        return { sources: rows('sources'), pages: rows('pages'), days: rows('days') }
+      }
+      const now = await reading(current.period)
+      return aiVisits(
+        'visits',
+        aiDays(
+          current.period,
+          now.days.map(([day, n]) => [day ?? '', n]),
+        ),
+        now,
+        previous && (await reading(previous.period)),
+        (raw) => label('entry', raw, domain, login.token),
+      )
+    })
+    return { kind: 'traffic' as const, current, previous, ai }
   }
   async function report(target: string, domain: string, now: number): Promise<TrafficReport> {
     const periods = dashboardWindows(lastDay(now), 30)

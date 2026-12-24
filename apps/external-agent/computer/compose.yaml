@@ -1,0 +1,67 @@
+name: crawlfoundry-computer
+
+x-hardened: &hardened
+  image: ${CF_COMPUTER_IMAGE:-ghcr.io/crawlfoundry/computer:1.0.0}
+  read_only: true
+  user: '1000:1000'
+  cap_drop: [ALL]
+  security_opt: ['no-new-privileges:true']
+  logging: { driver: local, options: { max-size: 5m, max-file: '2' } }
+
+x-agent: &agent
+  <<: *hardened
+  networks: [inside]
+  depends_on: [bridge]
+  volumes:
+    - login:/login
+    - programs:/programs:ro
+  tmpfs:
+    - /work:uid=1000,gid=1000,mode=0700,size=64m
+    - /tmp:uid=1000,gid=1000,mode=0700,size=256m
+  mem_limit: 4g
+  pids_limit: 256
+  cpus: 2
+
+services:
+  # The only part with internet access. Never sees the provider sign-in.
+  bridge:
+    <<: *hardened
+    command: [bridge]
+    restart: unless-stopped
+    networks:
+      inside: { aliases: [gate] }
+      outside: {}
+    extra_hosts: ['host.docker.internal:host-gateway']
+    volumes:
+      - link:/link
+      - programs:/programs
+    tmpfs: ['/tmp:uid=1000,gid=1000,mode=0700,size=16m']
+    mem_limit: 512m
+    pids_limit: 64
+
+  # Holds the provider sign-in. No internet, no home folder, no Docker socket.
+  agent:
+    <<: *agent
+    command: [agent]
+    restart: unless-stopped
+    init: true
+
+  # The one interactive command: connect, load, sign in.
+  start:
+    <<: *agent
+    entrypoint: [node, /srv/computer.mjs, start]
+    depends_on: [bridge, agent]
+    profiles: [setup]
+    init: true
+
+networks:
+  outside: {}
+  inside:
+    internal: true
+    driver_opts:
+      com.docker.network.bridge.gateway_mode_ipv4: isolated
+
+volumes:
+  link: {}
+  login: {}
+  programs: {}

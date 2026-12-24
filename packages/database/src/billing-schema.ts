@@ -13,7 +13,7 @@ import {
   check,
   foreignKey,
 } from 'drizzle-orm/pg-core'
-import { billing, organization, money, millis, organizations } from './tenant-schema.ts'
+import { billing, organization, money, millis, organizations, users } from './tenant-schema.ts'
 
 export const wallets = billing
   .table(
@@ -80,11 +80,11 @@ export const ledgerEvents = billing
       check('ledger_event_amount', sql`${t.currency}='EUR' and ${t.cents}>0 and ${t.at}>0`),
       check(
         'ledger_event_kind',
-        sql`${t.kind} in ('opening','paid','gift','hold','release','reverse','reinstate','reserve','capture','return','expire')`,
+        sql`${t.kind} in ('opening','paid','gift','hold','release','reverse','reinstate','reserve','capture','return','expire','settle')`,
       ),
       check(
         'ledger_event_source',
-        sql`(${t.source} is null)=(${t.sourceId} is null) and ${t.source} in ('audit','keyword','connect','market') and (${t.kind} in ('reserve','capture','return'))=(${t.source} is not null)`,
+        sql`(${t.source} is null)=(${t.sourceId} is null) and ${t.source} in ('brief','audit','keyword','connect','market','visibility','agent','discovery','area') and (${t.kind} in ('reserve','capture','return'))=(${t.source} is not null)`,
       ),
       check(
         'ledger_event_grant',
@@ -128,7 +128,7 @@ export const ledgerTransfers = billing
       check('ledger_transfer_amount', sql`${t.cents}>0 and ${t.debit}<>${t.credit}`),
       check(
         'ledger_transfer_debit',
-        sql`${t.debit} in ('source','available','reserved','blocked','reversed','debt')`,
+        sql`${t.debit} in ('source','available','reserved','blocked','reversed','debt','consumed')`,
       ),
       check(
         'ledger_transfer_credit',
@@ -183,7 +183,7 @@ export const limits = billing.table(
     check('budget_nonnegative', sql`${t.maximum}>=0`),
     check(
       'budget_kind',
-      sql`${t.kind} in ('installation','person','organization','customer','workspace','host')`,
+      sql`${t.kind} in ('installation','person','organization','customer','workspace','host','member')`,
     ),
   ],
 )
@@ -224,8 +224,9 @@ export const checkouts = billing
       priceVersion: integer('price_version').notNull(),
       taxVersion: text('tax_version').notNull(),
       net: integer().notNull(),
-      tax: integer().notNull(),
-      gross: integer().notNull(),
+      // Empty until a selling provider confirms them with the payment.
+      tax: integer(),
+      gross: integer(),
       createdAt: millis('created_at').notNull(),
       expiresAt: millis('expires_at').notNull(),
       paymentId: text('payment_id'),
@@ -239,8 +240,18 @@ export const checkouts = billing
       held: integer().notNull().default(0),
       loss: uuid(),
       version: integer().notNull().default(0),
+      // billing.payment_account holds sealed keys and is described in SQL only.
+      accountId: uuid('account_id'),
+      seller: text().notNull().default('operator'),
+      session: text(),
+      returnedNet: integer('returned_net'),
+      disputeRef: text('dispute_ref'),
+      refundApprovedAt: millis('refund_approved_at'),
+      method: text(),
+      businessAt: millis('business_at'),
     },
     (t) => [
+      unique('checkout_session').on(t.accountId, t.session),
       unique('checkout_request').on(t.organizationId, t.beneficiary, t.requestId),
       unique('checkout_payment').on(t.provider, t.mode, t.account, t.paymentId),
       index('checkout_list').on(t.organizationId, t.createdAt, t.id),
@@ -250,7 +261,7 @@ export const checkouts = billing
       ),
       check(
         'checkout_paid',
-        sql`(${t.paymentId} is null)=(${t.paidAt} is null) and (${t.paidAt} is null)=(${t.fee} is null) and ${t.fee} between 0 and ${t.gross}`,
+        sql`(${t.paymentId} is null)=(${t.paidAt} is null) and (${t.paidAt} is not null or ${t.fee} is null) and ${t.fee} between 0 and ${t.gross}`,
       ),
       check(
         'checkout_refund',
@@ -296,3 +307,49 @@ export const checkoutEvents = billing
 
 export const { welcomeCampaign, welcomeReview, welcomeAttempts, welcomeClaims, welcomeCosts } =
   welcomeTables(billing, organizations.id, ledgerEvents.id, checkouts.id)
+
+// Keep the central login stable across e-mail changes. A reviewed link is
+// neither a claim nor an authorization to pay from a Connect wallet.
+export const welcomeIdentities = billing
+  .table(
+    'welcome_identity',
+    {
+      beneficiary: text()
+        .primaryKey()
+        .references(() => users.id),
+      organizationId: organization(),
+      relayOwner: text('relay_owner').notNull().unique(),
+      localOwner: text('local_owner').notNull().unique(),
+    },
+    (t) => [
+      check(
+        'welcome_owners',
+        sql`${t.relayOwner} ~ '^[0-9a-f]{64}$' and ${t.localOwner} ~ '^[0-9a-f]{64}$'`,
+      ),
+    ],
+  )
+  .enableRLS()
+
+export const welcomeProofs = billing
+  .table(
+    'welcome_proof',
+    {
+      binding: text().primaryKey(),
+      evidenceHash: text('evidence_hash').notNull().unique(),
+      beneficiary: text()
+        .notNull()
+        .references(() => welcomeIdentities.beneficiary),
+      epoch: uuid().notNull(),
+      grantId: uuid('grant_id').notNull(),
+      at: millis('at').notNull(),
+    },
+    (t) => [
+      unique().on(t.epoch, t.grantId),
+      index('welcome_proofs_by_owner').on(t.beneficiary),
+      check(
+        'welcome_evidence',
+        sql`${t.at} > 0 and ${t.binding} ~ '^[0-9a-f]{64}$' and ${t.evidenceHash} ~ '^[0-9a-f]{64}$'`,
+      ),
+    ],
+  )
+  .enableRLS()

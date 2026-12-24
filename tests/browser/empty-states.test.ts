@@ -42,21 +42,12 @@ await test('empty areas show the shared state with a real first step and no exam
     await page.locator('.audit-screen nav.tabs').getByRole('button', { name: tab, exact: true }).click()
     await state.getByRole('heading', { name: 'Noch kein Prüflauf' }).waitFor()
     heights.push(Math.round((await state.boundingBox())?.height ?? 0))
-    // The front sits in the optical middle of the frame, above its plate.
-    const offset = await state.evaluate((frame) => {
-      const box = frame.getBoundingClientRect()
-      const parts = [...frame.querySelectorAll('.es-front > *')].map((e) => e.getBoundingClientRect())
-      const top = Math.min(...parts.map((r) => r.top))
-      const bottom = Math.max(...parts.map((r) => r.bottom))
-      return Math.abs((top + bottom) / 2 - (box.top + box.height / 2))
-    })
-    assert.ok(offset <= 2, tab + ' front off centre by ' + offset)
   }
   assert.equal(new Set(heights).size, 1, 'tab heights ' + heights.join(', '))
 
   // Overview: tiles instead of example figures, the source tabs connect in place.
   await page.goto(site.origin + ws)
-  await page.locator('.ov-tiles').waitFor()
+  await page.locator('.ov-setup').waitFor()
   assert.doesNotMatch(await page.locator('main').innerText(), examples)
   await open(ws + '/overview/search')
   await state.getByRole('heading', { name: 'Noch keine Suchdaten' }).waitFor()

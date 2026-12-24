@@ -1,4 +1,5 @@
 import { previousAccount } from './source-measurement.ts'
+import type { ImpactView } from '@crawlfoundry/contracts/agents'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import type { LinkList, Report } from '@crawlfoundry/contracts/documents'
@@ -14,6 +15,7 @@ import {
   competitionPart,
   rankingsPart,
   reportPartTypes,
+  reportImpact,
   reportWork as workRows,
   visibilityPart,
   vitalsPart,
@@ -43,6 +45,8 @@ type Site = Pick<
 type SourceReading = SourceState & { original?: SourceState['source']; local?: boolean; stale?: boolean }
 export type Readings = {
   work?: ActionPackage[] | undefined
+  // Results of implemented tasks, the same records as in the Action Center.
+  impact?: ImpactView | undefined
   monitoring?: SourceReading | undefined
   googleSearch?: SourceReading | undefined
   keywords?: Library | undefined
@@ -279,7 +283,12 @@ export function reportParts(
   if (selection.changes) return result
   appendAudit()
   const context = { language, label: (period: Window) => periodLabel(period, language) }
-  const work = workPart(reportWork(site, data, selection.period), context)
+  const impact = data.impact?.workspaceId === site.workspaceId ? data.impact.measurements : []
+  const work = workPart(
+    reportWork(site, data, selection.period),
+    context,
+    reportImpact(site, impact, includes),
+  )
   if (work) result.push(work)
   appendRankings()
   appendCompetition()

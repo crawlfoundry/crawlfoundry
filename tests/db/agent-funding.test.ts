@@ -3,9 +3,10 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { PackageId } from '@crawlfoundry/contracts/access'
-import { policy } from '@crawlfoundry/core'
+import { digest, policy } from '@crawlfoundry/core'
 import {
   defaultAgentModel,
+  platformPrice,
   operatorCents,
   runAgent,
   runCents,
@@ -13,19 +14,18 @@ import {
   type ModelGateway,
 } from '@crawlfoundry/core/agent-loop'
 import { startTask } from '@crawlfoundry/core/tasks'
-import { agents, openDatabase } from '@crawlfoundry/database'
-import { migrate } from '@crawlfoundry/database/migrate'
+import { agentQueue, agents, openDatabase } from '@crawlfoundry/database'
 import { maintain, Maintenance } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { agentMeter, pricing, runStore, schedulerStore } from '../../apps/worker/src/agent/store.ts'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { recoveryCheckSql } from '../../deploy/backup-readiness.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { admission, agent } from './action-agent-fixture.ts'
+import { checkAgentInvoice } from './agent-invoice-fixture.ts'
 
 await test('self-host operator approves one exact model and cap, survives restart, and never opens a wallet', async () => {
-  await using pg = await disposablePostgres()
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  await migrate(urls.migrate, epoch, policy)
+  await using pg = await sharedPostgres()
+  const { urls, epoch } = await pg.live()
   const { a, b, org, owner, editor } = await seed(urls.migrate, epoch)
   await using stack = new AsyncDisposableStack()
   const admin = new Client({ connectionString: urls.migrate })
@@ -152,21 +152,25 @@ await test('self-host operator approves one exact model and cap, survives restar
   ])
   let calls = 0
   let uncertain = false
+  let beforeReply = () => Promise.resolve()
   const models: ModelGateway = {
     available: () => [{ provider: 'crawlfoundry', model, label: 'Synthetic', available: true }],
     open: () => ({
       account,
       eurPerUsd: '1',
+      price: platformPrice(model)!,
       client: {
         async chat(_request, authorize) {
           assert.ok(await authorize())
           calls++
           if (uncertain) return { ok: false, confirmedUnbilled: false }
+          await beforeReply()
           return {
             ok: true,
             text: 'Done',
             toolCalls: [],
             usage: { inputTokens: 10, outputTokens: 20, costUsd: '0.01' },
+            receipt: { provider: 'openrouter', hash: digest('direct-' + calls), usd: '0.01' },
           }
         },
       },
@@ -195,6 +199,9 @@ await test('self-host operator approves one exact model and cap, survives restar
       [org, budget],
     )
     assert.deepEqual(check.rows, [{ balance: 0, reserved: 0, wallet: 0, held: reserved, used: spent }])
+    assert.deepEqual((await admin.query(recoveryCheckSql)).rows, [
+      { recovery: reserved ? 'agent' : 'ok' },
+    ])
   }
   const first = await admitted(task, offered)
   await funds(500, 0)
@@ -255,26 +262,29 @@ await test('self-host operator approves one exact model and cap, survives restar
       cost_cents,
     })),
   )
-  const held = await admin.query<{ ref: string }>(
-    'SELECT ref FROM billing.agent_dispatch WHERE run_id=$1',
-    [pending],
-  )
-  const command = Maintenance.parse({
-    action: 'reconcile-agent',
-    organization: org,
-    workspace: a,
-    email: 'owner@demo.example',
-    confirmed: true,
-    receipt: {
-      runId: pending,
-      ref: held.rows[0]?.ref,
-      externalId: 'synthetic-agent-terminal',
-      outcome: 'charged',
-      amountUsd: '0.01',
-      evidenceSha256: '8'.repeat(64),
-    },
-  })
-  const reconcile = () => maintain(urls.migrate, epoch, command, { operatorCents, runCents })
+  const invoice = async (runId: typeof pending, externalId: string) => {
+    const held = await admin.query<{ ref: string }>(
+      'SELECT ref FROM billing.agent_dispatch WHERE run_id=$1',
+      [runId],
+    )
+    const command = Maintenance.parse({
+      action: 'reconcile-agent',
+      organization: org,
+      workspace: a,
+      email: 'owner@demo.example',
+      confirmed: true,
+      receipt: {
+        runId,
+        ref: held.rows[0]?.ref,
+        externalId,
+        outcome: 'charged',
+        amountUsd: '0.01',
+        evidenceSha256: digest('statement-' + externalId),
+      },
+    })
+    return maintain(urls.migrate, epoch, command, { operatorCents, runCents })
+  }
+  const reconcile = () => invoice(pending, 'synthetic-agent-terminal')
   // Even after the model is disabled, use the original dispatch for settlement.
   await admin.query(
     "UPDATE app.provider_setting SET tested_at=NULL,test_outcome=NULL WHERE kind='openrouter'",
@@ -284,4 +294,35 @@ await test('self-host operator approves one exact model and cap, survives restar
   assert.deepEqual(await reconcile(), { status: 'same', chargedCents: 1, operatorCents: 1 })
   await funds(0, 2)
   assert.equal(calls, 2)
+
+  // The replacement worker recovers a lost job while the first worker still awaits the model.
+  await admin.query(
+    "UPDATE app.provider_setting SET tested_at=3,test_outcome='ok' WHERE kind='openrouter'",
+  )
+  const next = await create()
+  const late = await admitted(next, await quote(next))
+  uncertain = false
+  beforeReply = async () => {
+    await db.queue.cancel(agentQueue, late)
+    await db.process((tx) => agents.recoverRuns(tx, Date.now() + 1_000_000))
+  }
+  assert.deepEqual(await run(late), { status: 'stale' })
+  assert.deepEqual(await run(late), { status: 'skipped' })
+  await funds(498, 2)
+  await assert.rejects(invoice(late, 'direct-wrong'))
+  assert.deepEqual(await invoice(late, 'direct-3'), {
+    status: 'reconciled',
+    chargedCents: 1,
+    operatorCents: 1,
+  })
+  await funds(0, 3)
+  assert.equal(calls, 3)
+  await checkAgentInvoice(
+    urls.migrate,
+    epoch,
+    org,
+    a,
+    ['direct-1', 'synthetic-agent-terminal', 'direct-3'],
+    0,
+  )
 })

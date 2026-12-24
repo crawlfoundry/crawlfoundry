@@ -84,11 +84,8 @@ await test('the organization lists only authorized sites and receives a single l
   await screens('organization-tracking-en')
   await list.getByRole('link', { name: 'Manage connections for ' + host }).click()
   // The connections of exactly this website, addressed by its readable slug.
-  await page.waitForURL((u) => u.pathname.endsWith('/settings/connections'))
-  assert.match(
-    new URL(page.url()).pathname,
-    new RegExp('^/o/[^/]+/w/' + host.replaceAll('.', '-') + '/settings/connections$'),
-  )
+  const place = new RegExp('^/o/[^/]+/w/' + host.replaceAll('.', '-') + '/settings/connections$')
+  await page.waitForURL((u) => place.test(u.pathname))
   await visible('Organization connections')
   p.clean()
 })
@@ -128,7 +125,7 @@ await test('dashboard and connections refresh selected sources only, preserve pa
       state.down = false
     }
   })
-  await page.reload()
+  await page.goto(page.url())
   await click('Messwerte abrufen')
   assert.equal(await dialog.getByRole('checkbox').count(), 2)
   assert.equal(await dialog.getByRole('checkbox', { checked: true }).count(), 0)

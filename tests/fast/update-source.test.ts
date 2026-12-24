@@ -3,15 +3,16 @@ import { createHash, generateKeyPairSync, sign } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { test, type TestContext } from 'node:test'
-import { gzipSync } from 'node:zlib'
+import { gunzipSync, gzipSync } from 'node:zlib'
+import { UpdateFiles } from '../../deploy/update-index.ts'
 import { readUpdateSource } from '../../deploy/update-source.ts'
 import { prepareUpdate } from '../../tools/release-update.ts'
-import { signedBundle } from './signed-bundle.ts'
+import { signedBundle, signedSuccessor } from './signed-bundle.ts'
 
 function offer(t: TestContext) {
   const keys = generateKeyPairSync('ed25519')
   const previous = signedBundle(t, '1.0.9', '1.0.8', keys)
-  const target = signedBundle(t, '1.0.10', '1.0.9', keys, { automation: 'manual' })
+  const target = signedSuccessor(t, '1.0.10', '1.0.9', keys, { automation: 'manual' })
   const { home, root, key, bundle } = target
   const { index, archive } = prepareUpdate({
     bundle,
@@ -39,9 +40,38 @@ function offer(t: TestContext) {
     writeFileSync(join(source, 'stable.sig'), sign(null, bytes, keys.privateKey))
     writeFileSync(join(source, index.archive.name), file)
   }
+  function publishEarlier(notes: object) {
+    const old = signedSuccessor(t, index.version, '1.0.9', keys, { automation: 'manual', ...notes })
+    // Reproduce the old file set with its own valid package and image proofs.
+    const files = UpdateFiles.parse(JSON.parse(gunzipSync(archive).toString('utf8')))
+    for (const file of files)
+      file.data = readFileSync(join(old.root, file.path.replace(/^evidence\//, '')), 'base64')
+    publish({}, gzipSync(JSON.stringify(files)))
+  }
   publish()
-  return { options: { home, source, publicKey: key, offline: true }, publish, index }
+  return {
+    options: { home, source, publicKey: key, offline: true },
+    publish,
+    publishEarlier,
+    index,
+    archive,
+    keys,
+  }
 }
+
+await test('the offline reader still accepts earlier complete but empty release notes', async (t) => {
+  const { options, publishEarlier, index } = offer(t)
+  const lists = { features: [], fixes: [], security: [], breaking: [], steps: [] }
+  publishEarlier({ de: lists, en: lists })
+  assert.equal((await readUpdateSource(options)).index.version, index.version)
+})
+
+await test('even a signed older channel cannot publish incomplete manual release notes', async (t) => {
+  const { options, publishEarlier, index } = offer(t)
+  publishEarlier({ de: { features: [], steps: [] } })
+  await assert.rejects(readUpdateSource(options), /release notes/)
+  assert.equal(existsSync(join(options.home, 'updates', index.version)), false)
+})
 
 await test('the acceptance record rejects expired, conflicting and replayed offers and a silent key change', async (t) => {
   const { options, publish, index } = offer(t)

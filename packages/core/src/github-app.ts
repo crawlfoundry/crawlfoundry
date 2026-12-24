@@ -1,6 +1,10 @@
 import { createHmac, randomUUID, sign, timingSafeEqual, type KeyObject } from 'node:crypto'
 import { z } from 'zod'
-import { RepositoryConnection as Connection } from '@crawlfoundry/contracts/repository'
+import {
+  GithubProject,
+  RepositoryConnection as Connection,
+  type GithubAccount,
+} from '@crawlfoundry/contracts/repository'
 import { Fault } from './fault.ts'
 
 export const id = z.int().positive()
@@ -61,10 +65,21 @@ async function appJwt(options: GithubOptions) {
   }
 }
 
+// GitHub answered and did nothing. Anything else leaves the outcome open.
+export class Refused extends Fault {
+  readonly status: number
+  constructor(status: number) {
+    super('unavailable')
+    this.status = status
+  }
+}
+export function refusal(status: number) {
+  return status >= 400 && status < 500 && status !== 408 ? new Refused(status) : new Fault('unavailable')
+}
 async function responseJson(response: Response, limit: number): Promise<unknown> {
   if (!response.ok || response.redirected || !response.body) {
     await response.body?.cancel()
-    throw new Fault('unavailable')
+    throw refusal(response.status)
   }
   const chunks: Uint8Array[] = []
   for await (const chunk of response.body) {
@@ -78,7 +93,7 @@ async function responseJson(response: Response, limit: number): Promise<unknown>
 
 export type Api = (
   path: string,
-  method?: 'POST' | 'PUT',
+  method?: 'POST' | 'PUT' | 'DELETE',
   body?: unknown,
   limit?: number,
 ) => Promise<unknown>
@@ -101,9 +116,10 @@ function api(options: GithubOptions, token: string, signal?: AbortSignal, expiry
         },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       })
-      return await responseJson(await options.transport(request), limit)
-    } catch {
-      throw new Fault('unavailable')
+      const reply = await options.transport(request)
+      return reply.status === 204 ? null : await responseJson(reply, limit)
+    } catch (error) {
+      throw error instanceof Refused ? error : new Fault('unavailable')
     }
   }
 }
@@ -184,14 +200,96 @@ export async function verifyInstallation(
   await session(options, c, 'source')
 }
 
+// Every account this person can manage with the projects it shares. GitHub
+// answers for the person, so nobody can add an account of someone else.
+export async function listAccounts(options: GithubOptions, userToken: string) {
+  const user = api(options, userToken)
+  async function* pages<T>(read: (page: number) => Promise<T[]>) {
+    for (let page = 1; page <= 50; page++) {
+      const rows = await read(page)
+      yield* rows
+      if (rows.length < 100) return
+    }
+  }
+  const installations = z.object({
+    installations: z.array(
+      z.object({
+        id,
+        app_id: id,
+        account: z.object({ login: z.string(), type: z.string() }),
+        repository_selection: z.enum(['selected', 'all']),
+        suspended_at: z.string().nullable(),
+      }),
+    ),
+  })
+  const repositories = z.object({
+    repositories: z.array(
+      repository.extend({
+        name: z.string(),
+        default_branch: z.string(),
+        archived: z.boolean(),
+        permissions: z.object({ admin: z.boolean() }).optional(),
+      }),
+    ),
+  })
+  const accounts: GithubAccount[] = []
+  for await (const row of pages(async (page) => {
+    const reply = await user('/user/installations?per_page=100&page=' + page)
+    return checked(installations, reply).installations
+  })) {
+    if (row.app_id !== options.appId || row.suspended_at !== null) continue
+    const { login, type } = row.account
+    const all = row.repository_selection === 'all'
+    const projects: GithubAccount['projects'] = []
+    // Whoever manages none of its projects cannot bring this account along.
+    let manages = false
+    for await (const repo of pages(async (page) => {
+      const path = `/user/installations/${row.id}/repositories?per_page=100&page=${page}`
+      return checked(repositories, await user(path)).repositories
+    })) {
+      if (repo.permissions?.admin !== true) continue
+      manages = true
+      if (all) break
+      const project = GithubProject.safeParse({
+        repositoryId: repo.id,
+        owner: login,
+        repo: repo.name,
+        baseBranch: repo.default_branch,
+      })
+      if (project.success && !repo.archived && repo.full_name === login + '/' + repo.name)
+        projects.push(project.data)
+    }
+    if (!manages) continue
+    accounts.push({
+      installationId: row.id,
+      account: login,
+      kind: type === 'Organization' ? 'organization' : 'person',
+      all,
+      projects,
+    })
+  }
+  return accounts
+}
+
+// Ends the access of this app to one account, also for the next start of GitHub.
+export async function endInstallation(options: GithubOptions, installationId: number) {
+  const app = api(options, await appJwt(options))
+  try {
+    await app('/app/installations/' + checked(id, installationId), 'DELETE')
+  } catch (error) {
+    // Somebody already ended it on GitHub.
+    if (!(error instanceof Refused && error.status === 404)) throw error
+  }
+}
+
 export async function session(
   options: GithubOptions,
   c: GithubConnection,
   action: keyof typeof permissions,
   signal?: AbortSignal,
 ): Promise<Api> {
-  if (action === 'draft') requireEvidence(c.access !== 'read')
-  if (action === 'merge' || action === 'branch') requireEvidence(c.access === 'merge')
+  if (action === 'draft' || action === 'branch') requireEvidence(c.access !== 'read')
+  if (action === 'merge') requireEvidence(c.access === 'merge')
   const app = api(options, await appJwt(options), signal)
   const path = '/app/installations/' + c.installationId
   const current = checked(installation, await app(path))

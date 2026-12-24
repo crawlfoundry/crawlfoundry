@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { canWork } from '@crawlfoundry/contracts/organization'
 import {
   type Agent,
   AgentEnvironment,
@@ -11,13 +12,27 @@ import {
   SetEnvironment,
   SetSiteCap,
   SiteCap,
+  AgentReadiness,
+  type SetAgentSchedule,
+  SetAgentSource,
   type InstallationChannel,
 } from '@crawlfoundry/contracts/agents'
-import { agents, organizations, type Database, type Principal, type Tx } from '@crawlfoundry/database'
+import {
+  agentModels,
+  agents,
+  computers,
+  organizations,
+  type Database,
+  type Principal,
+  type Tx,
+} from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { lastStart, nextStart } from './agent-schedule.ts'
+import * as starts from './agent-starts.ts'
 import { moduleCommand } from './modules.ts'
-import { platformAvailability } from './providers/agent-models.ts'
+import { computerBlock, computerState } from './computer-state.ts'
+import { deskModels } from './agent-model-catalog.ts'
+import { connectModels, platformAvailability } from './providers/agent-models.ts'
 import type { AiProfile, ProviderHub } from './provider-settings.ts'
 
 // Agents of an organization (ADR 0012, decisions 11 to 14). Only a signed-in
@@ -52,12 +67,13 @@ function session(actor: Principal) {
   if (actor.kind !== 'session' || !actor.expectedAccess) throw new Fault('forbidden')
   return actor
 }
-// The organization view the browser holds must still be current.
-async function team(tx: Tx, actor: Principal, raw: OrganizationId) {
+// The organization view the browser holds must still be current. Clients and
+// billing-only members never see agents, their budgets or model prices.
+export async function team(tx: Tx, actor: Principal, raw: OrganizationId) {
   const id = OrganizationId.parse(raw)
   const org = await organizations.info(tx, id)
   if (!org) throw new Fault('not_found')
-  if (org.accessRevision !== session(actor).expectedAccess) throw new Fault('forbidden')
+  if (org.accessRevision !== session(actor).expectedAccess || !canWork(org)) throw new Fault('forbidden')
   return id
 }
 
@@ -66,6 +82,9 @@ export function agentRows(
   now: number,
   channel: InstallationChannel,
   entry?: AiProfile,
+  // The earliest planned start per agent, once a person confirmed a schedule.
+  planned?: ReadonlyMap<AgentId, number>,
+  models = platformAvailability(records.environment.kind === 'crawlfoundry' ? entry : undefined),
 ): AgentsView {
   return AgentsView.parse({
     organizationId: records.organizationId,
@@ -74,9 +93,9 @@ export function agentRows(
     environment: records.environment,
     agents: records.agents.map((a) => ({
       ...a,
-      nextStartAt: scheduledStart(records, a, now),
+      nextStartAt: planned ? (planned.get(a.agentId) ?? null) : scheduledStart(records, a, now),
     })),
-    models: platformAvailability(records.environment.kind === 'crawlfoundry' ? entry : undefined),
+    models,
   })
 }
 
@@ -94,9 +113,116 @@ export async function agentsView(
   return db.read(actor, async (tx) => {
     const org = await team(tx, actor, id)
     const records = await agents.overview(tx, org)
+    const now = Date.now()
+    const schedule = await starts.agentSchedule(tx, org)
+    const planned = new Map<AgentId, number>()
+    for (const { agentId, nextStartAt } of schedule.starts)
+      if (nextStartAt) planned.set(agentId, Math.min(nextStartAt, planned.get(agentId) ?? Infinity))
+    const next = schedule.active ? planned : undefined
+    // Models follow the selected source, never a silent fallback to another one.
+    const { source } = await agents.readiness(tx, org)
+    if (source.kind === 'connect') {
+      const open = source.options.some((o) => o.kind === 'connect' && !o.blockedBy.length)
+      return {
+        ...agentRows(records, now, 'connect', undefined, next),
+        ...(open && records.environment.kind === 'crawlfoundry' && { models: connectModels }),
+      }
+    }
     const ready = entry?.agentReady && (await agents.modelsReady(tx, org, entry.grantId, entry.version))
-    return agentRows(records, Date.now(), channel, ready ? entry : undefined)
+    const desk = entry && (await agentModels.view(tx, org))
+    if (!desk) return agentRows(records, now, channel, ready ? entry : undefined, next)
+    const listed = deskModels(desk, { eurPerUsd: entry.settings.eurPerUsd, channel })
+    const own = ready && records.environment.kind === 'crawlfoundry'
+    return agentRows(
+      records,
+      now,
+      channel,
+      undefined,
+      next,
+      listed.map((m) => ({ ...m, available: !!own })),
+    )
   })
+}
+
+// Whether an agent can work right now, with the first thing to fix. A block of
+// an option that is not selected never blocks the organization.
+async function readiness(tx: Tx, org: OrganizationId, subscription: boolean): Promise<AgentReadiness> {
+  const facts = await agents.readiness(tx, org)
+  // An own external client is known there. The connected computer reports itself.
+  if (facts.place.kind !== 'own_computer' || facts.place.state === 'running') return ready(facts)
+  const { computer } = await computers.view(tx, org)
+  if (!computer) return ready(facts)
+  const block = computerBlock(computerState(computer, subscription, Date.now()))
+  const state = block === 'device_lost' ? ('silent' as const) : ('running' as const)
+  return ready({ ...facts, place: { ...facts.place, lastSeenAt: computer.lastSeenAt, state } }, block)
+}
+function ready(
+  facts: agents.Readiness,
+  device: AgentReadiness['place']['blockedBy'][number] | null = null,
+): AgentReadiness {
+  const { state, keyReady, ...place } = facts.place
+  const options = facts.source.options.map((o) => ({ ...o, ready: !o.blockedBy.length }))
+  const selected = options.find((o) => o.kind === facts.source.kind)
+  const own = place.kind === 'crawlfoundry'
+  const waiting = own
+    ? ({ never: 'service_never', silent: 'service_silent' } as const)
+    : ({ never: 'device_never', silent: 'device_silent' } as const)
+  const blockedBy: AgentReadiness['place']['blockedBy'] = device
+    ? [device]
+    : state !== 'running'
+      ? [waiting[state]]
+      : own && selected?.kind === 'own_key' && !selected.blockedBy.includes('key_missing') && !keyReady
+        ? ['service_key']
+        : []
+  const placed = !blockedBy.length
+  return AgentReadiness.parse({
+    ...facts,
+    source: { ...facts.source, options },
+    place: { ...place, state, ready: placed, blockedBy },
+    ready: placed && (!own || !!selected?.ready),
+  })
+}
+export function agentReadiness(
+  db: Database,
+  actor: Principal,
+  id: OrganizationId,
+  subscription = false,
+) {
+  session(actor)
+  return db.read(actor, async (tx) => readiness(tx, await team(tx, actor, id), subscription))
+}
+// Only the operator changes it, for the whole installation. Nothing else does.
+export function setAgentSource(
+  db: Database,
+  actor: Principal,
+  id: OrganizationId,
+  raw: SetAgentSource,
+  subscription = false,
+) {
+  session(actor)
+  const input = SetAgentSource.parse(raw)
+  return db.write(actor, async (tx) => {
+    const org = await team(tx, actor, id)
+    const status = await agents.setSource(tx, input.kind, input.revision)
+    if (status === 'conflict') throw new Fault('conflict')
+    if (status === 'invalid') throw new Fault('invalid_request')
+    return readiness(tx, org, subscription)
+  })
+}
+
+// Pace and monthly limit, confirmed once for all agents of the organization.
+export function agentSchedule(db: Database, actor: Principal, id: OrganizationId) {
+  session(actor)
+  return db.read(actor, async (tx) => starts.agentSchedule(tx, await team(tx, actor, id)))
+}
+export function setAgentSchedule(
+  db: Database,
+  actor: Principal,
+  id: OrganizationId,
+  input: SetAgentSchedule,
+) {
+  session(actor)
+  return db.write(actor, async (tx) => starts.setAgentSchedule(tx, await team(tx, actor, id), input))
 }
 
 export { AgentResult }

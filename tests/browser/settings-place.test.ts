@@ -1,0 +1,221 @@
+// One place for settings: the entries of organization, website and person open in the
+// same frame, former addresses lead there and every role sees only its own entries.
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { Client } from 'pg'
+import { accessibility, verifyLayout } from './checks.ts'
+import { product } from './product.ts'
+
+const organization = ['Allgemein', 'Module', 'Verbindungen', 'Exporte']
+const website = [
+  'Allgemein',
+  'Crawler',
+  'Verbindungen',
+  'Zugriff',
+  'Agenten und Freigaben',
+  'Benachrichtigungen',
+]
+const personal = ['Profil', 'Sicherheit']
+
+await test('all settings share one place, keep former addresses and follow the role', async () => {
+  await using app = await product()
+  const { site, page, context, dialog, accept, click, clean, visible } = app
+  const pg = new Client({ connectionString: site.urls.migrate })
+  await pg.connect()
+  try {
+    await pg.query('UPDATE app.installation SET operator_id=$1', [site.fixture.owner.subject])
+  } finally {
+    await pg.end()
+  }
+  const { a, org } = site.fixture
+  const nav = page.locator('.settings-nav')
+  const group = (name: string) => nav.getByRole('group', { name })
+  const entries = (name: string) => group(name).getByRole('link').allInnerTexts()
+  const current = () => nav.locator('.btn.row[aria-current=page]')
+  const ready = async (name: string) => {
+    await current().filter({ hasText: name }).waitFor()
+    await page.waitForFunction(() => !document.querySelector('main .loading'))
+    await page.getByRole('heading', { name: 'Einstellungen', level: 1, exact: true }).waitFor()
+  }
+  const root = '/o/studio-nord/settings'
+  const site1 = '/o/studio-nord/w/garten-example/settings'
+
+  // Every entry opens under its own address and marks itself.
+  await page.goto(site.origin + root)
+  await ready('Allgemein')
+  await group('Organisation Studio Nord').getByRole('link', { name: 'Module' }).waitFor()
+  assert.deepEqual(await entries('Organisation Studio Nord'), organization)
+  assert.deepEqual(await entries('Website garten.example'), website)
+  assert.deepEqual(await entries('Persönlich'), personal)
+  assert.deepEqual(await nav.getByRole('link').allInnerTexts(), [
+    ...organization,
+    ...website,
+    ...personal,
+  ])
+  assert.equal(await page.locator('main nav.tabs').count(), 0)
+  const points = [
+    ['Organisation Studio Nord', 'Allgemein', root, 'org-general'],
+    ['Organisation Studio Nord', 'Module', root + '/modules', 'org-modules'],
+    ['Organisation Studio Nord', 'Verbindungen', root + '/connections', 'org-connections'],
+    ['Organisation Studio Nord', 'Exporte', root + '/exports', 'org-exports'],
+    ['Website garten.example', 'Allgemein', site1 + '/general', 'site-general'],
+    ['Website garten.example', 'Crawler', site1 + '/crawler', 'site-crawler'],
+    ['Website garten.example', 'Verbindungen', site1 + '/connections', 'site-connections'],
+    ['Website garten.example', 'Zugriff', site1 + '/access', 'site-access'],
+    ['Website garten.example', 'Agenten und Freigaben', site1 + '/agents', 'site-agents'],
+    ['Website garten.example', 'Benachrichtigungen', site1 + '/notifications', 'site-notices'],
+    ['Persönlich', 'Profil', '/account', 'profile'],
+    ['Persönlich', 'Sicherheit', '/account/security', 'security'],
+  ] as const
+  const sizes = [
+    [1440, 940],
+    [1920, 1080],
+    [375, 812],
+  ] as const
+  async function pictures(theme: string) {
+    for (const [title, name, path, file] of points) {
+      await page.setViewportSize({ width: 1440, height: 940 })
+      await group(title).getByRole('link', { name, exact: true }).click()
+      await page.waitForURL((url) => url.pathname === path)
+      await ready(name)
+      assert.equal(await current().count(), 1, name + ' is the only marked entry')
+      assert.equal(
+        await page.locator('aside .btn.row.active').innerText(),
+        'Einstellungen',
+        name + ' belongs to the settings in the navigation',
+      )
+      for (const [width, height] of sizes) {
+        await page.setViewportSize({ width, height })
+        await verifyLayout(page, theme + ' ' + file + ' ' + width)
+        await page.screenshot({
+          path: `.agent-work/staging/browser/settings-${theme}-${file}-${width}.png`,
+          fullPage: true,
+        })
+      }
+      await accessibility(page)
+    }
+    await page.setViewportSize({ width: 1440, height: 940 })
+  }
+  await pictures('light')
+
+  // Former addresses of all three places lead to their entry. It survives a reload,
+  // and Back returns to the page before instead of bouncing off the former address.
+  const former = [
+    ['/#/einstellungen?site=' + a + '&s=modules', root + '/modules', 'Module'],
+    ['/#/einstellungen?site=' + a + '&s=account', '/account', 'Profil'],
+    ['/#/einstellungen?site=' + a + '&s=zugriff', site1 + '/access', 'Zugriff'],
+    ['/#/org/einstellungen?org=' + org, root, 'Allgemein'],
+    ['/#/konto', '/account', 'Profil'],
+    [site1 + '/modules', root + '/modules', 'Module'],
+  ] as const
+  for (const [from, path, name] of former) {
+    const opened = async () => {
+      await page.waitForURL((url) => url.pathname === path)
+      await ready(name)
+      assert.equal(await current().count(), 1, from + ' marks one entry')
+    }
+    await page.goto(site.origin + '/o/studio-nord/team')
+    await page.getByRole('heading', { name: 'Team', level: 1 }).waitFor()
+    await page.goto(site.origin + from)
+    await opened()
+    await page.reload()
+    await opened()
+    await page.goBack()
+    await page.waitForURL((url) => url.pathname === '/o/studio-nord/team')
+    await page.getByRole('heading', { name: 'Team', level: 1 }).waitFor()
+    await page.goForward()
+    await opened()
+  }
+  await page.goto(site.origin + root + '/account')
+  await page.waitForURL((url) => url.pathname === '/new')
+  await page.getByLabel('Name der Organisation').waitFor()
+
+  // A small screen shows the open entry in one line and unfolds the list.
+  await page.goto(site.origin + '/account')
+  await ready('Profil')
+  await page.setViewportSize({ width: 375, height: 812 })
+  const toggle = nav.getByRole('button', { name: 'Persönlich · Profil' })
+  assert.equal(await toggle.getAttribute('aria-expanded'), 'false')
+  assert.equal(await nav.getByRole('link').count(), 0)
+  await toggle.click()
+  await verifyLayout(page, 'settings list 375')
+  await page.screenshot({
+    path: '.agent-work/staging/browser/settings-light-list-375.png',
+    fullPage: true,
+  })
+  await group('Website garten.example').getByRole('link', { name: 'Crawler' }).click()
+  await nav.getByRole('button', { name: 'Website · Crawler' }).waitFor()
+  assert.equal(await nav.getByRole('link').count(), 0)
+  await page.setViewportSize({ width: 1440, height: 940 })
+
+  // Single changes open a dialog. Nothing is saved before its button.
+  const dialogs = [
+    [root, 'Name ändern', 'org-name'],
+    [root, 'Adresse ändern', 'org-address'],
+    [site1, 'Angaben ändern', 'site-details'],
+    [site1 + '/crawler', 'Seiten je Crawl: Ändern', 'site-limit'],
+    ['/account', 'Name ändern', 'name'],
+  ] as const
+  for (const [path, name, file] of dialogs) {
+    await page.goto(site.origin + path)
+    await click(name)
+    await dialog.waitFor()
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: 812 })
+      await verifyLayout(page, 'dialog ' + file + ' ' + width)
+      await page.screenshot({
+        path: `.agent-work/staging/browser/settings-light-dialog-${file}-${width}.png`,
+      })
+    }
+    await accessibility(page)
+    await accept('Abbrechen')
+    await dialog.waitFor({ state: 'detached' })
+    await page.setViewportSize({ width: 1440, height: 940 })
+  }
+
+  await page.goto(site.origin + root)
+  await ready('Allgemein')
+  await click('Dunkle Darstellung')
+  await pictures('dark')
+
+  // Editors and readers get their own entries only, by link and by address.
+  const denied = [root, root + '/modules', root + '/exports', '/admin', site1 + '/access'] as const
+  for (const profile of ['editor', 'reader'] as const) {
+    const login = await context.request.post(site.origin + '/api/v1/demo', {
+      headers: { origin: site.origin },
+      data: { profile },
+    })
+    assert.equal(login.status(), 200)
+    await page.goto(site.origin + site1)
+    await ready('Allgemein')
+    await visible('Name der Website')
+    const names = await nav.getByRole('link').allInnerTexts()
+    for (const name of ['Module', 'Zugriff'])
+      assert.ok(!names.includes(name), profile + ' does not see ' + name)
+    assert.deepEqual(await entries('Persönlich'), personal)
+    assert.equal(await page.getByRole('button', { name: 'Adresse ändern' }).count(), 0)
+    assert.equal(
+      await page.getByRole('button', { name: 'Angaben ändern' }).count(),
+      profile === 'editor' && names.filter((name) => name === 'Verbindungen').length ? 1 : 0,
+    )
+    for (const path of denied) {
+      await page.goto(site.origin + path)
+      const refused = page.getByText(
+        /^(Dieses Ziel ist nicht verfügbar|Verbindungen nach Website|Noch keine Website)/,
+      )
+      await refused.first().waitFor()
+      for (const name of ['Name ändern', 'Aktivieren', 'Deaktivieren', 'Leseschlüssel erstellen'])
+        assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, profile + path)
+    }
+    // The other areas of the organization stay where they were.
+    await page.goto(site.origin + '/o/studio-nord/team')
+    await page.getByRole('heading', { name: 'Team', level: 1 }).waitFor()
+    await page.goto(site.origin + '/account')
+    await ready('Profil')
+    await page.screenshot({
+      path: `.agent-work/staging/browser/settings-dark-role-${profile}.png`,
+      fullPage: true,
+    })
+  }
+  clean()
+})

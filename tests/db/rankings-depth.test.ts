@@ -2,19 +2,14 @@
 // types, feature hosts and page 1 from the same purchase, the new table
 // columns and every new read (docs/rankings-read.md, "Data depth").
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { addReading, importKeywords } from '@crawlfoundry/core'
 import { rankingService } from '@crawlfoundry/core/rankings'
-import type { ImportKeywords, Results } from '@crawlfoundry/contracts/keywords'
+import type { Results } from '@crawlfoundry/contracts/keywords'
 import { exampleRates } from '../keyword-orders.ts'
 import { setup } from '../setup.ts'
+import { at, iso, today, keywords, page, partialTrackingOrder } from './rankings-fixture.ts'
 
-const day = 86400000
-const today = Math.floor(Date.now() / day)
-const iso = (n: number) => new Date(n * day).toISOString().slice(0, 10)
-const at = (n: number, hour = 6) => n * day + hour * 3600000
-const page = (path: string) => `https://garten.example/${path}`
 const code = async (run: () => Promise<unknown>) => {
   try {
     await run()
@@ -38,27 +33,21 @@ function serp(own: Record<number, string>, extra: Partial<Results> = {}): Result
 
 await test('rankings data depth', async (suite) => {
   await using t = await setup()
-  const { a, b, org, customerA, owner, reader, other } = t.fixture
+  const { a, b, owner, reader, other } = t.fixture
   const service = rankingService(t.app, exampleRates())
   const [rosen, rasen, hecke, baum, teich] = (
-    await importKeywords(t.app, owner, a, {
-      entries: [
+    await importKeywords(
+      t.app,
+      owner,
+      a,
+      keywords([
         { phrase: 'Rosen schneiden', topic: 'Pflege' },
         { phrase: 'Rasen düngen', topic: null },
         { phrase: 'Hecke pflanzen', topic: null },
         { phrase: 'Baum fällen', topic: null },
         { phrase: 'Teich anlegen', topic: null },
-      ],
-      tracked: true,
-      maximumCents: 0,
-      source: 'manual',
-      list: 'Kern',
-      market: 'DE',
-      language: 'de',
-      engine: 'google',
-      device: 'desktop',
-      location: null,
-    } satisfies ImportKeywords)
+      ]),
+    )
   ).ids
   assert.ok(rosen && rasen && hecke && baum && teich)
   const read = (id: string, observedAt: number, value: Results) =>
@@ -421,25 +410,7 @@ await test('rankings data depth', async (suite) => {
   })
 
   await suite.test('keywords of a measurement order', async () => {
-    const order = randomUUID()
-    const items = [rosen, teich].map((id) => ({ id, version: 0, unit: id, measuredAt: null }))
-    await t.admin.query(
-      `INSERT INTO jobs.keyword_order(id,workspace_id,organization_id,customer_id,epoch,actor,
-        session_hash,access_stamp,modules_stamp,scope_key,plan,state,price,price_version,exposure,
-        created_at,expires_at,accepted_at,generation,settled_at,charged)
-       VALUES ($1,$2,$3,$4,$5,$6,repeat('a',64),repeat('b',64),repeat('c',64),repeat('d',64),$7,'partial',
-        5,1,1,$8::bigint,$8::bigint+300000,$8::bigint,3,$8::bigint+600000,3)`,
-      [
-        order,
-        a,
-        org,
-        customerA,
-        t.epoch,
-        owner.subject,
-        { quote: { kind: 'tracking', depth: 100, items } },
-        at(today - 1, 5),
-      ],
-    )
+    const { order } = await partialTrackingOrder(t, [rosen, teich], at(today - 1, 5))
     const result = await service.orderKeywords(reader, a, order)
     assert.equal(result.depth, 100)
     assert.deepEqual(
@@ -474,22 +445,19 @@ await test('rankings data depth', async (suite) => {
     // Website B: one keyword measured before element types and feature
     // sources were stored, one only before the period, one never.
     const ids = (
-      await importKeywords(t.app, owner, b, {
-        entries: [
-          { phrase: 'Rad alt', topic: null },
-          { phrase: 'Rad vorher', topic: null },
-          { phrase: 'Rad nie', topic: null },
-        ],
-        tracked: true,
-        maximumCents: 0,
-        source: 'manual',
-        list: null,
-        market: 'DE',
-        language: 'de',
-        engine: 'google',
-        device: 'desktop',
-        location: null,
-      } satisfies ImportKeywords)
+      await importKeywords(
+        t.app,
+        owner,
+        b,
+        keywords(
+          [
+            { phrase: 'Rad alt', topic: null },
+            { phrase: 'Rad vorher', topic: null },
+            { phrase: 'Rad nie', topic: null },
+          ],
+          null,
+        ),
+      )
     ).ids
     const [early, , never] = ids
     assert.ok(early && never)

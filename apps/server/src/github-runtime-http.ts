@@ -4,11 +4,26 @@ import { BlockList, isIP } from 'node:net'
 import { networkInterfaces } from 'node:os'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { z } from 'zod'
-import type { GithubConnection } from '@crawlfoundry/core/github-forge'
+import { refusal, Refused, type GithubConnection } from '@crawlfoundry/core/github-forge'
 import { addresses, Fault } from '@crawlfoundry/core'
 
 const { publicAddress, AllowedOrigin } = outboundPolicy({ BlockList, isIP })
 export const HttpsOrigin = AllowedOrigin.refine((value) => value.startsWith('https://'))
+// The address of this installation. It only names where GitHub sends the browser
+// back to and is never fetched, so the rules for remote pages do not apply. The
+// installer accepts the same addresses (address in deploy/config.ts).
+export const OwnOrigin = z
+  .string()
+  .max(280)
+  .refine((raw) => {
+    const url = URL.parse(raw)
+    return (
+      !!url &&
+      url.origin === raw &&
+      (url.protocol === 'https:' ||
+        (url.protocol === 'http:' && ['127.0.0.1', 'localhost'].includes(url.hostname)))
+    )
+  })
 export const evidenceHeader = 'x-crawl-foundry-evidence'
 export const edgeHeader = 'x-crawl-foundry-deployment'
 export const challengeHeader = 'x-crawl-foundry-challenge'
@@ -98,7 +113,7 @@ export const pinnedHttps: Exchange = async (request, limit) => {
             encoding !== 'identity' ||
             reply.headers.refresh !== undefined
           ) {
-            fail()
+            reject(refusal(status))
             reply.destroy()
             return
           }
@@ -111,7 +126,10 @@ export const pinnedHttps: Exchange = async (request, limit) => {
             } else chunks.push(part)
           })
           reply.on('end', () => {
-            if (!reply.complete || signal.aborted || limit < 0 || !chunks.length) return fail()
+            if (!reply.complete || signal.aborted || limit < 0) return fail()
+            // The only answer without a body: something was removed.
+            if (status === 204 && method === 'DELETE') return resolve(new Response(null, { status }))
+            if (!chunks.length) return fail()
             try {
               const headers = new Headers()
               for (const name of ['content-type', edgeHeader, evidenceHeader]) {
@@ -128,26 +146,39 @@ export const pinnedHttps: Exchange = async (request, limit) => {
       call.on('error', fail)
       call.end(body)
     })
-  } catch {
-    throw new Fault('unavailable')
+  } catch (error) {
+    throw error instanceof Refused ? error : new Fault('unavailable')
   }
 }
 
-export function githubTransport(kind: 'api' | 'oauth', send: Exchange = pinnedHttps) {
+// setup: the two public calls that turn a confirmed manifest into an app.
+export function githubTransport(kind: 'api' | 'oauth' | 'setup', send: Exchange = pinnedHttps) {
   return async (request: Request) => {
     try {
       const url = new URL(request.url)
       const { method, headers, signal } = request
       signal.throwIfAborted()
       const oauth = kind === 'oauth'
+      const setup = kind === 'setup'
       const destination = oauth
         ? url.href === 'https://github.com/login/oauth/access_token' && method === 'POST'
-        : url.origin === 'https://api.github.com' &&
-          ['GET', 'POST', 'PUT'].includes(method) &&
-          headers.get('authorization')?.startsWith('Bearer ') &&
-          headers.has('x-github-api-version')
+        : setup
+          ? (method === 'POST' &&
+              /^https:\/\/api\.github\.com\/app-manifests\/[a-zA-Z0-9_-]{1,512}\/conversions$/.test(
+                url.href,
+              )) ||
+            (method === 'GET' &&
+              /^https:\/\/api\.github\.com\/users\/[a-z0-9-]{1,100}%5Bbot%5D$/.test(url.href))
+          : url.origin === 'https://api.github.com' &&
+            (['GET', 'POST', 'PUT'].includes(method) ||
+              // Ends one installation of this app and nothing else.
+              (method === 'DELETE' &&
+                /^https:\/\/api\.github\.com\/app\/installations\/[1-9]\d{0,15}$/.test(url.href))) &&
+            headers.get('authorization')?.startsWith('Bearer ') &&
+            headers.has('x-github-api-version')
       const allowed = ['user-agent', 'accept', 'content-type']
-      if (!oauth) allowed.push('authorization', 'x-github-api-version')
+      if (!oauth) allowed.push('x-github-api-version')
+      if (kind === 'api') allowed.push('authorization')
       if (
         !destination ||
         url.hash ||
@@ -162,17 +193,18 @@ export function githubTransport(kind: 'api' | 'oauth', send: Exchange = pinnedHt
       )
         throw new Fault('unavailable')
       const reply = await send(request, oauth ? 16_384 : 8_388_608)
+      if (method === 'DELETE' && reply.status === 204) return reply
       if (
         reply.redirected ||
         !reply.ok ||
         !/^application\/(?:[a-z0-9.+-]+\+)?json(?:;|$)/i.test(reply.headers.get('content-type') ?? '')
       ) {
         await reply.body?.cancel()
-        throw new Fault('unavailable')
+        throw refusal(reply.status)
       }
       return reply
-    } catch {
-      throw new Fault('unavailable')
+    } catch (error) {
+      throw error instanceof Refused ? error : new Fault('unavailable')
     }
   }
 }
@@ -196,7 +228,7 @@ export async function exchange(
     clientSecret: string
     transport: (request: Request) => Promise<Response>
   },
-  pending: { connection: GithubConnection; verifier: string },
+  pending: { connection?: GithubConnection; verifier: string },
   code: string,
 ) {
   try {
@@ -215,7 +247,7 @@ export async function exchange(
         code,
         redirect_uri: addresses.appUrl(config.origin, callback),
         code_verifier: pending.verifier,
-        repository_id: String(pending.connection.repositoryId),
+        ...(pending.connection && { repository_id: String(pending.connection.repositoryId) }),
       }),
     })
     const reply = await config.transport(request)
@@ -225,6 +257,51 @@ export async function exchange(
     }
     const bytes = await boundedBytes(reply, 16_384)
     return credentials.parse(JSON.parse(bytes.toString('utf8'))).access_token
+  } catch {
+    throw new Fault('unavailable')
+  }
+}
+
+const conversion = z.object({
+  id: z.int().positive(),
+  slug: z.string(),
+  client_id: z.string(),
+  client_secret: z.string(),
+  pem: z.string(),
+})
+// One use only and valid for an hour. The answer holds the private key, so it
+// is read here, inside the broker, and never travels to the application.
+export async function convertManifest(code: string, transport: (r: Request) => Promise<Response>) {
+  async function call(path: string, method: 'GET' | 'POST') {
+    const reply = await transport(
+      new Request('https://api.github.com' + path, {
+        method,
+        redirect: 'error',
+        signal: AbortSignal.timeout(10_000),
+        headers: {
+          Accept: 'application/vnd.github+json',
+          'X-GitHub-Api-Version': '2026-03-10',
+          'User-Agent': 'Crawl-Foundry',
+          'Content-Type': 'application/json',
+        },
+      }),
+    )
+    return JSON.parse((await boundedBytes(reply, 65_536)).toString('utf8')) as unknown
+  }
+  try {
+    const app = conversion.parse(await call('/app-manifests/' + code + '/conversions', 'POST'))
+    const login = app.slug + '[bot]'
+    const bot = z
+      .object({ id: z.int().positive(), login: z.literal(login), type: z.literal('Bot') })
+      .parse(await call('/users/' + encodeURIComponent(login), 'GET'))
+    return {
+      appId: app.id,
+      botId: bot.id,
+      slug: app.slug,
+      clientId: app.client_id,
+      clientSecret: app.client_secret,
+      privateKey: app.pem,
+    }
   } catch {
     throw new Fault('unavailable')
   }

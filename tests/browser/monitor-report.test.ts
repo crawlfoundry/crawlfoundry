@@ -126,7 +126,6 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
     await r.fulfill({ response, json: source })
   })
   await page.goto(website)
-  await page.reload()
   await visible('Letzter Abruf fehlgeschlagen')
   await visible('phrase 11')
   assert.equal(await page.getByText('Beispieldaten · alpenrad.de', { exact: true }).count(), 0)

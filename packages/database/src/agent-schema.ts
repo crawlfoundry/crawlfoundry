@@ -107,7 +107,7 @@ export const agents = app
       ),
       check(
         'agent_model',
-        sql`${t.modelPolicy} in ('auto','fixed') and (${t.modelPolicy}='fixed')=(${t.fixedProvider} is not null and ${t.fixedModel} is not null) and (${t.fixedConnection} is null or ${t.modelPolicy}='fixed') and ${t.fixedProvider} in ('crawlfoundry','anthropic','openai','google') and length(${t.fixedModel}) between 1 and 100 and (${t.role}<>'strategist' or ${t.modelPolicy}='fixed')`,
+        sql`${t.modelPolicy} in ('auto','fixed') and (${t.modelPolicy}='fixed')=(${t.fixedProvider} is not null and ${t.fixedModel} is not null) and (${t.fixedConnection} is null or ${t.modelPolicy}='fixed') and ${t.fixedProvider} in ('crawlfoundry','anthropic','openai','google') and length(${t.fixedModel}) between 1 and 100`,
       ),
     ],
   )
@@ -227,6 +227,9 @@ export const agentRuns = jobs
       startedAt: millis('started_at'),
       finishedAt: millis('finished_at'),
       settledAt: millis('settled_at'),
+      // The confirmed company state this run read (company_profile.sql).
+      companyVersion: integer('company_version'),
+      companyStamp: text('company_stamp'),
     },
     (t) => [
       unique('agent_run_request').on(t.workspaceId, t.request),
@@ -385,6 +388,44 @@ export const changeProposals = data
     ],
   )
   .enableRLS()
+// A strategist's request to change the company profile. The confirmed profile
+// itself stays the one document of the module "knowledge".
+export const companyProposals = data
+  .table(
+    'company_proposal',
+    {
+      id: uuid().primaryKey(),
+      workspaceId: workspace(),
+      runId: uuid('run_id')
+        .notNull()
+        .references(() => agentRuns.id, { onDelete: 'cascade' }),
+      packageId: uuid('package_id').$type<PackageId>(),
+      baseStamp: text('base_stamp'),
+      body: jsonb().notNull(),
+      state: text().notNull(),
+      createdAt: millis('created_at').notNull(),
+      decidedBy: text('decided_by'),
+      decidedAt: millis('decided_at'),
+      profileVersion: integer('profile_version'),
+      note: text(),
+    },
+    (t) => [
+      foreignKey({
+        name: 'company_proposal_package',
+        columns: [t.workspaceId, t.packageId],
+        foreignColumns: [packages.workspaceId, packages.id],
+      }).onDelete('cascade'),
+      uniqueIndex('one_open_company_proposal')
+        .on(t.workspaceId)
+        .where(sql`${t.state}='open'`),
+      index('company_proposal_recent').on(t.workspaceId, t.decidedAt.desc()),
+      check(
+        'company_proposal_bound',
+        sql`${t.state} in ('open','accepted','rejected','superseded') and jsonb_typeof(${t.body})='object' and octet_length(${t.body}::text)<=32768 and (${t.state}='open')=(${t.decidedAt} is null) and (${t.state} in ('accepted','rejected'))=(${t.decidedBy} is not null) and (${t.state}='accepted')=(${t.profileVersion} is not null) and length(${t.note})<=1000`,
+      ),
+    ],
+  )
+  .enableRLS()
 export const agentHolds = billing
   .table(
     'agent_hold',
@@ -414,13 +455,27 @@ export const impactMeasurements = data
     {
       workspaceId: workspace(),
       packageId: uuid('package_id').$type<PackageId>().notNull(),
+      source: text().notNull().default('manual'),
+      // The page may differ from changedAt on and does differ from liveAt on.
+      changedAt: millis('changed_at').notNull(),
       liveAt: millis('live_at').notNull(),
       pages: text().array().notNull(),
-      before: jsonb().notNull(),
+      before: jsonb(),
       after: jsonb(),
+      // Delivered days per window. Unknown days are not counted.
+      beforeDays: integer('before_days').notNull().default(0),
+      afterDays: integer('after_days').notNull().default(0),
+      context: jsonb(),
       dueAt: millis('due_at').notNull(),
       state: text().notNull(),
+      reason: text(),
       terms: jsonb(),
+      beforeReadAt: millis('before_read_at'),
+      readAt: millis('read_at'),
+      failure: text(),
+      nextAt: millis('next_at'),
+      lease: uuid(),
+      leasedAt: millis('leased_at'),
       measuredAt: millis('measured_at'),
     },
     (t) => [
@@ -430,12 +485,16 @@ export const impactMeasurements = data
         columns: [t.workspaceId, t.packageId],
         foreignColumns: [packages.workspaceId, packages.id],
       }).onDelete('cascade'),
-      index('impact_measurement_due')
-        .on(t.dueAt)
+      index('impact_measurement_next')
+        .on(t.nextAt)
         .where(sql`${t.state}='measuring'`),
       check(
-        'impact_measurement_bound',
-        sql`${t.state} in ('measuring','done','not_measurable') and cardinality(${t.pages}) between 1 and 50 and ${t.dueAt}=${t.liveAt}+2419200000 and jsonb_typeof(${t.before})='object' and (${t.state}='done')=(${t.after} is not null) and (${t.state}='measuring')=(${t.measuredAt} is null) and (${t.terms} is null or (jsonb_typeof(${t.terms})='array' and jsonb_array_length(${t.terms})<=100))`,
+        'impact_measurement_state',
+        sql`${t.source} in ('github','manual') and ${t.changedAt}<=${t.liveAt} and ${t.liveAt}<${t.dueAt} and cardinality(${t.pages})<=50 and ${t.state} in ('measuring','done','not_measurable','ended') and (${t.state}='not_measurable')=(${t.reason} is not null) and (${t.reason} is null or ${t.reason} in ('no_pages','missing_days')) and (cardinality(${t.pages})>0 or ${t.state} in ('not_measurable','ended')) and (${t.state}='measuring')=(${t.measuredAt} is null) and (${t.state}='measuring')=(${t.nextAt} is not null) and (${t.lease} is null)=(${t.leasedAt} is null)`,
+      ),
+      check(
+        'impact_measurement_values',
+        sql`${t.beforeDays} between 0 and 28 and ${t.afterDays} between 0 and 28 and (${t.beforeDays}>0)=(${t.before} is not null) and (${t.afterDays}>0)=(${t.after} is not null) and (${t.state}<>'done' or (${t.beforeDays}=28 and ${t.afterDays}=28)) and (${t.terms} is null or (jsonb_typeof(${t.terms})='array' and jsonb_array_length(${t.terms})<=100))`,
       ),
     ],
   )
@@ -449,4 +508,106 @@ export const workProposers = app
     approvedBy: text('approved_by').notNull(),
     approvedAt: millis('approved_at').notNull(),
   })
+  .enableRLS()
+
+// Models for agents (agent-model-catalog.ts). One list, its test results and
+// the operator's rules per installation. Only the selection belongs to an
+// organization. The price of a run is written once and never changed.
+export const agentModelCatalogs = app
+  .table(
+    'agent_model_catalog',
+    {
+      id: boolean().primaryKey().default(true),
+      fetchedAt: millis('fetched_at').notNull(),
+      value: jsonb().notNull(),
+    },
+    (t) => [
+      check('single_agent_model_catalog', sql`${t.id}`),
+      check(
+        'agent_model_catalog_bound',
+        sql`${t.fetchedAt}>0 and jsonb_typeof(${t.value})='object' and octet_length(${t.value}::text)<=2000000`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const agentModelProbes = app
+  .table(
+    'agent_model_probe',
+    {
+      release: text().primaryKey(),
+      testedAt: millis('tested_at').notNull(),
+      value: jsonb().notNull(),
+    },
+    (t) => [
+      check(
+        'agent_model_probe_bound',
+        sql`length(${t.release}) between 1 and 100 and ${t.testedAt}>0 and jsonb_typeof(${t.value})='object' and octet_length(${t.value}::text)<=1000`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const agentModelRules = app
+  .table(
+    'agent_model_rules',
+    {
+      id: boolean().primaryKey().default(true),
+      blocked: text()
+        .array()
+        .notNull()
+        .default(sql`'{}'::text[]`),
+      maximumRunCents: integer('maximum_run_cents'),
+      allowStorage: boolean('allow_storage').notNull().default(true),
+      revision: integer().notNull(),
+      changedBy: text('changed_by').notNull(),
+      changedAt: millis('changed_at').notNull(),
+    },
+    (t) => [
+      check('single_agent_model_rules', sql`${t.id}`),
+      check(
+        'agent_model_rules_bound',
+        sql`cardinality(${t.blocked})<=200 and ${t.maximumRunCents} between 1 and 100000 and ${t.revision}>0`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const agentModelSelections = app
+  .table(
+    'agent_model_selection',
+    {
+      organizationId: organization().primaryKey(),
+      // Null follows every offered model.
+      models: text().array(),
+      // Those of them somebody chose although their operators store input.
+      stored: text()
+        .array()
+        .notNull()
+        .default(sql`'{}'::text[]`),
+      revision: integer().notNull(),
+      changedBy: text('changed_by').notNull(),
+      changedAt: millis('changed_at').notNull(),
+    },
+    (t) => [
+      check(
+        'agent_model_selection_bound',
+        sql`cardinality(${t.models}) between 1 and 20 and ${t.stored}<@coalesce(${t.models},'{}'::text[]) and cardinality(${t.stored})<=20 and ${t.revision}>0`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const agentRunPrices = jobs
+  .table(
+    'agent_run_price',
+    {
+      runId: uuid('run_id')
+        .primaryKey()
+        .references(() => agentRuns.id, { onDelete: 'cascade' }),
+      proof: jsonb().notNull(),
+    },
+    (t) => [
+      check(
+        'agent_run_price_bound',
+        sql`jsonb_typeof(${t.proof}->'price')='object' and ${t.proof}->>'hash' ~ '^[0-9a-f]{64}$' and octet_length(${t.proof}::text)<=4096`,
+      ),
+    ],
+  )
   .enableRLS()

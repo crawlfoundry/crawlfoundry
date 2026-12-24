@@ -4,17 +4,18 @@ import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { units } from '../amount.ts'
 import {
   ModelId,
+  modelSettings,
   openRouterMaximumUsd,
+  openRouterSearchUsd,
   openRouterTariff,
-  VISIBILITY_MODEL_DEFAULTS,
 } from './visibility-models.ts'
 import {
-  cleanFollowUps,
   cleanResponseText,
   dispatchJsonGet,
   dispatchJsonPost,
   extractBrands,
-  partitionLinks,
+  invalidAnswer,
+  normalizeAnswer,
   safePromptInstruction,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
@@ -107,7 +108,7 @@ const Generation = z.object({
     is_byok: z.literal(false),
     cancelled: z.literal(false),
     service_tier: z.literal('default').nullish(),
-    web_search_engine: z.literal('exa').nullish(),
+    web_search_engine: z.string().nullish(),
     num_search_results: z.int().nonnegative().nullish(),
     native_tokens_prompt: z.int().nonnegative().nullish(),
     native_tokens_completion: z.int().nonnegative().nullish(),
@@ -135,8 +136,9 @@ async function generationCost(
   if (
     (entry.native_tokens_prompt ?? 0) > route.tariff.context ||
     (entry.native_tokens_completion ?? 0) > route.outputTokens ||
-    (entry.num_search_results ?? 0) > (route.webSearch ? searchResults : 0) ||
-    (!route.webSearch && entry.web_search_engine)
+    (!route.tariff.nativeSearchUsd &&
+      ((entry.num_search_results ?? 0) > (route.webSearch ? searchResults : 0) ||
+        (entry.web_search_engine && (!route.webSearch || entry.web_search_engine !== 'exa'))))
   )
     return null
   return usdText(entry.total_cost)
@@ -144,7 +146,7 @@ async function generationCost(
 
 function withinLimits(route: Route, usage: z.infer<typeof ResponseSchema>['usage'], usd: string) {
   const toolUsd = usdText(usage?.cost_details?.server_tool_cost) ?? '0'
-  const searchLimit = route.webSearch ? VISIBILITY_MODEL_DEFAULTS.openrouter.unitFeeUsd : '0'
+  const searchLimit = route.webSearch ? openRouterSearchUsd(route.model) : '0'
   const maxCalls = route.webSearch ? 1 : 0
   return (
     units(usd) <= units(route.maximumUsd) &&
@@ -164,9 +166,8 @@ export async function askOpenRouterVisibility(
   authorize: () => Promise<boolean>,
   send?: Transport,
 ): Promise<ProviderOutcome> {
-  const spec = VISIBILITY_MODEL_DEFAULTS.openrouter
-  const model = config.model ?? spec.defaultModel
-  const webSearch = config.webSearch ?? spec.webSearch
+  const { spec, model, webSearch, outputTokens } = modelSettings('openrouter', config)
+  const estimatedUsd = openRouterTariff(model)?.estimatedUsd ?? spec.estimatedUsd
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
 
   if (config.simulated) {
@@ -182,12 +183,11 @@ export async function askOpenRouterVisibility(
       sources: [],
       followUps: [],
       brands: extractBrands(response, prompt.brand),
-      actualUsd: spec.estimatedUsd,
-      receipt: { provider: 'openrouter', requestId, model, simulated: true, costUsd: spec.estimatedUsd },
+      actualUsd: estimatedUsd,
+      receipt: { provider: 'openrouter', requestId, model, simulated: true, costUsd: estimatedUsd },
     }
   }
 
-  const outputTokens = config.maxOutputTokens ?? spec.outputTokens
   const tariff = openRouterTariff(model)
   const maximumUsd = openRouterMaximumUsd(model, outputTokens, webSearch)
   if (!tariff || !maximumUsd || (origin !== DEFAULT_ORIGIN && origin !== 'https://eu.openrouter.ai'))
@@ -210,8 +210,9 @@ export async function askOpenRouterVisibility(
       max_price: { prompt: tariff.prompt, completion: tariff.completion, request: 0 },
     },
     // A single plugin invocation, never an agent loop or native web tool.
+    // Sonar searches by itself and gets no plugin.
     plugins: [
-      webSearch
+      webSearch && !tariff.nativeSearchUsd
         ? { id: 'web', engine: 'exa', mode: 'auto', max_results: searchResults }
         : { id: 'web', enabled: false },
     ],
@@ -228,12 +229,7 @@ export async function askOpenRouterVisibility(
   if (!res.ok) return { kind: 'failed', ...res }
 
   let supplier = aiReceipt('openrouter', res.json)
-  const unresolved = (): ProviderOutcome => ({
-    kind: 'failed',
-    issue: 'invalid',
-    confirmedUnbilled: false,
-    receipt: { provider: 'openrouter', requestId, supplier },
-  })
+  const unresolved = () => invalidAnswer({ provider: 'openrouter', requestId, supplier })
   const data = ResponseSchema.safeParse(res.json).data
   const choice = data?.choices[0]
   if (!data || !choice || !matchesRoute(route, data.model, data.provider)) return unresolved()
@@ -245,29 +241,17 @@ export async function askOpenRouterVisibility(
   }
   const actualUsd = supplier.usd
   if (actualUsd === null || !withinLimits(route, data.usage, actualUsd)) return unresolved()
-  let response: string | undefined
-  try {
-    const text = choice.message.content.trim()
-    response = text ? cleanResponseText(text) : undefined
-  } catch {
-    response = undefined
-  }
-  if (!response) return unresolved()
-
-  const links = (choice.message.annotations ?? [])
+  const rawCitations = (choice.message.annotations ?? [])
     .filter((item) => item.type === 'url_citation')
     .map((item) => item.url_citation?.url)
-  const { citations, sources } = partitionLinks(links, [])
+  const answer = normalizeAnswer(prompt.brand, { joined: choice.message.content.trim(), rawCitations })
+  if (!answer) return unresolved()
 
   return {
     kind: 'completed',
     provider: 'openrouter',
     model,
-    response,
-    citations,
-    sources,
-    followUps: cleanFollowUps([]),
-    brands: extractBrands(response, prompt.brand),
+    ...answer,
     actualUsd,
     receipt: {
       provider: 'openrouter',

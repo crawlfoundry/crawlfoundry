@@ -7,6 +7,7 @@ import type {
   ScheduleRhythm,
   ScheduleScope,
 } from '@crawlfoundry/contracts/automation'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { Button, Field, Icon, Notice } from '@crawlfoundry/ui'
 import { automationApi, siteAccess } from './automation-api.ts'
 import { AutoMeter, euroCents } from './automation-helpers.tsx'
@@ -18,7 +19,11 @@ import { parseEurCents } from './order-money.tsx'
 // Both schedule ceilings are PostgreSQL integer columns.
 const maximumCents = 2_147_483_647
 
-function previewIssue(request: CostPreviewRequest, preview: CostPreviewResponse): Label | undefined {
+function previewIssue(
+  request: CostPreviewRequest,
+  preview: CostPreviewResponse,
+  domain: string | undefined,
+): Label | undefined {
   if (preview.mode === 'quota') return request.toolKind === 'audit' ? undefined : 'koStale'
   if (
     request.toolKind === 'audit' ||
@@ -31,6 +36,8 @@ function previewIssue(request: CostPreviewRequest, preview: CostPreviewResponse)
     (preview.rateVersion === null || preview.priceValidUntil === null)
   )
     return 'autoNoTrackingPrice'
+  if (request.toolKind === 'links' && preview.rateVersion === null)
+    return domain && marketDomain(domain) !== domain ? 'autoNoLinksWww' : 'autoNoLinksPrice'
   return undefined
 }
 
@@ -44,6 +51,7 @@ export function useScheduleCosts(
   const { data, t, locale } = usePage()
   const { session } = data.identity
   const access = siteAccess(data.sites, workspaceId)
+  const domain = data.sites.find((s) => s.workspaceId === workspaceId)?.domain
   const isQuotaTool = scope.kind === 'audit'
   const isReport = scope.kind === 'reports'
   const isFree = isQuotaTool || isReport
@@ -116,7 +124,7 @@ export function useScheduleCosts(
   const price = settled?.price
   const deadline = price?.priceValidUntil ?? Infinity
   const expired = useExpired(deadline)
-  const issue = expired ? 'koExpired' : price && previewIssue(draft.input, price)
+  const issue = expired ? 'koExpired' : price && previewIssue(draft.input, price, domain)
   const preview = issue ? undefined : price
   // Recheck the deadline at the click even if a background tab delayed its timer.
   const current = () => !!access && (isReport || (!!preview && !capProblem && Date.now() < deadline))
@@ -140,6 +148,7 @@ export function useScheduleCosts(
     retry,
     current,
     isReport,
+    isLinks: scope.kind === 'links',
     isQuotaTool,
     capProblem,
     monthCap,
@@ -175,8 +184,17 @@ function PriceGrid({ costs }: { costs: Costs }) {
               <dd>{euroCents(shown.pricePerRunCents, locale)}</dd>
             </div>
             <div>
-              <dt>{t('autoKeywordsMatched', { count: shown.itemCount })}</dt>
-              <dd>{t('autoCachedFree', { count: shown.cachedCount })}</dd>
+              {costs.isLinks ? (
+                <>
+                  <dt>{t('autoLinksRows')}</dt>
+                  <dd>{t('autoLinksRowsMax', { count: shown.itemCount })}</dd>
+                </>
+              ) : (
+                <>
+                  <dt>{t('autoKeywordsMatched', { count: shown.itemCount })}</dt>
+                  <dd>{t('autoCachedFree', { count: shown.cachedCount })}</dd>
+                </>
+              )}
             </div>
             <div className="is-total">
               <dt>{t('autoMonthRuns', { count: shown.runsInMonth })}</dt>
@@ -221,10 +239,12 @@ function PriceGrid({ costs }: { costs: Costs }) {
           <dt>{t('autoPayer')}</dt>
           <dd>{shown?.payerName ?? '–'}</dd>
         </div>
-        <div>
-          <dt>{t('autoAvailable')}</dt>
-          <dd>{shown ? euroCents(shown.availableCents, locale) : '–'}</dd>
-        </div>
+        {shown?.availableCents !== null && (
+          <div>
+            <dt>{t('autoAvailable')}</dt>
+            <dd>{shown ? euroCents(shown.availableCents, locale) : '–'}</dd>
+          </div>
+        )}
       </dl>
       <dl className="auto-cost-box">
         <div className="is-stack">

@@ -65,11 +65,79 @@ export const automationMessages = {
   autoEventThreshold: ['Schwellenwert erreicht', 'Threshold reached'],
   autoEventBudgetLow: ['Budget oder Kontingent niedrig', 'Budget or quota low'],
   autoThresholdMetric: ['Kennzahl', 'Metric'],
-  autoThresholdErrorsMin: ['Befunde ab', 'Findings >= '],
-  autoThresholdScoreDrop: ['Punkteverlust >=', 'Score drop >='],
-  autoThresholdRankDrop: ['Ranking-Verlust >=', 'Rank drop >='],
-  autoThresholdVisibilityDrop: ['Sichtbarkeit-Verlust >=', 'Visibility drop >='],
+  autoThresholdErrorsMin: ['Fehler und Warnungen ab', 'Errors and warnings from'],
+  autoThresholdScoreDrop: ['Verlust an Punkten ab', 'Score points lost from'],
+  autoThresholdRankDrop: ['Verlust an Plätzen ab', 'Ranking places lost from'],
+  autoThresholdVisibilityDrop: [
+    'Verlust an Sichtbarkeit in Prozentpunkten ab',
+    'Visibility lost in percentage points from',
+  ],
+  autoThresholdLinksLost: ['Verlorene wichtige Domains ab', 'Important domains lost from'],
   autoThresholdValue: ['Wert', 'Value'],
+  autoThresholdErrorsHint: [
+    'Meldet, sobald die Zahl der Fehler und Warnungen diesen Wert erreicht. Reine Hinweise zählen nicht.',
+    'Alerts when the number of errors and warnings reaches this value. Notices do not count.',
+  ],
+  autoThresholdScoreHint: [
+    'Meldet, wenn die Bewertung um mindestens so viele Punkte fällt.',
+    'Alerts when the score falls by at least this many points.',
+  ],
+  autoThresholdRankHint: [
+    'Meldet, wenn mindestens ein Keyword so viele Plätze verliert. Fällt es aus der Suchtiefe, zählt der Verlust bis zu deren Ende.',
+    'Alerts when at least one keyword loses this many places. If it drops out of the search depth, the loss counts up to its end.',
+  ],
+  autoThresholdVisibilityHint: [
+    'Meldet, wenn die Sichtbarkeit derselben Keywords um mindestens so viele Prozentpunkte fällt.',
+    'Alerts when the visibility of the same keywords falls by at least this many percentage points.',
+  ],
+  autoThresholdLinksHint: [
+    'Meldet, wenn mindestens so viele Domains mit einer Autorität ab 30 nicht mehr auf deine Website verlinken. Domains nur mit Nofollow-Links oder mit hohem Spam-Wert zählen nicht. Verglichen werden nur vollständige Listen bis 1.000 Domains.',
+    'Alerts when at least this many domains with an authority of 30 or more stop linking to your website. Domains with only nofollow links or a high spam score do not count. Only complete lists of up to 1,000 domains are compared.',
+  ],
+  autoThresholdCompares: [
+    'Verglichen wird mit dem letzten Lauf mit denselben Einstellungen. Der erste Lauf hat noch keinen Vergleich und meldet deshalb nichts.',
+    'Each run is compared with the last run with the same settings. The first run has nothing to compare with, so it does not alert.',
+  ],
+  autoThresholdUnfit: [
+    'Schwellenwert passt nicht zu diesem Zeitplan. Bitte neu einstellen.',
+    'This threshold does not fit the schedule. Please set it again.',
+  ],
+  autoAlertErrors: [
+    'Fehler und Warnungen: vorher {before}, jetzt {now}.',
+    'Errors and warnings: {before} before, {now} now.',
+  ],
+  autoAlertScore: [
+    'Bewertung im Site Audit: vorher {before}, jetzt {now} Punkte.',
+    'Site Audit score: {before} before, {now} now.',
+  ],
+  autoAlertVisibility: [
+    'Sichtbarkeit: vorher {before} %, jetzt {now} %.',
+    'Visibility: {before}% before, {now}% now.',
+  ],
+  autoAlertRank: [
+    '{count, plural, one {# Keyword hat} other {# Keywords haben}} Plätze verloren: {list}.',
+    '{count, plural, one {# keyword} other {# keywords}} lost places: {list}.',
+  ],
+  autoAlertRankRow: ['{phrase} ({before} → {now})', '{phrase} ({before} → {now})'],
+  autoAlertRankOut: [
+    '{phrase} ({before} → nicht unter den ersten {depth})',
+    '{phrase} ({before} → not in the top {depth})',
+  ],
+  autoAlertLinks: [
+    '{count, plural, one {Eine wichtige Domain verlinkt} other {# wichtige Domains verlinken}} nicht mehr auf deine Website: {list}.',
+    '{count, plural, one {One important domain no longer links} other {# important domains no longer link}} to your website: {list}.',
+  ],
+  autoAlertLinksRow: ['{domain} (Autorität {authority})', '{domain} (authority {authority})'],
+  autoAlertMore: ['{list} und {more} weitere', '{list} and {more} more'],
+  autoAlertLowBalance: ['Das Guthaben ist fast aufgebraucht.', 'The balance is nearly used up.'],
+  autoAlertLowCap: [
+    'Mindestens 80 % des Monatslimits dieses Zeitplans sind verbraucht.',
+    'At least 80% of the monthly limit of this schedule is used.',
+  ],
+  autoAlertLowQuota: [
+    'Mindestens 80 % des Monatskontingents für geplante Site Audits sind verbraucht.',
+    'At least 80% of the monthly quota for scheduled site audits is used.',
+  ],
   autoChannels: ['Kanäle', 'Channels'],
   autoChannelInApp: ['In-App', 'In-App'],
   autoChannelEmail: ['E-Mail', 'Email'],
@@ -252,6 +320,14 @@ export const automationMessages = {
   autoReasonPaused: ['Zeitplan war pausiert', 'Schedule was paused'],
   autoReasonStartError: ['Start fehlgeschlagen', 'Start failed'],
   autoReasonSelection: ['Keyword-Auswahl ungültig', 'Keyword selection invalid'],
+  autoReasonNoPrice: ['Kein gültiger Preis verfügbar', 'No valid price available'],
+  autoReasonDenied: ['Guthaben oder Budget reicht nicht', 'Balance or budget too low'],
+  autoReasonOrderOpen: ['Derselbe Abruf läuft bereits', 'The same retrieval is already running'],
+  autoReasonOrderFailed: ['Abruf fehlgeschlagen', 'Retrieval failed'],
+  autoReasonOrderUnresolved: [
+    'Frühere Bestellung ist noch ungeklärt',
+    'An earlier order is still unresolved',
+  ],
   autoReasonOther: ['Nicht gestartet', 'Not started'],
   autoActivateFree: ['Zeitplan aktivieren · {amount}', 'Activate schedule · {amount}'],
   autoActivatePaid: [
@@ -290,12 +366,25 @@ export const automationMessages = {
     'Gib einen Betrag bis {maximum} mit höchstens zwei Nachkommastellen ein.',
     'Enter an amount up to {maximum} with at most two decimal places.',
   ],
+  autoNoLinksPrice: [
+    'Regelmäßige Backlink-Prüfungen brauchen ein eigenes DataForSEO-Konto in den Einstellungen. Über Connect laufen sie noch nicht.',
+    'Regular backlink checks need your own DataForSEO account in the settings. They do not run through Connect yet.',
+  ],
+  // The admission of scheduled checks still compares with the full website name.
+  autoNoLinksWww: [
+    'Regelmäßige Backlink-Prüfungen gibt es für Websites mit www. im Namen noch nicht. Unter Backlinks kannst du sie einzeln abrufen.',
+    'Regular backlink checks are not available yet for websites with www. in their name. You can fetch them one at a time under Backlinks.',
+  ],
   autoNoTrackingPrice: [
     'Für das Rank-Tracking fehlt ein gültiger Preis. Prüfe den Preis erneut.',
     'Rank tracking has no valid price. Check the price again.',
   ],
   autoMaxTotal: ['Höchstbetrag', 'Maximum'],
   autoEdit: ['Bearbeiten', 'Edit'],
+  autoLinksRows: ['Verweisende Domains', 'Referring domains'],
+  autoLinksRowsMax: ['bis zu {count, number}', 'up to {count, number}'],
+  autoLinksScope: ['Geprüft wird', 'Checks'],
+  autoLinksScopeAll: ['Alle Domains, die auf {domain} verlinken', 'All domains that link to {domain}'],
   autoReportEdition: ['Ausgabe', 'Edition'],
   autoReportWeekly: ['Letzte volle Woche, Montag bis Sonntag', 'Last full week, Monday to Sunday'],
   autoReportMonthly: ['Letzter voller Kalendermonat', 'Last full calendar month'],

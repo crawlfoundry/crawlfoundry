@@ -4,43 +4,16 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Client } from 'pg'
 import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
 import { MarketSelection } from '@crawlfoundry/contracts/market-library'
-import { buyMarket, cancelAudit, cancelOrder, policy, quoteMarket, startAudit } from '@crawlfoundry/core'
+import { buyMarket, cancelAudit, cancelOrder, quoteMarket, startAudit } from '@crawlfoundry/core'
 import { domainProfileService } from '@crawlfoundry/core/domain-profile'
-import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
-import { keywordWork, marketOrders } from '@crawlfoundry/database'
-import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
-import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
-import { setup, standard, type TestSystem } from '../setup.ts'
+import { keywordWork, marketOrders, type Principal } from '@crawlfoundry/database'
+import { setup, standard } from '../setup.ts'
+import { beforeMigration } from './before-migration.ts'
+import { market, marketSupplier } from './market-channel-fixture.ts'
 
 const today = new Date().toISOString().slice(0, 10)
-const market = {
-  engine: 'google',
-  market: 'DE',
-  language: 'de',
-  device: 'desktop',
-  location: null,
-} as const
-const supplier = (t: TestSystem, workspaceId: string) =>
-  productionSupplier.parse({
-    organizationId: t.fixture.org,
-    workspaceId,
-    customerId: t.fixture.customerA,
-    grantId: randomUUID(),
-    keepCopy: true,
-    provider: 'dataforseo',
-    login: 'test@example.org',
-    password: randomUUID(),
-    validUntil: Date.now() + 3600000,
-    priceVersion: 4,
-    dailyBudgetCents: 500,
-    eurPerUsd: '0.95',
-    domainSnapshot: { rows: 100 },
-    marketLinks: { rows: 100 },
-  })
 const code = async (run: () => Promise<unknown>) => {
   try {
     await run()
@@ -58,7 +31,7 @@ await test('a running market purchase stops at once, charges nothing and the wor
     [a],
   )
   await t.admin.query('UPDATE app.customer SET name=id::text WHERE organization_id=$1', [org])
-  const config = supplier(t, a)
+  const config = marketSupplier(t, a)
   const selection = MarketSelection.parse({
     kind: 'domainSnapshot',
     domain: 'shop.example',
@@ -96,12 +69,13 @@ await test('a running market purchase stops at once, charges nothing and the wor
     const claim = await marketOrders.claim(worker, order.id, scope)
     assert.ok(claim)
     const profile = domainProfileService(t.app, config)
-    const ranked = async () =>
-      (
-        await profile.status(owner, a, { domain: 'shop.example', group: 'keywords', market })
-      ).modules.find((m) => m.module === 'ranked')
+    const ranked = async (who: Principal = owner) =>
+      (await profile.status(who, a, { domain: 'shop.example', group: 'keywords', market })).modules.find(
+        (m) => m.module === 'ranked',
+      )
     // Not sent yet: the overview offers to stop it.
     assert.equal((await ranked())?.canCancel, true)
+    assert.equal((await ranked(editor))?.canCancel, false)
 
     // Another organization does not see it, a reader and an editor who did not
     // start it may not stop it.
@@ -313,7 +287,7 @@ await test('a manager stops another person’s site audit crawl, which charged n
 
 await test('a missing data provider names who can set it up', async () => {
   await using t = await setup()
-  const { a, owner, editor } = t.fixture
+  const { a, owner, editor, reader } = t.fixture
   await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const name = (
     await t.admin.query<{ name: string }>('SELECT name FROM auth."user" WHERE id=$1', [owner.subject])
@@ -330,11 +304,11 @@ await test('a missing data provider names who can set it up', async () => {
   const asked = { reason: 'provider', canSetUp: false, contact: { name, kind: 'operator' } }
   assert.deepEqual((await missing.status(editor, a, query)).blocked, asked)
   assert.deepEqual((await missing.prices(editor, a, query)).blocked, asked)
-  // With a provider the manager buys and a member asks for the right to.
-  const ready = domainProfileService(t.app, supplier(t, a))
-  assert.equal((await ready.status(owner, a, query)).blocked, null)
+  // With a provider whoever may edit buys and a reader asks for the right to.
+  const ready = domainProfileService(t.app, marketSupplier(t, a))
+  for (const who of [owner, editor]) assert.equal((await ready.status(who, a, query)).blocked, null)
   // A member without the right to buy is sent to a person who may grant it.
-  assert.deepEqual((await ready.status(editor, a, query)).blocked, {
+  assert.deepEqual((await ready.status(reader, a, query)).blocked, {
     reason: 'rights',
     canSetUp: false,
     contact: { name, kind: 'admin' },
@@ -342,24 +316,16 @@ await test('a missing data provider names who can set it up', async () => {
 })
 
 await test('the upgrade renames the stored discovery reason provider to busy', async () => {
-  await using pg = await disposablePostgres()
-  const { epoch, urls } = await pg.create()
-  await migrate(urls.migrate, epoch, policy, { baseline: true })
-  const f = await seed(urls.migrate, epoch)
-  const now = Date.now()
-  const run = randomUUID()
-  const task = randomUUID()
-  const db = new Client({ connectionString: urls.migrate })
-  await db.connect()
+  const resources = new AsyncDisposableStack()
   try {
-    const { pending } = await validateHistory(db)
-    const cut = pending.findIndex(({ source }) => source.includes('keyword_order_cancel'))
-    assert.ok(cut > 0)
-    await db.query('BEGIN')
-    for (const { id, source, digest } of pending.slice(0, cut)) {
-      await db.query(source)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
-    }
+    const { db, f, upgrade } = await beforeMigration(
+      resources,
+      '0060_paid_cancel.sql',
+      'keyword_order_cancel',
+    )
+    const now = Date.now()
+    const run = randomUUID()
+    const task = randomUUID()
     const sources = {
       related: { source: 'related', state: 'failed', found: 0, done: 1, total: 1, issue: 'provider' },
       autocomplete: {
@@ -384,13 +350,7 @@ await test('the upgrade renames the stored discovery reason provider to busy', a
       [task, f.a, f.org, f.customerA, run, f.owner.subject, randomUUID(), now - 40000, now - 1],
     )
     await db.query('COMMIT')
-    const { pending: rest } = await validateHistory(db)
-    await db.query('BEGIN')
-    for (const { id, source, digest } of rest) {
-      await db.query(source)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
-    }
-    await db.query('COMMIT')
+    await upgrade('all')
 
     assert.deepEqual(
       (await db.query('SELECT issue FROM data.discovery_task WHERE id=$1', [task])).rows,
@@ -410,10 +370,7 @@ await test('the upgrade renames the stored discovery reason provider to busy', a
       db.query("UPDATE data.discovery_task SET issue='provider' WHERE id=$1", [task]),
       { code: '23514' },
     )
-  } catch (error) {
-    await db.query('ROLLBACK').catch(() => undefined)
-    throw error
   } finally {
-    await db.end()
+    await resources.disposeAsync()
   }
 })

@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import type { DomainSnapshot } from '@crawlfoundry/contracts/documents'
 import type { Comparison, Market } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { Button, Check, DataTable, Panel } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { comparisonGroup, overviewRivals, type RivalPoint } from './domains-rival-data.ts'
@@ -225,7 +226,10 @@ export function RivalGroup({
               ...regionParams(market),
               kwLocation: market.location ?? undefined,
               zeit: search.zeit ?? '30',
-              term: imported && data.domain !== site.domain ? data.domain : undefined,
+              term:
+                imported && marketDomain(data.domain) !== marketDomain(site.domain)
+                  ? data.domain
+                  : undefined,
               marketDoc: imported ? search.marketDoc : undefined,
               linkDoc: imported ? search.linkDoc : undefined,
               page: imported ? undefined : search.page,

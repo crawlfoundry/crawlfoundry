@@ -5,6 +5,8 @@ import { appendFileSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { Release } from '../../deploy/manifest.ts'
+import { erasureSeparator } from '@crawlfoundry/contracts/recovery'
+import { UpdateNotice } from '@crawlfoundry/contracts/update-notice'
 
 const log = (step: string) => appendFileSync(String(process.env.UPDATE_TRACE), step + '\n')
 const fail = process.env.UPDATE_FAIL
@@ -64,6 +66,8 @@ function recoveryReply(organization: string, action: string) {
 
 function compose(args: string[]) {
   if (args.includes('stop')) log('stop')
+  // A restored database confirms durable writes before it is handed over.
+  if (args.at(-1)?.includes('initdb --sync-only')) return ok('on')
   const suggestions = args.at(-1) === 'suggestions'
   if (args.includes('up') && suggestions && fail === 'profile-start') return failed
   if (!args.includes('ps')) return ok()
@@ -116,6 +120,7 @@ export function spawnSync(command: string, args: string[], options: { input?: st
       return ok('sha256:' + (drift ? '1'.repeat(64) : release.images.worker) + ' true')
     }
     case 'compose':
+      if (options.input?.includes('GRANT') && options.input.includes('\\if :agent')) log('agent-role')
       return compose(args)
     case 'pull': {
       log('pull')
@@ -144,11 +149,19 @@ export function spawnSync(command: string, args: string[], options: { input?: st
       throw new Error('Unexpected image query')
     }
     case 'run': {
-      const { action } = JSON.parse(options.input ?? '') as { action: string }
+      const [header = '', body = ''] = (options.input ?? '').split(erasureSeparator)
+      const { action, recovery } = JSON.parse(header) as { action: string; recovery?: true }
       log('operator.' + action)
-      if (process.env.UPDATE_RECOVERY)
-        return ok(JSON.stringify(recoveryReply(process.env.UPDATE_RECOVERY, action)))
+      if (process.env.UPDATE_RECOVERY) {
+        const reply = recoveryReply(process.env.UPDATE_RECOVERY, action)
+        return ok(JSON.stringify(recovery ? { ...reply, recovery: 'ok' } : reply))
+      }
       if (action === fail) return failed
+      if (action === 'update-notice') {
+        const notice = UpdateNotice.parse(JSON.parse(body))
+        log('preview ' + JSON.stringify(notice))
+        return ok(JSON.stringify({ ok: true }))
+      }
       if (action === 'drain') paused = true
       if (action === 'restart') {
         // Keep the journal visible until the test kills this controller.
@@ -161,11 +174,15 @@ export function spawnSync(command: string, args: string[], options: { input?: st
       return ok(
         JSON.stringify({
           installed: !verification,
+          ...(fail !== 'legacy' && { updateNotice: true }),
           paused: verification || paused,
           worker: true,
           browser: true,
           pending: fail === 'busy' ? 1 : 0,
           reserved: '0',
+          ...(recovery && {
+            recovery: fail === (verification ? 'copy-hold' : 'source-hold') ? 'agent' : 'ok',
+          }),
           schema: fail === 'schema' ? 2 : 1,
           backupAt: now,
           verifiedAt: now,

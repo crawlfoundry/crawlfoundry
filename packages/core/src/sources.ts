@@ -55,6 +55,7 @@ import {
   admissions,
   publicSchedules,
   google,
+  impact,
   settings,
   type Database,
   type Principal,
@@ -63,11 +64,14 @@ import {
 } from '@crawlfoundry/database'
 import { ProviderError } from './fault.ts'
 import { Fault, workspaceCommand } from './access.ts'
+import type { ImpactRequest } from './impact-reading.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
 export { ProviderError }
 
 export type SourceIdentity = Pick<Scope, 'org' | 'site' | 'customer' | 'domain' | 'actor'>
+// Work without a session: the ticket carries the sealed Google account.
+export type BackgroundTicket = Pick<daily.Ticket, 'provider' | 'identity' | 'google'>
 export type SourceRead = {
   identity: SourceIdentity
   token?: string
@@ -96,7 +100,16 @@ export type SourceRuntime = {
     source?: string,
     guard?: () => Promise<boolean>,
   ) => Promise<string>
-  dailyAccess?: (ticket: daily.Ticket, account: string, guard: () => Promise<boolean>) => Promise<string>
+  dailyAccess?: (
+    ticket: BackgroundTicket,
+    account: string,
+    guard: () => Promise<boolean>,
+  ) => Promise<string>
+  impact?: (
+    input: SourceRead,
+    request: ImpactRequest,
+    authorize: () => Promise<boolean>,
+  ) => Promise<impact.Reading>
   candidates: (login: Login, identity: SourceIdentity, token?: string) => Promise<Destination[]>
   read: (input: SourceRead, authorize?: () => Promise<boolean>) => Promise<ReportData>
   period?: (
@@ -248,7 +261,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     return { ok: true, items }
   }
   async function readSource(
-    actor: Principal | daily.Ticket,
+    actor: Principal | BackgroundTicket,
     identity: SourceIdentity,
     id: string,
     ticket: { sealed: string | null; provider: Provider; target: string },
@@ -319,6 +332,22 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
       authorize,
     )
     if (!signal.aborted) await daily.finish(db, ticket, outcome)
+  }
+  // Reads the days of one implemented task. True when there was one to read.
+  async function runImpact(signal: AbortSignal, now = Date.now()) {
+    if (signal.aborted || !runtime.impact || !providers.includes('gsc')) return false
+    const ticket = await impact.take(db, now)
+    if (!ticket) return false
+    const authorize = async () => !signal.aborted && (await impact.active(db, ticket)) && !signal.aborted
+    let outcome: impact.Reading | SourceFailure
+    try {
+      const record = await readSource(ticket, ticket.identity, ticket.id, ticket, authorize)
+      outcome = await runtime.impact(record, ticket, authorize)
+    } catch (error) {
+      outcome = problem(error)
+    }
+    if (!signal.aborted) await impact.finish(db, ticket, outcome, now)
+    return true
   }
 
   async function period(actor: Principal, site: WorkspaceId, input: PeriodRequest) {
@@ -737,6 +766,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     update,
     schedule,
     runDaily,
+    runImpact,
     period,
     recordedVitals,
     pageVitals,

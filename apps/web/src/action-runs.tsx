@@ -1,4 +1,6 @@
+import type { z } from 'zod'
 import { OperationState, jobsPerPage, type Operation, type JobPage } from '@crawlfoundry/contracts/audit'
+import { ComputerFailure } from '@crawlfoundry/contracts/computer'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
 import type { AgentRun, AgentRunState, AgentsView, RunsView } from '@crawlfoundry/contracts/agents'
 import {
@@ -213,6 +215,16 @@ const runLook = {
   expired: ['clock', 'quiet', 'expired'],
 } as const satisfies Record<AgentRunState, [SymbolName, string, Label]>
 
+const computerFailure = {
+  device_signed_out: 'pcRunSignedOut',
+  device_limit: 'pcRunLimit',
+  device_outdated: 'pcRunOutdated',
+  device_blocked: 'pcRunBlocked',
+  device_preview: 'pcRunPreview',
+  device_lost: 'pcRunLost',
+  device_error: 'pcRunError',
+} as const satisfies Record<z.infer<typeof ComputerFailure>, Label>
+
 // Colours of the cost bar, one per agent in order of cost.
 const palette = ['purple', 'blue', 'teal', 'orange', 'neutral', 'soft'] as const
 
@@ -273,7 +285,6 @@ function AgentRuns({ tasks }: { tasks: ActionPackage[] }) {
     return (
       <EmptyState
         state={query.isPending ? 'running' : query.isError ? 'failed' : 'empty'}
-        height={360}
         title={query.isError ? failure.title : t(query.isPending ? 'loading' : 'acNoAgentRuns')}
         note={query.isSuccess ? t('acNoAgentRunsHint') : undefined}
         {...(query.isError && {
@@ -353,10 +364,14 @@ function AgentRuns({ tasks }: { tasks: ActionPackage[] }) {
               mobile: true,
               display: (run) => {
                 const [icon, tone, text] = runLook[run.state]
+                const reason = ComputerFailure.safeParse(run.failure).data
                 return (
-                  <span className={'ac-state ' + tone}>
-                    <Icon name={icon} />
-                    {t(text)}
+                  <span className="cell-label">
+                    <span className={'ac-state ' + tone}>
+                      <Icon name={icon} />
+                      {t(text)}
+                    </span>
+                    {reason && <span className="sub">{t(computerFailure[reason])}</span>}
                   </span>
                 )
               },

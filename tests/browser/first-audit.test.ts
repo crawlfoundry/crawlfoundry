@@ -7,6 +7,7 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { installation, openDatabase } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
 import { samples } from '@crawlfoundry/worker/sample'
+import { addClient } from './clients.ts'
 import { product } from './product.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 
@@ -23,23 +24,35 @@ await test('a new organization site has a direct first audit in both views and k
     name: 'Erste Prüfung · Eigener HTML-Export für ' + domain,
     exact: true,
   })
-  await page.goto(
-    site.origin + '/#/org?org=' + site.fixture.org + '&ansicht=karten&zeit=7&status=attention',
+  const client = await addClient(page, site.origin, site.fixture.org, 'Katalog Nord', [])
+  const overview = site.origin + '/o/studio-nord/clients?client=' + client + '&view=karten&period=7'
+  await page.goto(overview)
+  await page.getByRole('main').getByRole('button', { name: 'Website hinzufügen' }).first().click()
+  const field = dialog.getByLabel('Adresse der Website', { exact: true })
+  const add = dialog.getByRole('button', { name: 'Website hinzufügen' })
+  await field.fill('https://localhost/shop')
+  await visible(
+    'Diese Adresse gibt es nur in einem internen Netz. Nimm die öffentliche Adresse der Website.',
   )
-  await root.getByRole('button', { name: 'Website hinzufügen' }).click()
-  const field = dialog.getByLabel('Domain', { exact: true })
+  assert.ok(await add.isDisabled())
+  // A pasted address counts as its domain, which the dialog names before it is added.
   await field.fill('https://katalog-nord.example/shop')
-  await visible('Gib nur den Domainnamen ein. Lass Protokoll, Port und Pfad weg.')
-  assert.ok(await dialog.getByRole('button', { name: 'Website hinzufügen' }).isDisabled())
+  const found = dialog.getByRole('status').getByText(domain, { exact: true })
+  await found.waitFor()
+  assert.ok(await add.isEnabled())
   await field.fill(domain.toUpperCase())
-  await visible('Domain für die Prüfung · ' + domain)
+  await found.waitFor()
+  // A new website opens its first audit at once, the crawl waits for a click.
   await accept('Website hinzufügen')
+  const crawl = page.locator('main').getByRole('button', { name: 'Neuer Crawl', exact: true })
+  await crawl.waitFor()
+  assert.equal(started, 0)
+  await page.goto(overview)
   await first.waitFor()
   assert.equal(await root.locator('.cu-card').filter({ hasText: domain }).count(), 1)
   await screens('first-audit-cards')
   await first.press('Enter')
   // A site without a reachable origin starts with a crawl dialog that takes its HTML export.
-  const crawl = page.locator('main').getByRole('button', { name: 'Neuer Crawl', exact: true })
   await crawl.waitFor()
   const dashboard = Dashboard.parse(
     await (await page.request.get(site.origin + '/api/v1/dashboard')).json(),
@@ -78,7 +91,6 @@ await test('a new organization site has a direct first audit in both views and k
   assert.equal(await width(), narrow)
   await page.setViewportSize({ width: 1440, height: 940 })
   await crawl.click()
-  await dialog.getByRole('combobox', { name: 'Modus' }).selectOption('upload')
   const start = dialog.getByRole('button', { name: 'Crawl starten' })
   const input = dialog.locator('input[type=file]')
   const mode = dialog.getByRole('combobox', { name: 'Quelle' })
@@ -109,15 +121,14 @@ await test('a new organization site has a direct first audit in both views and k
 
   await page.goBack()
   await first.waitFor()
-  await click('Website hinzufügen')
+  await page.getByRole('main').getByRole('button', { name: 'Website hinzufügen' }).click()
   await field.fill(domain)
-  await accept('Zum Site Audit')
+  await accept('Öffnen')
   await crawl.waitFor()
   await click('Sprache wechseln · EN')
   await click('Dark theme')
   const english = page.locator('main').getByRole('button', { name: 'New crawl', exact: true })
   await english.click()
-  await dialog.getByRole('combobox', { name: 'Mode' }).selectOption('upload')
   await dialog.getByRole('combobox', { name: 'Source' }).selectOption('page')
   await input.setInputFiles(valid)
   await dialog.getByText(/1 page selected/).waitFor()
@@ -137,7 +148,6 @@ await test('a new organization site has a direct first audit in both views and k
   }
   await accept('Cancel')
   await english.click()
-  await dialog.getByRole('combobox', { name: 'Mode' }).selectOption('upload')
   assert.ok(await dialog.getByRole('button', { name: 'Start crawl' }).isDisabled())
   assert.equal(await dialog.getByText(/1 page selected/).count(), 0)
   assert.equal(started, 0)
@@ -162,7 +172,7 @@ await test('a new organization site has a direct first audit in both views and k
 })
 
 await test('an approved HTTPS lab shows the exact test origin and disables the audit on profile loss', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, accept, dialog, visible, screens } = p
   await using clean = new AsyncDisposableStack()
   const admin = new Client({ connectionString: site.urls.migrate })
@@ -172,7 +182,6 @@ await test('an approved HTTPS lab shows the exact test origin and disables the a
   clean.defer(() => worker.close())
   const profile = await authorizedHttps(site, admin, worker)
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   // The confirm dialog names the source of the audit next to the target.
   await click('Website prüfen')
   await dialog.getByText(/· Isoliertes HTTPS-Labor$/).waitFor()
@@ -229,7 +238,6 @@ await test('an isolated HTTP preview has no import picker and is gated by availa
     await route.fulfill({ response, json: dashboard })
   })
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   await click('Website prüfen')
   await dialog.getByText(/· Isolierte HTTP-Vorschau$/).waitFor()
   await dialog.getByText('http://garten.example', { exact: true }).waitFor()

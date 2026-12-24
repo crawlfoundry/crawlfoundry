@@ -1,0 +1,166 @@
+// The account of an installation that buys through Crawl Foundry. It offers the
+// same interface as a DataForSEO account, so quotes, admission, budgets and
+// receipts of every module stay the same.
+import { z } from 'zod'
+import { maxParts, type RefusalReason } from '@crawlfoundry/contracts/connect-link'
+import { digest } from '../digest.ts'
+import { ProviderError } from '../fault.ts'
+import { usdCostCents } from '../pricing.ts'
+import type { Refusal } from '../providers/dataforseo-client.ts'
+import { unbilledFault } from '../providers/dataforseo-protocol.ts'
+import { apiRoot, products, type ProductKey } from '../providers/dataforseo-products.ts'
+import type { Transport } from '../providers/provider-http.ts'
+import type { Product } from './catalogue.ts'
+import { linkClient, RelayUnavailable } from './client.ts'
+import { relayEndpoint, relayPost } from './endpoint.ts'
+import { identity } from './signature.ts'
+
+export const isLinkLogin = (login: string) => login.startsWith('connect.')
+
+// Which purchase a request belongs to. Both numbers are stored by the caller
+// before anything is sent, so a repetition always finds the first result.
+export type Order = {
+  operation: string
+  product: Product
+  part?: number
+  // All parts of the order and the price of all of them together.
+  parts?: number
+  totalUsd?: string
+}
+// Travels in the place of the API password and never leaves the process.
+export const LinkSecret = z.strictObject({
+  link: z.uuid(),
+  installation: z.uuid(),
+  epoch: z.uuid(),
+  priceVersion: z.int().positive(),
+  key: z.string(),
+})
+
+export type Client = ReturnType<typeof linkClient>
+const clients = new Map<string, Client>()
+export function clientOf(password: string, secret: z.infer<typeof LinkSecret>) {
+  const id = digest(password)
+  let client = clients.get(id)
+  if (!client) {
+    const { origin, keys } = relayEndpoint()
+    client = linkClient(
+      relayPost(origin),
+      keys.map((publicKey) => ({ publicKey })),
+      { ...secret, key: identity(secret.key) },
+    )
+    // A renewed key replaces the entry. The former one is not needed again.
+    if (clients.size >= 4) clients.clear()
+    clients.set(id, client)
+  }
+  return client
+}
+
+// Everything else is `declined`: a limit, the state of the link or no sale now.
+const refusals: Partial<Record<RefusalReason, Refusal>> = {
+  balance: 'balance',
+  price: 'rates',
+  busy: 'busy',
+  supplier: 'busy',
+}
+// A failed attempt cost nothing. The next one takes a new number.
+const attempts = 4
+
+export function relayAccount(
+  settings: { password: string; eurPerUsd: string },
+  entitled: (kind: ProductKey) => boolean,
+  client?: Client,
+) {
+  const secret = LinkSecret.parse(JSON.parse(settings.password))
+  const relay = client ?? clientOf(settings.password, secret)
+
+  function bound(order?: Order) {
+    const numbers = ({ part = 1, parts = 1 }: Order) =>
+      Array.from({ length: attempts }, (_, i) => part + i * parts).filter((n) => n <= maxParts)
+
+    // Sending is safe to repeat: Crawl Foundry keeps the first result of each
+    // number. Only a request it never received, or one that failed without
+    // costs, goes out now.
+    const buy = (o: Order): Transport => {
+      return async (request) => {
+        for (const n of numbers(o)) {
+          const known = await relay.part({ action: 'fetch', operation: o.operation, part: n })
+          const raw =
+            known.state === 'answered'
+              ? known.answer
+              : known.state === 'failed' || known.state === 'lost'
+                ? null
+                : await relay.transport(o.operation, n)(request)
+          const fresh = known.state === 'refused'
+          if (raw !== null && (fresh || !unbilledFault(raw))) return raw
+        }
+        throw new ProviderError('unavailable')
+      }
+    }
+    const look = (o: Order): Transport => {
+      return async (request) => {
+        for (const n of numbers(o))
+          try {
+            return await relay.transport(o.operation, n)(request)
+          } catch (error) {
+            if (!(error instanceof ProviderError) || error.issue !== 'access') throw error
+          }
+        throw new ProviderError('unavailable')
+      }
+    }
+
+    async function prepare(
+      kind: ProductKey,
+      maximumUsd: string,
+      authorize: () => Promise<boolean>,
+      canPreview = authorize,
+    ): Promise<Transport | Refusal> {
+      if (!order || !entitled(kind)) return 'tariff'
+      if (!(await canPreview())) return 'busy'
+      const usd = order.totalUsd ?? maximumUsd
+      try {
+        const reply = await relay.open({
+          operation: order.operation,
+          product: order.product,
+          supplier: 'dataforseo',
+          usd,
+          maximumCents: usdCostCents(usd, settings.eurPerUsd),
+          priceVersion: secret.priceVersion,
+        })
+        if (reply.state === 'refused') return refusals[reply.reason] ?? 'declined'
+      } catch (error) {
+        if (error instanceof RelayUnavailable) return 'busy'
+        throw error
+      }
+      const send = buy(order)
+      let used = false
+      return async (request) => {
+        if (used || request.method !== 'POST' || request.url !== apiRoot + products[kind].path)
+          throw new Error('Invalid purchase request')
+        used = true
+        if (!(await authorize())) throw new ProviderError('access')
+        return send(request)
+      }
+    }
+    // Repeats the stored request of this order or reads one finished search.
+    function review(kind: ProductKey, authorize: () => Promise<boolean>): Transport {
+      return async (request) => {
+        if (!order || !(await authorize())) throw new ProviderError('access')
+        if (request.method === 'POST') {
+          if (request.url !== apiRoot + products[kind].path) throw new Error('Invalid receipt request')
+          return buy(order)(request)
+        }
+        return look(order)(request)
+      }
+    }
+    return {
+      prepare,
+      review,
+      // An unreachable Crawl Foundry makes orders wait. It is no supplier outage.
+      limited: () => true,
+      // A dispatched request may be repeated and then returns its first result.
+      repeats: true,
+      for: bound,
+    }
+  }
+  return bound()
+}

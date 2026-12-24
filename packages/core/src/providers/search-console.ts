@@ -1,16 +1,19 @@
 import { z } from 'zod'
+import { impactDays } from '@crawlfoundry/contracts/agents'
 import {
   Day,
   Property,
   SearchValue,
   Window,
   pacificDay,
+  searchSummary,
   type SearchRowDimension,
   type SearchRowSpan,
 } from '@crawlfoundry/contracts/analytics'
 import { shortText } from '@crawlfoundry/contracts/documents'
-import { Inspection, Inspect, publicInspectionPage } from '@crawlfoundry/contracts/google'
+import { Inspection, Inspect, propertyReach, publicInspectionPage } from '@crawlfoundry/contracts/google'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { shiftDay } from '@crawlfoundry/contracts/monitoring'
 import type {
   GoogleReport,
   DashboardSpan,
@@ -22,6 +25,13 @@ import type {
   Sitemap,
 } from '@crawlfoundry/contracts/monitoring'
 import type { Destination } from '@crawlfoundry/contracts/sources'
+import {
+  impactReading,
+  pageExpressions,
+  yearShift,
+  type ImpactRequest,
+  type SearchDays,
+} from '../impact-reading.ts'
 import { ProviderError } from '../sources.ts'
 import { result, asJson, ProviderResponse, type Transport } from './provider-http.ts'
 import { batch, dayName, dayMs, dashboardWindows, lastDay } from './periods.ts'
@@ -29,6 +39,8 @@ import { batch, dayName, dayMs, dashboardWindows, lastDay } from './periods.ts'
 export const SEARCH_ROW_PAGE_LIMIT = 25_000
 export const SEARCH_ROW_MAX_ROWS = 50_000
 export const SEARCH_ROW_BATCH_SIZE = 2_500
+// More days than Search Console keeps.
+const dailyLimit = 1000
 
 export type StreamedSearchRow = {
   key: string
@@ -166,11 +178,7 @@ function checkedDomain(raw: string) {
   return domain
 }
 function match(property: string, domain: string) {
-  if (property.startsWith('sc-domain:')) {
-    const host = property.slice(10)
-    return host === domain || domain.endsWith('.' + host)
-  }
-  return URL.parse(property)?.hostname === domain
+  return propertyReach(property, domain) !== null
 }
 function page(raw: string | undefined, domain: string, target: string, secret: string) {
   if (!raw || raw.includes(secret)) return null
@@ -854,5 +862,88 @@ export function searchConsole(accessToken: string, send: Transport) {
     }
   }
 
-  return { sites, report, inspect, maps, history, owner, streamRows }
+  // One implemented task: its pages before and after the change, the whole
+  // website over the same days and both one year earlier. Final days only.
+  async function impact(target: string, website: string, input: ImpactRequest, now: number) {
+    const { pages, windows } = input
+    await ensure(target, website)
+    const domain = checkedDomain(website)
+    const url = api + '/' + encodeURIComponent(target) + '/searchAnalytics/query'
+    const read = async (
+      range: Window,
+      dimension: 'date' | 'query',
+      expression: string,
+      limit: number,
+    ) => {
+      const body = asJson({
+        startDate: range.from,
+        endDate: range.to,
+        type: 'web',
+        dataState: 'final',
+        rowLimit: limit,
+        dimensions: [dimension],
+        dimensionFilterGroups: [
+          { filters: [{ dimension: 'page', operator: 'includingRegex', expression }] },
+        ],
+      })
+      const rows = (await result(request, { url, method: 'POST', ...body }, Results)).rows ?? []
+      if (rows.length > limit || rows.some((row) => row.keys?.length !== 1))
+        throw new ProviderError('invalid')
+      return rows
+    }
+    const expressions = pageExpressions(pages)
+    const collect = async (load: (expression: string) => ReturnType<typeof read>, list: string[]) => {
+      const found = new Map<string, SearchValue[]>()
+      for (const expression of list)
+        for (const row of await load(expression)) {
+          const name = row.keys?.[0] ?? ''
+          found.set(name, [...(found.get(name) ?? []), metrics(row)])
+        }
+      return found
+    }
+    const combined = (rows: SearchValue[]): SearchValue => {
+      const { clicks, impressions, position } = searchSummary(rows)
+      return { clicks, impressions, position }
+    }
+    const through = finalDay(now)
+    const earliest = historyStart(now)
+    const start = shiftDay(windows.before.from, yearShift)
+    const range = {
+      from: start < earliest ? earliest : start,
+      to: windows.after.to < through ? windows.after.to : through,
+    }
+    if (range.from > range.to) throw new ProviderError('empty')
+    const days = async (list: string[]): Promise<SearchDays> => {
+      const rows = await collect((expression) => read(range, 'date', expression, dailyLimit), list)
+      if (
+        [...rows.keys()].some((day) => !Day.safeParse(day).success || day < range.from || day > range.to)
+      )
+        throw new ProviderError('invalid')
+      return new Map([...rows].map(([day, values]) => [day, combined(values)]))
+    }
+    const whole = '^https?://(www\\.)?' + domain.replace(/^www\./, '').replaceAll('.', '\\.') + '/'
+    const reading = impactReading(windows, await days([whole]), await days(expressions))
+    if (reading.before.days < impactDays || reading.after.days < impactDays)
+      return { ...reading, terms: null }
+    // Search terms the pages were not shown for before the change.
+    const after = await collect((e) => read(windows.after, 'query', e, 1000), expressions)
+    const before = after.size
+      ? await collect((e) => read(windows.before, 'query', e, SEARCH_ROW_PAGE_LIMIT), expressions)
+      : after
+    // A cut list cannot tell which terms are new.
+    if ([...before.values()].flat().length >= SEARCH_ROW_PAGE_LIMIT) return { ...reading, terms: null }
+    const terms = [...after]
+      .flatMap(([name, values]) => {
+        const term = safeText(name, accessToken, 200)
+        const { clicks, position } = combined(values)
+        if (!term || before.has(name) || position === null) return []
+        const rounded = Math.min(100, Math.round(position * 10) / 10)
+        return [{ term, clicks, position: rounded, pageOne: rounded <= 10 }]
+      })
+      .sort((a, b) => b.clicks - a.clicks || a.position - b.position)
+      .slice(0, 100)
+    return { ...reading, terms }
+  }
+
+  return { sites, report, impact, inspect, maps, history, owner, streamRows }
 }

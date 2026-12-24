@@ -14,6 +14,7 @@ export async function featureClient(t: Local, profile: string) {
     body?: unknown,
     site: string = t.fixture.a,
     extra?: Record<string, string>,
+    method = 'POST',
   ) =>
     fetch(root + '/workspaces/' + site + '/' + path, {
       headers: {
@@ -25,7 +26,7 @@ export async function featureClient(t: Local, profile: string) {
           data.sites.find((row) => row.workspaceId === site)?.accessRevision ?? 'missing',
         ...extra,
       },
-      ...(body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }),
+      ...(body === undefined ? {} : { method, body: JSON.stringify(body) }),
     })
   const callback = (args: URLSearchParams) =>
     fetch(root + '/google/callback?' + args.toString(), { headers: { cookie }, redirect: 'manual' })

@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { resolve } from 'node:path'
 import { build } from 'esbuild'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
+import { launch } from './browser.ts'
 
 export async function withComponent(
   contents: string,
@@ -17,7 +18,7 @@ export async function withComponent(
   })
   const script = bundle.outputFiles.find((file) => file.path.endsWith('.js'))
   assert.ok(script)
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const page = await browser.newPage()
     const errors: string[] = []

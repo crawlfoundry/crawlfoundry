@@ -52,9 +52,10 @@ import {
   Table,
   useFit,
   useMonthNote,
-  useOpenList,
 } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
+import { useWindow } from './domain-view-open.ts'
+import { OpenList, Outside } from './keyword-window.tsx'
 import { RivalsCard } from './domain-view-rivals.tsx'
 import { bandColors, intentStyle, keywordColumns, KeywordTable } from './domain-view-keywords.tsx'
 import { toneColor, PageFindings } from './domain-view-opportunities.tsx'
@@ -176,6 +177,7 @@ export function OverviewTab({ shared }: { shared: Shared }) {
 export function Distribution({ shared, span }: { shared: Shared; span: 4 | 6 }) {
   const { t } = usePage()
   const [measure, setMeasure] = useState<BandMeasure>('keywords')
+  const { open } = useWindow()
   const values = bands(shared.docs, shared.ranked, measure)
   if (!values)
     return <Missing shared={shared} block="rankings" title={t('dvDistribution')} span={span} />
@@ -227,6 +229,10 @@ export function Distribution({ shared, span }: { shared: Shared; span: 4 | 6 }) 
           text: shared.fmt.big(v),
           sub: shared.fmt.pct((v / (total || 1)) * 100),
           color: bandColors[i],
+          open:
+            v && shared.ranked.length
+              ? () => open({ kind: 'keywords', axis: 'band', value: String(i) })
+              : undefined,
         }))}
       />
     </Card>
@@ -358,6 +364,7 @@ export function BandsOverTime({ shared, span }: { shared: Shared; span: 4 | 6 | 
 
 function Intents({ shared }: { shared: Shared }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const split = intentSplit(shared.ranked)
   if (!split.total) return <Missing shared={shared} block="rankings" title={t('dvIntents')} span={4} />
   return (
@@ -384,6 +391,9 @@ function Intents({ shared }: { shared: Shared }) {
           text: shared.fmt.pct(r.share * 100),
           sub: t('dvVisitsShort', { count: shared.fmt.big(r.traffic) }),
           color: intentStyle[r.intent].color,
+          open: r.keywords
+            ? () => open({ kind: 'keywords', axis: 'intent', value: r.intent })
+            : undefined,
         }))}
       />
       <Columns
@@ -395,6 +405,9 @@ function Intents({ shared }: { shared: Shared }) {
           value: r.traffic,
           color: intentStyle[r.intent].color,
           tip: t('dvIntentTraffic'),
+          open: r.keywords
+            ? () => open({ kind: 'keywords', axis: 'intent', value: r.intent })
+            : undefined,
         }))}
       />
     </Card>
@@ -404,7 +417,7 @@ function Intents({ shared }: { shared: Shared }) {
 function TopKeywords({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const fit = useFit(12)
-  const openList = useOpenList()
+  const { open } = useWindow()
   if (!shared.ranked.length)
     return <Missing shared={shared} block="rankings" title={t('dvTopKeywords')} span={7} />
   const rows = [...shared.ranked].sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0)).slice(0, fit.rows)
@@ -414,7 +427,12 @@ function TopKeywords({ shared }: { shared: Shared }) {
       info={t('dvTopKeywordsInfo')}
       span={7}
       tools={<Renew shared={shared} block="rankings" />}
-      foot={<AllLink count={shared.ranked.length} open={() => openList('keywords', 'rankings')} />}
+      foot={
+        <AllLink
+          count={shared.ranked.length}
+          open={() => open({ kind: 'keywords', axis: 'band', value: 'all' })}
+        />
+      }
     >
       <Fit fit={fit}>
         <KeywordTable
@@ -450,7 +468,7 @@ export function TopPages({
 }) {
   const { t, site } = usePage()
   const fit = useFit(12)
-  const openList = useOpenList()
+  const { open } = useWindow()
   const all = pageList(shared.docs, shared.ranked)
   const pages = all.slice(0, fit.rows)
   const audit =
@@ -469,9 +487,16 @@ export function TopPages({
       mobile: true,
       sort: pageSorts.page,
       display: (p) => (
-        <a className="dv-url" href={p.url} target="_blank" rel="noreferrer noopener" title={p.url}>
-          {depthOf(p.path) === 0 ? t('dvHome') : p.path}
-        </a>
+        <span className="kw-page">
+          {shared.ranked.length ? (
+            <OpenList title={p.url} open={() => open({ kind: 'page', url: p.url })}>
+              {depthOf(p.path) === 0 ? t('dvHome') : p.path}
+            </OpenList>
+          ) : (
+            <span className="kw-cut">{depthOf(p.path) === 0 ? t('dvHome') : p.path}</span>
+          )}
+          <Outside url={p.url} />
+        </span>
       ),
     },
     {
@@ -535,7 +560,7 @@ export function TopPages({
       info={audit ? t('dvTopPagesAuditInfo') : undefined}
       span={span}
       tools={<Renew shared={shared} block="pages" />}
-      foot={full ? undefined : <AllLink count={all.length} open={() => openList('pages', 'rankings')} />}
+      foot={full ? undefined : <AllLink count={all.length} open={() => open({ kind: 'pages' })} />}
     >
       {full ? (
         <FullList

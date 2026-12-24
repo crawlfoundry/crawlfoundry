@@ -2,7 +2,14 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import { checkProviderFiles, compose, configure, rendererRuntime, type Installation } from './config.ts'
+import {
+  checkProviderFiles,
+  compose,
+  configure,
+  rendererRuntime,
+  stopDatabase,
+  type Installation,
+} from './config.ts'
 import { checkTrackingContainer, execute, release, trackingImage } from './docker.ts'
 import {
   type Tracking,
@@ -128,14 +135,14 @@ function startApp(i: Installation) {
 }
 
 function disable(i: Installation, profile: Tracking, running: boolean) {
-  compose(i, ['stop', '--timeout', '45', 'app', 'umami'])
+  compose(i, ['stop', '--timeout', '60', 'app', 'umami'])
   compose(i, ['rm', '-f', 'umami'])
   const stopped = !compose(i, ['ps', '-q', '--status', 'running', 'postgres'])
   if (stopped) compose(i, ['up', '-d', '--wait', '--wait-timeout', '390', 'postgres'])
   try {
     prepareTrackingDatabase(i, profile)
   } finally {
-    if (stopped) compose(i, ['stop', '--timeout', '45', 'postgres'])
+    if (stopped) stopDatabase(i)
   }
   const next = save(i, { ...profile, state: 'disabled' })
   for (const name of ['umami', 'tracking'] as const) {

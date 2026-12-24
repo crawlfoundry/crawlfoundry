@@ -19,12 +19,15 @@ import {
   HistoryRequest,
   Inspect,
   Forget,
+  GoogleChange,
+  GoogleFind,
+  GoogleFound,
 } from '@crawlfoundry/contracts/google'
-import { Fault, type GoogleAccounts } from '@crawlfoundry/core'
+import { Fault, type GoogleAccounts, type GoogleFinder } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
-export function googleRoutes({ actor }: Services, google: GoogleAccounts) {
+export function googleRoutes({ actor }: Services, google: GoogleAccounts, finder: GoogleFinder) {
   return new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/google')
     .use('*', async (c, next) => {
@@ -53,6 +56,36 @@ export function googleRoutes({ actor }: Services, google: GoogleAccounts) {
           c,
           OAuthStart,
           await google.begin(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/find',
+      validator('json', (raw) => input(GoogleFind, raw)),
+      async (c) =>
+        respond(
+          c,
+          GoogleFound,
+          await finder.find(
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/change',
+      validator('json', (raw) => input(GoogleChange, raw)),
+      async (c) =>
+        respond(
+          c,
+          AccountList,
+          await google.change(
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
             c.req.valid('json'),

@@ -10,7 +10,7 @@ import { product } from './product.ts'
 // frozen report behind a public link. Mail delivery is covered by the contract test.
 await test('a report is created from stored data and opens through its public link', async () => {
   const { providers } = analyticsFixture()
-  await using p = await product(providers)
+  await using p = await product(providers, undefined, undefined, { open: false })
   const { site, page, click, visible, context } = p
   const root = site.origin + '/#/berichte?site=' + site.fixture.a
   const owner = await featureClient(site, 'owner')

@@ -127,7 +127,7 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
   const byTitle = (item: DocumentInfo) => item.title.toLowerCase().includes(text.toLowerCase())
   const pinned = profile && byTitle(profile) ? [profile] : []
   const total = docs.data ? (docs.data.noteTotal ?? docs.data.total) + pinned.length : undefined
-  const empty = total === 0 && !text && !key && !meta && view === 'all' && page === 1
+  const empty = docs.isSuccess && total === 0 && !text && !key && !meta && view === 'all' && page === 1
   const canProfile = manage && !profile
   function navigate(status: View, next = 1, entry?: string, replace = false, criteria = filters) {
     go(
@@ -162,52 +162,72 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
     </Button>
   )
   const open = (id: string) => navigate(view, page, id)
+  const chooser = choosing && site.canStart && (
+    <Dialog title={t('knAdd')} closeLabel={t('close')} close={() => choose(false)}>
+      <div className="stack compact">
+        {canProfile && (
+          <Button variant="row" icon="book" onClick={() => edit({ kind: 'profile' })}>
+            {t('knNewProfile')}
+          </Button>
+        )}
+        <Button variant="row" icon="pages" onClick={() => edit({ kind: 'note' })}>
+          {t('knNewNote')}
+        </Button>
+      </div>
+    </Dialog>
+  )
+  // Without an entry there is nothing to filter: the state replaces the library.
+  if (empty)
+    return (
+      <div className="stack">
+        <PageHeader title={t('knTitle')} />
+        <KnowledgeEmpty
+          action={add || undefined}
+          note={t(canProfile ? 'knEmptyHint' : 'knEmptyEditor')}
+        />
+        {chooser}
+      </div>
+    )
   return (
     <div className="stack">
-      <PageHeader title={t('knTitle')} actions={empty ? null : add} />
+      <PageHeader title={t('knTitle')} actions={add} />
       <Panel className="kn-library">
         <div className="feature-toolbar">
-          {empty ? (
-            <span className="kn-total">{t('knAll', { count: 0 })}</span>
-          ) : (
-            <>
-              <Segments<View>
-                label={t('knKind')}
-                value={view}
-                options={[
-                  {
-                    value: 'all',
-                    label: total === undefined ? t('knEverything') : t('knAll', { count: total }),
-                  },
-                  { value: 'profile', label: t('knProfile') },
-                  { value: 'note', label: t('knDocuments') },
-                  { value: 'sources', label: t('knSources') },
-                  { value: 'usage', label: t('knUsage') },
-                ]}
-                change={(next) => navigate(next)}
-              />
-              <div className="feature-row kn-tools">
-                <Button
-                  icon="filter"
-                  variant="ghost"
-                  aria-expanded={filtering}
-                  active={activeFilters > 0}
-                  onClick={() => setFiltering(!filtering)}
-                >
-                  {t('knFilters')}
-                  {activeFilters > 0 && ' · ' + activeFilters}
-                </Button>
-                <Field
-                  label={t(bySource ? 'knSearchMeta' : 'knSearch')}
-                  value={bySource ? meta : filterText}
-                  change={(text) => changeText(text, bySource)}
-                  maxLength={bySource ? 240 : 200}
-                />
-              </div>
-            </>
-          )}
+          <Segments<View>
+            label={t('knKind')}
+            value={view}
+            options={[
+              {
+                value: 'all',
+                label: total === undefined ? t('knEverything') : t('knAll', { count: total }),
+              },
+              { value: 'profile', label: t('knProfile') },
+              { value: 'note', label: t('knDocuments') },
+              { value: 'sources', label: t('knSources') },
+              { value: 'usage', label: t('knUsage') },
+            ]}
+            change={(next) => navigate(next)}
+          />
+          <div className="feature-row kn-tools">
+            <Button
+              icon="filter"
+              variant="ghost"
+              aria-expanded={filtering}
+              active={activeFilters > 0}
+              onClick={() => setFiltering(!filtering)}
+            >
+              {t('knFilters')}
+              {activeFilters > 0 && ' · ' + activeFilters}
+            </Button>
+            <Field
+              label={t(bySource ? 'knSearchMeta' : 'knSearch')}
+              value={bySource ? meta : filterText}
+              change={(text) => changeText(text, bySource)}
+              maxLength={bySource ? 240 : 200}
+            />
+          </div>
         </div>
-        {!empty && filtering && (
+        {filtering && (
           <FiltersBar
             value={filters}
             change={(change) => navigate(view, 1, undefined, true, { ...filters, ...change })}
@@ -219,13 +239,6 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
         )}
         <ResultPanel query={docs}>
           {(data) => {
-            if (empty)
-              return (
-                <KnowledgeEmpty
-                  action={add || undefined}
-                  note={t(canProfile ? 'knEmptyHint' : 'knEmptyEditor')}
-                />
-              )
             const rows = [
               ...(view !== 'note' && page === 1
                 ? pinned.filter((row) => matches(row, filters, meta, day))
@@ -285,21 +298,8 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
           }}
         </ResultPanel>
       </Panel>
-      {!site.canStart && !empty && <p className="sub">{t('readOnly')}</p>}
-      {choosing && site.canStart && (
-        <Dialog title={t('knAdd')} closeLabel={t('close')} close={() => choose(false)}>
-          <div className="stack compact">
-            {canProfile && (
-              <Button variant="row" icon="book" onClick={() => edit({ kind: 'profile' })}>
-                {t('knNewProfile')}
-              </Button>
-            )}
-            <Button variant="row" icon="pages" onClick={() => edit({ kind: 'note' })}>
-              {t('knNewNote')}
-            </Button>
-          </div>
-        </Dialog>
-      )}
+      {!site.canStart && <p className="sub">{t('readOnly')}</p>}
+      {chooser}
     </div>
   )
 }
@@ -311,7 +311,6 @@ function KnowledgeEmpty({ action, note }: { action: ReactNode; note: string }) {
   return (
     <EmptyState
       state={action ? 'empty' : 'locked'}
-      height={380}
       backdrop={
         <GhostTable
           label={t('knTitle')}

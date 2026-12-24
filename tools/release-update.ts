@@ -2,8 +2,9 @@ import { createHash } from 'node:crypto'
 import { lstatSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { gzipSync } from 'node:zlib'
-import { checkChannelSignature, signedRelease } from '../deploy/attestation.ts'
-import { Notes, releaseAutomation } from '../deploy/check-update.ts'
+import { checkChannelSignature } from '../deploy/attestation.ts'
+import { releaseAutomation } from '../deploy/check-update.ts'
+import { verifiedPublication } from './release-notes.ts'
 import { Release } from '../deploy/manifest.ts'
 import { signedPredecessor } from '../deploy/release-predecessor.ts'
 import {
@@ -13,7 +14,7 @@ import {
   updateEvidence,
   UpdateFiles,
 } from '../deploy/update-index.ts'
-import { outsideDistribution } from './release-package.ts'
+import { outsideDistribution, verifyDistribution } from './release-package.ts'
 
 type Inputs = {
   bundle: string
@@ -38,11 +39,10 @@ function collectFiles(bundle: string, evidence: string) {
   }
   if (!lstatSync(bundle).isDirectory() || !lstatSync(evidence).isDirectory())
     throw new Error('Expected release directories')
+  verifyDistribution(bundle)
   for (const name of updateEvidence) add('evidence/' + name, join(evidence, name))
   function visit(folder: string, prefix: string) {
     for (const name of readdirSync(folder).sort()) {
-      if (prefix === 'dist/' && !['images', 'templates', 'cf.mjs'].includes(name))
-        throw new Error('Unexpected release entry')
       const file = join(folder, name)
       const path = prefix + name
       if (lstatSync(file).isDirectory()) visit(file, path + '/')
@@ -57,14 +57,12 @@ function collectFiles(bundle: string, evidence: string) {
 function metadata(input: Inputs, now: number) {
   const { bundle, evidence, publicKey, predecessor } = input
   const release = Release.parse(JSON.parse(readFileSync(join(bundle, 'images/release.json'), 'utf8')))
-  const record = signedRelease(evidence, publicKey, bundle, release)
-  const notes = Notes.parse(
-    JSON.parse(readFileSync(join(bundle, 'templates/release-notes.json'), 'utf8')),
-  )
+  const {
+    record,
+    publication: { notes },
+  } = verifiedPublication(evidence, publicKey, bundle, release)
   const { version, platform, schema, predecessors } = release
   if (
-    notes.version !== version ||
-    Date.parse(notes.published) > now ||
     release.migrations.length !== schema ||
     predecessors.some(
       (p) =>

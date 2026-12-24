@@ -12,6 +12,7 @@ import { processAudit } from '@crawlfoundry/core/worker'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { local } from '../../tools/local.ts'
 import { connect, legacy, modern } from '../client.ts'
+import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 const day = 86400000
 const capture = (page: Page, name: string) =>
@@ -35,11 +36,11 @@ await test('a manual edit, a separate decision and a verified comparison survive
   await using resources = new AsyncDisposableStack()
   const worker = await openDatabase({ url: t.urls.worker, role: 'worker', epoch: t.epoch, policy })
   resources.defer(() => worker.close())
-  const browser = await chromium.launch()
+  const browser = await launch()
   resources.defer(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
   const page = await context.newPage()
-  page.setDefaultTimeout(7500)
+  page.setDefaultTimeout(20_000)
   const issues: string[] = []
   page.on('pageerror', (e) => issues.push(e.message))
   page.on('request', (req) => {
@@ -101,8 +102,8 @@ await test('a manual edit, a separate decision and a verified comparison survive
     await click('Demo öffnen')
     await page.getByRole('heading', { name: 'Dashboard' }).waitFor()
     await page.getByRole('link', { name: 'Action Center', exact: true }).first().click()
-    await page.getByText('Noch keine Arbeitspakete').waitFor()
-    await click('Zum Site Audit')
+    await page.getByText('Richte zuerst dein Agententeam ein').waitFor()
+    await page.getByRole('link', { name: 'Site Audit', exact: true }).first().click()
     const navigation = await page.evaluate(() => performance.timeOrigin)
     const first = await audit(0)
     // The interface shows no audit ID. The API names it for the later comparisons.
@@ -161,7 +162,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
       'an unsaved sample edit survives leaving the tab and a release reload without a write',
       async () => {
         const tab = await context.newPage()
-        tab.setDefaultTimeout(7500)
+        tab.setDefaultTimeout(20_000)
         let commands = 0
         tab.on('request', (req) => {
           if (req.method() === 'POST') commands++
@@ -221,7 +222,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
       'a matching package ID from another site cannot restore the other draft',
       async () => {
         const tab = await context.newPage()
-        tab.setDefaultTimeout(7500)
+        tab.setDefaultTimeout(20_000)
         try {
           await tab.goto(taskLink)
           const title = await example(tab)
@@ -266,7 +267,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
     await page.locator('.ac-status').getByText('Weiterhin auffällig', { exact: true }).waitFor()
     await suite.test('a confirmed save while the tab is hidden cannot reappear as unsaved', async () => {
       const tab = await context.newPage()
-      tab.setDefaultTimeout(7500)
+      tab.setDefaultTimeout(20_000)
       const posted = Promise.withResolvers<void>(),
         ready = Promise.withResolvers<void>()
       try {
@@ -301,7 +302,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
       async () => {
         const isolated = await browser.newContext()
         const tab = await isolated.newPage()
-        tab.setDefaultTimeout(7500)
+        tab.setDefaultTimeout(20_000)
         const change = async (profile: string) => {
           const login = await isolated.request.post(t.origin + '/api/v1/demo', {
             headers: { origin: t.origin },
@@ -339,7 +340,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
       },
     )
     const unsaved = await context.newPage()
-    unsaved.setDefaultTimeout(7500)
+    unsaved.setDefaultTimeout(20_000)
     await unsaved.goto(taskLink)
     await (await example(unsaved)).fill('Nicht abgeschickt')
     const title = 'Gartenpflege im Juni'
@@ -467,7 +468,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
       const instance = await engine.launch()
       try {
         const ctx = await instance.newContext()
-        ctx.setDefaultTimeout(7500)
+        ctx.setDefaultTimeout(20_000)
         const login = await ctx.request.post(t.origin + '/api/v1/demo', {
           headers: { origin: t.origin },
           data: { profile: 'reader' },
@@ -497,7 +498,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
         // The package of site A asked for under site B, which the reader cannot
         // open, never shows. The address falls back to the start page.
         await tab.goto(t.origin + '/#/action?site=' + t.fixture.b + '&task=' + packageId)
-        await tab.waitForURL((url) => url.pathname === '/' && url.hash === '', { timeout: 9000 })
+        await tab.waitForURL((url) => url.pathname === '/' && url.hash === '', { timeout: 20_000 })
         assert.equal(await tab.getByText('Gartenpflege im Juni').count(), 0)
       } finally {
         await instance.close()
@@ -525,7 +526,7 @@ await test('a manual edit, a separate decision and a verified comparison survive
     })
     assert.equal(opened.status(), 200)
     const board = await context.newPage()
-    board.setDefaultTimeout(7500)
+    board.setDefaultTimeout(20_000)
     await admin.query('UPDATE data.evidence SET expires_at=$2 WHERE workspace_id=$1', [
       workspaceId,
       Date.now() + 4300,

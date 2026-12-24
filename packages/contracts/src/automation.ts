@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Cents, OperationId, OrganizationId, WorkspaceId } from './access.ts'
 import { OrderId } from './keyword-orders.ts'
+import { promptLimit, VisibilityConsent, VisibilityProvider } from './visibility.ts'
 
 export const DomainName = z.string().trim().min(1).max(255)
 export const UserId = z.string().trim().min(1).max(128)
@@ -111,19 +112,36 @@ export const TrackingScopeConfig = z.strictObject({
 export type TrackingScopeConfig = z.infer<typeof TrackingScopeConfig>
 
 export const GenericToolScopeConfig = z.strictObject({
-  kind: z.enum(['visibility', 'market', 'links', 'competitors', 'reports']),
+  kind: z.enum(['market', 'links', 'competitors', 'reports']),
   label: z.string().trim().max(120).optional(),
   domain: z.string().trim().max(255).optional(),
   market: z.string().trim().max(8).optional(),
-  promptIds: z.array(z.uuid()).max(100).optional(),
   reportId: z.uuid().optional(),
   reportType: z.string().trim().max(64).optional(),
 })
 export type GenericToolScopeConfig = z.infer<typeof GenericToolScopeConfig>
 
+// The one AI schedule of a website. tracked: every tracked question, new ones join while the confirmed
+// limit covers them. selected: only promptIds. agreed is written by the server, whatever a client sends.
+export const VisibilityScopeConfig = z
+  .strictObject({
+    kind: z.literal('visibility'),
+    prompts: z.enum(['tracked', 'selected']),
+    promptIds: z.array(z.uuid()).min(1).max(promptLimit).optional(),
+    providers: z
+      .array(VisibilityProvider)
+      .min(1)
+      .max(8)
+      .refine((list) => new Set(list).size === list.length),
+    agreed: VisibilityConsent.optional(),
+  })
+  .refine((v) => (v.prompts === 'selected') === (v.promptIds !== undefined))
+export type VisibilityScopeConfig = z.infer<typeof VisibilityScopeConfig>
+
 export const ScheduleScope = z.discriminatedUnion('kind', [
   AuditScopeConfig,
   TrackingScopeConfig,
+  VisibilityScopeConfig,
   GenericToolScopeConfig,
 ])
 export type ScheduleScope = z.infer<typeof ScheduleScope>
@@ -138,10 +156,26 @@ export const NotificationBundling = z.enum(['immediate', 'daily_08', 'weekly'])
 export type NotificationBundling = z.infer<typeof NotificationBundling>
 
 export const NotificationThreshold = z.strictObject({
-  metric: z.enum(['score_drop', 'errors_min', 'rank_drop', 'visibility_drop', 'budget_below_pct']),
+  metric: z.enum([
+    'score_drop',
+    'errors_min',
+    'rank_drop',
+    'visibility_drop',
+    'links_lost',
+    'budget_below_pct',
+  ]),
   value: z.number().finite().min(0).max(1000000),
 })
 export type NotificationThreshold = z.infer<typeof NotificationThreshold>
+
+// The limits a tool can measure. A new alert adds its metric here, its facts to
+// jobs.automation_alert_facts and its comparison to core/src/automation-alerts.ts.
+export type MeasuredMetric = Exclude<NotificationThreshold['metric'], 'budget_below_pct'>
+export const thresholdMetrics: Partial<Record<AutomationToolKind, readonly MeasuredMetric[]>> = {
+  audit: ['errors_min', 'score_drop'],
+  tracking: ['rank_drop', 'visibility_drop'],
+  links: ['links_lost'],
+}
 
 export const NotificationRuleInput = z.strictObject({
   id: NotificationRuleId.optional(),
@@ -384,7 +418,8 @@ export const CostPreviewResponse = z.discriminatedUnion('mode', [
     capPerRunCents: Cents.nullable(),
     capPerMonthCents: Cents.nullable(),
     payerName: z.string(),
-    availableCents: Cents,
+    // Null for people who may buy but do not see the billing.
+    availableCents: Cents.nullable(),
     monthSpentCents: Cents,
     monthPlannedCents: Cents,
     thisScheduleMonthCents: Cents,
@@ -499,7 +534,7 @@ export type AutomationMember = z.infer<typeof AutomationMember>
 
 export const JobScheduleBackref = z.strictObject({
   jobId: z.uuid(),
-  jobKind: z.enum(['audit', 'keyword', 'report']),
+  jobKind: z.enum(['audit', 'keyword', 'report', 'market', 'visibility']),
   scheduleId: ScheduleId,
   scheduleName: z.string(),
   toolKind: AutomationToolKind,

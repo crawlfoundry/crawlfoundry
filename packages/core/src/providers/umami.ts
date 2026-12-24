@@ -27,6 +27,8 @@ import {
   zero,
   lastDay,
 } from './periods.ts'
+import { optionalAiVisits } from './ai-visits.ts'
+import { umamiAi } from './umami-ai.ts'
 import { umamiVitals } from './umami-vitals.ts'
 
 export type ManagedUmami = { address: string; username: string; password: string }
@@ -358,7 +360,22 @@ export function umami(auth: Account, send: Transport) {
     // Long histories share the storage budget with up to 16 months of daily
     // values and their comparison. Keep the leading rows without per-day calls.
     const details = await breakdown(id, series, now, 50).catch(optionalFailure)
-    return { ...series, measuredThrough: now, ...(details ? { breakdown: details } : {}) }
+    const { period: window } = series.current
+    const prior = series.previous?.period
+    const ai = await optionalAiVisits(() =>
+      umamiAi(
+        request,
+        '/websites/' + id,
+        (part) => span(part, now),
+        {
+          current: window,
+          previous: prior ? span(prior, comparisonCutoff(window, now)) : null,
+        },
+        path,
+        auth.kind === 'cloud' ? 100 : 500,
+      ),
+    )
+    return { ...series, measuredThrough: now, ...(details ? { breakdown: details } : {}), ai }
   }
 
   async function breakdown(

@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import {
   createGithubForge,
   createGithubState,
+  GithubChange,
   sealGithubQuarantine,
   type GithubQuarantine,
   type GithubConnection,
@@ -142,8 +143,8 @@ function fixture(override: ResponseOverride = (_, x) => x, quarantine?: GithubQu
           {
             id: 65,
             sha: url.searchParams.get('sha'),
-            environment: url.searchParams.get('environment'),
-            production_environment: url.searchParams.get('environment') === 'Production',
+            environment: url.searchParams.get('sha') === merged ? 'Production' : 'Preview',
+            production_environment: url.searchParams.get('sha') === merged,
           },
         ]
       case '/deployments/65/statuses':
@@ -195,7 +196,8 @@ function fixture(override: ResponseOverride = (_, x) => x, quarantine?: GithubQu
       const payload: unknown = request.body ? await request.json() : undefined
       if (payload && !pathname.startsWith('/app/'))
         writes.push({ path: pathname, method: request.method, body: payload })
-      return Response.json(override(pathname, response(url, pathname, payload)))
+      const answer = override(pathname, response(url, pathname, payload))
+      return answer instanceof Response ? answer : Response.json(answer)
     },
   })
   async function proposal(): Promise<ApprovedChange> {
@@ -506,6 +508,32 @@ await test('incomplete evidence and changed refs before dispatch fail closed, ev
   }
 })
 
+await test('the title of a pull request names kind and number, never text of the task', async () => {
+  const cases = [
+    [{ language: 'de', kind: 'linksRedirected', count: 5 }, '5 weiterleitende Links korrigieren'],
+    [{ language: 'en', kind: 'titles', count: 1 }, 'Improve 1 page title'],
+    [{ language: 'en' }, 'Changes from Crawl Foundry'],
+    [undefined, 'Änderungen aus Crawl Foundry'],
+  ] as const
+  for (const [topic, title] of cases) {
+    const f = fixture()
+    const change = { ...(await f.proposal()), ...(topic && { topic }) }
+    assert.equal((await f.forge.applyApproved(connection, change, allow)).status, 'applied')
+    assert.equal((f.writes[0]?.body as { title: string }).title, title)
+    // Another attempt recognizes the draft by its marker, whatever the title says.
+    assert.equal(
+      (await f.forge.reconcile(connection, { ...change, topic: { language: 'en' } })).status,
+      'applied',
+    )
+  }
+  const change = await fixture().proposal()
+  for (const topic of [
+    { language: 'de', kind: 'Kunde Meier', count: 1 },
+    { language: 'de', kind: 'titles', count: 1, text: 'Kunde Meier' },
+  ])
+    assert.equal(GithubChange.strict().safeParse({ ...change, topic }).success, false)
+})
+
 await test('replay identifies the existing draft and never accepts a different operation key', async () => {
   const f = fixture()
   const draft = await f.proposal()
@@ -633,6 +661,25 @@ await test('draft recovery checks the final branch tips and rejects contradictor
   }
 })
 
+await test('a clear refusal without a pull or merge ends the operation, a lost answer never does', async () => {
+  for (const status of [422, 403, 408, 502]) {
+    const refused = status === 422 || status === 403
+    const f = fixture((p, data) => {
+      if (p !== '/pulls') return data
+      return Array.isArray(data) ? [] : new Response('{}', { status })
+    }, source)
+    const g = fixture((p, data) => {
+      if (p === '/pulls/42') return Object.assign({}, data, { merged: false, state: 'open' })
+      return p.endsWith('/merge') ? new Response('{}', { status }) : data
+    })
+    const change = await reviewed(f)
+    const draft = await f.forge.applyApproved(connection, change, allow)
+    const merge = await g.forge.applyApproved(connection, await g.draft(), allow)
+    const expected = refused ? 'blocked' : 'acceptance_unknown'
+    assert.deepEqual([status, draft.status, merge.status], [status, expected, expected])
+  }
+})
+
 await test('a competing pull after branch transfer cannot release the pending intent', async () => {
   let published = false
   const f = fixture((p, data) => {
@@ -660,6 +707,7 @@ await test('quarantine binds the verified files to the exact package, run, task 
     await assert.rejects(f.forge.inspectResult(connection, runId, altered))
   }
   await assert.rejects(f.forge.inspectResult({ ...connection, revision: 3 }, runId, proposal))
+  // The approval belongs to one connection. Another level never inherits it.
   for (const access of ['read', 'pull_request'] as const) {
     assert.equal(
       (await f.forge.applyApproved({ ...connection, access }, change, allow)).status,

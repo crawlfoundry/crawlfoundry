@@ -1,4 +1,6 @@
+import { existsSync } from 'node:fs'
 import { BlockList, isIP } from 'node:net'
+import { join } from 'node:path'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { kvmDevice } from '@crawlfoundry/core/sandboxd'
 import { checkAgent } from '../agent.ts'
@@ -51,6 +53,10 @@ function runningServices(i: Installation) {
 export function repositoryProfile(i: Installation, prepare = false) {
   if (serviceMode(i) !== 'selfhost' || i.agentKeyMode !== 'isolated' || i.version !== release.version)
     throw new Error('Use the matching release and an isolated self-host installation')
+  // Both use a service named github with keys of its own. The file outlives an
+  // interrupted switch, and so may the service.
+  if (i.github || existsSync(join(i.home, 'github.yaml')))
+    throw new Error('Run github --disable before starting the repository profile')
   if (
     !i.origin.startsWith('https://') ||
     !outboundPolicy({ BlockList, isIP }).AllowedOrigin.safeParse(i.origin).success

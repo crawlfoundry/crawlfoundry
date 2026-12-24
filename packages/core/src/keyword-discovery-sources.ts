@@ -5,7 +5,7 @@ import type { DiscoveryLanguage } from '@crawlfoundry/contracts/keyword-discover
 import { type AutocompleteConfig, autocomplete } from './providers/autocomplete.ts'
 import { providerHttp, result, type Transport } from './providers/provider-http.ts'
 import { ProviderError } from './fault.ts'
-import { fold, matchesSeed, stem, tokens } from './keyword-discovery-text.ts'
+import { fold, stem, tokens } from './keyword-discovery-text.ts'
 import type { Found } from './keyword-discovery-text.ts'
 
 // Free autocomplete lookups of keyword discovery. The cache key binds the
@@ -71,22 +71,6 @@ export async function lookupSuggestions(
   return reply.suggestions
 }
 
-// Local phrases that relate to the seeds: Search Console queries, saved
-// keywords and cleaned page titles of the last site audit.
-export function localMatches(
-  seeds: readonly string[],
-  language: DiscoveryLanguage,
-  phrases: readonly string[],
-  source: 'search_console' | 'saved' | 'audit',
-): Found[] {
-  const out: Found[] = []
-  for (const phrase of phrases) {
-    const seed = seeds.find((s) => matchesSeed(phrase, s, language))
-    if (seed) out.push({ phrase, provenance: { source, seed } })
-  }
-  return out
-}
-
 // A Search Console query belongs to a seed when every seed token occurs in it
 // by stem or as a word prefix of at least five letters ("fotograf" in
 // "fotografie", "fotografie" for "fotograf" but not "kaffee" for
@@ -111,20 +95,34 @@ export function matchesQuery(query: string, seed: string, language: DiscoveryLan
   return needed.length > 1 && whole.length >= 8 && fold(query).replaceAll(' ', '').includes(whole)
 }
 
-// Provenance of a Search Console query: its figures at collection time.
-export function searchProvenance(
-  row: { clicks: number; impressions: number; position: number | null; page: string | null },
-  seed: string,
-): Found['provenance'] {
+// The starting list and the provenance on a candidate show the same reading.
+type SearchReading = {
+  clicks: number
+  impressions: number
+  position: number | null
+  page: string | null
+}
+export function searchFigures(row: SearchReading) {
+  return {
+    clicks: Math.max(0, Math.round(row.clicks)),
+    impressions: Math.max(0, Math.round(row.impressions)),
+    position:
+      row.position !== null && row.position >= 1
+        ? Math.min(1000, Math.round(row.position * 10) / 10)
+        : null,
+    page: row.page ? row.page.slice(0, 1100) : null,
+  }
+}
+
+export function searchProvenance(row: SearchReading, seed: string): Found['provenance'] {
+  const { clicks, impressions, position, page } = searchFigures(row)
   return {
     source: 'search_console',
     seed,
-    clicks: Math.max(0, Math.round(row.clicks)),
-    impressions: Math.max(0, Math.round(row.impressions)),
-    ...(row.position !== null && row.position >= 1
-      ? { position: Math.min(1000, Math.round(row.position * 10) / 10) }
-      : {}),
-    ...(row.page ? { page: row.page.slice(0, 1100) } : {}),
+    clicks,
+    impressions,
+    ...(position !== null ? { position } : {}),
+    ...(page ? { page } : {}),
   }
 }
 

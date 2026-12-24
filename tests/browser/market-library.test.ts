@@ -217,7 +217,9 @@ await test('a late receipt cannot switch the requested market and a reader opens
   try {
     // Change the market in this document. Reloading would cancel the pending receipt.
     const desktop = new URL(base.replace('kwDevice=mobile', 'kwDevice=desktop'))
-    await page.goto(page.url() + desktop.hash)
+    await page.evaluate((hash) => {
+      location.hash = hash
+    }, desktop.hash)
     await dialog.waitFor({ state: 'hidden' })
     await click('Get domain data')
     await p.visible('No snapshots are available for this domain, market and period.')
@@ -252,7 +254,7 @@ await test('a late receipt cannot switch the requested market and a reader opens
   })
   assert.equal(login.status(), 200)
   const read = await context.newPage()
-  read.setDefaultTimeout(9000)
+  read.setDefaultTimeout(20_000)
   const calls: string[] = []
   read.on('request', (req) => {
     if (/\/documents\/(market-offers|take-market)$/.test(req.url())) calls.push(req.url())

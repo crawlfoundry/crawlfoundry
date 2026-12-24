@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { getEventListeners } from 'node:events'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -277,10 +278,14 @@ await test('the render client answers busy after its patience instead of failing
   const client = localRenderer(socket)
   const input = { origin, path: '/', html: '<p>x</p>', scripts: [] }
   const started = Date.now()
+  const combined = t.mock.method(AbortSignal, 'any')
   const reply = await client.render(input, AbortSignal.timeout(10_000), 1500)
   assert.deepEqual(reply, { ok: false, reason: 'busy', retryAfter: 1 })
   assert.ok(Date.now() - started < 4000)
   assert.ok(refused >= 1)
+  const patience = combined.mock.calls[0]?.result
+  assert.ok(patience instanceof AbortSignal)
+  assert.equal(getEventListeners(patience, 'abort').length, 0)
 })
 
 const sampleTarget = {

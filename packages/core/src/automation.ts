@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -23,14 +24,21 @@ import { DocumentId } from '@crawlfoundry/contracts/documents'
 import {
   automation,
   bind,
+  settings,
   sharedReports,
+  modules,
+  StorageError,
+  visibilityRuns,
   type Database,
   type Principal,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
 import { Fault, resolveScope, workspaceCommand, workspaceQuery } from './access.ts'
+import { measurable } from './automation-alerts.ts'
+import { checkLinkSchedule, type MarketLookup } from './automation-links.ts'
 import { computeNextRunAt, monthWindowMs, scheduleEndsAt } from './automation-schedule.ts'
+import { agreeVisibility, type VisibilityLookup } from './automation-visibility.ts'
 import { automationViews, organizationScopes } from './automation-views.ts'
 import { moduleCommand } from './modules.ts'
 import type { VisibilityService } from './visibility-runs.ts'
@@ -87,9 +95,24 @@ async function runWorkspaceCommand<T>(
   actor: Principal,
   site: WorkspaceId,
   exec: (tx: Tx, scope: Scope, queue: Database['queue']) => Promise<T>,
+  // A purchase locks its payer before the module check locks the website.
+  payer?: (tx: Tx, scope: Scope) => Promise<void>,
 ) {
   const mod = moduleForTool[tool]
-  return mod ? moduleCommand(mod, db, actor, site, exec) : workspaceCommand(db, actor, site, exec)
+  if (!payer)
+    return mod ? moduleCommand(mod, db, actor, site, exec) : workspaceCommand(db, actor, site, exec)
+  return workspaceCommand(db, actor, site, async (tx, scope, queue) => {
+    await payer(tx, scope)
+    if (mod) await modules.lock(tx, scope, mod)
+    return exec(tx, scope, queue)
+  })
+}
+
+// Repeated AI questions belong to the manage level from the first save to the last. The edit level
+// may still rename and pause the paid schedules of other tools (SQL repeats this).
+async function checkManager(tx: Tx, scope: Scope, tool: AutomationToolKind) {
+  if (tool === 'visibility' && !(await settings.preferences(tx, scope)).canManage)
+    throw new Fault('forbidden')
 }
 
 async function validateRecipients(tx: Tx, scope: Scope, rules: NotificationRuleInput[] | undefined) {
@@ -158,12 +181,15 @@ async function prepareSchedule(
   input: UpdateScheduleInput,
   tool: AutomationToolKind,
   getRates: RateLookup | undefined,
+  getMarket: MarketLookup | undefined,
+  getVisibility: VisibilityLookup | undefined,
   existing?: AutomationSchedule,
 ) {
   const target = input.scope ?? existing?.scope
   if (target?.kind !== tool) throw new Fault('invalid_request')
   const timing = scheduleTiming(input, Date.now(), existing)
   checkLimits(input, tool, existing)
+  if (!measurable(tool, input.rules)) throw new Fault('invalid_request')
   await validateRecipients(tx, scope, input.rules)
   await checkReportSchedule(
     tx,
@@ -174,30 +200,80 @@ async function prepareSchedule(
     timing.startMs,
     timing.endMs,
   )
+  if (tool === 'links')
+    await checkLinkSchedule(tx, scope, timing.rhythm, existing?.id ?? null, timing.startMs, timing.endMs)
+  // Renaming or pausing keeps the approval from before. Saving the scope agrees to today's prices.
+  if (target.kind === 'visibility') {
+    const limits = {
+      rhythm: timing.rhythm,
+      run: input.capPerRunCents ?? existing?.capPerRunCents ?? 0,
+      month: input.capPerMonthCents ?? existing?.capPerMonthCents ?? 0,
+    }
+    if (!input.scope && existing) {
+      const { rhythm, capPerRunCents: run, capPerMonthCents: month } = existing
+      // Another end date or limit needs a new approval.
+      if (!isDeepStrictEqual(limits, { rhythm, run, month })) throw new Fault('invalid_request')
+      return { ...timing, estimate: existing.estimatedRunCents, config: undefined }
+    }
+    const { config, estimate } = await agreeVisibility(
+      tx,
+      scope,
+      target,
+      timing.rhythm,
+      limits,
+      existing?.id ?? null,
+      timing.startMs,
+      timing.endMs,
+      getVisibility,
+    )
+    return { ...timing, estimate, config }
+  }
   const rates = tool === 'tracking' ? getRates?.(scope) : undefined
-  const estimate =
-    !existing || input.scope || rates
-      ? (await estimateScopeCost(tx, scope, tool, target, rates)).estimatedRunCents
-      : existing.estimatedRunCents
-  return { ...timing, estimate }
+  const stored = existing?.estimatedRunCents ?? 0
+  const priced =
+    !existing || input.scope || rates || tool === 'links'
+      ? (await estimateScopeCost(tx, scope, tool, target, rates, getMarket)).estimatedRunCents
+      : stored
+  const estimate = tool === 'links' ? priced || stored : priced
+  // Without a price nobody could agree to a limit, and the schedule would never run.
+  if (tool === 'links' && !estimate && !existing) throw new Fault('unavailable')
+  return { ...timing, estimate, config: undefined }
 }
 
 function scheduleCommands(
   db: Database,
   getRates: RateLookup | undefined,
+  getMarket: MarketLookup | undefined,
+  getVisibility: VisibilityLookup | undefined,
   getSchedule: ReturnType<typeof automationViews>['getSchedule'],
 ) {
   async function createSchedule(actor: Principal, workspaceId: WorkspaceId, input: CreateScheduleInput) {
     return runWorkspaceCommand(input.toolKind, db, actor, workspaceId, async (tx, scope) => {
-      const { nextRunAt, estimate, startMs, endMs } = await prepareSchedule(
+      await checkManager(tx, scope, input.toolKind)
+      const { nextRunAt, estimate, startMs, endMs, config } = await prepareSchedule(
         tx,
         scope,
         input,
         input.toolKind,
         getRates,
+        getMarket,
+        getVisibility,
       )
       const rules = defaultRulesForCreator(input.rules, scope.actor)
-      return automation.createSchedule(tx, scope, input, nextRunAt, estimate, rules, startMs, endMs)
+      const saved = config ? { ...input, scope: config } : input
+      const schedule = await automation.createSchedule(
+        tx,
+        scope,
+        saved,
+        nextRunAt,
+        estimate,
+        rules,
+        startMs,
+        endMs,
+      )
+      // The schedule of the website replaces its single plans in the same moment.
+      if (config) await visibilityRuns.retirePlans(tx, scope)
+      return schedule
     })
   }
 
@@ -208,15 +284,24 @@ function scheduleCommands(
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
     exec: (tx: Tx, scope: Scope, schedule: AutomationSchedule, queue: Database['queue']) => Promise<T>,
+    payer?: (tx: Tx, scope: Scope) => Promise<void>,
   ) {
     const { toolKind } = await getSchedule(actor, workspaceId, scheduleId)
-    return runWorkspaceCommand(toolKind, db, actor, workspaceId, async (tx, scope, queue) => {
+    const run = async (tx: Tx, scope: Scope, queue: Database['queue']) => {
       const { startMs, endMs } = monthWindowMs(Date.now())
       const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
       if (!existing || existing.toolKind !== toolKind) throw new Fault('not_found')
+      await checkManager(tx, scope, toolKind)
       return exec(tx, scope, existing, queue)
-    })
+    }
+    return runWorkspaceCommand(toolKind, db, actor, workspaceId, run, payer)
   }
+
+  // "Run now" may buy, so the payer comes before the website, as in every purchase.
+  const purchaseCommand: typeof scheduleCommand = (actor, workspaceId, scheduleId, exec) =>
+    scheduleCommand(actor, workspaceId, scheduleId, exec, (tx, scope) =>
+      automation.lockPayer(tx, scope, scheduleId),
+    )
 
   async function updateSchedule(
     actor: Principal,
@@ -225,19 +310,22 @@ function scheduleCommands(
     input: UpdateScheduleInput,
   ) {
     return scheduleCommand(actor, workspaceId, scheduleId, async (tx, scope, existing) => {
-      const { state, nextRunAt, estimate, startMs, endMs } = await prepareSchedule(
+      const { state, nextRunAt, estimate, startMs, endMs, config } = await prepareSchedule(
         tx,
         scope,
         input,
         existing.toolKind,
         getRates,
+        getMarket,
+        getVisibility,
         existing,
       )
+      const saved = config ? { ...input, scope: config } : input
       const updated = await automation.updateSchedule(
         tx,
         scope,
         scheduleId,
-        existing.state === 'ended' ? { ...input, state } : input,
+        existing.state === 'ended' ? { ...saved, state } : saved,
         nextRunAt,
         estimate,
         startMs,
@@ -255,6 +343,9 @@ function scheduleCommands(
   ): Promise<AutomationSchedule> {
     return workspaceCommand(db, actor, workspaceId, async (tx, scope) => {
       const { startMs, endMs } = monthWindowMs(Date.now())
+      const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
+      if (!existing) throw new Fault('not_found')
+      await checkManager(tx, scope, existing.toolKind)
       const updated = await automation.setScheduleState(
         tx,
         scope,
@@ -300,6 +391,10 @@ function scheduleCommands(
     scheduleId: ScheduleId,
   ): Promise<{ deleted: true }> {
     return workspaceCommand(db, actor, workspaceId, async (tx, scope) => {
+      const { startMs, endMs } = monthWindowMs(Date.now())
+      const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
+      if (!existing) throw new Fault('not_found')
+      await checkManager(tx, scope, existing.toolKind)
       const ok = await automation.deleteSchedule(tx, scope, scheduleId)
       if (!ok) throw new Fault('not_found')
       return { deleted: true }
@@ -311,9 +406,9 @@ function scheduleCommands(
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
   ): Promise<AutomationRunRecord> {
-    return scheduleCommand(actor, workspaceId, scheduleId, async (tx, scope, existing, queue) => {
+    return purchaseCommand(actor, workspaceId, scheduleId, async (tx, scope, existing, queue) => {
       const n = Date.now()
-      const claim = await runSlot(tx, queue, existing, n, n, scope, getRates)
+      const claim = await runSlot(tx, queue, existing, n, n, scope, getRates, getMarket)
       if (claim.decision === 'deferred') throw new Fault('unavailable')
       if (!('runId' in claim)) throw new Fault('conflict')
       // The order and its receipt must succeed together. Never substitute an
@@ -352,7 +447,10 @@ function bulkCommands(db: Database, commands: ReturnType<typeof scheduleCommands
         else await change[cmd.action](actor, site, id)
         affected++
       } catch (err) {
-        failed.push({ id, reason: err instanceof Fault ? err.code : 'error' })
+        failed.push({
+          id,
+          reason: err instanceof Fault || err instanceof StorageError ? err.code : 'error',
+        })
       }
     }
     return { affected, started, failed }
@@ -394,9 +492,11 @@ export function automationService(
   db: Database,
   getRates?: RateLookup,
   visibilityPrices?: VisibilityService['schedulePrices'],
+  getMarket?: MarketLookup,
+  getVisibility?: VisibilityLookup,
 ) {
-  const views = automationViews(db, getRates, visibilityPrices)
-  const commands = scheduleCommands(db, getRates, views.getSchedule)
+  const views = automationViews(db, getRates, visibilityPrices, getMarket, getVisibility)
+  const commands = scheduleCommands(db, getRates, getMarket, getVisibility, views.getSchedule)
 
   async function listRules(
     actor: Principal,
@@ -415,6 +515,11 @@ export function automationService(
   ): Promise<NotificationRule[]> {
     return workspaceCommand(db, actor, workspaceId, async (tx, scope) => {
       await validateRecipients(tx, scope, rules)
+      const { startMs, endMs } = monthWindowMs(Date.now())
+      const schedule = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
+      if (!schedule) throw new Fault('not_found')
+      await checkManager(tx, scope, schedule.toolKind)
+      if (!measurable(schedule.toolKind, rules)) throw new Fault('invalid_request')
       const saved = await automation.saveRules(tx, scope, scheduleId, rules)
       if (!saved) throw new Fault('not_found')
       return saved

@@ -13,6 +13,7 @@ import { usePage } from './context.ts'
 import {
   currency,
   estimateClicks,
+  intentKey,
   monthChange,
   rankChange,
   originLabel,
@@ -20,6 +21,8 @@ import {
 import { StageBar } from './keyword-library-rail.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import type { Translate } from './messages.ts'
+
+export { intentKey } from './keyword-library-data.ts'
 
 // The keyword table of the database: dense rows with demand, trend, difficulty
 // and position, a sum row with the coverage of the selection, inline status and
@@ -76,12 +79,6 @@ const numeric = new Set<LibraryColumn>([
   'potential',
   'position',
 ])
-export const intentKey = {
-  informational: 'klInfo',
-  navigational: 'klBrand',
-  commercial: 'kwIntentCommercial',
-  transactional: 'kwIntentTransactional',
-} as const satisfies Record<IntentSchema, Key>
 const intentTone = {
   informational: 'blue',
   navigational: 'slate',

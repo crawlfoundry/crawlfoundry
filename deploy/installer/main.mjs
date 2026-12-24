@@ -1,0 +1,121 @@
+// Entry point of the published installer image. It needs only the Docker socket:
+//   docker run --rm -v /var/run/docker.sock:/var/run/docker.sock IMAGE install
+// The installation lives in one named volume. The controller runs in a second
+// container that sees this volume under the path the Docker engine itself uses,
+// so the engine can mount single files of it into the services.
+import { spawn, spawnSync } from 'node:child_process'
+import { existsSync, readFileSync } from 'node:fs'
+
+const socket = '/var/run/docker.sock'
+const volumeName = /^[a-z0-9][a-z0-9_.-]{0,62}$/
+
+function docker(args) {
+  const result = spawnSync('docker', args, { encoding: 'utf8' })
+  return result.status === 0 ? result.stdout.trim() : undefined
+}
+
+// The host name is not reliable, the mount table always names the container.
+function currentContainer() {
+  const id = /\/containers\/([0-9a-f]{64})\//.exec(readFileSync('/proc/self/mountinfo', 'utf8'))?.[1]
+  const info = id && docker(['container', 'inspect', '--format', '{{.Image}} {{.Config.Image}}', id])
+  if (!info) throw new Error('Start this image with docker run and a local Docker engine.')
+  const [image, name] = info.split(' ')
+  return { id, image, name }
+}
+
+function volumePath(name, create) {
+  if (!volumeName.test(name))
+    throw new Error('Use lowercase letters, digits, dots, dashes and underscores for the name.')
+  const inspect = () => docker(['volume', 'inspect', '--format', '{{.Mountpoint}}', name])
+  let path = inspect()
+  if (
+    !path &&
+    create &&
+    docker(['volume', 'create', '--label', 'org.crawlfoundry.installation=1', name])
+  )
+    path = inspect()
+  if (!path) throw new Error('No installation named ' + name + '. Run install first or check --name.')
+  return path
+}
+
+function parse(args) {
+  let name = 'crawlfoundry'
+  let from
+  const rest = []
+  for (let n = 0; n < args.length; n++) {
+    if (args[n] === '--home') throw new Error('Choose an installation with --name instead of --home.')
+    if (args[n] === '--name') name = args[++n] ?? ''
+    // The stopped source of a restore is another volume.
+    else if (args[n] === '--from') from = args[++n] ?? ''
+    else rest.push(args[n])
+  }
+  return { name, from, rest }
+}
+
+function main() {
+  const { name, from, rest } = parse(process.argv.slice(2))
+  const controller = ['/srv/crawl/cf.mjs', ...rest]
+  if (!rest.length || rest.includes('--help')) {
+    const env = { ...process.env, CRAWLFOUNDRY_IMAGE: 'help' }
+    spawn('node', controller, { stdio: 'inherit', env })
+    return
+  }
+  if (!existsSync(socket))
+    throw new Error(
+      'The Docker socket is missing. Add -v /var/run/docker.sock:/var/run/docker.sock after docker run.',
+    )
+  const system = docker(['info', '--format', '{{.OperatingSystem}}'])
+  if (!system) throw new Error('The Docker engine does not answer on the mounted socket.')
+  const self = currentContainer()
+  const creates = rest[0] === 'install' || rest[0] === 'restore'
+  const home = volumePath(name, creates)
+  const mounts = ['--mount', 'type=volume,source=' + name + ',target=' + home]
+  if (from !== undefined) {
+    const source = volumePath(from, false)
+    mounts.push('--mount', 'type=volume,source=' + from + ',target=' + source)
+    controller.push('--from', source + '/instance')
+  }
+  const child = spawn(
+    'docker',
+    [
+      'run',
+      '--rm',
+      '--interactive',
+      '--pull=never',
+      // The controller lock is an abstract socket and must be visible to every controller.
+      '--network=host',
+      '--volumes-from=' + self.id,
+      ...mounts,
+      '--env=CRAWLFOUNDRY_IMAGE=' + self.image,
+      ...(system === 'Docker Desktop' ? ['--env=CRAWLFOUNDRY_DESKTOP=1'] : []),
+      '--entrypoint=node',
+      self.image,
+      ...controller,
+      '--home',
+      home + '/instance',
+    ],
+    { stdio: 'inherit' },
+  )
+  for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
+  child.on('exit', (code) => {
+    process.exitCode = code ?? 1
+    if (code === 0 && rest[0] === 'install')
+      console.log(
+        'Manage it with: docker run --rm -v ' +
+          socket +
+          ':' +
+          socket +
+          ' ' +
+          self.name +
+          ' status|stop|start' +
+          (name === 'crawlfoundry' ? '' : ' --name ' + name),
+      )
+  })
+}
+
+try {
+  main()
+} catch (error) {
+  console.error(error.message)
+  process.exitCode = 1
+}

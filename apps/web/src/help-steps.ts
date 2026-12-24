@@ -16,14 +16,12 @@ const dashboard: Hint[] = [
 ]
 const overview: Hint[] = [
   ['main .tabs', 'hpOverviewTabs'],
-  ['button.ov-metric', 'hpOverviewCards'],
+  ['.ov-setup', 'hpOverviewSetup'],
   ['button.ov-link', 'hpOverviewTools'],
   ['main [data-help="jobs"]', 'hpJobs'],
 ]
 const settings: Hint[] = [
   ['.settings-nav .btn.active', 'hpSettings'],
-  ['.settings-fields .field.text input', 'hpWebsiteFields'],
-  ['.settings-fields > .field .select select', 'hpCrawler'],
   ['.site-settings-main .feature-pad .feature-row button', 'hpConnection'],
   ['.site-setting-selection summary', 'hpCurrent'],
 ]
@@ -64,7 +62,7 @@ const reports: Hint[] = [
 ]
 const knowledge: Hint[] = [
   [
-    '.kn-library .empty-state .btn.primary, .stack:has(> .kn-library) > .page-head .page-actions .btn.primary',
+    'main .empty-state .btn.primary, .stack:has(> .kn-library) > .page-head .page-actions .btn.primary',
     'hpKnowledge',
   ],
   ['.kn-library .segment', 'hpKnowledgeTabs'],

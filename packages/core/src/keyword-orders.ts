@@ -25,8 +25,10 @@ import { digest, Fault, resolveScope, workspaceCommand } from './access.ts'
 import { checkQuietPurchase } from './account.ts'
 import { cloudBinding, isCloudCard } from './cloud-metrics.ts'
 import { connectKeywordAccess } from './connect.ts'
+import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { breakdown, preparePlan, purchaseKey, rateScope, validatePlan } from './keyword-quote.ts'
+import { limitCode } from './spending.ts'
 
 // An installation profile derives a card for each workspace. All cards of
 // one account share the reading profile, so keyword results stay visible.
@@ -93,13 +95,18 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
     if (!rates) return false
     if (rates.connectTest)
       return (!kind || kind === 'metrics') && connect.active(tx, s.org, rates.accountId)
-    if (isCloudCard(rates))
-      return (!kind || kind === 'metrics') && orders.cloudEnabled(tx, s, rates, rateScope(rates))
+    if (isCloudCard(rates)) {
+      // The agreement names the products. Without a kind any of them opens the page.
+      const sold = (product: 'keywordMetrics' | 'organic') =>
+        orders.cloudEnabled(tx, s, rates, rateScope(rates), product)
+      if (kind) return sold(kind === 'metrics' ? 'keywordMetrics' : 'organic')
+      return (await sold('keywordMetrics')) || (await sold('organic'))
+    }
     return true
   }
   function list(actor: Principal, site: WorkspaceId) {
     return moduleQuery('keywords', db, actor, site, KeywordOrders, async (tx, s) => {
-      const canOrder = s.writable && (await settings.preferences(tx, s)).canManage
+      const canOrder = s.writable && (await settings.preferences(tx, s)).canBuy
       const rates = card(s)
       const enabled = await active(tx, s, current(s))
       return {
@@ -116,9 +123,10 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
   function quote(actor: Principal, site: WorkspaceId, raw: QuoteRequest): Promise<KeywordQuote> {
     const request = QuoteRequest.parse(raw)
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
-      if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+      if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
       const card = current(s)
       if (!card || !(await active(tx, s, card, request.kind))) throw new Fault('unavailable')
+      await requireMarketService(db, tx)
       const ids = request.targets.map((t) => t.id)
       const rows = await keywords.selected(tx, s, ids)
       const keys = rows.map((row) => purchaseKey(s.site, request.kind, row))
@@ -165,6 +173,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
     const consent = ConfirmOrder.parse(input)
     const idem = z.uuid().parse(key)
     const hash = digest(JSON.stringify([site, 'keyword.order', consent]))
+    let refusal: Awaited<ReturnType<typeof limitCode>> = 'limit_reached'
     const outcome = await workspaceCommand(db, actor, site, async (tx, s, queue) => {
       const response = async () => {
         const [value] = await orders.history(tx, s, consent.id)
@@ -178,6 +187,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
         await modules.lock(tx, s, 'keywords')
         return response()
       }
+      await requireMarketService(db, tx)
       const { plan } = prior
       const q = plan.quote
       const card = current(s)
@@ -212,15 +222,16 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
       const rows = await keywords.selected(tx, s, ids)
       const { measured } = await orders.measured(tx, s, ids, plan.scope, card.channel, q)
       validatePlan(plan, card, rows, measured, Date.now())
-      const needed = { cents: q.maximumCents, jobs: 1, pages: 0 }
       const allowed =
         (await affordable(tx, s, card, q, state.available)) &&
-        state.limits.every((l) => l.unit === 'pages' || l.remaining >= needed[l.unit])
+        state.limits.every((l) => l.unit !== 'cents' || l.remaining >= q.maximumCents)
       const decision = await orders.decide(tx, s, queue, idem, consent, allowed)
       if (decision === 'conflict') throw new Fault('conflict')
-      return decision === 'denied' ? null : response()
+      if (decision !== 'denied') return response()
+      refusal = await limitCode(tx, Math.max(q.maximumCents, plan.exposureCents))
+      return null
     })
-    if (!outcome) throw new Fault('limit_reached')
+    if (!outcome) throw new Fault(refusal)
     return outcome
   }
   return {

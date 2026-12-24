@@ -1,289 +1,26 @@
 import type { Funds } from '@crawlfoundry/contracts/funds'
-import {
-  Badge,
-  Button,
-  DataTable,
-  PageHeader,
-  Metric,
-  EmptyState,
-  GhostTable,
-  Notice,
-  Panel,
-  Select,
-  type Column,
-} from '@crawlfoundry/ui'
-import { displayDate, type Search } from './context.ts'
-import { exportRows } from './delimited.ts'
+import type { SpendingReport } from '@crawlfoundry/contracts/spending-report'
+import { useState } from 'react'
+import { Button, EmptyState, GhostChart, Notice, PageHeader, Panel, Segments } from '@crawlfoundry/ui'
 import { CustomerBilling } from './billing-report.tsx'
-import { CheckoutSimulation } from './checkout.tsx'
-import { DailyLimit, LimitWarning } from './billing-report-limit.tsx'
-import {
-  bookingLabel,
-  bookingPurposes,
-  entries,
-  financialRows,
-  ledger,
-  type Booking,
-} from './funds-data.ts'
+import type { Search } from './context.ts'
+import { ResultPanel } from './feature-state.tsx'
+import { Breakdown, SpendingChart } from './funds-chart.tsx'
+import { course, parts, readFilter, show, size, type Split, type Unit } from './funds-data.ts'
+import { SpendingJobList } from './funds-jobs.tsx'
+import { Limits, LimitWarning } from './funds-limits.tsx'
 import type { OrganizationPage } from './organization-context.ts'
+import { ConnectReturn } from './connect-return.tsx'
+import { euro, usd } from './order-money.tsx'
+import { Purchases, TopUpButton } from './top-up.tsx'
+import './funds-report.css'
 
 type Props = OrganizationPage & { funds: Funds }
-const periods = {
-  daily: 'fundsDaily',
-  monthly: 'fundsMonthly',
-  lifetime: 'fundsLifetime',
-  parallel: 'fundsParallel',
-} as const
-const units = { jobs: 'jobs', pages: 'fundsPages', cents: 'fundsMoney' } as const
-const tones = { reserve: 'amber', capture: 'teal', release: 'blue' } as const
+type Report = Parameters<typeof ResultPanel<SpendingReport>>[0]['query']
 
-function Limits(props: Props) {
-  const {
-    funds,
-    t,
-    locale,
-    view: { organization: o },
-  } = props
-  if (!funds.limits.length && o.role !== 'owner') return null
-  const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
-  const rows = funds.limits.map((limit) => {
-    const { domain, period, unit, maximum, reserved, consumed } = limit
-    const format = (n: number) =>
-      unit === 'cents' ? currency.format(n / 100) : n.toLocaleString(locale)
-    const used = reserved + consumed
-    const title = domain ?? t('organization')
-    return (
-      <div key={[domain, period, unit].join('/')} className="funds-limit">
-        <div>
-          <strong>{title}</strong>
-          <div className="sub">
-            {t(units[unit])} · {t(periods[period])}
-          </div>
-        </div>
-        <div className="funds-meter">
-          <div>
-            <span>
-              {format(used)} / {format(maximum)}
-            </span>
-          </div>
-          {maximum > 0 && (
-            <meter
-              aria-label={title + ' · ' + t(units[unit]) + ' · ' + t(periods[period])}
-              min={0}
-              value={Math.min(used, maximum)}
-              max={maximum}
-            />
-          )}
-          <div className="sub">
-            {period !== 'parallel' && (
-              <>
-                {t('fundsUsed')} {format(consumed)} ·{' '}
-              </>
-            )}
-            {t('fundsHeld')} {format(reserved)}
-          </div>
-        </div>
-      </div>
-    )
-  })
-  return (
-    <Panel
-      title={t('fundsLimits')}
-      className="funds-limits"
-      tools={<DailyLimit key={o.organizationId + '-' + o.revision} {...props} />}
-    >
-      {rows.slice(0, 3)}
-      {rows.length > 3 && (
-        <details>
-          <summary>{t('fundsMore', { count: rows.length - 3 })}</summary>
-          {rows.slice(3)}
-        </details>
-      )}
-    </Panel>
-  )
-}
-
-function Journal({ funds, t, locale, go, search, path, view: { sites: websites } }: Props) {
-  const view = ledger(funds, search, websites)
-  const { paid, sites, status, range, filtered, page, pages, start, rows } = view
-  const title = t(paid ? 'fundsBook' : 'fundsLog')
-  const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
-  const change = (fields: Search) => go(path, { ...search, page: undefined, ...fields }, true)
-  const columns: Column<Booking>[] = [
-    {
-      id: 'entry',
-      title: t(paid ? 'fundsBooking' : 'fundsEvent'),
-      mobile: true,
-      display: (row) => (
-        <>
-          {row.purpose && <div className="sub">{t(bookingPurposes[row.purpose])}</div>}
-          <details className="funds-entry">
-            <summary>
-              <Badge tone={tones[row.entry]}>{bookingLabel(t, row.entry, paid)}</Badge>
-            </summary>
-            <div className="sub">{t('fundsReference')}</div>
-            <code>{row.reference}</code>
-            {paid && (
-              <div className="sub">
-                {t('fundsPriceVersion')} {row.priceVersion}
-              </div>
-            )}
-          </details>
-          <div className="sub funds-mobile">
-            {row.domain && <div>{row.domain}</div>}
-            {paid && displayDate(row.at, locale)}
-          </div>
-        </>
-      ),
-    },
-  ]
-  if (sites)
-    columns.push({ id: 'website', title: t('fundsWebsite'), display: (row) => row.domain ?? '–' })
-  columns.push({
-    id: 'date',
-    title: t('fundsDate'),
-    sort: (row) => row.at,
-    mobile: !paid,
-    display: (row) => (
-      <time dateTime={new Date(row.at).toISOString()}>{displayDate(row.at, locale)}</time>
-    ),
-  })
-  if (paid)
-    columns.push({
-      id: 'amount',
-      title: t('fundsAmount'),
-      numeric: true,
-      mobile: true,
-      display: (row) => (
-        <span className={'funds-amount funds-' + row.entry}>
-          {row.entry === 'capture' && row.amountCents > 0 ? '−' : ''}
-          {currency.format(row.amountCents / 100)}
-        </span>
-      ),
-    })
-  return (
-    <Panel
-      title={title}
-      className="funds-history"
-      tools={
-        funds.bookings.length > 0 && (
-          <div className="actions filters">
-            {view.choices.length > 0 && (
-              <Select
-                label={t('fundsWebsite')}
-                value={search.entry ?? ''}
-                options={[
-                  { value: '', label: t('allSites') },
-                  ...view.choices.map(({ workspaceId, domain }) => ({
-                    value: workspaceId,
-                    label: domain,
-                  })),
-                ]}
-                change={(entry) => change({ entry: entry || undefined })}
-              />
-            )}
-            <Select
-              label={t('fundsRange')}
-              value={range}
-              options={[
-                { value: 'all', label: t(funds.more ? 'fundsLatest' : 'fundsEntire') },
-                { value: 'month', label: t('fundsPeriod') },
-              ]}
-              change={(filter) => change({ filter })}
-            />
-            <Select
-              label={t(paid ? 'fundsFilter' : 'fundsEvent')}
-              value={status}
-              options={[
-                { value: 'all', label: t('fundsAll') },
-                ...entries.map((value) => ({ value, label: bookingLabel(t, value, paid) })),
-              ]}
-              change={(status) => change({ status })}
-            />
-            <Button
-              icon="download"
-              disabled={!filtered.length}
-              onClick={() =>
-                exportRows(
-                  'crawl-foundry-' +
-                    (paid ? 'ledger' : 'usage') +
-                    '-' +
-                    new Date(funds.asOf).toISOString().slice(0, 10),
-                  financialRows(view, t),
-                )
-              }
-            >
-              {t('fundsExport')}
-            </Button>
-          </div>
-        )
-      }
-    >
-      {funds.more && <p className="funds-info sub">{t('fundsLimited')}</p>}
-      <DataTable
-        caption={title}
-        columns={columns}
-        rows={rows}
-        identify={(r) => r.reference + '/' + r.entry}
-        serverSort={{
-          column: 'date',
-          descending: search.direction !== 'asc',
-          change: (_, descending) => change({ direction: descending ? 'desc' : 'asc' }),
-        }}
-        empty={
-          funds.bookings.length ? (
-            <Notice
-              icon="filter"
-              title={t('fundsNone')}
-              action={
-                <Button
-                  onClick={() => change({ entry: undefined, filter: undefined, status: undefined })}
-                >
-                  {t('fundsReset')}
-                </Button>
-              }
-            />
-          ) : (
-            <EmptyState
-              state="empty"
-              height={360}
-              backdrop={
-                <GhostTable
-                  label={title}
-                  columns={[t('esColDate'), t('esColAction'), t('esColPerson'), t('esColAmount')]}
-                  rows={7}
-                />
-              }
-              title={t(paid ? 'fundsNoBookings' : 'fundsNoJobs')}
-              note={t('fundsFirst')}
-            />
-          )
-        }
-      />
-      {pages > 1 && (
-        <div className="toolbar funds-pages">
-          <span className="sub">
-            {t('fundsSlice', { start: start + 1, end: start + rows.length, count: filtered.length })}
-          </span>
-          <Button disabled={page === 1} onClick={() => change({ page: page - 1 })}>
-            {t('back')}
-          </Button>
-          <Button disabled={page === pages} onClick={() => change({ page: page + 1 })}>
-            {t('next')}
-          </Button>
-        </div>
-      )}
-    </Panel>
-  )
-}
-
-export function OrganizationFunds(props: Props) {
-  const {
-    funds,
-    t,
-    locale,
-    view: { organization },
-  } = props
+export function OrganizationFunds(props: Props & { report: Report }) {
+  const { funds, report, t, view } = props
+  const { organization } = view
   if (
     funds.organizationId !== organization.organizationId ||
     organization.level === 'customer' ||
@@ -293,62 +30,253 @@ export function OrganizationFunds(props: Props) {
           (funds.bookings.some((row) => row.domain) || funds.limits.some((limit) => limit.domain)))))
   )
     return <Notice title={t('notAvailable')} icon="shield" />
-  const { wallet, usage } = funds
-  const currency = new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' })
-  const euro = (n: number) => currency.format(n / 100)
+  const { data } = report
+  const { wallet, supplier } = data ?? funds
+  // The limits show the plain bar unless the chart above draws the course of the month.
+  const drawn = !!data?.totals.jobs && (wallet || supplier) && !!course(data)
   return (
-    <div className="funds-page stack">
-      <PageHeader title={t(wallet ? 'fundsTitle' : 'fundsUsage')} />
-      {wallet ? (
-        <div className="metrics">
-          <Metric
-            icon="wallet"
-            title={t('fundsAvailable')}
-            value={euro(wallet.availableCents ?? wallet.balanceCents - wallet.reservedCents)}
-            note={t('fundsBalance', { amount: euro(wallet.balanceCents) })}
-          />
-          <Metric
-            icon="clock"
-            tone="blue"
-            title={t('fundsHeld')}
-            value={euro(wallet.reservedCents)}
-            note={t('fundsHeldNote')}
-          />
-          <Metric
-            icon="trend"
-            tone="neutral"
-            title={t('fundsCharged')}
-            value={euro(usage.chargedCents)}
-            note={t('fundsPeriod')}
-          />
-        </div>
-      ) : (
-        <div className="metrics">
-          <Metric icon="jobs" title={t('fundsJobs')} value={usage.reservations.toLocaleString(locale)} />
-          <Metric
-            icon="done"
-            tone="neutral"
-            title={t('fundsCaptures')}
-            value={usage.captures.toLocaleString(locale)}
-          />
-          <Metric
-            icon="history"
-            tone="neutral"
-            title={t('fundsReleases')}
-            value={usage.releases.toLocaleString(locale)}
-          />
-        </div>
-      )}
-      <p className="sub funds-note">{t(wallet ? 'fundsExplainer' : 'fundsFree')}</p>
-      <LimitWarning {...props} />
-      <CheckoutSimulation organization={organization} euro={euro} />
-      <Journal {...props} />
-      <Limits {...props} />
-      <CustomerBilling
-        key={organization.organizationId + '-' + organization.accessRevision}
-        {...props}
-        asOf={funds.asOf}
+    <div className="funds-page fd-page stack">
+      <PageHeader
+        title={t(wallet ? 'fundsTitle' : supplier ? 'fundsSpending' : 'fundsUsage')}
+        actions={
+          <>
+            <ConnectReturn {...props} />
+            <TopUpButton
+              {...props}
+              variant={funds.wallet && available(funds.wallet) <= 0 ? 'primary' : 'plain'}
+            />
+          </>
+        }
       />
+      <LimitWarning {...props} />
+      <ResultPanel query={report}>
+        {(value) =>
+          value.totals.jobs ? (
+            <Spending {...props} report={value} />
+          ) : (
+            <NoSpending {...props} report={value} />
+          )
+        }
+      </ResultPanel>
+      <Purchases {...props} />
+      <div className="fd-below">
+        <Limits {...props} bar={!drawn} />
+        <CustomerBilling
+          key={organization.organizationId + '-' + organization.accessRevision}
+          {...props}
+          asOf={funds.asOf}
+        />
+      </div>
     </div>
+  )
+}
+
+// Figure, bars, breakdown and job list all read the same report.
+function Spending(props: Props & { report: SpendingReport }) {
+  const { funds, report, t, locale, search, path, go } = props
+  const { wallet, supplier, totals } = report
+  const both = wallet && supplier
+  const [source, setSource] = useState<'cents' | 'usd'>('cents')
+  const unit: Unit = both ? source : wallet ? 'cents' : supplier ? 'usd' : 'jobs'
+  const split: Split = search.ansicht === 'websites' ? 'site' : 'tool'
+  const filter = readFilter(search)
+  const tools = parts(report, 'tool', t)
+  const sites = parts(report, 'site', t)
+  const change = (next: Search) => go(path, { ...search, page: undefined, ...next }, true)
+  const view = (next: Split) => (next === 'site' ? ('websites' as const) : undefined)
+  const pick = (next: Split, id: string) => {
+    const chosen = next === 'tool' ? filter.tool : filter.site
+    const value = chosen === id ? undefined : id
+    // The bars follow the list somebody reads, so the other one is released.
+    change({
+      ansicht: view(next),
+      term: next === 'tool' ? value : undefined,
+      entry: next === 'site' ? value : undefined,
+    })
+  }
+  const status = (value: NonNullable<typeof filter.result>) => ({
+    pressed: filter.result === value,
+    choose: () => change({ status: filter.result === value ? undefined : value }),
+  })
+  const { results } = totals
+  const done = totals.jobs - results.running - results.cancelled - results.unclear
+  const count = (n: number) => n.toLocaleString(locale)
+  type Figure = {
+    value: string
+    text: string
+    warn?: boolean
+    filter?: ReturnType<typeof status>
+  }
+  const figures: Figure[] =
+    unit === 'jobs'
+      ? [
+          { value: count(totals.jobs), text: t('fundsStarted', { count: totals.jobs }) },
+          { value: count(done), text: t('fundsDone') },
+          { value: count(results.cancelled), text: t('fundsStopped') },
+        ]
+      : unit === 'cents'
+        ? [
+            { value: show(totals, unit, locale), text: t('fundsCharged') },
+            ...(funds.wallet
+              ? [
+                  { value: euro(available(funds.wallet), locale), text: t('fundsLeft') },
+                  { value: euro(funds.wallet.reservedCents, locale), text: t('fundsOpen') },
+                ]
+              : []),
+          ]
+        : [
+            { value: show(totals, unit, locale), text: t('fundsSupplierCost') },
+            ...(totals.undelivered > 0
+              ? [
+                  {
+                    value: usd(totals.undeliveredUsd, locale),
+                    text: t('fundsUndelivered'),
+                    warn: true,
+                    filter: status('undelivered'),
+                  },
+                ]
+              : []),
+            {
+              value: count(totals.jobs),
+              text: t('fundsJobsDone', { jobs: totals.jobs, done }),
+            },
+            ...(results.unclear > 0
+              ? [
+                  {
+                    value: count(results.unclear),
+                    text: t('fundsUnclearJobs', { count: results.unclear }),
+                    warn: true,
+                    filter: status('unclear'),
+                  },
+                ]
+              : []),
+          ]
+  const title = t(unit === 'jobs' ? 'fundsPeriodJobs' : 'fundsPeriod')
+  const shared = { unit, t, locale }
+  return (
+    <>
+      <div className="fd-above">
+        <Panel
+          title={title}
+          tools={
+            <div className="actions">
+              {both && (
+                <Segments
+                  label={t('fundsAccount')}
+                  value={source}
+                  change={setSource}
+                  options={[
+                    { value: 'cents', label: t('fundsBalance') },
+                    { value: 'usd', label: t('fundsSuppliers') },
+                  ]}
+                />
+              )}
+              <Segments
+                label={t('fundsBars')}
+                value={split}
+                change={(next) => change({ ansicht: view(next), term: undefined, entry: undefined })}
+                options={[
+                  { value: 'tool', label: t('fundsTool') },
+                  { value: 'site', label: t('fundsWebsite') },
+                ]}
+              />
+            </div>
+          }
+        >
+          <div className="fd-figures">
+            {figures.map(({ value, text, warn, filter: link }) => {
+              const content = (
+                <>
+                  <strong data-warn={warn}>{value}</strong>
+                  <span>{text}</span>
+                </>
+              )
+              return link ? (
+                <Button key={text} variant="ghost" aria-pressed={link.pressed} onClick={link.choose}>
+                  {content}
+                </Button>
+              ) : (
+                <div key={text}>{content}</div>
+              )
+            })}
+          </div>
+          <SpendingChart
+            {...shared}
+            report={report}
+            title={title}
+            parts={split === 'tool' ? tools : sites}
+            chosen={split === 'tool' ? filter.tool : filter.site}
+            day={filter.day}
+            choose={(day) => change({ filter: day })}
+          />
+        </Panel>
+        <Panel title={t(unit === 'jobs' ? 'fundsParts' : 'fundsWhere')}>
+          <div className="fd-splits">
+            <Breakdown
+              {...shared}
+              title={t('fundsTools')}
+              parts={tools}
+              total={size(totals, unit)}
+              active={split === 'tool'}
+              chosen={filter.tool}
+              choose={(id) => pick('tool', id)}
+            />
+            <Breakdown
+              {...shared}
+              title={t('fundsWebsites')}
+              parts={sites}
+              total={size(totals, unit)}
+              active={split === 'site'}
+              chosen={filter.site}
+              choose={(id) => pick('site', id)}
+            />
+          </div>
+        </Panel>
+      </div>
+      <SpendingJobList {...props} report={report} split={split} filter={filter} />
+    </>
+  )
+}
+const available = (wallet: NonNullable<Funds['wallet']>) =>
+  wallet.availableCents ?? wallet.balanceCents - wallet.reservedCents
+
+// The later chart as shape, first on the page.
+function NoSpending({
+  funds,
+  report,
+  data,
+  view,
+  openSite,
+  t,
+  locale,
+}: Props & { report: SpendingReport }) {
+  const money = report.wallet || report.supplier
+  const ready = funds.wallet ? available(funds.wallet) : 0
+  const site = data.sites.find(
+    (s) =>
+      s.organizationId === view.organization.organizationId &&
+      s.canStart &&
+      s.modules?.includes('keywords'),
+  )
+  return (
+    <EmptyState
+      state="empty"
+      backdrop={<GhostChart label={t(money ? 'fundsPeriod' : 'fundsPeriodJobs')} kind="bars" />}
+      title={t(funds.bookings.length ? 'fundsQuiet' : money ? 'fundsNoCosts' : 'fundsNoJobs')}
+      note={
+        ready > 0
+          ? t('fundsReady', { amount: euro(ready, locale) })
+          : funds.bookings.length
+            ? undefined
+            : t(money ? 'fundsFirst' : 'fundsFirstJobs')
+      }
+      action={
+        site && (
+          <Button variant="primary" onClick={() => openSite(site, '/keywords')}>
+            {t('fundsResearch')}
+          </Button>
+        )
+      }
+    />
   )
 }

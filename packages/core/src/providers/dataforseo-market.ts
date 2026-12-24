@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { logEvent } from '../log.ts'
-import type { MarketPlan } from '@crawlfoundry/contracts/market-library'
+import type { MarketPlan, BacklinkRows } from '@crawlfoundry/contracts/market-library'
 import type { DomainSnapshot, MarketLinks } from '@crawlfoundry/contracts/documents'
 import type { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import {
@@ -17,13 +17,15 @@ import { domainReportParams, readDomainReport } from './dataforseo-domain-report
 import { linkReportParams, readLinkReport } from './dataforseo-link-report.ts'
 import { linkGapParams, readLinkGap } from './dataforseo-link-gap.ts'
 import { usdCostCents } from '../pricing.ts'
+import { channelCents } from '../wallet-purchase.ts'
 import { apiRoot, locationCodes, products } from './dataforseo-products.ts'
 import { dataAccount } from './dataforseo-client.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import { readMarketValues } from './dataforseo-market-values.ts'
+import { WithheldRows, withoutPrivateUrls } from './keyword-data-values.ts'
 import { units } from '../amount.ts'
 import { DecimalAmount as cost } from '@crawlfoundry/contracts/order-money'
-import { invoiceJson, taskId } from './dataforseo-protocol.ts'
+import { invoiceJson, taskId, unbilledFault } from './dataforseo-protocol.ts'
 import type { MarketSupplier } from './market-supplier.ts'
 import { asJson, type Transport } from './provider-http.ts'
 
@@ -44,15 +46,30 @@ const envelope = z.object({
   tasks: z.tuple([task]),
 })
 
-type Evidence = { externalUsd: string; chargedCents: number; taskId: string }
+type Evidence = {
+  externalUsd: string
+  chargedCents: number
+  taskId: string
+  backlinkRows?: BacklinkRows
+}
 // Why an order failed, a short code stored with it (jobs.market_order.failure).
 // unfunded only remains on orders closed before the account check named its reason.
 export type { MarketFailure }
+// A paid answer we could not read. It is read again later instead of bought again.
+export type KeptAnswer = { day: string; answer: unknown }
+// How much of a list this answer holds and where the next one starts. Internal.
+export type ListState = { received: number; total: number; token?: string }
 type Outcome =
   | { state: 'pending' }
   | { state: 'failed'; reason: MarketFailure }
-  | ({ state: 'failed'; reason: MarketFailure } & Evidence)
-  | ({ state: 'complete'; body: DomainSnapshot | MarketLinks | MarketReportDelivery } & Evidence)
+  // Sent, but the supplier failed and stated a cost of zero.
+  | { state: 'unbilled' }
+  | ({ state: 'failed'; reason: MarketFailure; kept?: KeptAnswer } & Evidence)
+  | ({
+      state: 'complete'
+      body: DomainSnapshot | MarketLinks | MarketReportDelivery
+      list?: ListState
+    } & Evidence)
 const pending = { state: 'pending' } as const
 
 type Fields = Record<string, unknown>
@@ -74,7 +91,13 @@ function moduleRequest(plan: MarketPlan, tag: string, day: string) {
     return { path, body: sent, matches: compare(metadata, sent, defaults, optional) }
   }
   if (isLinkReport(report.type)) {
-    const { body, defaults, optional } = linkReportParams(report.type, domain, plan.rows, day)
+    const { body, defaults, optional } = linkReportParams(
+      report.type,
+      domain,
+      plan.rows,
+      day,
+      plan.position?.offset,
+    )
     const sent = { ...body, tag }
     return { path, body: sent, matches: compare(metadata, sent, defaults, optional) }
   }
@@ -83,6 +106,29 @@ function moduleRequest(plan: MarketPlan, tag: string, day: string) {
   const scope = { location_code: locationCodes[market.market], language_code: market.language }
   const sent = { ...params.body, ...scope, tag }
   return { path, body: sent, matches: compare(metadata, sent, params.defaults, params.optional) }
+}
+
+// With a token every other field stays as in the first request, so the offset is zero.
+// An offset alone reaches the first 20,000 links.
+export const linkOffsetReach = 20_000
+function continued({ position }: MarketPlan): Fields {
+  if (!position) return {}
+  return position.token ? { search_after_token: position.token } : { offset: position.offset }
+}
+const listed = z.object({
+  items_count: z.int().nonnegative(),
+  total_count: z.int().nonnegative(),
+  search_after_token: z.string().min(1).max(4096).nullish().catch(null),
+})
+function listState(plan: MarketPlan, raw: unknown): ListState | undefined {
+  if (plan.selection.kind !== 'marketLinks') return undefined
+  const value = listed.safeParse(raw).data
+  if (!value) return undefined
+  return {
+    received: value.items_count,
+    total: value.total_count,
+    ...(value.search_after_token && { token: value.search_after_token }),
+  }
 }
 
 function request(plan: MarketPlan, tag: string, day: string) {
@@ -109,7 +155,12 @@ function request(plan: MarketPlan, tag: string, day: string) {
         }
   const body =
     kind === 'marketLinks'
-      ? { ...common, ...defaults }
+      ? {
+          ...common,
+          ...defaults,
+          ...(plan.lost && { backlinks_status_type: 'lost' }),
+          ...continued(plan),
+        }
       : {
           ...common,
           ...defaults,
@@ -137,14 +188,12 @@ const noData = z.looseObject({
 })
 function scopedResult(plan: MarketPlan, item: z.infer<typeof task>, result: unknown) {
   const kind = plan.report?.type ?? plan.selection.kind
-  if (kind !== 'pages' && kind !== 'paid' && kind !== 'domainSnapshot' && kind !== 'marketLinks')
-    return result
+  if (kind !== 'pages' && kind !== 'paid' && kind !== 'domainSnapshot') return result
   const empty = noData.safeParse(result)
   if (!empty.success) return result
   if (!plan.pricing || units(item.cost) > units(plan.pricing.baseUsd))
     throw new Error('Empty market result with row charges')
   if (
-    kind === 'marketLinks' ||
     empty.data.total_count === null ||
     empty.data.location_code !== null ||
     empty.data.language_code !== null
@@ -158,9 +207,17 @@ function read(
   plan: MarketPlan,
   result: unknown,
   day: string,
+  onLinks: (rows: BacklinkRows) => void,
 ): DomainSnapshot | MarketLinks | MarketReportDelivery {
   const { selection, rows, report } = plan
-  if (!report) return readMarketValues(selection, result, day, rows)
+  if (!report) {
+    // A token continues the query itself, so its answer starts at zero again.
+    const offset = plan.position?.token ? 0 : plan.position?.offset
+    return readMarketValues(selection, result, day, rows, 'organic', onLinks, {
+      ...(offset !== undefined && { offset }),
+      ...(plan.lost && { lost: true }),
+    })
+  }
   if (report.type === 'paid') return readMarketValues(selection, result, day, rows, 'paid')
   const { domain, market } = selection
   const info = { domain, market, date: day, source: reportSource[report.type] }
@@ -175,7 +232,7 @@ function read(
     })
   }
   if (isLinkReport(report.type)) {
-    const value = readLinkReport(report.type, selection, result, day, rows)
+    const value = readLinkReport(report.type, selection, result, day, rows, plan.position?.offset)
     // A history request returns every touched month, never a list total.
     const total = report.type === 'linkHistory' ? undefined : value.total
     return LinkReportDelivery.parse({
@@ -199,7 +256,10 @@ function read(
 
 function evidence(plan: MarketPlan, taskId: string, externalUsd: string) {
   if (!plan.pricing || units(externalUsd) > units(plan.pricing.externalUsd)) return null
-  const chargedCents = usdCostCents(externalUsd, plan.pricing.eurPerUsd)
+  const { eurPerUsd } = plan.pricing
+  const chargedCents = plan.wallet
+    ? channelCents(plan.wallet.channel, externalUsd, eurPerUsd)
+    : usdCostCents(externalUsd, eurPerUsd)
   return chargedCents <= plan.maximumCents ? { taskId, externalUsd, chargedCents } : null
 }
 
@@ -240,6 +300,72 @@ function deliveryCode(issue: z.core.$ZodIssue | undefined, raw: unknown) {
   return 'invalid_type_' + field + '_' + shape
 }
 
+function readAnswer(
+  id: string,
+  plan: MarketPlan,
+  item: z.infer<typeof task>,
+  day: string,
+  proof: Evidence,
+): Outcome {
+  const kept = () => ({ day, answer: { ...item, result: withoutPrivateUrls(item.result) } })
+  const page: Pick<Evidence, 'backlinkRows'> = {}
+  const kind = plan.report?.type ?? plan.selection.kind
+  const [raw] = item.result as [unknown]
+  try {
+    const scoped = scopedResult(plan, item, raw)
+    const result = read(plan, scoped, day, (rows) => {
+      page.backlinkRows = rows
+    })
+    if (page.backlinkRows?.received === 0 && units(item.cost) > units(plan.pricing?.baseUsd ?? '0'))
+      throw new Error('Empty market result with row charges')
+    if (Buffer.byteLength(JSON.stringify({ ...result, delivery: 'purchase' })) > 2 * 1024 * 1024)
+      // Valid rows are known even if the whole document exceeds the publication limit.
+      // An answer with a refused link is not kept, its texts would be stored with it.
+      return {
+        state: 'failed',
+        reason: 'oversized',
+        ...(page.backlinkRows?.received === page.backlinkRows?.valid && { kept: kept() }),
+        ...proof,
+        ...page,
+      }
+    if (page.backlinkRows) {
+      const count = page.backlinkRows.received - page.backlinkRows.valid
+      if (count > 0) logEvent('warn', 'market.omitted_links', { operationId: id, count })
+    }
+    const list = listState(plan, raw)
+    return { state: 'complete', body: result, ...proof, ...page, ...(list && { list }) }
+  } catch (error) {
+    // Preserve a bounded diagnostic without the supplier payload or its values.
+    const issue = error instanceof z.ZodError ? error.issues[0] : undefined
+    logEvent('warn', 'market.invalid_delivery', {
+      operationId: id,
+      kind,
+      code: deliveryCode(issue, raw),
+      count: error instanceof z.ZodError ? error.issues.length : 1,
+    })
+    return {
+      state: 'failed',
+      reason: 'unreadable',
+      ...(!(error instanceof WithheldRows) && { kept: kept() }),
+      ...proof,
+      ...(page.backlinkRows?.valid === 0 && page),
+    }
+  }
+}
+
+// Reads a kept answer without any request. Null while it still cannot be read.
+export function rereadMarket(id: string, plan: MarketPlan, day: string, answer: unknown) {
+  const item = task.safeParse(answer).data
+  const proof = item && evidence(plan, item.id, item.cost)
+  if (!proof || !Array.isArray(item.result) || item.result.length !== 1) return null
+  const outcome = readAnswer(id, plan, item, day, proof)
+  return outcome.state === 'complete' ? outcome : null
+}
+
+// The lease lasts 90 seconds from the claim. A purchase leaves within the first 50 and
+// waits up to 35 for its answer, together 85. Later, the paid answer could not be stored.
+const dispatchWindow = 50000
+
 // A Live task is non-idempotent. Only the generation which recorded the
 // dispatch can issue it. A later receipt can prove cost but cannot restore
 // the lost Live payload. It must not be interpreted as a free retry.
@@ -251,30 +377,43 @@ export async function nativeMarket(
   lookup: boolean,
   authorize: () => Promise<boolean>,
   send?: Transport,
+  // Called once the free account check got any answer from the supplier.
+  reached?: () => Promise<unknown>,
 ): Promise<Outcome> {
   try {
+    const started = Date.now()
     if (lookup !== (sentAt !== null)) return pending
     const day = new Date(sentAt ?? Date.now()).toISOString().slice(0, 10)
     const { path, body, matches } = request(plan, id, day)
-    const client = dataAccount(config, send)
+    const client = dataAccount(config, send).for({ operation: id, product: plan.selection.kind })
     const kind = plan.report?.type ?? plan.selection.kind
-    if (sentAt !== null) {
+    if (sentAt !== null && !client.repeats) {
       const transport = client.review(kind, authorize)
       const [row] = (await findReceipts(transport, path, [id], sentAt)) ?? []
       if (!row || !['20000', '40102', '40106'].includes(row.status) || !matches(row.metadata))
         return pending
+      // A lookup proves cost only. A missing Live response has no row count.
       const proof = evidence(plan, row.id, row.costUsd)
       return proof ? { state: 'failed', reason: 'late', ...proof } : pending
     }
     const current = () => Date.now() < config.validUntil && new Date().toISOString().slice(0, 10) === day
-    const allowed = async () => current() && (await authorize())
+    // Too late to send. The order stays unsent and takes another turn.
+    const allowed = async () => Date.now() < started + dispatchWindow && current() && (await authorize())
     if (!plan.pricing) return { state: 'failed', reason: 'tariff' }
-    const submit = await client.prepare(kind, plan.pricing.externalUsd, allowed, () =>
-      Promise.resolve(current()),
-    )
-    // Nothing was sent. The order closes with the reason of the account check.
+    // Through Connect a dispatched request may be repeated. It returns its first
+    // result and is never bought twice.
+    const submit =
+      sentAt === null
+        ? await client.prepare(kind, plan.pricing.externalUsd, allowed, () => Promise.resolve(current()))
+        : client.review(kind, authorize)
+    if (submit !== 'busy' || client.limited()) await reached?.()
+    // Nothing was sent. Our own speed never ends an order, nor does a day that
+    // changed while it waited. It takes another turn until its deadline.
+    if (submit === 'busy' && (client.limited() || !current())) return pending
+    // Any other refusal closes the order with the reason of the account check.
     if (typeof submit !== 'function') return { state: 'failed', reason: submit }
     const raw = await submit({ url: apiRoot + path, method: 'POST', ...asJson([body]) })
+    if (unbilledFault(raw)) return { state: 'unbilled' }
     const data = envelope.parse(invoiceJson(raw))
     const [item] = data.tasks
     if (
@@ -294,29 +433,7 @@ export async function nativeMarket(
       item.result.length !== 1
     )
       return { state: 'failed', reason: 'rejected', ...proof }
-    try {
-      const scoped = scopedResult(plan, item, item.result[0])
-      const result = read(plan, scoped, day)
-      if (Buffer.byteLength(JSON.stringify({ ...result, delivery: 'purchase' })) > 2 * 1024 * 1024)
-        return { state: 'failed', reason: 'oversized', ...proof }
-      if (result.kind === 'marketLinks') {
-        // Count only validated but unpublished rows, never the unrequested part of the index.
-        const { items_count } = z.object({ items_count: z.int().nonnegative() }).parse(scoped)
-        const count = items_count - result.links.length
-        if (count > 0) logEvent('warn', 'market.omitted_links', { operationId: id, count })
-      }
-      return { state: 'complete', body: result, ...proof }
-    } catch (error) {
-      // Preserve a bounded diagnostic without the supplier payload or its values.
-      const issue = error instanceof z.ZodError ? error.issues[0] : undefined
-      logEvent('warn', 'market.invalid_delivery', {
-        operationId: id,
-        kind,
-        code: deliveryCode(issue, item.result[0]),
-        count: error instanceof z.ZodError ? error.issues.length : 1,
-      })
-      return { state: 'failed', reason: 'unreadable', ...proof }
-    }
+    return readAnswer(id, plan, item, day, proof)
   } catch {
     return pending
   }

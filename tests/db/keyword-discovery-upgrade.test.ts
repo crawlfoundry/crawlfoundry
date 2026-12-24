@@ -7,37 +7,21 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
-import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
-import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { beforeMigration } from './before-migration.ts'
 
 const marker = 'Keyword discovery after the review of 17 Dec 2026'
 
 await test('the discovery review upgrade runs on stored runs and orders', async () => {
-  await using pg = await disposablePostgres()
-  const { epoch, urls } = await pg.create()
-  await migrate(urls.migrate, epoch, policy, { baseline: true })
-  const f = await seed(urls.migrate, epoch)
-  const now = Date.now()
-  const run = randomUUID()
-  const ids = {
-    done: randomUUID(),
-    quoted: randomUUID(),
-    queued: randomUUID(),
-    running: randomUUID(),
-  }
-  const db = new Client({ connectionString: urls.migrate })
-  await db.connect()
+  const resources = new AsyncDisposableStack()
   try {
-    const { pending } = await validateHistory(db)
-    const cut = pending.findIndex(({ source }) => source.includes(marker))
-    assert.ok(cut > 0)
-    await db.query('BEGIN')
-    for (const { id, source, digest } of pending.slice(0, cut)) {
-      await db.query(source)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
+    const { db, f, upgrade } = await beforeMigration(resources, 'keyword_discovery_dispatch.sql', marker)
+    const now = Date.now()
+    const run = randomUUID()
+    const ids = {
+      done: randomUUID(),
+      quoted: randomUUID(),
+      queued: randomUUID(),
+      running: randomUUID(),
     }
     await db.query(
       `INSERT INTO data.discovery_run(id,workspace_id,organization_id,number,seeds,market,language,groups,
@@ -100,20 +84,8 @@ await test('the discovery review upgrade runs on stored runs and orders', async 
     )
     await db.query('COMMIT')
 
-    const { pending: rest } = await validateHistory(db)
-    const mine = rest[0]
-    assert.ok(mine && mine.source.includes(marker))
-    await db.query('BEGIN')
-    await db.query(mine.source)
-    await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [mine.id, mine.digest])
-    await db.query('COMMIT')
-  } catch (error) {
-    await db.query('ROLLBACK').catch(() => undefined)
-    await db.end()
-    throw error
-  }
+    await upgrade('next')
 
-  try {
     const tasks = (
       await db.query(
         `SELECT id,state,found,started_at IS NOT NULL AS started,generation,held_cents AS held,request_hash
@@ -183,6 +155,6 @@ await test('the discovery review upgrade runs on stored runs and orders', async 
     )
     assert.deepEqual(left.rows[0], { tasks: 0, candidates: 0 })
   } finally {
-    await db.end()
+    await resources.disposeAsync()
   }
 })

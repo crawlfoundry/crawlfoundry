@@ -89,10 +89,10 @@ export const helpMessages = {
     'Wechsle von der Zusammenfassung zur gewünschten Auswertung. Der Name im Seitenkopf zeigt, für welche Website du arbeitest.',
     'Switch from the summary to a detailed view. The name in the header shows which website you are working on.',
   ],
-  hpOverviewCards: ['Kennzahlen öffnen', 'Explore metrics'],
-  hpOverviewCardsText: [
-    'Öffne eine Kennzahl für die zugehörige Auswertung. Achte beim Vergleich auf den angegebenen Zeitraum.',
-    'Open a metric to inspect the corresponding report. Check the stated period when comparing values.',
+  hpOverviewSetup: ['Weitere Bereiche einrichten', 'Set up more areas'],
+  hpOverviewSetupText: [
+    'Hier steht einmal, was für diese Website noch fehlt. Nach dem Einrichten erscheint der Bereich als eigene Karte.',
+    'This lists once what the website still lacks. After the setup the area appears as a card of its own.',
   ],
   hpOverviewTools: ['Im Werkzeug weiterarbeiten', 'Continue in a tool'],
   hpOverviewToolsText: [
@@ -138,16 +138,6 @@ export const helpMessages = {
   hpSettingsText: [
     'Wähle einen Bereich. Du siehst hier die Einstellungen, auf die du für diese Website Zugriff hast.',
     'Choose a section to see the settings you can access for this website.',
-  ],
-  hpWebsiteFields: ['Angaben zur Website', 'Website details'],
-  hpWebsiteFieldsText: [
-    'Hier legst du fest, wie die Website im Arbeitsbereich angezeigt wird. Prüfe vor dem Speichern die aktive Website.',
-    'Choose how this website appears in the workspace. Check the active website before saving.',
-  ],
-  hpCrawler: ['Umfang der Prüfung', 'Audit scope'],
-  hpCrawlerText: [
-    'Begrenze die Anzahl der Seiten für einen Crawl. Kontrolliere die Auswahl, bevor du sie speicherst.',
-    'Set how many pages to crawl. Check your selection before saving.',
   ],
   hpConnection: ['Datenquellen verbinden', 'Connect data sources'],
   hpConnectionText: [
@@ -311,4 +301,4 @@ export const helpMessages = {
     'Die Überschrift zeigt, in welchem Bereich du arbeitest. Über das Menü erreichst du die weiteren verfügbaren Bereiche.',
     'The heading shows the section you are working in. Use the menu to reach your other available sections.',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

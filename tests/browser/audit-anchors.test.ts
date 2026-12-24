@@ -51,7 +51,7 @@ await test('the link explorer summarizes the most common internal anchor texts o
   assert.ok(await card.evaluate((element) => element.scrollWidth <= element.clientWidth))
 
   mode = 'legacy'
-  await page.reload()
+  await page.goto(page.url())
   await card.getByText('Nicht gemessen', { exact: true }).waitFor()
   assert.equal(await card.locator('table').count(), 0)
   assert.match(
@@ -65,7 +65,7 @@ await test('the link explorer summarizes the most common internal anchor texts o
 
   mode = 'old'
   const read = page.waitForResponse((r) => /insights\?part=links/.test(r.url()))
-  await page.reload()
+  await page.goto(page.url())
   await read
   // The overview renders after its reads settle. A report without a summary shows no card.
   await page.locator('.ax-links-wait').waitFor({ state: 'detached' })

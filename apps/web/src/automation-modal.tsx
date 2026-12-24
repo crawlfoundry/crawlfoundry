@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Cents, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type {
@@ -17,7 +18,8 @@ import type {
 import { Button, Check, Dialog, Field, Icon, Notice, Segments, Select } from '@crawlfoundry/ui'
 import { auditPageLimit } from '@crawlfoundry/contracts/fetch'
 import { RequestError, errorLabel } from './api.ts'
-import { automationApi, useAutomationMembers } from './automation-api.ts'
+import { alertMetrics, fittingMetric, metricHints, metricLabels } from './automation-alert-text.ts'
+import { automationApi, managesSite, plansTool, useAutomationMembers } from './automation-api.ts'
 import { ScheduleCosts, useScheduleCosts } from './automation-costs.tsx'
 import { formatRhythm, toolLabel } from './automation-helpers.tsx'
 import { displayDate, usePage } from './context.ts'
@@ -67,6 +69,8 @@ function defaultScope(toolKind: AutomationToolKind, domain?: string): ScheduleSc
   if (toolKind === 'tracking') {
     return { kind: 'tracking', depth: 10, filter: 'all' }
   }
+  // Its own dialog opens on the page for AI answers and chooses the providers there.
+  if (toolKind === 'visibility') return { kind: 'visibility', prompts: 'tracked', providers: [] }
   return { kind: toolKind, ...(domain ? { domain } : {}) }
 }
 
@@ -83,7 +87,9 @@ function timeOptions(current: string): string[] {
   return steps.includes(current) ? steps : [...steps, current].sort()
 }
 
-function defaultNotifications(existing: Props['existing'], isQuotaTool: boolean) {
+function defaultNotifications(existing: Props['existing'], tool: AutomationToolKind) {
+  // A backlink check exists to report losses, not to tell that it ran.
+  const isLinks = tool === 'links'
   const initRule = (ev: NotificationEvent, fallbackOn: boolean) => {
     const r = existing?.rules.find((x) => x.event === ev)
     return r ? r.enabled : fallbackOn
@@ -92,12 +98,12 @@ function defaultNotifications(existing: Props['existing'], isQuotaTool: boolean)
   const enabled = existing?.rules.find((x) => x.enabled)
   const channels = enabled?.channels ?? ['in_app']
   return {
-    evFinished: initRule('finished', true),
+    evFinished: initRule('finished', !isLinks),
     evFailed: initRule('failed', true),
-    evThreshold: initRule('threshold_reached', false),
-    evBudgetLow: initRule('budget_low', !isQuotaTool),
-    threshMetric: threshold?.metric ?? (isQuotaTool ? 'errors_min' : 'rank_drop'),
-    threshValue: threshold?.value ?? 5,
+    evThreshold: initRule('threshold_reached', isLinks),
+    evBudgetLow: initRule('budget_low', tool !== 'audit'),
+    threshMetric: threshold?.metric,
+    threshValue: threshold?.value ?? (isLinks ? 1 : 5),
     chInApp: channels.includes('in_app'),
     chEmail: channels.includes('email'),
     bundling: enabled?.bundling ?? 'immediate',
@@ -143,12 +149,14 @@ function scopeDefaults(existing: Props['existing'], preset: Props['preset']) {
   } as const
 }
 
+// Reports and backlink checks run weekly on one day or monthly on a day every month has.
+const evenRhythm = (tool: AutomationToolKind) => tool === 'reports' || tool === 'links'
+
 function defaultRhythm(existing: Props['existing'], toolKind: AutomationToolKind) {
   // Site Audit defaults to one crawl a week, so a new schedule stays inside the monthly quota.
-  const frequency: ScheduleFrequency =
-    existing?.rhythm.frequency ?? (toolKind === 'audit' || toolKind === 'reports' ? 'weekly' : 'daily')
-  const weekdays: WeekdayNumber[] =
-    existing?.rhythm.weekdays ?? (toolKind === 'audit' || toolKind === 'reports' ? [1] : [1, 2, 3, 4, 5])
+  const weekly = toolKind === 'audit' || evenRhythm(toolKind)
+  const frequency: ScheduleFrequency = existing?.rhythm.frequency ?? (weekly ? 'weekly' : 'daily')
+  const weekdays: WeekdayNumber[] = existing?.rhythm.weekdays ?? (weekly ? [1] : [1, 2, 3, 4, 5])
   const monthDay = existing?.rhythm.monthDay ?? 1
   const timeOfDay = existing?.rhythm.timeOfDay ?? '06:00'
   const timezone = existing?.rhythm.timezone ?? 'Europe/Berlin'
@@ -182,8 +190,11 @@ export function AutomationModal({
   const membersQuery = useAutomationMembers(workspaceId, true)
   const members = membersQuery.data?.items ?? []
 
-  const effectiveTool = existing?.toolKind ?? tool
-  const isQuotaTool = effectiveTool === 'audit'
+  // Outside a website the tool is chosen here. Paid ones need the manage level.
+  const target = data.sites.find((entry) => entry.workspaceId === workspaceId)
+  const plans = (kind: AutomationToolKind) =>
+    !target || plansTool(kind, target.canStart, managesSite(data, target))
+  const effectiveTool = existing?.toolKind ?? (choices && !plans(tool) ? 'audit' : tool)
   // Report editions are composed from stored data. They cost nothing and need no ceilings.
   const isReport = effectiveTool === 'reports'
   const scheduledReport =
@@ -212,14 +223,17 @@ export function AutomationModal({
   const [trackingTag, setTrackingTag] = useState(initialScope.trackingTag)
   const { auditMode, chosenKeywords, freshChecks } = initialScope
 
-  const initialNotifications = defaultNotifications(existing, isQuotaTool)
+  const initialNotifications = defaultNotifications(existing, effectiveTool)
   const [evFinished, setEvFinished] = useState(initialNotifications.evFinished)
   const [evFailed, setEvFailed] = useState(initialNotifications.evFailed)
   const [evThreshold, setEvThreshold] = useState(initialNotifications.evThreshold)
   const [evBudgetLow, setEvBudgetLow] = useState(initialNotifications.evBudgetLow)
-  const [threshMetric, setThreshMetric] = useState<NotificationThreshold['metric']>(
+  const [chosenMetric, setChosenMetric] = useState<NotificationThreshold['metric'] | undefined>(
     initialNotifications.threshMetric,
   )
+  // Follows the tool, also when it changes in the open dialog. Reports measure nothing and
+  // cost nothing, so they offer neither a limit nor a budget warning.
+  const threshMetric = fittingMetric(effectiveTool, chosenMetric)
   const [threshValue, setThreshValue] = useState<number>(initialNotifications.threshValue)
   const [chInApp, setChInApp] = useState(initialNotifications.chInApp)
   const [chEmail, setChEmail] = useState(initialNotifications.chEmail)
@@ -301,13 +315,16 @@ export function AutomationModal({
     const entries: Array<{ ev: NotificationEvent; on: boolean }> = [
       { ev: 'finished', on: evFinished },
       { ev: 'failed', on: evFailed },
-      { ev: 'threshold_reached', on: evThreshold },
-      { ev: 'budget_low', on: evBudgetLow },
+      { ev: 'threshold_reached', on: evThreshold && !!threshMetric },
+      { ev: 'budget_low', on: evBudgetLow && !isReport },
     ]
     return entries.map(({ ev, on }) => ({
       event: ev,
       enabled: on,
-      threshold: ev === 'threshold_reached' && on ? { metric: threshMetric, value: threshValue } : null,
+      threshold:
+        ev === 'threshold_reached' && on && threshMetric
+          ? { metric: threshMetric, value: threshValue }
+          : null,
       channels: channels.length > 0 ? channels : ['in_app'],
       recipients: chosenRecipients,
       bundling,
@@ -347,7 +364,7 @@ export function AutomationModal({
   }
 
   const toggleWeekday = (d: WeekdayNumber) => {
-    if (isReport) {
+    if (evenRhythm(effectiveTool)) {
       setWeekdays([d])
       return
     }
@@ -364,7 +381,13 @@ export function AutomationModal({
     setRecipients((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]))
   }
 
-  const activeRules = [evFinished, evFailed, evThreshold, evBudgetLow].filter(Boolean).length
+  const ruleStates = [
+    evFinished,
+    evFailed,
+    ...(threshMetric ? [evThreshold] : []),
+    ...(isReport ? [] : [evBudgetLow]),
+  ]
+  const activeRules = ruleStates.filter(Boolean).length
   const ruleRow = (label: string, on: boolean, change: (v: boolean) => void, extra?: ReactNode) => (
     <div className="auto-toggle-row">
       <Check label={label} checked={on} change={change} />
@@ -378,50 +401,47 @@ export function AutomationModal({
         <h3>
           <Icon name="mail" />
           {t('autoSectionNotify')}
-          <small className="sub">{t('autoRulesActive', { count: activeRules, total: 4 })}</small>
+          <small className="sub">
+            {t('autoRulesActive', { count: activeRules, total: ruleStates.length })}
+          </small>
         </h3>
         <div className="auto-toggles">
           {ruleRow(t('autoEventFinished'), evFinished, setEvFinished)}
           {ruleRow(t('autoEventFailed'), evFailed, setEvFailed)}
-          {ruleRow(
-            t('autoEventThreshold'),
-            evThreshold,
-            setEvThreshold,
-            evThreshold && (
-              <span className="auto-form-pair">
-                <Select<NotificationThreshold['metric']>
-                  label={t('autoThresholdMetric')}
-                  value={threshMetric}
-                  options={(isQuotaTool
-                    ? (['errors_min', 'score_drop'] as const)
-                    : (['rank_drop', 'visibility_drop'] as const)
-                  ).map((m) => ({
-                    value: m,
-                    label: t(
-                      m === 'errors_min'
-                        ? 'autoThresholdErrorsMin'
-                        : m === 'score_drop'
-                          ? 'autoThresholdScoreDrop'
-                          : m === 'rank_drop'
-                            ? 'autoThresholdRankDrop'
-                            : 'autoThresholdVisibilityDrop',
-                    ),
-                  }))}
-                  change={setThreshMetric}
-                />
-                <span className="auto-field-tiny">
-                  <Field
-                    type="text"
-                    label={t('autoThresholdValue')}
-                    value={String(threshValue)}
-                    maxLength={5}
-                    change={(v) => setThreshValue(Math.max(1, Number.parseInt(v || '1', 10) || 1))}
+          {threshMetric &&
+            ruleRow(
+              t('autoEventThreshold'),
+              evThreshold,
+              setEvThreshold,
+              evThreshold && (
+                <span className="auto-form-pair">
+                  <Select
+                    label={t('autoThresholdMetric')}
+                    value={threshMetric}
+                    options={alertMetrics(effectiveTool).map((m) => ({
+                      value: m,
+                      label: t(metricLabels[m]),
+                    }))}
+                    change={setChosenMetric}
                   />
+                  <span className="auto-field-tiny">
+                    <Field
+                      type="text"
+                      label={t('autoThresholdValue')}
+                      value={String(threshValue)}
+                      maxLength={5}
+                      change={(v) => setThreshValue(Math.max(1, Number.parseInt(v || '1', 10) || 1))}
+                    />
+                  </span>
                 </span>
-              </span>
-            ),
+              ),
+            )}
+          {threshMetric && evThreshold && (
+            <small className="sub">
+              {t(metricHints[threshMetric])} {t('autoThresholdCompares')}
+            </small>
           )}
-          {ruleRow(t('autoEventBudgetLow'), evBudgetLow, setEvBudgetLow)}
+          {!isReport && ruleRow(t('autoEventBudgetLow'), evBudgetLow, setEvBudgetLow)}
         </div>
         <div className="auto-field-block">
           <span className="sub">{t('autoChannels')}</span>
@@ -513,10 +533,12 @@ export function AutomationModal({
               <span>{t('autoFilterTool')}</span>
               <Segments<AutomationToolKind>
                 label={t('autoFilterTool')}
-                value={tool}
+                value={effectiveTool}
                 options={[
                   { value: 'audit', label: t('autoToolAudit') },
-                  { value: 'tracking', label: t('autoToolTracking') },
+                  ...(plans('tracking')
+                    ? [{ value: 'tracking' as const, label: t('autoToolTracking') }]
+                    : []),
                 ]}
                 change={setTool}
               />
@@ -541,7 +563,7 @@ export function AutomationModal({
             label={t('autoFrequency')}
             value={frequency}
             options={
-              isReport
+              evenRhythm(effectiveTool)
                 ? [
                     { value: 'weekly', label: t('autoFreqWeekly') },
                     { value: 'monthly', label: t('autoFreqMonthly') },
@@ -580,7 +602,7 @@ export function AutomationModal({
             <Select<string>
               label={t('autoMonthDay')}
               value={String(monthDay)}
-              options={Array.from({ length: isReport ? 28 : 31 }, (_, i) => ({
+              options={Array.from({ length: evenRhythm(effectiveTool) ? 28 : 31 }, (_, i) => ({
                 value: String(i + 1),
                 label: `${i + 1}.`,
               }))}
@@ -614,7 +636,17 @@ export function AutomationModal({
         </div>
 
         <h3 className="auto-sec-split">
-          <Icon name={effectiveTool === 'audit' ? 'audit' : isReport ? 'chart' : 'trend'} />
+          <Icon
+            name={
+              effectiveTool === 'audit'
+                ? 'audit'
+                : isReport
+                  ? 'chart'
+                  : effectiveTool === 'links'
+                    ? 'link'
+                    : 'trend'
+            }
+          />
           {t('autoSectionScope')}
         </h3>
         {effectiveTool === 'audit' && (
@@ -645,6 +677,12 @@ export function AutomationModal({
           <div className="auto-form-row">
             <span>{t('autoReportEdition')}</span>
             <span>{t(frequency === 'monthly' ? 'autoReportMonthly' : 'autoReportWeekly')}</span>
+          </div>
+        )}
+        {effectiveTool === 'links' && (
+          <div className="auto-form-row">
+            <span>{t('autoLinksScope')}</span>
+            <span>{t('autoLinksScopeAll', { domain: domain ?? site.domain })}</span>
           </div>
         )}
         {effectiveTool === 'tracking' && (
@@ -700,7 +738,8 @@ export function AutomationModal({
     )
   }
 
-  return (
+  // Opened from a page head too, whose compact controls would squeeze the fields.
+  return createPortal(
     <Dialog
       title={`${t('autoTitle')} · ${toolLabel(effectiveTool, t)}`}
       close={close}
@@ -739,6 +778,7 @@ export function AutomationModal({
           </div>
         </footer>
       </div>
-    </Dialog>
+    </Dialog>,
+    document.body,
   )
 }

@@ -296,7 +296,7 @@ export function discovery(workspaceId: string, release: string) {
   }
   const budget = { remainingCents: 4680, limits: [monthly] }
   // tight: the limit is almost used up, so a competitor purchase is blocked.
-  const limit = { tight: false, unconnected: false, slow: 0 }
+  const limit = { tight: false, unconnected: false, noModels: false, slow: 0 }
   function quote(body: Record<string, unknown>, preview: boolean) {
     const kind = body.kind as Order['kind']
     const keys = body.keys as string[] | undefined
@@ -391,7 +391,7 @@ export function discovery(workspaceId: string, release: string) {
     if (path === 'runs/7' && method === 'GET') return json(run())
     if (path === 'runs/7/candidates') return json(page(body))
     if (path === 'runs/7/topics') return json(topics)
-    if (path === 'fanout-models') return json(models)
+    if (path === 'fanout-models') return json(limit.noModels ? { models: [] } : models)
     if (path === 'competitors')
       return json({
         domain: 'alpenrad.example',

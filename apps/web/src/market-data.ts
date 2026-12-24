@@ -7,6 +7,7 @@ import {
   type SnapshotInfo,
 } from '@crawlfoundry/contracts/documents'
 import { DomainKeyword, MarketLink } from '@crawlfoundry/contracts/documents'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { normalize, type Market } from '@crawlfoundry/contracts/keywords'
 import { records, RowError, numberOrNull } from './delimited.ts'
 
@@ -49,7 +50,7 @@ export function globalLinks(info: SnapshotInfo) {
 }
 export function inScope(info: SnapshotInfo, target: MarketTarget, from: string, to: string) {
   return (
-    info.domain === target.domain &&
+    marketDomain(info.domain) === marketDomain(target.domain) &&
     (sameMarket(info.market, target.market) || (target.kind === 'marketLinks' && globalLinks(info))) &&
     info.date >= from &&
     info.date <= to
@@ -176,7 +177,11 @@ export function parseMarket(
   const parsed = (kind === 'domainSnapshot' ? DomainSnapshot : MarketLinks).safeParse(raw)
   if (!parsed.success) throw new RowError(1)
   const data = parsed.data
-  if (data.globalLinks || data.domain !== target.domain || !sameMarket(data.market, target.market))
+  if (
+    data.globalLinks ||
+    marketDomain(data.domain) !== marketDomain(target.domain) ||
+    !sameMarket(data.market, target.market)
+  )
     return null
   return data
 }

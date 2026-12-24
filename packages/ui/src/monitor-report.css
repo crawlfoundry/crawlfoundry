@@ -395,7 +395,6 @@
 .measure-table .toolbar > .btn {
   font-size: 13px;
   font-weight: 500;
-  min-height: 28px;
   padding: 3px 11px;
 }
 .measure-table .toolbar > .btn {
@@ -559,11 +558,9 @@
     min-height: 36px;
   }
   .measure-table .toolbar > .btn {
-    min-height: 36px;
     padding-inline: 4px;
   }
   :is(.measure-table, .rank-card) .segment .btn.ghost {
-    min-height: 36px;
     padding-inline: 8px;
   }
 }

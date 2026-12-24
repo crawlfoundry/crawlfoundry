@@ -56,8 +56,14 @@ export const keywordDiscoveryMessages = {
     'Welche Suchen KI-Modelle zu deinem Thema stellen',
     'Which searches AI models run for your topic',
   ],
+  kdAiOff: ['Nicht verfügbar', 'Unavailable'],
+  kdAiOffText: [
+    'Diese Installation bietet dafür derzeit keine KI-Modelle',
+    'This installation currently offers no AI models for this',
+  ],
   kdPriceLater: ['Preis nach der Suche', 'Price after the search'],
   kdPerDomain: ['Preis je Domain', 'Price per domain'],
+  kdStoredOnly: ['nur vorhandene Daten', 'stored data only'],
   kdFrom: ['ab {price}', 'from {price}'],
   kdShowCards: ['Alle Quellen und Preise zeigen', 'Show all sources and prices'],
   kdHideCards: ['Quellen und Preise einklappen', 'Collapse sources and prices'],
@@ -223,6 +229,10 @@ export const keywordDiscoveryMessages = {
     'Bis zu {count, number} verwandte Keywords zu {seeds} Suchbegriffen',
     'Up to {count, number} related keywords for {seeds} search terms',
   ],
+  kdCompetitorOff: [
+    'Der Betreiber hat Domain-Daten nicht freigegeben. Kostenlos geladen werden nur Domains, die in den letzten 30 Tagen analysiert wurden.',
+    'The operator has not enabled domain data. Only domains analyzed in the last 30 days load for free.',
+  ],
   kdLineCompetitor: [
     'Bis zu {count, number} Keywords von {domain}',
     'Up to {count, number} keywords of {domain}',
@@ -255,6 +265,10 @@ export const keywordDiscoveryMessages = {
     'The operator of the installation can raise the limit.',
   ],
   kdRaiseBudget: ['Grenze erhöhen', 'Raise the limit'],
+  kdLimitMember: [
+    'Dein Ausgaberecht reicht dafür nicht.',
+    'Your spending permission does not cover it.',
+  ],
   kdLimitOrgMonthly: [
     'Es greift die Monatsgrenze der Organisation.',
     'The organization’s monthly limit applies.',
@@ -310,6 +324,10 @@ export const keywordDiscoveryMessages = {
     'Der Kauf ist fehlgeschlagen, es wurde nichts berechnet.',
     'The purchase failed, nothing was charged.',
   ],
+  kdOrderFailedCharged: [
+    'Der Kauf ist fehlgeschlagen. Der Anbieter hat {price} berechnet.',
+    'The purchase failed. The provider charged {price}.',
+  ],
   kdOrderUnresolved: [
     'Abruf ungeklärt: {price} bleiben bis {date} reserviert.',
     'Request unresolved: {price} stay held until {date}.',
@@ -321,8 +339,8 @@ export const keywordDiscoveryMessages = {
     'There are no purchases for this research yet.',
   ],
   kdReceiptHint: [
-    'Abgerechnet wird über das Marktdaten-Konto der Installation, nicht über dein Guthaben.',
-    'Charges go to the installation’s market data account, not to your balance.',
+    'Berechnet wird nur, was der Anbieter wirklich abgerechnet hat, höchstens der bestätigte Preis.',
+    'You pay only for what the provider actually billed, never more than the confirmed price.',
   ],
   kdFound: [
     '{count, plural, one {ein Ergebnis} other {# Ergebnisse}}',
@@ -417,9 +435,11 @@ export const keywordDiscoveryMessages = {
   ],
   kdReceiptItems: ['Posten', 'Items'],
   kdReceiptQuantity: ['{count, number} ×', '{count, number} ×'],
-  kdReceiptCharged: ['Anbieterkosten', 'Provider cost'],
+  kdReceiptCharged: ['Berechnet', 'Charged'],
   kdReceiptMaximum: ['Höchstens', 'At most'],
   kdOperatorCost: ['Anbieterkosten, eigener Zugang', 'Provider cost, own access'],
+  kdFromBalance: ['aus dem Guthaben', 'from your balance'],
+  kdBalanceShort: ['Für {price} reicht das Guthaben nicht.', 'The balance does not cover {price}.'],
   kdReceiptHeld: ['Reserviert', 'Held'],
   kdHeldUntil: ['bis {date}', 'until {date}'],
   kdReceiptAccepted: ['Bestätigt', 'Confirmed'],
@@ -505,4 +525,4 @@ export const keywordDiscoveryMessages = {
   kdViaSeed: ['Aus diesem Keyword gefunden', 'Found from this keyword'],
   kdViaOrigin: ['Ausgangsbegriff dieses Keywords', 'Seed of this keyword'],
   kdViaTopic: ['Gleiches Thema', 'Same topic'],
-} as const
+} satisfies Record<string, readonly [string, string]>

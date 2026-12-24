@@ -49,11 +49,14 @@ await test('settings and interactive read access stay bound to the named owner, 
     market: 'AT',
     language: 'de',
     pageLimit: 12,
+    crawl: { rendering: 'off', maxDepth: 3, exclude: ['/warenkorb'] },
   }
   assert.equal((await viewer.post(update)).status, 403)
   assert.equal((await editor.post(update)).status, 403)
   assert.equal((await operator.post({ ...update, domain: 'other.example' })).status, 400)
   assert.equal((await operator.post({ ...update, pageLimit: 5001 })).status, 400)
+  for (const crawl of [{ maxDepth: 25 }, { exclude: ['/'] }, { exclude: ['https://garten.example/a'] }])
+    assert.equal((await operator.post({ ...update, crawl: { ...update.crawl, ...crawl } })).status, 400)
   assert.equal((await operator.post(update, c)).status, 404)
   assert.equal(
     (await operator.post(update, a, '', { 'X-Crawl-Session': editor.headers()['X-Crawl-Session'] }))
@@ -68,6 +71,7 @@ await test('settings and interactive read access stay bound to the named owner, 
   assert.equal(latest.revision, 1)
   assert.equal(latest.name, 'Blüten')
   assert.equal(latest.pageLimit, 12)
+  assert.deepEqual(latest.crawl, update.crawl)
   assert.equal(Settings.parse(await (await operator.read(b)).json()).revision, 0)
   const request = {
     requestId: crypto.randomUUID(),

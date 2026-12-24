@@ -5,6 +5,7 @@ import { Description, Market } from './keywords.ts'
 import { AnyLinkReport, LinkReport, anyLinkReportScope, linkReportScope } from './link-report.ts'
 import { belongsTo } from './market-snapshots.ts'
 import { WebsiteDomain } from './settings.ts'
+import { marketDomain } from './market-domain.ts'
 
 // Each module is a separate purchase with its own consent, reuse and receipt.
 // Paid search keywords stay a domain snapshot with paid hits and their own source.
@@ -53,6 +54,13 @@ export const MarketReport = z
       (report.domains === undefined || report.type === 'rivals'),
   )
 export type MarketReport = z.infer<typeof MarketReport>
+// The report of a request. Compared domains count without www, like the target itself.
+// Saved plans and documents keep their spelling and use MarketReport.
+export const RequestedReport = MarketReport.transform((report): MarketReport => ({
+  ...report,
+  ...(report.rival && { rival: marketDomain(report.rival) }),
+  ...(report.domains && { domains: [...new Set(report.domains.map(marketDomain))].sort() }),
+}))
 
 export function isLinkReport(type: string): type is LinkReport['type'] {
   return (LinkReportType.options as readonly string[]).includes(type)

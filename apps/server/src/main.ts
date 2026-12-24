@@ -5,7 +5,7 @@ import { resolve } from 'node:path'
 import { z } from 'zod'
 import { openDatabase, setDatabaseLog } from '@crawlfoundry/database'
 import { assertMarketMode, configuration, secretFile } from '@crawlfoundry/database/runtime'
-import { policy, connectionKey, mountedConnect } from '@crawlfoundry/core'
+import { policy, connectionKey, finishPurchases, mountedConnect } from '@crawlfoundry/core'
 import { logError } from '@crawlfoundry/core/log'
 import { sessions } from './auth.ts'
 import { createApp } from './app.ts'
@@ -28,7 +28,17 @@ async function start() {
     throw new Error('Unsupported address')
   const credentials = await configuration('app')
   assertMarketMode(credentials.serviceMode, process.env, 'app')
-  const db = await openDatabase({ ...credentials, role: 'app', policy })
+  // Purchases of this installation run in the market container. The relay side has none.
+  const { CF_PROVIDER_SET, CF_CONNECT_PROFILE, CF_MARKET_MODE } = process.env
+  const configured = CF_PROVIDER_SET ?? CF_CONNECT_PROFILE ?? CF_MARKET_MODE
+  const db = await openDatabase({
+    ...credentials,
+    role: 'app',
+    policy,
+    ...(credentials.serviceMode !== 'connect-cloud' && {
+      marketService: configured === undefined ? 'missing' : 'configured',
+    }),
+  })
   const provider = process.env.CF_MAP_PROVIDER || 'openfreemap'
   const profile = MapProfile.safeParse(
     provider === 'google'
@@ -59,9 +69,10 @@ async function start() {
     ...(connect && { connect }),
     ...(cloudCard && { cloudCard }),
     ...(process.env.CF_CONNECT_DISABLED === '1' && { connectDisabled: true }),
+    ...(process.env.CF_CONNECT_TICKET && { connectLink: { ticket: process.env.CF_CONNECT_TICKET } }),
     connectionKey: rootKey,
     ...(github && {
-      github: { integration: github.integration, grants: github.grants, checks: !!mount },
+      github: { ...github, checks: !!mount, drive: true },
     }),
     ...(process.env.CF_SUPPORT_ADDRESS ? { supportAddress: process.env.CF_SUPPORT_ADDRESS } : {}),
     webRoot: resolve('web'),
@@ -79,7 +90,8 @@ async function start() {
     const closing = once(server, 'close')
     server.close()
     if ('closeAllConnections' in server) server.closeAllConnections()
-    await Promise.all([closing, stopProxy?.()])
+    // A Connect hub sells from here. Its customers read the stored answer later.
+    await Promise.all([closing, stopProxy?.(), finishPurchases(db)])
     await service.close()
     await Promise.all([db.close(), auth.close()])
   }
@@ -87,10 +99,14 @@ async function start() {
   const handle = () => {
     if (closing) return
     closing = true
-    stop().catch((error: unknown) => {
-      logError('server.shutdown_failed', error)
-      process.exitCode = 1
-    })
+    // An abandoned account check may still hold a timer.
+    stop().then(
+      () => process.exit(),
+      (error: unknown) => {
+        logError('server.shutdown_failed', error)
+        process.exitCode = 1
+      },
+    )
   }
   process.once('SIGINT', handle)
   process.once('SIGTERM', handle)

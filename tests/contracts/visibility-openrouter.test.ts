@@ -14,6 +14,10 @@ import {
   VISIBILITY_MODEL_DEFAULTS,
   type VisibilityMeter,
 } from '../../packages/core/src/providers/visibility.ts'
+import {
+  openRouterMaximumUsd,
+  openRouterTariff,
+} from '../../packages/core/src/providers/visibility-models.ts'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
 
 const apiKey = 'sk-or-v1-' + '0'.repeat(20)
@@ -135,11 +139,21 @@ await test('an OpenRouter answer searches the web within the price cap and keeps
   assert.ok(outcome.brands.includes('Lexware'))
 
   // Cover even the entire model context, 2048 output tokens and Exa.
-  const spec = VISIBILITY_MODEL_DEFAULTS.openrouter
   const { prompt: input, completion } = body.provider.max_price
-  const worst = (spec.outputTokens * completion + 400_000 * input) / 1e6 + Number(spec.unitFeeUsd)
-  assert.equal(spec.maximumUsd, '0.735672')
-  assert.equal(worst, Number(spec.maximumUsd))
+  const worst = (2048 * completion + 400_000 * input) / 1e6 + 0.007
+  assert.equal(openRouterMaximumUsd('openai/gpt-5.2', 2048, true), '0.735672')
+  assert.equal(worst, 0.735672)
+})
+
+await test('the maximum of the default model covers its whole context at the highest tier', () => {
+  const spec = VISIBILITY_MODEL_DEFAULTS.openrouter
+  const tariff = openRouterTariff(spec.defaultModel)
+  assert.ok(tariff)
+  const input = Number(tariff.worstInput ?? tariff.prompt)
+  const output = Number(tariff.worstOutput ?? tariff.completion)
+  assert.ok(input >= tariff.prompt && output >= tariff.completion)
+  const worst = (tariff.context * input + spec.outputTokens * output) / 1e6 + Number(spec.unitFeeUsd)
+  assert.equal(Number(spec.maximumUsd).toFixed(6), worst.toFixed(6))
 })
 
 await test('an operator-paid OpenRouter request reserves the maximum and records the reported cost', async () => {

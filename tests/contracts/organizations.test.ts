@@ -320,6 +320,47 @@ await test('managers delegate only within scope, equivalent edits keep valid gra
   await expectProblem(await ownerBefore.read(), 404)
 })
 
+await test('admins cannot appoint, change or remove each other, but every admin can leave', async () => {
+  await using t = await local({ worker: false })
+  const owner = await account(t, 'owner'),
+    first = await account(t, 'editor'),
+    second = await account(t, 'reader')
+  const { editor, reader, a, owner: principal } = t.fixture
+  for (const { subject } of [editor, reader])
+    await owner.change({ action: 'permissions', userId: subject, permission: admin })
+  const lower = manage(a)
+  for (const command of [
+    { action: 'remove', userId: reader.subject },
+    { action: 'permissions', userId: reader.subject, permission: lower },
+    { action: 'permissions', userId: editor.subject, permission: lower },
+    { action: 'remove', userId: principal.subject },
+    { action: 'transferOwner', userId: editor.subject, confirmed: true },
+    { action: 'invite', email: 'admin@agency.example', permission: admin },
+  ])
+    await expectProblem(await (await first.team()).command(command), 403)
+  // Below the admins the first admin decides alone.
+  const guest = (
+    await first.change({ action: 'invite', email: 'one@agency.example', permission: lower })
+  ).invitation
+  assert.ok(guest)
+  const leader = (
+    await owner.change({ action: 'invite', email: 'admin@agency.example', permission: admin })
+  ).invitation
+  assert.ok(leader)
+  const open = (await (await first.team()).members()).invitations.find(
+    (entry) => entry.email === 'admin@agency.example',
+  )
+  assert.ok(open)
+  for (const action of ['renew', 'revoke'])
+    await expectProblem(await (await first.team()).command({ action, invitationId: open.id }), 403)
+  assert.equal((await first.join(leader.token)).status, 200)
+  await owner.change({ action: 'permissions', userId: reader.subject, permission: lower })
+  await first.change({ action: 'remove', userId: reader.subject })
+  assert.equal((await second.current()).data.sites.length, 0)
+  await first.change({ action: 'leave' })
+  assert.equal((await first.current()).data.sites.length, 0)
+  assert.equal((await (await owner.team()).members()).members.length, 1)
+})
 await test('a customer move re-seals a local provider login and rolls back an unreadable credential without broadening access', async () => {
   const { providers, remote } = analyticsFixture()
   await using t = await local({ providers, worker: false })

@@ -1,31 +1,89 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { test } from 'node:test'
 import { Visibility } from '@crawlfoundry/contracts/visibility'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 const check = 'Gespeicherte Antworten prüfen'
+const free =
+  'Kostenlos und ohne neue KI-Abfrage. Es zählen die Antworten, die auf deiner Website gespeichert sind.'
 
-await test('brand preview never borrows counts or writes a prompt until the user explicitly saves', async () => {
-  await using p = await product()
-  const { site, page, visible, click, screens, dialog, accept } = p
-  const reads: string[] = []
-  const writes: string[] = []
+await test('a check of a brand shows its price first and starts only after the confirmation', async () => {
+  // The played supplier answers in the real format. No worker runs, so the check stays open.
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: { manual: true } })
+  const { site, context, page, visible, click, screens, dialog } = p
+  const sent: string[] = []
   page.on('request', (req) => {
-    if (req.url().endsWith('/documents/visibility')) reads.push(req.url())
-    if (req.url().endsWith('/documents/save')) writes.push(req.url())
+    const name = /\/checks\/(quote|buy)$/.exec(new URL(req.url()).pathname)?.[1]
+    if (name) sent.push(name)
   })
   await page.goto(site.origin + '/#/tools')
   await click('Markencheck')
-  // No sample brand: the field starts empty and only the user's own websites are offered.
-  await visible('Marken deiner Websites')
-  await screens('brand-preview')
-  const brand = page.getByRole('searchbox', { name: 'Marke' })
+  await visible('Noch keine Marke geprüft')
+  // No sample brand: the field starts empty.
+  const brand = page.getByRole('combobox', { name: 'Marke oder Website', exact: true })
+  const submit = page.locator('.dc-lead button[type=submit]')
   assert.equal(await brand.inputValue(), '')
+  assert.ok(await submit.isDisabled())
+  assert.doesNotMatch(await page.locator('main').innerText(), /Alpenrad|Nordlicht/)
+  await screens('brand-start')
+
+  await brand.fill('Nordlicht Studio')
+  await submit.click()
+  const confirm = dialog.getByRole('button', { name: /^Für höchstens .+ prüfen$/ })
+  await confirm.waitFor()
+  await dialog.getByText('Dieser Zugang liefert Testdaten. Es entstehen keine Kosten.').waitFor()
+  await dialog.getByText('Höchstpreis für alles').waitFor()
+  await screens('brand-price')
+  await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
+  await dialog.waitFor({ state: 'detached' })
+  assert.deepEqual(sent, ['quote'])
+  assert.equal(await brand.inputValue(), 'Nordlicht Studio')
+  assert.ok(!page.url().includes('Nordlicht'))
+
+  await submit.click()
+  await confirm.click()
+  await page.waitForURL(/\/o\/studio-nord\/checks\/1$/)
+  await visible('Nordlicht Studio wird geprüft')
+  assert.deepEqual(sent, ['quote', 'quote', 'buy'])
+  await screens('brand-running')
+
+  // Who may only read sees why nothing can be bought here.
+  const changed = await context.request.post(site.origin + '/api/v1/demo', {
+    headers: { origin: site.origin },
+    data: { profile: 'reader' },
+  })
+  assert.equal(changed.status(), 200)
+  await page.goto(site.origin + '/#/tools?tool=check')
+  await visible('Du darfst hier noch nicht prüfen')
+  assert.equal(await submit.count(), 0)
+  await screens('brand-locked')
+  assert.deepEqual(sent, ['quote', 'quote', 'buy'])
+  p.clean()
+})
+
+await test('the free evaluation never borrows counts, buys or writes a prompt until the user explicitly saves', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page, visible, click, screens, dialog, accept } = p
+  const reads: string[] = []
+  const writes: string[] = []
+  const bought: string[] = []
+  page.on('request', (req) => {
+    if (req.url().endsWith('/documents/visibility')) reads.push(req.url())
+    if (req.url().endsWith('/documents/save')) writes.push(req.url())
+    if (/\/checks\/(quote|buy)$/.test(new URL(req.url()).pathname)) bought.push(req.url())
+  })
+  await page.goto(site.origin + '/#/tools')
+  await click('Markencheck')
+  // Below the paid check, marked as free. No sample brand: the field starts empty.
+  await visible('Aus deinen KI-Antworten')
+  await visible(free)
+  const brand = page.getByRole('textbox', { name: 'Marke', exact: true })
+  assert.equal(await brand.inputValue(), '')
+  assert.ok(await page.getByRole('button', { name: check, exact: true }).isDisabled())
   assert.doesNotMatch(await page.locator('main').innerText(), /Alpenrad|Beispiel|ChatGPT/)
   await brand.fill('Nordlicht Studio')
-  await click('Marke prüfen')
   const target = page.getByRole('combobox', { name: 'Website auswählen' })
   assert.equal(await target.inputValue(), '')
   await target.selectOption(site.fixture.a)
@@ -33,6 +91,8 @@ await test('brand preview never borrows counts or writes a prompt until the user
   await click(check)
   await visible('Keine passenden Antworten')
   assert.equal(reads.length, 1)
+  assert.equal(await dialog.count(), 0)
+  await page.getByRole('button', { name: 'Zu den Prompts der Website', exact: true }).waitFor()
   await screens('brand-empty')
   await click('Prompt entwerfen')
   const question = dialog.getByRole('textbox', { name: 'Prompt', exact: true })
@@ -53,6 +113,7 @@ await test('brand preview never borrows counts or writes a prompt until the user
   // Readable addresses name the website by its slug (paths.ts).
   assert.match(page.url(), /\/w\/radhaus-example\/ai\/prompts\//)
   assert.ok(!page.url().includes('Nordlicht'))
+  assert.deepEqual(bought, [])
   p.clean()
 })
 
@@ -101,10 +162,11 @@ await test('the site reader sees only exact brand measurements and can inspect t
   await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   const route = site.origin + '/#/tools?tool=check'
   await page.goto(route)
-  const brand = page.getByRole('searchbox', { name: 'Marke' })
+  // Buying is locked for a reader. The free evaluation stays.
+  await visible('Du darfst hier noch nicht prüfen')
+  const brand = page.getByRole('textbox', { name: 'Marke', exact: true })
   const target = page.getByRole('combobox', { name: 'Website auswählen' })
   await brand.fill('garten')
-  await click('Marke prüfen')
   await target.selectOption(site.fixture.a)
   assert.equal(await page.getByRole('button', { name: 'Prompt entwerfen' }).count(), 0)
   await click(check)
@@ -123,7 +185,6 @@ await test('the site reader sees only exact brand measurements and can inspect t
   await visible(main)
   await page.goto(route)
   await brand.fill('Garten')
-  await click('Marke prüfen')
   await target.selectOption(site.fixture.a)
   const endpoint = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/documents/visibility'
   await page.route(endpoint, async (route) => {

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import type { Market } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { periodWindow } from '@crawlfoundry/contracts/monitoring'
 import type {
   DomainStatus,
@@ -51,7 +52,7 @@ export function useShared(domain: string, market: Market, span: number) {
   const { site, locale, generation } = usePage()
   const api = useProfileApi()
   const pool = usePoolApi()
-  const own = domain === site.domain
+  const own = domain === marketDomain(site.domain)
   const today = new Date().toISOString().slice(0, 10)
   const groups = (['keywords', 'backlinks'] as const).filter((g) => site.modules?.includes(g))
   const scope = [generation, site.workspaceId, site.accessRevision, domain, market]

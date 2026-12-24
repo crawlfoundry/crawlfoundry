@@ -85,7 +85,7 @@
 }
 .ac-board {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 16px;
   overflow-wrap: anywhere;
 }
@@ -111,7 +111,10 @@
 .ac-board section:nth-child(3) header::before {
   background: var(--viz-info);
 }
-.ac-board section:nth-child(4) header::before {
+.ac-board section[data-lane='live'] header::before {
+  background: var(--viz-source-search-clicks);
+}
+.ac-board section[data-lane='done'] header::before {
   background: var(--viz-good);
 }
 .ac-board h2 {
@@ -213,6 +216,10 @@
   background: var(--surface);
   color: var(--fg);
   box-shadow: 0 8px 28px #0002;
+}
+.ac-menu:popover-open {
+  /* One entry per line, also inside a table that never wraps. */
+  display: grid;
 }
 .ac-menu .btn {
   width: 100%;

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import type { ProvidersApi } from '@crawlfoundry/server/providers'
@@ -10,14 +10,14 @@ import {
   type ProviderKind,
   type ProviderSetting,
 } from '@crawlfoundry/contracts/provider-settings'
-import { Badge, Button, Check, DataTable, Dialog, Field, Loading, Panel, Select } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Field, Select } from '@crawlfoundry/ui'
+import { MarketNotice } from './admin-market.tsx'
 import { errorLabel, read } from './api.ts'
-import { displayDate, useSessionPage } from './context.ts'
+import { useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
-import { euro } from './order-money.tsx'
 
 const providers = hc<ProvidersApi>('/').api.v1.operator.providers
-const kinds: ProviderKind[] = [
+export const providerKinds: ProviderKind[] = [
   'dataforseo',
   'openai',
   'gemini',
@@ -26,7 +26,7 @@ const kinds: ProviderKind[] = [
   'openrouter',
   'autocomplete',
 ]
-const names = {
+export const providerNames = {
   dataforseo: 'prvDataforseo',
   autocomplete: 'prvAutocomplete',
   openai: 'prvOpenai',
@@ -37,7 +37,7 @@ const names = {
 } as const satisfies Record<ProviderKind, Label>
 const defaultModels: Record<string, string> = {
   openai: 'gpt-6-luna',
-  gemini: 'gemini-3.8-flash',
+  gemini: 'gemini-2.5-flash-lite',
   anthropic: 'claude-sonnet-5-5',
   perplexity: 'perplexity/sonar',
   // The fanout standard pair: discovery asks exactly openai/gpt-6-luna and google/gemini-3.8-flash.
@@ -66,7 +66,6 @@ type Draft = {
   address: string
   models: string
 }
-type Row = { kind: ProviderKind; item: ProviderSetting | undefined }
 
 const text = (value: unknown, fallback = '') => (typeof value === 'string' ? value : fallback)
 const cents = (value: string) => {
@@ -129,7 +128,7 @@ function payload(kind: ProviderKind, version: number, d: Draft) {
   return ProviderSettingsInput.safeParse({ kind, version, settings, ...secret })
 }
 
-function useProviderSettings() {
+export function useProviderSettings() {
   const { data } = useSessionPage()
   const session = data.identity.session
   const headers = { 'X-Crawl-Session': session }
@@ -148,6 +147,34 @@ function useProviderSettings() {
   }
 }
 
+// An own account in place of the balance. It counts only once the supplier accepted it.
+export async function ownAccount(
+  session: string,
+  kind: 'dataforseo' | 'openrouter',
+  login: string,
+  secret: string,
+) {
+  const headers = { 'X-Crawl-Session': session, 'X-Crawl-Provider': kind }
+  const known = await read(providers.$get({}, { headers }), ProviderSettings)
+  const item = known.items.find((entry) => entry.kind === kind)
+  const draft = initial(kind, item)
+  const input = payload(kind, item?.version ?? 0, {
+    ...draft,
+    login,
+    secret,
+    ...(!item && { domains: true, links: true }),
+  })
+  if (!input.success) return false
+  const saved = await read(providers.$post({ json: input.data }, { headers }), ProviderResult)
+  const version = saved.ok && saved.settings.items.find((entry) => entry.kind === kind)?.version
+  if (!version) return false
+  const { outcome } = await read(
+    providers.test.$post({ json: { kind, version } }, { headers }),
+    ProviderTest,
+  )
+  return outcome === 'ok'
+}
+
 // One provider set up in place, such as from a fetch that needs it.
 export function ProviderSetUp({ kind, close }: { kind: ProviderKind; close: () => void }) {
   const { settings, headers, stored, reload } = useProviderSettings()
@@ -156,6 +183,7 @@ export function ProviderSetUp({ kind, close }: { kind: ProviderKind; close: () =
     <ProviderDialog
       kind={kind}
       item={settings.data.items.find((item) => item.kind === kind)}
+      market={kind === 'dataforseo' ? settings.data.market : undefined}
       headers={headers}
       close={close}
       stored={stored}
@@ -164,123 +192,10 @@ export function ProviderSetUp({ kind, close }: { kind: ProviderKind; close: () =
   )
 }
 
-export function InstanceProviders() {
-  const { t, locale } = useSessionPage()
-  const { settings, headers, stored, reload } = useProviderSettings()
-  const [open, setOpen] = useState<ProviderKind>()
-  if (settings.isLoading) return <Loading label={t('loading')} />
-  if (!settings.data) return null
-  const current = settings.data
-  const rows: Row[] = kinds
-    .filter((kind) => kind !== 'dataforseo' || current.directMarket !== false)
-    .map((kind) => ({
-      kind,
-      item: current.items.find((item) => item.kind === kind),
-    }))
-  const limitOf = (item: ProviderSetting, key: string) =>
-    typeof item.settings[key] === 'number' ? item.settings[key] : 0
-  return (
-    <Panel title={t('prvTitle')}>
-      <p>{t('prvIntro')}</p>
-      <DataTable<Row>
-        caption={t('prvTitle')}
-        rows={rows}
-        identify={(row) => row.kind}
-        empty={t('prvOff')}
-        columns={[
-          { id: 'provider', title: t('prvProvider'), display: (row) => t(names[row.kind]) },
-          {
-            id: 'state',
-            title: t('prvState'),
-            display: ({ kind, item }) =>
-              item ? (
-                <Badge tone={item.testOutcome && item.testOutcome !== 'ok' ? 'amber' : 'teal'}>
-                  {t('prvOn')}
-                </Badge>
-              ) : current.fallback.includes(kind) ? (
-                <Badge tone="blue">{t('prvFile')}</Badge>
-              ) : (
-                <Badge>{t('prvOff')}</Badge>
-              ),
-          },
-          {
-            id: 'key',
-            title: t('prvKey'),
-            display: ({ kind, item }) =>
-              !item
-                ? ''
-                : item.secretSet
-                  ? item.hint
-                    ? t('prvKeySet', { hint: item.hint })
-                    : t('prvKeySetNoHint')
-                  : kind === 'autocomplete'
-                    ? t('prvKeyNone')
-                    : t('prvKeyMissing'),
-          },
-          {
-            id: 'usage',
-            title: t('prvUsage'),
-            display: ({ kind, item }) =>
-              !item || kind === 'autocomplete' ? (
-                ''
-              ) : (
-                <span className="stack">
-                  {kind === 'dataforseo' && (
-                    <span>
-                      {t('prvDayOf', {
-                        used: euro(item.usage.dayCents, locale),
-                        limit: euro(limitOf(item, 'dailyLimitCents'), locale),
-                      })}
-                    </span>
-                  )}
-                  <span>
-                    {t('prvMonthOf', {
-                      used: euro(item.usage.monthCents, locale),
-                      limit: euro(limitOf(item, 'monthlyLimitCents'), locale),
-                    })}
-                  </span>
-                </span>
-              ),
-          },
-          {
-            id: 'test',
-            title: t('prvTest'),
-            display: ({ item }) =>
-              !item
-                ? ''
-                : item.testedAt && item.testOutcome
-                  ? t(`prvOutcome_${item.testOutcome}`) + ' · ' + displayDate(item.testedAt, locale)
-                  : t('prvNever'),
-          },
-          {
-            id: 'action',
-            title: '',
-            display: ({ kind, item }) => (
-              <Button icon={item ? 'settings' : 'plus'} onClick={() => setOpen(kind)}>
-                {t(item ? 'prvEdit' : 'prvSetUp')}
-              </Button>
-            ),
-          },
-        ]}
-      />
-      {open && (open !== 'dataforseo' || current.directMarket !== false) && (
-        <ProviderDialog
-          key={open}
-          kind={open}
-          item={current.items.find((item) => item.kind === open)}
-          headers={headers}
-          close={() => setOpen(undefined)}
-          stored={stored}
-          reload={reload}
-        />
-      )}
-    </Panel>
-  )
-}
-
 function ProviderDialog({
   kind,
   item,
+  market,
   headers: sessionHeaders,
   close,
   stored,
@@ -288,6 +203,7 @@ function ProviderDialog({
 }: {
   kind: ProviderKind
   item: ProviderSetting | undefined
+  market: ProviderSettings['market']
   headers: Record<string, string>
   close: () => void
   stored: (settings: ProviderSettings) => void
@@ -300,13 +216,22 @@ function ProviderDialog({
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
   const [feedback, setFeedback] = useState<string>()
+  // The answer appears below the buttons, on a long form outside the visible part.
+  const outcome = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (feedback) outcome.current?.scrollIntoView({ block: 'nearest' })
+  }, [feedback])
   const parsed = payload(kind, item?.version ?? 0, draft)
   const edit = (change: Partial<Draft>) => {
     setDraft({ ...draft, ...change })
     setDirty(true)
     setFeedback(undefined)
   }
-  function run(request: () => Promise<ProviderResult>, done: Label, after?: () => void) {
+  function run(
+    request: () => Promise<ProviderResult>,
+    done: (settings: ProviderSettings) => Label,
+    after?: () => void,
+  ) {
     setBusy(true)
     setFeedback(undefined)
     request()
@@ -319,7 +244,7 @@ function ProviderDialog({
         stored(result.settings)
         setDirty(false)
         setDraft((value) => ({ ...value, secret: '' }))
-        setFeedback(t(done))
+        setFeedback(t(done(result.settings)))
         after?.()
       })
       .catch((error: unknown) => setFeedback(t(errorLabel(error))))
@@ -343,7 +268,7 @@ function ProviderDialog({
   const ai = kind !== 'dataforseo' && kind !== 'autocomplete'
   return (
     <Dialog
-      title={t(names[kind])}
+      title={t(providerNames[kind])}
       closeLabel={t('close')}
       close={() => {
         if (!busy) close()
@@ -356,7 +281,12 @@ function ProviderDialog({
           if (parsed.success)
             run(
               () => read(providers.$post({ json: parsed.data }, { headers }), ProviderResult),
-              kind === 'autocomplete' ? 'prvSavedRestart' : 'prvSaved',
+              ({ market: service = 'ready' }) =>
+                kind === 'autocomplete'
+                  ? 'prvSavedRestart'
+                  : kind === 'dataforseo' && service !== 'ready'
+                    ? 'adMarketSaved'
+                    : 'prvSaved',
             )
         }}
       >
@@ -408,7 +338,7 @@ function ProviderDialog({
             />
           )}
           {kind === 'dataforseo' && (
-            <fieldset>
+            <fieldset className="stack compact">
               <legend>{t('prvModules')}</legend>
               <Check
                 label={t('prvKeywords')}
@@ -508,7 +438,16 @@ function ProviderDialog({
             </Button>
           </div>
           {item && <p className="hint">{t('prvTestFree')}</p>}
-          <p role="status">{feedback}</p>
+          <div ref={outcome} className="stack compact">
+            <p role="status">{feedback}</p>
+            <MarketNotice
+              market={market}
+              busy={busy}
+              refresh={() => {
+                reload().catch(() => undefined)
+              }}
+            />
+          </div>
         </fieldset>
       </form>
       {confirm && item && (
@@ -532,7 +471,7 @@ function ProviderDialog({
                       ),
                       ProviderResult,
                     ),
-                  'prvRemoved',
+                  () => 'prvRemoved',
                   close,
                 )
               }}

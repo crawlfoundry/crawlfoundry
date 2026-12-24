@@ -11,21 +11,20 @@ import {
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { usePoolApi } from './competitors-data.ts'
-import { sharedTop10, sameSite, entityRow } from './domain-view-data.ts'
+import { sharedTop10, sameSite } from './domain-view-data.ts'
 import { Diverge, Stack, CellBar } from './domain-view-charts.tsx'
 import {
   AllLink,
   Bar,
   Card,
-  FullList,
   Missing,
   Renew,
   Table,
   useChosen,
-  useOpenList,
   usePickColumn,
 } from './domain-view-parts.tsx'
 import type { Shared } from './domain-view-model.ts'
+import { useWindow } from './domain-view-open.ts'
 
 type Rival = Shared['rivals'][number]
 type View = 'shared' | 'winners' | 'leaders'
@@ -33,7 +32,7 @@ type PoolTarget = 'confirmed' | 'suggested' | 'hidden'
 
 // Puts hosts into a state of the competitor pool, the one source of the
 // comparison: confirmed hosts are compared, hidden ones never show.
-function usePoolChange(shared: Shared, done?: () => void) {
+export function usePoolChange(shared: Shared, done?: () => void) {
   const pool = usePoolApi()
   const { run, pending, problem } = useCommand('domain-view-pool')
   const change = (domains: string[], state: PoolTarget) =>
@@ -103,22 +102,15 @@ function CompareTools({
   )
 }
 
-// Organic competitors with their place in the comparison and three readings.
-export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
+// Columns of a competitor: one reading each in the card, side by side in the
+// window.
+export function useRivalColumns(
+  shared: Shared,
+  change: (domains: string[], state: PoolTarget) => void,
+  pending: boolean,
+) {
   const { t, site, openSite, search } = usePage()
-  const chosen = useChosen()
-  const { change, pending, problem } = usePoolChange(shared, chosen.clear)
-  const [view, setView] = useState<View>('shared')
-  const openList = useOpenList()
   const all = shared.rivals.filter((r) => shared.poolOf(r.domain) !== 'hidden')
-  const rows = all.slice(0, 8)
-  const pick = usePickColumn<Rival>(
-    chosen,
-    rows.map((r) => r.domain),
-    (r) => r.domain,
-    (r) => r.domain,
-  )
-  if (!all.length) return <Missing shared={shared} block="rivals" title={t('dvRivals')} span={span} />
   const { fmt } = shared
   const duel = (rival: string) =>
     openSite(site, '/domains', { cpView: 'duel', cpA: shared.domain, cpB: rival, zeit: search.zeit })
@@ -218,13 +210,8 @@ export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
       )
     },
   }
-  const byView: Record<View, Column<Rival>[]> = {
-    shared: [sharedCell],
-    winners: [swingCell],
-    leaders: [leadCell],
-  }
   // The full list shows every reading side by side.
-  const fullColumns: Column<Rival>[] = [
+  const full: Column<Rival>[] = [
     domainCell,
     sharedCell,
     {
@@ -252,6 +239,31 @@ export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
     },
     fullCompareCell,
   ]
+  const views: Record<View, Column<Rival>> = {
+    shared: sharedCell,
+    winners: swingCell,
+    leaders: leadCell,
+  }
+  return { duel, full, card: (view: View) => [domainCell, views[view], compareCell] }
+}
+
+// Organic competitors with their place in the comparison and three readings.
+export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
+  const { t } = usePage()
+  const chosen = useChosen()
+  const { change, pending, problem } = usePoolChange(shared, chosen.clear)
+  const [view, setView] = useState<View>('shared')
+  const { duel, card } = useRivalColumns(shared, change, pending)
+  const { open } = useWindow()
+  const all = shared.rivals.filter((r) => shared.poolOf(r.domain) !== 'hidden')
+  const rows = all.slice(0, 8)
+  const pick = usePickColumn<Rival>(
+    chosen,
+    rows.map((r) => r.domain),
+    (r) => r.domain,
+    (r) => r.domain,
+  )
+  if (!all.length) return <Missing shared={shared} block="rivals" title={t('dvRivals')} span={span} />
   const actions: SelectionAction[] = [
     ...(shared.own
       ? [
@@ -302,13 +314,13 @@ export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
           ]}
         />
       }
-      foot={<AllLink count={all.length} open={() => openList('rivals')} />}
+      foot={<AllLink count={all.length} open={() => open({ kind: 'rivals' })} />}
     >
       {problem}
       <Table
         caption={t('dvRivals')}
         rows={rows}
-        columns={[pick, domainCell, ...byView[view], compareCell]}
+        columns={shared.canManagePool ? [pick, ...card(view)] : card(view)}
         identify={(r) => r.domain}
       />
       {/* The axis note keeps its room in every view, so the card never moves. */}
@@ -320,27 +332,6 @@ export function RivalsCard({ shared, span }: { shared: Shared; span: 5 | 12 }) {
         <span>{t('dvGaining')}</span>
       </div>
       <Bar chosen={chosen} actions={actions} />
-      <FullList
-        shared={shared}
-        list="rivals"
-        title={t('dvRivals')}
-        server={{
-          kind: 'rival',
-          read: (e) => entityRow<Rival>(e),
-          sorts: {
-            domain: 'key',
-            shared: 'shared',
-            traffic: 'traffic',
-            keywords: 'keywords',
-            avg: 'position',
-          },
-          state: 'current',
-        }}
-        columns={fullColumns}
-        fallback="-shared"
-        identify={(r) => r.domain}
-        dialog
-      />
     </Card>
   )
 }

@@ -37,7 +37,8 @@ function matomoResponse(request: ProviderRequest, moved: boolean) {
       continue
     }
     assert.equal(input.get('idSite'), '17')
-    assert.equal(input.get('segment'), 'pageUrl=^https://' + host + '/,pageUrl=^http://' + host + '/')
+    const [address, referrers] = input.get('segment')?.split(';') ?? []
+    assert.equal(address, 'pageUrl=^https://' + host + '/,pageUrl=^http://' + host + '/')
     const end = input.get('date')?.split(',')[1] ?? ''
     const prior = !!end && end < last
     const values = {
@@ -46,6 +47,25 @@ function matomoResponse(request: ProviderRequest, moved: boolean) {
       bounce_count: 1,
       sum_visit_length: 300,
       sum_daily_nb_uniq_visitors: 4,
+    }
+    if (referrers) {
+      assert.ok(referrers.split(',').includes('referrerName==' + encodeURIComponent('Meta AI')))
+      if (method === 'API.get')
+        rows.push(
+          input.get('period') === 'range' ? { nb_visits: prior ? 2 : 5 } : { [end]: { nb_visits: 5 } },
+        )
+      else if (method === 'Referrers.getAll')
+        rows.push([
+          { label: 'ChatGPT', nb_visits: prior ? 1 : 3 },
+          { label: 'perplexity.ai', nb_visits: 1 },
+          { label: 'private', nb_visits: 1 },
+        ])
+      else
+        rows.push([
+          { url: path, entry_nb_visits: prior ? 2 : 4 },
+          { url: '/' + token, entry_nb_visits: 1 },
+        ])
+      continue
     }
     switch (method) {
       case 'API.get':
@@ -120,13 +140,30 @@ function plausibleResponse(request: ProviderRequest, moved: boolean) {
     })
     .parse(JSON.parse(request.body ?? ''))
   assert.equal(payload.site_id, host)
-  assert.deepEqual(payload.filters, [['is', 'event:hostname', [host]]])
+  const [hostname, source, ...others] = z.array(z.unknown()).parse(payload.filters)
+  assert.deepEqual([hostname, others], [['is', 'event:hostname', [host]], []])
   const end = payload.date_range[1] ?? ''
   const prior = !!end && end < last
   const dimension = payload.dimensions?.[0]
   const totals = [prior ? 2 : 3, 4, 8, 25, 75]
   const group = (value: string) => ({ dimensions: [value], metrics: [prior ? 1 : 2] })
   function rows() {
+    if (source) {
+      assert.deepEqual(payload.metrics, ['visits'])
+      const [operator, field, names] = z
+        .tuple([z.string(), z.string(), z.array(z.string())])
+        .parse(source)
+      assert.deepEqual([operator, field], ['is', 'visit:source'])
+      assert.ok(names.includes('ChatGPT') && names.includes('chatgpt.com'))
+      const row = (value: string, count: number) => ({ dimensions: [value], metrics: [count] })
+      if (dimension === 'time:day') return [row(end, 5)]
+      if (dimension === 'visit:source')
+        return prior
+          ? [row('ChatGPT', 2)]
+          : [row('ChatGPT', 3), row('Perplexity', 1), row('chatgpt.com', 1)]
+      assert.equal(dimension, 'visit:entry_page')
+      return [row(path, prior ? 2 : 4), row('/' + token, 1)]
+    }
     switch (dimension) {
       case 'time:day':
         assert.deepEqual(payload.pagination, {
@@ -182,6 +219,18 @@ function cloudflareResponse(request: ProviderRequest, moved: boolean) {
       return {
         totals: [metrics],
         daily: [{ ...metrics, dimensions: { value: day } }],
+      }
+    }
+    if (query.includes('refererHost_in:')) {
+      assert.ok(query.includes('"chatgpt.com","www.chatgpt.com"'))
+      const visits = (value: string, n: number) => ({ ...entry(value, n + 1), sum: { visits: n } })
+      const day = new Date(Date.parse(end) - 86400000).toISOString().slice(0, 10)
+      return {
+        sources: prior
+          ? [visits('chatgpt.com', 2)]
+          : [visits('chatgpt.com', 4), visits('www.perplexity.ai', 1)],
+        pages: [visits(path, prior ? 2 : 4), visits('/' + token, 1)],
+        days: [visits(day, prior ? 2 : 5)],
       }
     }
     if (query.includes('recent:')) {

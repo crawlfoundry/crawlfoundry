@@ -1,0 +1,272 @@
+import { sql, type SQL } from 'drizzle-orm'
+import { z } from 'zod'
+import {
+  CheckAccepted,
+  CheckEntry,
+  CheckList,
+  CheckPage,
+  CheckQuote,
+  CheckStock,
+  type CheckKind,
+  type CheckModule,
+} from '@crawlfoundry/contracts/domain-checks'
+import type { Tx } from './connection.ts'
+
+// Access is decided inside the functions, from the session and the organization.
+// Someone without access gets the same answer as for a check that does not exist.
+async function value(tx: Tx, query: SQL) {
+  return (await tx.execute<{ value: unknown }>(query)).rows[0]?.value ?? null
+}
+
+export type Subject = {
+  kind: CheckKind
+  domain: string | null
+  market: string
+  scope: { modules: { module: string }[] } & Record<string, unknown>
+  simulated: boolean
+  // Only for a question inside the area of a customer. The server fills it.
+  site?: string
+}
+export async function stock(tx: Tx, team: string, subject: Subject) {
+  const modules = subject.kind === 'links' ? subject.scope.modules.map((item) => item.module) : []
+  const current = await value(
+    tx,
+    sql`SELECT data.current_check(${team},${JSON.stringify(subject)}::jsonb) AS value`,
+  )
+  const websites: Record<string, unknown> = {}
+  for (const module of modules) {
+    const found = await value(
+      tx,
+      sql`SELECT data.reusable_delivery(${team},${subject.domain},${module},${subject.simulated}) AS value`,
+    )
+    if (found) websites[module] = found
+  }
+  return CheckStock.parse({ current, websites })
+}
+// The offer of purchaseOffer, frozen together with what it buys.
+export type CheckTerms = {
+  payer: 'operator' | 'wallet'
+  channel: 'selfhost' | 'cloud'
+  scope: string
+  priceVersion: number
+  eurPerUsd: string
+  externalUsd: string
+  maximumCents: number
+  // Only for an own supplier account: the most it may spend a day.
+  dailyCents?: number
+  expiresAt: number
+  extends?: number
+  reuse?: CheckModule[]
+}
+export async function quote(tx: Tx, team: string, subject: Subject, offer: CheckTerms) {
+  const input = JSON.stringify(subject)
+  return CheckQuote.parse(
+    await value(
+      tx,
+      sql`SELECT jobs.quote_check(${team},${input}::jsonb,${JSON.stringify(offer)}::jsonb) AS value`,
+    ),
+  )
+}
+const Terms = z.strictObject({
+  mayBuy: z.boolean(),
+  availableCents: z.int().nullable(),
+  blocked: CheckQuote.shape.blocked,
+})
+export async function terms(tx: Tx, team: string, kind: CheckKind, channel: string, scope: string) {
+  return Terms.parse(
+    await value(tx, sql`SELECT jobs.check_terms(${team},${kind},${channel},${scope}) AS value`),
+  )
+}
+// The scope of the account in use now. Another one than that of the offer is a conflict.
+export async function accept(
+  tx: Tx,
+  team: string,
+  order: string,
+  cents: number,
+  version: number,
+  scope: string | null,
+) {
+  return CheckAccepted.parse(
+    await value(
+      tx,
+      sql`SELECT jobs.accept_check(${team},${order},${cents},${version},${scope}) AS value`,
+    ),
+  )
+}
+export async function stop(tx: Tx, team: string, number: number) {
+  return z
+    .boolean()
+    .nullable()
+    .parse(await value(tx, sql`SELECT jobs.stop_check(${team},${number}) AS value`))
+}
+// With a website: only the questions asked there. Without: the checks of the tools.
+export async function list(
+  tx: Tx,
+  team: string,
+  page: number,
+  {
+    site = null,
+    kind = null,
+    number = null,
+    size = 25,
+  }: { site?: string | null; kind?: CheckKind | null; number?: number | null; size?: number } = {},
+) {
+  const found = await value(
+    tx,
+    sql`SELECT data.list_checks(${team},${size},${(page - 1) * size},${site},${kind},${number}) AS value`,
+  )
+  // Whoever may not use the tools here gets no list at all.
+  if (found === null) return null
+  const { items, total } = z
+    .object({ total: z.int(), items: z.array(z.object({ number: z.int() }).loose()) })
+    .parse(found)
+  const numbers = items.map((item) => item.number)
+  const costs = numbers.length
+    ? z
+        .record(z.string(), CheckEntry.shape.cost)
+        .parse(
+          await value(
+            tx,
+            sql`SELECT jobs.check_costs(${team},${sql.param(numbers)}::integer[]) AS value`,
+          ),
+        )
+    : {}
+  return CheckList.parse({
+    organizationId: team,
+    total,
+    items: items.map((item) => ({ ...item, cost: costs[item.number] ?? null })),
+  })
+}
+export async function readPage(tx: Tx, team: string, number: number, module: string, page: number) {
+  return CheckPage.nullable().parse(
+    await value(tx, sql`SELECT data.read_check_page(${team},${number},${module},${page}) AS value`),
+  )
+}
+export async function remove(tx: Tx, team: string, number: number) {
+  return z
+    .boolean()
+    .nullable()
+    .parse(await value(tx, sql`SELECT data.remove_check(${team},${number}) AS value`))
+}
+
+export async function adopt(tx: Tx, team: string, number: number, site: string) {
+  return z
+    .int()
+    .nullable()
+    .parse(await value(tx, sql`SELECT data.adopt_check(${team},${number},${site}) AS value`))
+}
+
+// ---- Worker ----
+const amount = z.string().regex(/^\d+(\.\d+)?$/)
+const Order = z.strictObject({
+  id: z.uuid(),
+  state: z.enum(['quoted', 'accepted', 'settled']),
+  kind: z.enum(['links', 'mentions', 'brand', 'prompt']),
+  input: z.record(z.string(), z.unknown()),
+  scope: z.string(),
+  channel: z.string(),
+  simulated: z.boolean(),
+  externalUsd: amount,
+  acceptedAt: z.int().nullable(),
+  stopped: z.boolean(),
+  check: z.uuid().nullable(),
+  calls: z.array(
+    z.strictObject({
+      id: z.uuid(),
+      module: z.string(),
+      step: z.int(),
+      state: z.enum(['sent', 'stored', 'refused', 'unresolved']),
+      sentAt: z.int(),
+      usd: amount,
+    }),
+  ),
+  pages: z.array(
+    z.strictObject({
+      module: z.string(),
+      page: z.int(),
+      rows: z.int(),
+      total: z.int().nullable(),
+      cursor: z.string().nullable(),
+    }),
+  ),
+})
+export async function openOrders(tx: Tx, size = 20) {
+  return (
+    await tx.execute<{ id: string }>(sql`SELECT x AS id FROM jobs.open_checks(${size}) x`)
+  ).rows.map((row) => row.id)
+}
+export async function readOrder(tx: Tx, order: string) {
+  return Order.nullable().parse(await value(tx, sql`SELECT jobs.read_check_order(${order}) AS value`))
+}
+const Send = z.discriminatedUnion('state', [
+  z.strictObject({ state: z.literal('send'), id: z.uuid() }),
+  z.strictObject({
+    state: z.enum(['closed', 'cancelled', 'expired', 'sent', 'wait', 'access', 'ceiling', 'blocked']),
+  }),
+])
+// Commit this before the request leaves. Only 'send' allows one.
+export async function send(
+  tx: Tx,
+  order: string,
+  module: string,
+  step: number,
+  usd: string,
+  mark: string,
+) {
+  return Send.parse(
+    await value(
+      tx,
+      sql`SELECT jobs.send_check(${order},${module},${step},${usd}::numeric,${mark}) AS value`,
+    ),
+  )
+}
+export type StoredPage = {
+  body: Record<string, unknown>
+  rows: number
+  total: number | null
+  cursor?: string
+  figures?: Record<string, unknown>
+}
+export async function receive(
+  tx: Tx,
+  call: string,
+  usd: string,
+  task: string | null,
+  page: StoredPage | null,
+) {
+  return z
+    .boolean()
+    .parse(
+      await value(
+        tx,
+        sql`SELECT jobs.receive_check(${call},${usd}::numeric,${task},${page && JSON.stringify(page)}::jsonb) AS value`,
+      ),
+    )
+}
+// Null while an answer is still open.
+export async function settle(
+  tx: Tx,
+  order: string,
+  outcome: 'complete' | 'partial' | 'failed' | 'cancelled',
+  reason: string | null,
+) {
+  return z
+    .int()
+    .nullable()
+    .parse(await value(tx, sql`SELECT jobs.settle_check(${order},${outcome},${reason}) AS value`))
+}
+// The stored answers of a brand check, for the one request that reads them.
+export async function answers(tx: Tx, order: string) {
+  return z
+    .array(z.strictObject({ module: z.string(), body: z.record(z.string(), z.unknown()) }))
+    .parse(await value(tx, sql`SELECT jobs.check_answers(${order}) AS value`))
+}
+const Notice = z
+  .strictObject({ reason: z.string(), day: z.iso.date(), operator: z.string().max(254).nullable() })
+  .nullable()
+export async function notice(tx: Tx, order: string, reason: string) {
+  return Notice.parse(await value(tx, sql`SELECT jobs.check_notice(${order},${reason}) AS value`))
+}
+export async function maintain(tx: Tx) {
+  return z.int().parse(await value(tx, sql`SELECT data.maintain_checks() AS value`))
+}

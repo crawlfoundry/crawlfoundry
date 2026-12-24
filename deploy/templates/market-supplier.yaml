@@ -19,6 +19,7 @@ services:
     mem_limit: 384m
     environment:
       CF_TASK: market
+      CF_SUGGESTION_SOURCE: ${CF_SUGGESTION_SOURCE:-}
       CF_PROVIDER_SET: ${CF_PROVIDER_SET:?}
       CF_MARKET_SUPPLIER: ${CF_PROVIDER_SET:?}
       CF_ORIGIN: ${CF_ORIGIN:?}
@@ -36,7 +37,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-    stop_grace_period: 30s
+    stop_grace_period: 75s
     logging:
       driver: local
       options: { max-size: '10m', max-file: '3' }

@@ -5,6 +5,7 @@ import { z } from 'zod'
 import { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import type { PgBoss } from 'pg-boss'
 import { schemaLevel } from './history.ts'
+import { marketApplication } from './market-wait.ts'
 import { connectQueue } from './queue.ts'
 import { reportDatabase } from './log.ts'
 
@@ -19,6 +20,10 @@ type ConnectionOptions = {
   epoch: string
   policy: string
   size?: number
+  // The market service names its connections, see marketRunning.
+  task?: 'market'
+  // Set where purchases run in a service of their own, not in this process.
+  marketService?: 'configured' | 'missing'
   onError?: (error: Error) => void
 }
 export type Database = {
@@ -26,6 +31,7 @@ export type Database = {
   // A single provider authorization can span both snapshots of a module query.
   readonly prepareRead?: () => Promise<Database['read']>
   readonly installationEpoch?: string
+  readonly marketService?: 'configured' | 'missing'
   entry: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>
   read: <T>(actor: Principal, run: (tx: Tx) => Promise<T>) => Promise<T>
   write: <T>(actor: Principal, run: (tx: Tx, queue: PgBoss) => Promise<T>) => Promise<T>
@@ -87,7 +93,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
   const pool = new Pool({
     connectionString: url,
     max: options.size ?? (role === 'app' ? 16 : 6),
-    application_name: 'cf-' + role,
+    application_name: options.task === 'market' ? marketApplication : 'cf-' + role,
     connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 20000,
     statement_timeout: 20000,
@@ -140,6 +146,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
   return {
     serviceMode,
     installationEpoch: epoch,
+    ...(options.marketService && { marketService: options.marketService }),
     entry: async (callback) => {
       if (role !== 'app') throw new StorageError('forbidden')
       return db.transaction(async (tx) => {

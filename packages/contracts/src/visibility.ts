@@ -185,6 +185,8 @@ export const VisibilityOffer = z
     // operator's limit instead.
     payer: z.literal('operator').optional(),
     externalMaximumCents: cents.optional(),
+    // Asked and billed through this account instead of the maker's own API.
+    via: z.enum(['openrouter', 'connect']).optional(),
     validUntil: z.int().positive().optional(),
   })
   .refine((o) =>
@@ -200,6 +202,73 @@ export const VisibilityOffer = z
       : o.maximumCents === 0 && o.provider === 'local' && o.payer === undefined,
   )
 export type VisibilityOffer = z.infer<typeof VisibilityOffer>
+
+// The price a member agreed to for the schedule of a website. The server writes it from the
+// offers of the moment. Micros are millionths of a euro and contain the markup of the channel.
+const micros = z.int().nonnegative().max(1_000_000_000)
+export const VisibilityTerms = z.strictObject({
+  payer: z.enum(['operator', 'wallet']),
+  priceVersion,
+  markup: z.number().min(1).max(100),
+  lines: z
+    .array(
+      z.strictObject({
+        provider: VisibilityProvider,
+        model: Answer.shape.model,
+        estimatedMicros: micros,
+        maximumMicros: micros,
+      }),
+    )
+    .min(1)
+    .max(8),
+})
+export type VisibilityTerms = z.infer<typeof VisibilityTerms>
+// The approval of a schedule. totalCents limits all its runs from agreedAt until its end date
+// (jobs.admit_automation_visibility). Null when every answer is free.
+export const VisibilityConsent = VisibilityTerms.extend({
+  agreedAt: z.int().positive(),
+  totalCents: z.int().positive().nullable(),
+})
+export type VisibilityConsent = z.infer<typeof VisibilityConsent>
+
+// One run is rounded to cents once. need: the expected cost plus one answer at its maximum, the
+// smallest limit that can cover the run. whole: every answer at its maximum.
+export function visibilityRunCents(
+  lines: readonly Pick<VisibilityTerms['lines'][number], 'estimatedMicros' | 'maximumMicros'>[],
+  questions: number,
+) {
+  const each = lines.reduce((sum, line) => sum + line.estimatedMicros, 0)
+  const top = Math.max(0, ...lines.map((line) => line.maximumMicros))
+  const whole = Math.ceil(
+    (lines.reduce((sum, line) => sum + line.maximumMicros, 0) * questions) / 10_000,
+  )
+  const upTo = (micros: number) => Math.min(whole, Math.ceil(micros / 10_000))
+  return {
+    estimated: Math.ceil((each * questions) / 10_000),
+    need: upTo(each * questions + top),
+    // A quarter more than expected, so dearer answers do not leave gaps.
+    advised: upTo(each * questions * 1.25 + top),
+    whole,
+  }
+}
+// Answers of Google and of the models are two orders at Crawl Foundry. Each is rounded up to a cent on
+// its own. Same rule as billing.connect_rounding.
+export function answerRounding(lines: readonly Pick<VisibilityOffer, 'provider' | 'via'>[]) {
+  const google = lines
+    .filter((line) => line.via === 'connect')
+    .map((l) => l.provider.startsWith('google_'))
+  return google.includes(true) && google.includes(false) ? 1 : 0
+}
+// How many questions a confirmed limit covers. Same rule as jobs.admit_automation_visibility.
+export function questionsWithin(lines: Parameters<typeof visibilityRunCents>[0], limitCents: number) {
+  const each = lines.reduce((sum, line) => sum + line.estimatedMicros, 0)
+  const top = Math.max(0, ...lines.map((line) => line.maximumMicros))
+  const limit = limitCents * 10_000
+  if (top > limit) return 0
+  if (!each) return promptLimit
+  const whole = lines.reduce((sum, line) => sum + line.maximumMicros, 0)
+  return Math.min(promptLimit, Math.max(Math.floor((limit - top) / each), Math.floor(limit / whole)))
+}
 
 export const VisibilityPlan = z.strictObject({
   version: z.uuid(),
@@ -254,7 +323,7 @@ export const VisibilityQuote = z.strictObject({
   eurPerUsd: DecimalAmount.nullable(),
   priceVersion: priceVersion.nullable(),
   availableCents: cents,
-  dailyRemainingCents: cents.nullable(),
+  limitRemainingCents: cents.nullable(),
   affordable: z.boolean(),
 })
 export type VisibilityQuote = z.infer<typeof VisibilityQuote>
@@ -282,6 +351,8 @@ export const ExplorationProviderResult = z.strictObject({
   maximumCents: cents,
   chargedCents: cents.nullable(),
   actualUsd: DecimalAmount.nullable(),
+  // Paid from the balance at Crawl Foundry. Results from before have no such field.
+  via: z.literal('connect').optional(),
 })
 export type ExplorationProviderResult = z.infer<typeof ExplorationProviderResult>
 
@@ -308,7 +379,7 @@ export type Exploration = z.infer<typeof Exploration>
 export const VisibilityWallet = z.strictObject({
   availableCents: cents,
   priceVersion,
-  dailyRemainingCents: cents.nullable(),
+  limitRemainingCents: cents.nullable(),
 })
 export type VisibilityWallet = z.infer<typeof VisibilityWallet>
 
@@ -324,6 +395,8 @@ export const VisibilityState = z.strictObject({
   prompt: DocumentId.nullable(),
   version: Revision,
   canManage: z.boolean(),
+  // One answer is a purchase. Only manage plans repeated ones.
+  canBuy: z.boolean(),
   offer: VisibilityOffer.nullable(),
   offers: z.array(VisibilityOffer).max(8),
   wallet: VisibilityWallet,

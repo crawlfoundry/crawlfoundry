@@ -3,13 +3,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
 import { platformModels } from '@crawlfoundry/core/agent-loop'
-import { migrate } from '@crawlfoundry/database/migrate'
 import { maintain, Maintenance } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { sellerDocuments, sellerTerms } from '../agent-contract.ts'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { cloudBank } from '../cloud-funding.ts'
 
 await test('only an exact Cloud model and three distinct private originals can form a seller command', () => {
@@ -69,10 +67,8 @@ await test('only an exact Cloud model and three distinct private originals can f
 })
 
 await test('the installation operator can grant and revoke one scoped Cloud seller approval only alongside funding', async () => {
-  await using pg = await disposablePostgres()
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  await migrate(urls.migrate, epoch, policy, { serviceMode: 'cloud' })
+  await using pg = await sharedPostgres()
+  const { urls, epoch } = await pg.live('cloud')
   const { a, b, owner, org, foreignOrg } = await seed(urls.migrate, epoch)
   const bank = cloudBank(urls.migrate, {
     organization: org,

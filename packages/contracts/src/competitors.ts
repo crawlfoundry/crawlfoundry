@@ -6,6 +6,7 @@ import { MarketPreviewId } from './market-orders.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Period, RankingFilter } from './rankings.ts'
 import { WebsiteDomain } from './settings.ts'
+import { MarketDomain } from './market-domain.ts'
 
 // One competitor pool per website (docs/competitors.md). Rankings, the
 // competitor analysis and keyword research read and write the same entries.
@@ -243,15 +244,15 @@ export const AnalysisModule = z.enum([
 export type AnalysisModule = z.infer<typeof AnalysisModule>
 export const PriceQuery = z.strictObject({
   domains: z
-    .array(WebsiteDomain)
+    .array(MarketDomain)
     .min(1)
     .max(poolLimit + 1),
   // Keyword and link gaps: what the rival has and the domain lacks, one module per pair.
   gaps: z
     .array(
       z.strictObject({
-        domain: WebsiteDomain,
-        rival: WebsiteDomain,
+        domain: MarketDomain,
+        rival: MarketDomain,
         module: z.enum(['gap', 'linkGap']).default('linkGap'),
       }),
     )
@@ -288,6 +289,17 @@ export const directPurchaseCents = 10
 export function poolHost(domain: string) {
   return domain.toLowerCase().replace(/^www\./, '')
 }
+
+// A brand name the product already knows for a domain, offered in the competitor
+// dialog. Stored data only, never a paid request and never derived from the domain.
+export const BrandQuery = z.strictObject({ domain: WebsiteDomain })
+export type BrandQuery = z.infer<typeof BrandQuery>
+export const KnownBrand = z.strictObject({
+  workspaceId: WorkspaceId,
+  domain: WebsiteDomain,
+  name: z.string().trim().min(1).max(80).nullable(),
+})
+export type KnownBrand = z.infer<typeof KnownBrand>
 
 // Platforms are no competitors: social networks, video and image sites,
 // marketplaces, directories and encyclopedias. Subdomains count as well.

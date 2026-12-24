@@ -26,7 +26,9 @@ export function toolGroup(
       outputSchema,
       annotations,
     }
-    const validate = (raw: unknown) => input(inputSchema, raw)
+    // Clients may omit arguments for tools whose schema declares no fields.
+    const validate = (raw: unknown) =>
+      input(inputSchema, raw === undefined && Object.keys(inputSchema.shape).length === 0 ? {} : raw)
     function register(server: McpServer, db: Database, actor: Principal) {
       return server.registerTool<z.ZodObject, z.ZodObject>(name, config, async (args: unknown) => {
         try {

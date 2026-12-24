@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type {
+  AutomationRunId,
   AutomationToolKind,
   NotificationBundling,
   NotificationEvent,
@@ -10,6 +11,7 @@ import type {
 } from '@crawlfoundry/contracts/automation'
 import type { Keyword } from '@crawlfoundry/contracts/keywords'
 import { OrderId, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { visibilityRunCents } from '@crawlfoundry/contracts/visibility'
 import { automation, bind, type Database, type Scope, type Tx } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import {
@@ -20,6 +22,9 @@ import {
   zonedParts,
   zonedWallClockToUtcMs,
 } from './automation-schedule.ts'
+import { alertText, evaluateAlert, lowBudget } from './automation-alerts.ts'
+import { linkEstimate, linkPlans, type MarketLookup } from './automation-links.ts'
+import { visibilityEstimate, type VisibilityLookup } from './automation-visibility.ts'
 import { basis, preparePlan, purchaseKey } from './keyword-quote.ts'
 import { ceilingCents } from './pricing.ts'
 
@@ -64,6 +69,8 @@ export async function estimateScopeCost(
   toolKind: AutomationToolKind,
   config: ScheduleScope,
   rates: RateCard | undefined,
+  getMarket?: MarketLookup,
+  getVisibility?: VisibilityLookup,
 ): Promise<EstimateOutcome> {
   if (toolKind === 'audit' || toolKind === 'reports') {
     return {
@@ -98,11 +105,34 @@ export async function estimateScopeCost(
     }
   }
 
-  const nominal: Record<Exclude<AutomationToolKind, 'audit' | 'tracking' | 'reports'>, number> = {
+  if (toolKind === 'links') {
+    const plan = await linkEstimate(tx, scope, getMarket)
+    return {
+      estimatedRunCents: plan?.maximumCents ?? 0,
+      itemCount: plan?.rows ?? 0,
+      cachedCount: 0,
+      priceValidUntil: plan?.validUntil ?? null,
+      rateVersion: plan?.priceVersion ?? null,
+    }
+  }
+
+  if (config.kind === 'visibility') {
+    const { terms, questions } = await visibilityEstimate(tx, scope, config, getVisibility)
+    return {
+      estimatedRunCents: terms ? visibilityRunCents(terms.lines, questions).estimated : 0,
+      itemCount: questions * config.providers.length,
+      cachedCount: 0,
+      priceValidUntil: null,
+      rateVersion: terms?.priceVersion ?? null,
+    }
+  }
+
+  const nominal: Record<
+    Exclude<AutomationToolKind, 'audit' | 'tracking' | 'reports' | 'links' | 'visibility'>,
+    number
+  > = {
     competitors: 250,
     market: 450,
-    links: 350,
-    visibility: 150,
   }
   return {
     estimatedRunCents: nominal[toolKind as keyof typeof nominal] ?? 0,
@@ -172,15 +202,25 @@ async function emitForDecision(
   message: string,
   detail: Record<string, unknown> | null,
   nowMs: number,
+  // What happened, the same after a retry. One mail per person, event and occasion.
+  occasion: string,
   timeZone = 'Europe/Berlin',
   // A paused schedule must reach someone even when its creator lost access.
   reachReaders = false,
+  // A limit answers only to the rule that set it.
+  onlyRule?: string,
 ) {
   const ctx = await automation.notificationContext(tx, scheduleId)
   if (!ctx) return
   let delivered = 0
 
-  const matchingRules = ctx.rules.filter((r) => r.enabled && r.event === event)
+  const matchingRules = ctx.rules.filter(
+    (r) => r.enabled && r.event === event && (!onlyRule || r.id === onlyRule),
+  )
+  // The rule was switched off since the run was read, or the member wants no such message.
+  // Only an event nobody has decided about still reaches the creator.
+  const off = onlyRule !== undefined || ctx.rules.some((r) => r.event === event)
+  if (off && !matchingRules.length && !reachReaders) return
   const recipientsFallback = ctx.createdBy
   // memberEmails only lists members who may still read this website.
   const allowed = (userId: string) => Object.hasOwn(ctx.memberEmails, userId)
@@ -220,7 +260,7 @@ async function emitForDecision(
       const email = wantsEmail ? ctx.memberEmails[userId] : undefined
       if (email && target.bundling === 'immediate') {
         const res = await automation.enqueueAutomationMail(tx, queue, {
-          key: `auto:${scheduleId}:${event}:${userId}:${nowMs}`,
+          key: `auto:${occasion}:${event}:${userId}`,
           to: email,
           subject: `[CrawlFoundry] ${title}`,
           text: `${message}\n\nWebsite: ${ctx.domain}\nZeitplan: ${ctx.scheduleName}`,
@@ -276,6 +316,8 @@ function claimSummary(claim: automation.ClaimResult) {
     claim.decision === 'admit_audit' ||
     claim.decision === 'admit_site_crawl' ||
     claim.decision === 'admit_tracking' ||
+    claim.decision === 'admit_links' ||
+    claim.decision === 'admit_visibility' ||
     claim.decision === 'admit_report'
   return {
     runId: claim.runId,
@@ -294,11 +336,29 @@ const reasonTexts: Record<string, string> = {
   creator_permission:
     'Die Person, die den Zeitplan angelegt hat, darf auf dieser Website keine Crawls mehr starten. Der Zeitplan ist pausiert.',
   crawl_limit: 'Das Tageslimit für Crawls dieser Website ist erreicht.',
+  no_price:
+    'Für diesen Abruf gibt es gerade keinen gültigen Preis. Prüfe den Anbieter in den Einstellungen.',
+  order_unresolved:
+    'Eine frühere Bestellung derselben Daten ist noch ungeklärt. Kläre sie unter Käufe, dann läuft der Zeitplan weiter.',
   crawler_offline: 'Der Crawler war zwei Stunden lang nicht erreichbar.',
   budget_counter_exceeded: 'Ein Crawl-Budget der Website oder des Kontos ist ausgeschöpft.',
   site_unavailable: 'Die Website kann nicht gecrawlt werden.',
   site_quota_exceeded: 'Das Monatskontingent dieser Website ist erreicht.',
   account_quota_exceeded: 'Das Monatskontingent des Kontos ist erreicht.',
+  no_prompts: 'Es gibt keine beobachteten Fragen mehr.',
+  no_answers:
+    'Kein Anbieter hat eine Antwort geliefert. Berechnet wurde nichts, was nicht geliefert wurde.',
+  removed: 'Der Lauf wurde entfernt.',
+  run_cap_exceeded:
+    'Der erwartete Preis liegt über dem Höchstbetrag je Lauf. Passe den Zeitplan an, dann läuft er weiter.',
+  month_cap_exceeded: 'Der Höchstbetrag für diesen Monat reicht für keinen vollständigen Lauf mehr.',
+  total_cap_exceeded:
+    'Der bestätigte Höchstbetrag insgesamt reicht für keinen vollständigen Lauf mehr. Bestätige den Zeitplan neu, dann läuft er weiter.',
+  price_changed: 'Die Preise haben sich geändert. Bestätige den Zeitplan mit den neuen Preisen.',
+  sale_closed:
+    'Der Verkauf für die gewählten Anbieter ist gerade gesperrt. Es wurde nichts berechnet. Sobald er wieder offen ist, läuft der Zeitplan weiter.',
+  denied: 'Das Guthaben oder ein Kostenlimit reicht nicht aus.',
+  permission: 'Der Bereich KI-Sichtbarkeit ist für diese Website ausgeschaltet.',
 }
 function reasonText(reason: string | null) {
   return (reason && reasonTexts[reason]) ?? `Grund: ${reason ?? 'unbekannt'}.`
@@ -306,18 +366,6 @@ function reasonText(reason: string | null) {
 
 // The rates for one workspace. Installation profiles derive a card per workspace.
 export type RateLookup = (s?: { site: string; org?: string; customer?: string }) => RateCard | undefined
-
-function thresholdBreached(
-  summary: Record<string, unknown> | null,
-  threshold: { metric: string; value: number } | null,
-): boolean {
-  if (!threshold || !summary) return false
-  if (threshold.metric === 'errors_min') {
-    const findings = typeof summary.findingCount === 'number' ? summary.findingCount : 0
-    return findings >= threshold.value
-  }
-  return false
-}
 
 // The ranking orders of one run: every keyword of the scope in orders of at most 100.
 async function trackingPlans(
@@ -366,6 +414,7 @@ export async function runSlot(
   nowMs: number,
   requester: Scope | null,
   getRates?: RateLookup,
+  getMarket?: MarketLookup,
 ) {
   // A planned date whose successor is already due was missed. It stays visible as a gap and
   // the schedule moves to the latest due date. Missed report editions keep their own rule.
@@ -385,7 +434,10 @@ export async function runSlot(
       return { decision: 'missed' as const }
     }
   }
-  const plans = await trackingPlans(tx, schedule, nowMs, getRates)
+  const plans =
+    schedule.toolKind === 'links'
+      ? await linkPlans(tx, schedule, nowMs, getMarket)
+      : await trackingPlans(tx, schedule, nowMs, getRates)
   const claim = await automation.claimAndAdmitSlot(tx, queue, schedule.id, slotAt, plans)
   if (!claim) throw new Fault('not_found')
 
@@ -413,11 +465,12 @@ export async function runSlot(
       tx,
       queue,
       schedule.id,
-      'threshold_reached',
+      'budget_low',
       `${schedule.name}: Kontingent erreicht`,
       `Geplante Ausführung wurde wegen Monatskontingent blockiert (${claim.reason}).`,
       { runId: claim.runId, reason: claim.reason },
       nowMs,
+      claim.runId,
       zone,
     )
   } else if (claim.decision === 'blocked_budget') {
@@ -427,9 +480,10 @@ export async function runSlot(
       schedule.id,
       'budget_low',
       `${schedule.name}: Kostenlimit oder Guthaben erreicht`,
-      `Geplante Ausführung wurde wegen Kostenlimit blockiert (${claim.reason}).`,
+      `Geplante Ausführung wurde nicht gestartet. ${reasonText(claim.reason)}`,
       { runId: claim.runId, reason: claim.reason },
       nowMs,
+      claim.runId,
       zone,
     )
   } else if (claim.decision === 'failed') {
@@ -442,6 +496,7 @@ export async function runSlot(
       `Geplante Ausführung konnte nicht gestartet werden. ${reasonText(claim.reason)}`,
       { runId: claim.runId, reason: claim.reason },
       nowMs,
+      claim.runId,
       zone,
       claim.reason === 'creator_permission',
     )
@@ -455,6 +510,7 @@ export async function runSlot(
       `Automatisierte Ausführung abgeschlossen.`,
       { runId: claim.runId, costCents: claim.costCents },
       nowMs,
+      claim.runId,
       zone,
     )
   }
@@ -468,6 +524,7 @@ async function plannerSlot(
   item: automation.DueSchedule,
   clock: () => number,
   getRates?: RateLookup,
+  getMarket?: MarketLookup,
 ) {
   const n = clock()
   if (item.nextRunAt > n) return
@@ -479,7 +536,7 @@ async function plannerSlot(
     return
   }
   try {
-    await db.process((tx) => runSlot(tx, db.queue, item, item.nextRunAt, n, null, getRates))
+    await db.process((tx) => runSlot(tx, db.queue, item, item.nextRunAt, n, null, getRates, getMarket))
   } catch (error) {
     const next = computeNextRunAt(item.rhythm, item.nextRunAt + 1, false)
     const closed = await automation.failSlot(db, item.id, item.nextRunAt, next, 'start_error')
@@ -491,10 +548,11 @@ export async function runAutomationPlannerTick(
   db: Database,
   getRates?: RateLookup,
   clock: () => number = Date.now,
+  getMarket?: MarketLookup,
 ) {
   const n = clock()
   const due = await automation.dueSchedules(db, n, 20)
-  for (const item of due) await plannerSlot(db, item, clock, getRates)
+  for (const item of due) await plannerSlot(db, item, clock, getRates, getMarket)
   return due.length
 }
 
@@ -520,101 +578,150 @@ export async function processAutomationDelivery(
   delivery: automation.AutomationDelivery,
   getRates?: RateLookup,
   clock: () => number = Date.now,
+  getMarket?: MarketLookup,
 ) {
   // Exactly the queued schedule and date, idempotent under the (schedule_id, slot_at) barrier.
   const item = await automation.dueSlot(db, delivery.scheduleId, delivery.slotAt, clock())
-  if (item?.toolKind === delivery.toolKind) await plannerSlot(db, item, clock, getRates)
+  if (item?.toolKind === delivery.toolKind) await plannerSlot(db, item, clock, getRates, getMarket)
+}
+
+const lowTexts = {
+  balance: 'Das Guthaben des Kontos ist fast aufgebraucht.',
+  cap: 'Das Monatslimit dieses Zeitplans ist zu mindestens 80 Prozent verbraucht.',
+  quota: 'Das Monatskontingent für geplante Site Audits ist zu mindestens 80 Prozent verbraucht.',
+}
+
+// All messages of one finished run in one transaction with its state. A restart either
+// finds the run untouched or done, so nothing is lost and nothing is sent twice.
+async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
+  await db.process(async (tx) => {
+    const facts = await automation.alertFacts(tx, runId)
+    if (!facts) return
+    const { scheduleId, scheduleName, status, rules } = facts
+    const send = (
+      event: NotificationEvent,
+      title: string,
+      message: string,
+      detail: Record<string, unknown> | null,
+      occasion: string = runId,
+      rule?: string,
+    ) =>
+      emitForDecision(
+        tx,
+        db.queue,
+        scheduleId,
+        event,
+        `${scheduleName}: ${title}`,
+        message,
+        detail,
+        nowMs,
+        occasion,
+        undefined,
+        false,
+        rule,
+      )
+    if (status === 'completed')
+      await send(
+        'finished',
+        'Lauf abgeschlossen',
+        `Automatisierter Lauf beendet (${facts.costCents ?? 0} Cent).` +
+          (facts.toolKind === 'links' && facts.summary?.complete !== true
+            ? ' Die Liste der verweisenden Domains ist nur ein Auszug. Verluste lassen sich damit nicht sicher erkennen.'
+            : ''),
+        facts.summary,
+      )
+    else
+      await send(
+        'failed',
+        'Lauf fehlgeschlagen',
+        `Automatisierter Lauf fehlgeschlagen (${facts.reason ?? 'unbekannt'}).`,
+        facts.summary,
+      )
+    for (const rule of rules) {
+      if (rule.event !== 'threshold_reached') continue
+      const alert = evaluateAlert(facts, rule.threshold)
+      if (alert)
+        await send(
+          'threshold_reached',
+          'Schwellenwert erreicht',
+          alertText(alert),
+          { ...alert, runId },
+          `${runId}:${rule.id}`,
+          rule.id,
+        )
+    }
+    const { state, fresh } = lowBudget(facts)
+    if (fresh.length && rules.some((rule) => rule.event === 'budget_low'))
+      await send('budget_low', 'Budget niedrig', fresh.map((key) => lowTexts[key]).join(' '), {
+        runId,
+        low: fresh,
+      })
+    await automation.closeAlerts(tx, runId, state)
+  })
+}
+
+// A mail body may have 100,000 characters. Longer digests name the rest by number.
+const digestLength = 90_000
+
+async function sendDigest(db: Database, entries: automation.PendingDigestItem[]) {
+  const first = entries[0]!
+  const lines: string[] = []
+  let length = 0
+  for (const e of entries) {
+    const line = `- [${e.domain}] ${e.scheduleName}: ${e.title} (${e.message})`
+    length += line.length + 1
+    if (length > digestLength) break
+    lines.push(line)
+  }
+  const rest = entries.length - lines.length
+  if (rest) lines.push('', `… und ${rest} weitere Meldungen in Crawl Foundry.`)
+  await db.process(async (tx) => {
+    const mail = await automation.enqueueAutomationMail(tx, db.queue, {
+      // The first entry keeps a second organization in the same hour from being dropped as a duplicate.
+      key: `auto-digest:${first.recipientUserId}:${first.organizationId}:${first.id}`,
+      to: first.recipientEmail,
+      subject: `[CrawlFoundry] Automatisierungs-Zusammenfassung (${entries.length})`,
+      text: `Zusammenfassung Ihrer geplanten Läufe:\n\n${lines.join('\n')}`,
+    })
+    // A full mail queue is tried again on the next tick. Without mail settings nothing can be
+    // sent, so the entries close and are not retried forever.
+    if (mail.full) return
+    await automation.markDigestSent(
+      tx,
+      entries.map((e) => e.id),
+      mail.queued,
+    )
+  })
 }
 
 export async function reconcileAutomationCompletions(db: Database, clock: () => number = Date.now) {
   const n = clock()
   const completed = await automation.completeRuns(db, n)
-  if (completed.length > 0) {
-    await db.process(async (tx) => {
-      const queue = db.queue
-      for (const item of completed) {
-        const event: NotificationEvent = item.status === 'completed' ? 'finished' : 'failed'
-        const title =
-          item.status === 'completed'
-            ? `${item.scheduleName}: Lauf abgeschlossen`
-            : `${item.scheduleName}: Lauf fehlgeschlagen`
-        const msg =
-          item.status === 'completed'
-            ? `Automatisierter Lauf beendet (${item.costCents ?? 0} Cent).`
-            : `Automatisierter Lauf fehlgeschlagen (${item.reason ?? 'unbekannt'}).`
-        await emitForDecision(tx, queue, item.scheduleId, event, title, msg, item.summary, n)
-
-        const thresholdRule = item.rules.find(
-          (r) =>
-            r.enabled && r.event === 'threshold_reached' && thresholdBreached(item.summary, r.threshold),
-        )
-        if (thresholdRule) {
-          await emitForDecision(
-            tx,
-            queue,
-            item.scheduleId,
-            'threshold_reached',
-            `${item.scheduleName}: Schwellenwert erreicht`,
-            `Ein definierter Schwellenwert wurde überschritten.`,
-            item.summary,
-            n,
-          )
-        }
-
-        const budgetLow =
-          (item.capPerMonthCents !== null &&
-            item.capPerMonthCents > 0 &&
-            item.monthSpentCents >= Math.floor(item.capPerMonthCents * 0.8)) ||
-          (item.availableCents !== null && item.availableCents < 500)
-        if (budgetLow) {
-          const budgetRule = item.rules.find((r) => r.enabled && r.event === 'budget_low')
-          if (budgetRule) {
-            await emitForDecision(
-              tx,
-              queue,
-              item.scheduleId,
-              'budget_low',
-              `${item.scheduleName}: Budget niedrig`,
-              `Monatsbudget oder Kontoguthaben liegt unter der Warnschwelle.`,
-              { monthSpentCents: item.monthSpentCents, availableCents: item.availableCents },
-              n,
-            )
-          }
-        }
-      }
-    })
-  }
-
-  // Flush due 08:00 / weekly email digests
-  const pending = await automation.pendingDigests(db, n)
-  if (pending.length > 0) {
-    const grouped = new Map<string, typeof pending>()
-    for (const p of pending) {
-      const bucket = `${p.recipientUserId}:${p.organizationId}`
-      const list = grouped.get(bucket) ?? []
-      list.push(p)
-      grouped.set(bucket, list)
+  // Also runs an earlier tick completed without getting to their messages. One broken run
+  // never holds back the others. It is tried again on the next tick.
+  const problems: unknown[] = []
+  for (const id of await automation.pendingAlerts(db)) {
+    try {
+      await reportRun(db, id, n)
+    } catch (error) {
+      problems.push(error)
     }
-    await db.process(async (tx) => {
-      const queue = db.queue
-      const sentIds: string[] = []
-      for (const [, entries] of grouped) {
-        const first = entries[0]!
-        const lines = entries.map((e) => `- [${e.domain}] ${e.scheduleName}: ${e.title} (${e.message})`)
-        await automation.enqueueAutomationMail(tx, queue, {
-          // One digest per recipient, organization and first entry, so a second
-          // organization in the same hour is not dropped as a duplicate.
-          key: `auto-digest:${first.recipientUserId}:${first.organizationId}:${first.id}`,
-          to: first.recipientEmail,
-          subject: `[CrawlFoundry] Automatisierungs-Zusammenfassung (${entries.length})`,
-          text: `Zusammenfassung Ihrer geplanten Läufe:\n\n${lines.join('\n')}`,
-        })
-        // Without mail settings nothing can be sent. The entries close so they are not retried forever.
-        sentIds.push(...entries.map((e) => e.id))
-      }
-      await automation.markDigestSent(tx, sentIds)
-    })
   }
 
+  // Flush due 08:00 / weekly email digests, one per recipient and organization. Each has its own
+  // transaction, so a broken one never holds back the others.
+  const digests = Map.groupBy(
+    await automation.pendingDigests(db, n),
+    (entry) => `${entry.recipientUserId}:${entry.organizationId}`,
+  )
+  for (const entries of digests.values()) {
+    try {
+      await sendDigest(db, entries)
+    } catch (error) {
+      problems.push(error)
+    }
+  }
+
+  if (problems.length) throw new AggregateError(problems, 'Schedule alerts failed')
   return completed.length
 }

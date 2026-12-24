@@ -2,22 +2,26 @@
   "node": {
     "image": "node:24.15.0-bookworm-slim",
     "manifest": "sha256:152aceace5c03e2597988763165ee33e3fd3633636db0fc983cd2e126b02cfde",
-    "id": "sha256:3880cf501a3b54bacc5e53dc327478ba723084863fa252cceb43f75aadcab12b"
+    "id": "sha256:3880cf501a3b54bacc5e53dc327478ba723084863fa252cceb43f75aadcab12b",
+    "arm64": "sha256:682f301a9e8e5731d4bb1889182a2186fe65a312cc81ae86cea6038ef8b1603f"
   },
   "postgres": {
     "image": "postgres:18.7-alpine",
     "manifest": "sha256:21972f924ebcc8ab732377382b38f1c8e192ec060c4a6e52fe6f593ee9b52272",
-    "id": "sha256:366a0fd48ee26cc98914ec8383ed885a683dfb7e30feed4384036ea7ca3cc72e"
+    "id": "sha256:366a0fd48ee26cc98914ec8383ed885a683dfb7e30feed4384036ea7ca3cc72e",
+    "arm64": "sha256:b9b4c4309aca6f72bd8a820ebfd61a03fe45a1362d54c79e79aa11145ecf1fd1"
   },
   "valkey": {
     "image": "valkey/valkey:9-alpine",
     "manifest": "sha256:f5b61579b758a1fbaba19e06b7d75159a3ef280a7a856d3018aa11fab34447eb",
-    "id": "sha256:49f05e9f9c266a353089ba55ebf9c199d7eebfbb80f0d2926f70ed59763ed4e3"
+    "id": "sha256:49f05e9f9c266a353089ba55ebf9c199d7eebfbb80f0d2926f70ed59763ed4e3",
+    "arm64": "sha256:a1241b9530907b6bb22360e1dce3ccb47e18882f41b31a3d6c210000758d62c1"
   },
   "caddy": {
     "image": "caddy:2-alpine",
     "manifest": "sha256:fc9cbc100585871d18d4e451cca7021785c90a7006087427ae5ceb3e4efe6424",
-    "id": "sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c"
+    "id": "sha256:5813f7eb9b94fac4970f9f576695fe1ed1d53d41586fd3eaa350caf7c4627d9c",
+    "arm64": "sha256:9ee998103a2bc0d4392bbe9738b4069da1562d6920b3cd8088cfd098a8270120"
   },
   "umami": {
     "image": "ghcr.io/umami-software/umami:3.5.1",
@@ -28,5 +32,11 @@
     "image": "nginx:stable-alpine",
     "manifest": "sha256:e34b30a4e3653605a212b827a52133b54fb40b187547e5899ecd5f0cbe5f9e90",
     "id": "sha256:4e1344beeb5325f610d40944e24a9cdfda2854969343779710cd8bfab9b5b09b"
+  },
+  "cli": {
+    "image": "docker:29-cli",
+    "manifest": "sha256:61fb9836f5a6413aaf22ca93313c6084e1ce054a9ca65d199540a3e689ec3ace",
+    "id": "sha256:28b18190dafad1fb25c2c5fc4a4c1fb645cab810a3e3c3da8f47fff5d326c614",
+    "arm64": "sha256:3c8d65257deab4adba29dace7f57337ba1b612410b9adbfc540213765b6b277d"
   }
 }

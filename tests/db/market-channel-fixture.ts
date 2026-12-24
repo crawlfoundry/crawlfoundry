@@ -1,5 +1,32 @@
 import { randomUUID } from 'node:crypto'
+import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { TestSystem } from '../setup.ts'
+
+export const market = {
+  engine: 'google',
+  market: 'DE',
+  language: 'de',
+  device: 'desktop',
+  location: null,
+} as const
+
+export const marketSupplier = (t: Pick<TestSystem, 'fixture'>, workspaceId: string) =>
+  productionSupplier.parse({
+    organizationId: t.fixture.org,
+    workspaceId,
+    customerId: t.fixture.customerA,
+    grantId: randomUUID(),
+    keepCopy: true,
+    provider: 'dataforseo',
+    login: 'test@example.org',
+    password: randomUUID(),
+    validUntil: Date.now() + 3600000,
+    priceVersion: 4,
+    dailyBudgetCents: 500,
+    eurPerUsd: '0.95',
+    domainSnapshot: { rows: 100 },
+    marketLinks: { rows: 100 },
+  })
 
 // A synthetic saved document alone is not evidence that the supplier was simulated.
 export async function marketReceipt(t: TestSystem, w: string, doc: string, simulated = true) {

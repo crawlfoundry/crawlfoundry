@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import {
   backlinkFilters,
   backlinkSorts,
@@ -24,6 +24,8 @@ import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { useMarketExport } from './market-export.tsx'
+import { ExportBacklinks } from './backlinks-export.tsx'
+import type { AnyBacklink } from './export-backlinks.ts'
 import { pagerText } from './overview-pager.ts'
 import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import {
@@ -115,11 +117,14 @@ function Attribute({ row }: { row: BacklinkLinkRow }) {
 export function BacklinkList({
   target,
   table,
+  header,
   openDomain,
   openLink,
 }: {
   target: BacklinkTarget
   table: BacklinkTableName
+  // The page head around the export button of this list.
+  header: (output?: ReactNode) => ReactNode
   openDomain: (domain: string) => void
   openLink: (row: BacklinkLinkRow) => void
 }) {
@@ -158,39 +163,22 @@ export function BacklinkList({
     const timer = window.setTimeout(() => change({ blText: text || undefined }), 300)
     return () => window.clearTimeout(timer)
   })
-  const query = useSiteQuery(
-    [
-      'backlinks-table',
-      target.domain,
-      target.span,
-      target.at ?? null,
-      table,
-      filter,
-      sort,
-      descending,
-      search.blText ?? '',
-      page,
-      size,
-    ],
-    (signal) =>
-      api.table(
-        {
-          domain: target.domain,
-          span: target.span,
-          ...(target.at && { at: target.at }),
-          table,
-          filter,
-          sort,
-          descending,
-          text: search.blText ?? '',
-          page,
-          size,
-        },
-        signal,
-      ),
+  const request = {
+    domain: target.domain,
+    span: target.span,
+    ...(target.at && { at: target.at }),
+    table,
+    filter,
+    sort,
+    descending,
+    text: search.blText ?? '',
+  }
+  const query = useSiteQuery(['backlinks-table', request, page, size], (signal) =>
+    api.table({ ...request, page, size }, signal),
   )
   const data = query.data
-  const output = useMarketExport([data?.date, chosen])
+  const [exporting, setExporting] = useState<'head' | 'picked'>()
+  const copy = useMarketExport([data?.date, chosen])
   const filters = backlinkFilters[table]
   const toolbar = (
     <div className="table-filters compact bl2-tools">
@@ -228,8 +216,14 @@ export function BacklinkList({
       </div>
     </div>
   )
-  if (query.isError) return <LoadProblem query={query} />
-  const rows = data?.rows ?? []
+  if (query.isError)
+    return (
+      <>
+        {header()}
+        <LoadProblem query={query} />
+      </>
+    )
+  const rows: AnyBacklink[] = data?.rows ?? []
   const cellText = (value: unknown): string =>
     typeof value === 'string' || typeof value === 'number' || typeof value === 'boolean'
       ? String(value)
@@ -428,101 +422,106 @@ export function BacklinkList({
     ],
   }[table] as Column<unknown>[]
   const picked = rows.filter((row) => chosen.includes(keyOf(row)))
-  function authorize(write: () => void) {
-    if (data)
-      output.run({ checks: [{ kind: 'backlinks', table, domain: data.domain, date: data.date }], write })
-  }
-  function download() {
-    const head = columns.map((c) => c.id)
-    const lines = picked.map((row) =>
-      head
-        .map((id) => {
-          const cell = cellText((row as Record<string, unknown>)[id])
-          return '"' + cell.replaceAll('"', '""') + '"'
-        })
-        .join(';'),
-    )
-    const blob = new Blob(['\ufeff' + [head.join(';'), ...lines].join('\n')], {
-      type: 'text/csv;charset=utf-8',
+  // Addresses alone, one per line. They need the same check as a file.
+  function copyAddresses() {
+    if (!data) return
+    const text = picked
+      .map((row) =>
+        'from' in row ? row.from : 'domain' in row ? row.domain : 'url' in row ? row.url : row.anchor,
+      )
+      .join('\n')
+    copy.run({
+      checks: [{ kind: 'backlinks', table, domain: data.domain, date: data.date }],
+      write: () => {
+        navigator.clipboard.writeText(text).catch(() => undefined)
+      },
     })
-    const link = document.createElement('a')
-    link.href = URL.createObjectURL(blob)
-    link.download = `backlinks-${target.domain}-${table}.csv`
-    link.click()
-    URL.revokeObjectURL(link.href)
   }
-  const copied = picked.map((row) => {
-    const r = row as Record<string, unknown>
-    return cellText(r.from ?? r.domain ?? r.url ?? r.anchor)
-  })
   return (
-    <section className="panel bl2-table" aria-label={t(('b2Table_' + table) as 'b2Table_domains')}>
-      {toolbar}
-      {output.problem}
-      {!data ? (
-        <Loading label={t('loading')} />
-      ) : (
-        <>
-          <DataTable<unknown>
-            caption={t(('b2Table_' + table) as 'b2Table_domains')}
-            rows={rows}
-            columns={[select, ...columns]}
-            identify={keyOf}
-            empty={<p className="sub bl2-empty-list">{t(data.date ? 'b2NoRows' : 'b2NoModule')}</p>}
-            serverSort={{
-              column: sort,
-              descending,
-              change: (column, desc) => change({ blSort: column, direction: desc ? undefined : 'asc' }),
-            }}
-          />
-          <Pager
-            page={data.page}
-            pageSize={size}
-            total={data.total}
-            sizes={[10, 25, 50, 100]}
-            change={(next) =>
-              change({
-                page: next.page > 1 ? next.page : undefined,
-                blSize: next.pageSize === 25 ? undefined : (String(next.pageSize) as '10'),
-              })
-            }
-            text={pagerText(t, locale)}
-          />
-        </>
+    <>
+      {header(
+        !!data?.total && (
+          <Button icon="download" onClick={() => setExporting('head')}>
+            {t('klExport')}
+          </Button>
+        ),
       )}
-      {picked.length > 0 && (
-        <SelectionBar
-          label={t('b2Selection')}
-          count={t('b2Selected', { count: number(picked.length, locale) })}
-          actions={[
-            {
-              id: 'copy',
-              label: t('b2Copy'),
-              short: t('b2Copy'),
-              icon: 'copy',
-              priority: 1,
-              disabled: output.pending,
-              run: () =>
-                authorize(() => {
-                  navigator.clipboard.writeText(copied.join('\n')).catch(() => undefined)
-                }),
-            },
-            {
-              id: 'csv',
-              label: t('b2Csv'),
-              short: t('b2CsvShort'),
-              icon: 'download',
-              priority: 2,
-              disabled: output.pending,
-              run: () => authorize(download),
-            },
-          ]}
-          close={() => setChosen([])}
-          closeLabel={t('close')}
-          moreLabel={t('b2More')}
+      {exporting && data && (
+        <ExportBacklinks
+          target={target}
+          query={request}
+          data={data}
+          picked={picked}
+          fromSelection={exporting === 'picked'}
+          filtered={filter !== 'all' || !!search.blText}
+          close={() => setExporting(undefined)}
         />
       )}
-    </section>
+      <section className="panel bl2-table" aria-label={t(('b2Table_' + table) as 'b2Table_domains')}>
+        {toolbar}
+        {copy.problem}
+        {!data ? (
+          <Loading label={t('loading')} />
+        ) : (
+          <>
+            <DataTable<unknown>
+              caption={t(('b2Table_' + table) as 'b2Table_domains')}
+              rows={rows}
+              columns={[select, ...columns]}
+              identify={keyOf}
+              empty={<p className="sub bl2-empty-list">{t(data.date ? 'b2NoRows' : 'b2NoModule')}</p>}
+              serverSort={{
+                column: sort,
+                descending,
+                change: (column, desc) =>
+                  change({ blSort: column, direction: desc ? undefined : 'asc' }),
+              }}
+            />
+            <Pager
+              page={data.page}
+              pageSize={size}
+              total={data.total}
+              sizes={[10, 25, 50, 100]}
+              change={(next) =>
+                change({
+                  page: next.page > 1 ? next.page : undefined,
+                  blSize: next.pageSize === 25 ? undefined : (String(next.pageSize) as '10'),
+                })
+              }
+              text={pagerText(t, locale)}
+            />
+          </>
+        )}
+        {picked.length > 0 && (
+          <SelectionBar
+            label={t('b2Selection')}
+            count={t('b2Selected', { count: number(picked.length, locale) })}
+            actions={[
+              {
+                id: 'copy',
+                label: t('b2Copy'),
+                short: t('b2Copy'),
+                icon: 'copy',
+                priority: 2,
+                disabled: copy.pending,
+                run: copyAddresses,
+              },
+              {
+                id: 'export',
+                label: t('klExportSelected'),
+                short: t('klExport'),
+                icon: 'download',
+                priority: 1,
+                run: () => setExporting('picked'),
+              },
+            ]}
+            close={() => setChosen([])}
+            closeLabel={t('close')}
+            moreLabel={t('b2More')}
+          />
+        )}
+      </section>
+    </>
   )
 }
 

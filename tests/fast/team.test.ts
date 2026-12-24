@@ -3,12 +3,15 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Member, TeamView, type Organization } from '@crawlfoundry/contracts/organization'
 import {
+  accessKind,
   administrator,
   assignable,
   assignmentPreview,
   editable,
+  forKind,
   forLevel,
   forScope,
+  grantableKinds,
   memberPermission,
   samePermission,
   scopes,
@@ -38,6 +41,7 @@ const fixture = TeamView.parse({
   customers: [{ id: client, name: 'Küste' }],
   members: [],
   invitations: [],
+  mail: false,
 })
 await test('assignment previews distinguish website roles, future report recipients and uncertain legacy access', () => {
   const org = fixture.organization
@@ -51,6 +55,9 @@ await test('assignment previews distinguish website roles, future report recipie
       name: id,
       email: id + '@team.example',
       lastActiveAt: null,
+      spending: { mode: 'none' },
+      spentCents: 0,
+      canSetSpending: false,
     })
   const access = (...targets: string[]) => ({ ...forScope('customer'), targets })
   const owner = member('owner', administrator, true)
@@ -185,6 +192,9 @@ await test('only an owner may transfer to a different admin, and neither self no
     email: 'admin@team.example',
     name: 'Jack',
     lastActiveAt: null,
+    spending: { mode: 'none' },
+    spentCents: 0,
+    canSetSpending: false,
   })
   const member = Member.parse({ ...admin, ...forScope('all') })
   const owner = Member.parse({ ...admin, role: 'owner' })
@@ -203,4 +213,43 @@ await test('only an owner may transfer to a different admin, and neither self no
   assert.equal(editable(fixture, admin.id, admin), false)
   assert.equal(editable(fixture, 'self', owner), false)
   assert.equal(editable(asMember('all'), 'self', member), false)
+})
+
+await test('only the owner appoints, changes and removes admins', () => {
+  const as = (role: Organization['role']): TeamView => ({
+    ...fixture,
+    organization: { ...fixture.organization, role },
+  })
+  const person = (role: Member['role']) =>
+    Member.parse({
+      ...administrator,
+      role,
+      id: role,
+      name: role,
+      email: role + '@team.example',
+      lastActiveAt: null,
+      spending: { mode: 'none' },
+      spentCents: 0,
+      canSetSpending: false,
+    })
+  assert.ok(editable(as('owner'), 'self', person('admin')))
+  assert.ok(!editable(as('admin'), 'self', person('admin')))
+  assert.ok(!editable(as('admin'), 'self', person('owner')))
+  assert.ok(!editable(as('owner'), 'owner', person('owner')))
+  assert.ok(editable(as('admin'), 'self', person('member')))
+  assert.ok(assignable(as('owner'), administrator))
+  assert.ok(!assignable(as('admin'), administrator))
+  assert.ok(!grantableKinds(as('admin')).includes('admin'))
+  assert.ok(!grantableKinds(as('owner'), true).includes('admin'))
+  assert.deepEqual(grantableKinds(asMember('site')), ['read', 'edit', 'customer'])
+})
+
+await test('the access choice keeps selected websites and never combines the client view with billing', () => {
+  const chosen = { ...forScope('site'), targets: [site], billing: true }
+  const client = forKind(fixture, chosen, 'customer')
+  assert.deepEqual([client.targets, client.billing, client.level], [[site], false, 'customer'])
+  assert.deepEqual(forKind(fixture, chosen, 'admin'), administrator)
+  assert.deepEqual(forKind(fixture, administrator, 'edit'), forLevel(forScope('site'), 'edit'))
+  for (const kind of ['read', 'edit', 'manage', 'customer', 'none', 'admin'] as const)
+    assert.equal(accessKind(forKind(fixture, chosen, kind)), kind)
 })

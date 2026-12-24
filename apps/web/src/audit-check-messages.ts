@@ -176,4 +176,4 @@ export const auditCheckMessages = {
   rdReason_control: ['Kontrolle', 'control'],
   rdReason_failed: ['Rendern fehlgeschlagen', 'rendering failed'],
   rdReason_all: ['alle Seiten', 'all pages'],
-} as const
+} satisfies Record<string, readonly [string, string]>

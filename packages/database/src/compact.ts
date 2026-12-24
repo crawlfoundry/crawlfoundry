@@ -3,10 +3,10 @@ import { readdir, readFile } from 'node:fs/promises'
 import type { Client } from 'pg'
 import type { deliveryOptions } from './queue.ts'
 
-export const compactLevel = 327
-export const compactFile = 'compact/327.sql'
-export const compactHistory = 'ba355d34446cf0aeda12cbc32c8f304deaca6c5140bceaf525b68c2013b8b8ac'
-export const compactDigest = 'f61f0798fa07dd350f1e888359034a82b0908ee88c5df4bd11e988409397060c'
+export const compactLevel = 441
+export const compactFile = 'compact/441.sql'
+export const compactHistory = 'bbd57c67a37ea94e8664ae93de5d310bf3c1be83e76c6dfb7c39d4f422fe7537'
+export const compactDigest = '950a659233c7a6e399dfef64355adafeb54220419c54f01b0a69248e1861d7a5'
 
 type Step = { name: string; digest: string }
 export function planDigest(history: Step[]) {
@@ -59,6 +59,7 @@ export async function cleanBootstrap(db: Client, queues: typeof deliveryOptions,
             OR g.privilege_type<>'USAGE' OR g.is_grantable))
       AND NOT EXISTS(SELECT FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace
         WHERE n.nspname='public'
+          OR (n.nspname IN ('cf_schema','pgboss') AND c.relpersistence<>'p')
           OR (n.nspname='cf_schema' AND c.oid<>'cf_schema.change'::regclass
           AND NOT EXISTS(SELECT FROM pg_index i WHERE i.indexrelid=c.oid AND i.indrelid='cf_schema.change'::regclass AND i.indisprimary)))
       AND NOT EXISTS(SELECT FROM pg_proc WHERE pronamespace IN ('public'::regnamespace,'cf_schema'::regnamespace))

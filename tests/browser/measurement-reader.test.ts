@@ -15,11 +15,12 @@ await test('optional site measurements remain explicit through consent, access a
   await using p = await product(fixture.providers)
   const { site, page, dialog, click, accept, screens } = p
   const { owner, trafficSource } = await fixture.prepare(site)
-  await page.reload()
+  await page.goto(page.url())
   await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   await page.getByRole('link', { name: 'Einstellungen', exact: true }).first().click()
   await page.getByRole('link', { name: 'Zugriff', exact: true }).click()
   await page.getByText('Agenten und API', { exact: true }).first().waitFor()
+  await click('Leseschlüssel erstellen')
   const choose = (name: string) => page.getByRole('checkbox', { name, exact: true })
   const traffic = 'Tageswerte zu Besuchern und Aufrufen'
   const labels = [
@@ -44,9 +45,9 @@ await test('optional site measurements remain explicit through consent, access a
   for (const name of labels.slice(0, 3)) await choose(name).press('Space')
   await page.getByText(/bis zu 16 Monate/).waitFor()
   await screens('measurement-access-de')
-  await click('Leseschlüssel erstellen')
   await dialog.getByText(/Audits und Arbeitspakete · Tageswerte aus der Search Console/).waitFor()
-  assert.doesNotMatch(await dialog.innerText(), /Inhaltsprüfungen|Private search/)
+  assert.doesNotMatch(await dialog.locator('dl').innerText(), /Inhaltsprüfungen/)
+  assert.doesNotMatch(await dialog.innerText(), /Private search/)
   await page.setViewportSize({ width: 375, height: 900 })
   await verifyLayout(page, 'Measurement approval DE')
   const result = page.waitForResponse(
@@ -58,7 +59,9 @@ await test('optional site measurements remain explicit through consent, access a
   await dialog.getByText(/Dein einmalig sichtbarer Schlüssel/).waitFor()
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
+  await click('Leseschlüssel erstellen')
   for (const name of labels) assert.equal(await choose(name).isChecked(), false)
+  await accept('Abbrechen')
   const client = await connect(site, modern, { token: key.token, identity: { client: key.client } })
   try {
     const args = { workspaceId: site.fixture.a, span: 7 }

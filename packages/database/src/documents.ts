@@ -22,6 +22,7 @@ import {
   type DeleteDocument,
 } from '@crawlfoundry/contracts/documents'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
+import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import { documents as d } from './schema.ts'
 import { areaProjection, areaTrends } from './area-measurements.ts'
 import type { Tx } from './connection.ts'
@@ -163,7 +164,9 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
   const catalog = catalogScope(s, q)
   const filters = and(
     catalog.matching,
-    q.domain ? sql`${d.body}->>'domain'=${q.domain}` : undefined,
+    q.domain
+      ? inArray(sql`${d.body}->>'domain'`, marketData ? marketNames(q.domain) : [q.domain])
+      : undefined,
     // The link index is global. Any market selects a link module.
     q.market
       ? sql`(${d.body}->'market'=${JSON.stringify(q.market)}::jsonb OR (${d.kind}='marketLinks' AND ${d.body}->'globalLinks'='true'::jsonb) OR ${d.kind}='linkReport')`

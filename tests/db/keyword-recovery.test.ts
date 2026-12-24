@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Client } from 'pg'
+import type { Client } from 'pg'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { keyword, keywordOrderService, policy } from '@crawlfoundry/core'
 import { openDatabase } from '@crawlfoundry/database'
@@ -9,25 +9,14 @@ import { migrate, restore, validateHistory } from '@crawlfoundry/database/migrat
 import { maintain, requireKeywordIdle } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { RoleEvidence, preflightRoles, recoveryProofs } from '../../deploy/recovery-roles.ts'
-import { disposablePostgres, secret } from '../../tools/postgres.ts'
+import { secret } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { exampleRates } from '../keyword-orders.ts'
-
-const email = 'owner@demo.example'
-type Command = Parameters<typeof maintain>[2]
-
-async function connect(url: string, run: (db: Client) => Promise<void>) {
-  const db = new Client({ connectionString: url })
-  await db.connect()
-  try {
-    await run(db)
-  } finally {
-    await db.end()
-  }
-}
+import { assertJournalMismatch, connect, email, type Command } from './order-recovery.ts'
 
 await test('upgrade and restore preserve purchased observations, imports and their original owner', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const previous = await pg.create()
   const { epoch, urls } = previous
   await migrate(urls.migrate, epoch, policy, { baseline: true })
@@ -149,7 +138,7 @@ await test('upgrade and restore preserve purchased observations, imports and the
 })
 
 async function scenario(
-  pg: Awaited<ReturnType<typeof disposablePostgres>>,
+  pg: Awaited<ReturnType<typeof sharedPostgres>>,
   active: string[],
   beforeBackup?: (db: Client) => Promise<void>,
 ) {
@@ -197,7 +186,7 @@ async function scenario(
 }
 
 await test('unsettled orders fence update, retirement and recovery even with zero wallet reservations', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const active = ['queued', 'running', 'waiting', 'acceptance_unknown']
   const { f, source, copy, epoch, original, target, snapshot } = await scenario(pg, active)
   const expected = { pending: 4, keywordPending: 4, reserved: '0' }
@@ -255,7 +244,7 @@ await test('unsettled orders fence update, retirement and recovery even with zer
 })
 
 await test('recovery checks the same journal before and after the role handoff and ignores expired quotes', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { f, source, copy, epoch, original, target, snapshot } = await scenario(pg, [])
   const state = await snapshot()
   assert.ok(state.mode === 'source')
@@ -285,21 +274,13 @@ await test('recovery checks the same journal before and after the role handoff a
   assert.notEqual(changed.keywordJournal, proof.keywordJournal)
   const retire = { action: 'retire', targetEpoch: epoch, fingerprint: state.roles.fingerprint } as const
   assert.partialDeepStrictEqual(await original(retire), { retired: false, reason: 'roles_changed' })
-  await assert.rejects(target({ action: 'preflight', ...changed }), /journal mismatch/)
-  await assert.rejects(
-    target({ action: 'replay', ...changed, receipts: [secret()] }),
-    /journal mismatch/,
-  )
-  await assert.rejects(
-    target({ action: 'resume', ...changed, hash: secret(), reconciled: true, backupAt: 1 }),
-    /journal mismatch/,
-  )
+  await assertJournalMismatch(target, changed)
   assert.partialDeepStrictEqual(await target({ action: 'status' }), { paused: true, installed: false })
   assert.partialDeepStrictEqual(await original({ action: 'status' }), { paused: false, installed: true })
 })
 
 await test('a late direct invoice invalidates a backup even when the wallet journal is unchanged', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { f, source, target, snapshot } = await scenario(pg, [], async (db) => {
     await db.query(`
       UPDATE jobs.keyword_order SET sent_at=120,tags='[]',exposure=5,
@@ -319,8 +300,34 @@ await test('a late direct invoice invalidates a backup even when the wallet jour
   await assert.rejects(target({ action: 'preflight', email, ...current }), /journal mismatch/)
 })
 
+await test('a Cloud invoice after a full return invalidates an older backup', async () => {
+  await using pg = await sharedPostgres()
+  const { f, source, target, snapshot } = await scenario(pg, [], async (db) => {
+    await db.query(`UPDATE jobs.keyword_order SET price_version=2,price=2,sent_at=120,tags='[]',exposure=2,
+      plan='{"quote":{"channel":"cloud","kind":"metrics"},"rates":{"channel":"cloud","simulated":false}}'
+      WHERE state='unresolved';
+      INSERT INTO billing.keyword_journal(order_id,entry,amount,created_at)
+      SELECT id, entry, 2, stamp FROM jobs.keyword_order
+      CROSS JOIN (VALUES('reserve',110),('release',140)) booking(entry,stamp)
+      WHERE state='unresolved'`)
+  })
+  const before = recoveryProofs(await snapshot(), f.org)
+  await target({ action: 'preflight', email, ...before })
+  await connect(source.urls.migrate, async (db) => {
+    await db.query(`UPDATE jobs.keyword_order SET state='failed',receipt='{"costCents":2,"costUsd":"0.01224"}'
+      WHERE state='unresolved'`)
+  })
+  const after = { email, ...recoveryProofs(await snapshot(), f.org) }
+  assert.notEqual(after.keywordJournal, before.keywordJournal)
+  await assert.rejects(target({ action: 'preflight', ...after }), /journal mismatch/)
+  await assert.rejects(
+    target({ action: 'resume', ...after, hash: secret(), reconciled: true, backupAt: 1 }),
+    /journal mismatch/,
+  )
+})
+
 await test('matching settlements permit receipt replay and a single explicit release', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { f, source, epoch, original, target, snapshot } = await scenario(pg, [])
   const receipt = secret()
   await connect(source.urls.migrate, async (db) => {
@@ -347,7 +354,7 @@ await test('matching settlements permit receipt replay and a single explicit rel
 })
 
 await test('developer inspection can run on a predecessor without keyword tables', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const old = await pg.create()
   await migrate(old.urls.migrate, old.epoch, policy, { baseline: true })
   await connect(old.urls.migrate, requireKeywordIdle)

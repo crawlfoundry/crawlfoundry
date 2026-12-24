@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import type { BacklinkCheck, BacklinkPart, BacklinkSource } from '@crawlfoundry/contracts/backlinks'
-import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import { DomainAnswer } from './domain-field.tsx'
 import {
   Button,
   Check,
@@ -14,6 +15,7 @@ import {
   Select,
   Table,
 } from '@crawlfoundry/ui'
+import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
@@ -22,8 +24,10 @@ import { pagerText } from './overview-pager.ts'
 import { Ghost } from './backlinks-cards.tsx'
 import { ReviewDialog, shortList, useFetch, type Fetch } from './backlinks-purchase.tsx'
 import { SituationSections } from './backlinks-situation.tsx'
+import { ExportMerged } from './backlinks-export.tsx'
 import { SearchImport } from './backlinks-import.tsx'
 import {
+  backlinkDomain,
   longDay,
   number,
   scoreTone,
@@ -50,18 +54,6 @@ const tiles = {
 const sourceCount = Object.keys(tiles).length
 const sumCents = (parts: { maximumCents: number }[]) => parts.reduce((n, p) => n + p.maximumCents, 0)
 
-function domainOf(value: string) {
-  const parsed = WebsiteDomain.safeParse(
-    value
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//u, '')
-      .replace(/[/?#].*$/u, '')
-      .replace(/^www\./u, ''),
-  )
-  return parsed.success ? parsed.data : undefined
-}
-
 // ---------------------------------------------------------------- query row
 
 function QueryCard({
@@ -72,6 +64,7 @@ function QueryCard({
   fetch,
   pricesReady,
   check,
+  quiet,
 }: {
   input: string
   setInput: (value: string) => void
@@ -80,9 +73,13 @@ function QueryCard({
   fetch: Fetch
   pricesReady: boolean
   check: () => void
+  // The empty state above carries the primary action.
+  quiet: boolean
 }) {
   const { t, locale, site } = usePage()
-  const own = domain === site.domain
+  const home = marketDomain(site.domain)
+  const own = domain === home
+  const [tried, setTried] = useState(false)
   const busy = fetch.pending || fetch.waiting
   // The competitors part names the domains it fetches: the most visible of the pool.
   const tileHint = (
@@ -103,7 +100,8 @@ function QueryCard({
         className="bl3-query-row"
         onSubmit={(e) => {
           e.preventDefault()
-          check()
+          if (domain) check()
+          else setTried(true)
         }}
       >
         <div className="bl3-domain">
@@ -112,10 +110,13 @@ function QueryCard({
             type="text"
             label={t('b2DomainInput')}
             value={input}
-            maxLength={253}
+            maxLength={2048}
             autoComplete="off"
-            placeholder="example.com"
-            change={setInput}
+            placeholder={t('diPlaceholder')}
+            change={(value) => {
+              setInput(value)
+              setTried(false)
+            }}
           />
           {own && <span className="bl3-own">{t('b3OwnSite')}</span>}
         </div>
@@ -128,19 +129,20 @@ function QueryCard({
             { value: '', label: rivals.length ? t('b3Pool') : t('b3PoolEmpty') },
             ...rivals.map((r) => ({ value: r, label: r })),
           ]}
-          change={(value) => setInput(value || site.domain)}
+          change={(value) => setInput(value || home)}
         />
         <Button
           type="submit"
-          variant="primary"
+          variant={quiet ? 'plain' : 'primary'}
           icon={busy ? 'loading' : 'search'}
-          disabled={!domain || busy || !pricesReady}
+          disabled={busy || (!!domain && !pricesReady)}
         >
           {fetch.parts.length && fetch.canBuy
             ? t('b3CheckPrice', { price: euro(fetch.total, locale) })
             : t('b3Open')}
         </Button>
       </form>
+      <DomainAnswer t={t} value={input} change={setInput} row tried={tried} />
       <div className="bl3-tiles" role="group" aria-label={t('b3Parts')}>
         <div className={'bl3-tile own' + (own ? ' on' : ' off')}>
           <span className="bl3-tile-head">
@@ -371,12 +373,16 @@ function ChecksCard({
 // have: newest day of each part other areas already brought in for the website.
 function FirstCheck({
   fetch,
+  importFile,
   have,
 }: {
+  // The fetch of the own website with the parts ticked below.
   fetch: Fetch
+  importFile: () => void
   have?: Partial<Record<string, string>> | undefined
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, site } = usePage()
+  const busy = fetch.pending || fetch.waiting
   const days = Object.values(have ?? {})
     .flatMap((d) => (d ? [d] : []))
     .toSorted()
@@ -392,12 +398,10 @@ function FirstCheck({
     ['b2TargetPages', 'list', 'b2SrcAnchors'],
     ['b2Rivals', 'line', 'b2SrcRivals'],
   ] as const
-  // The check itself starts in the query card above with its price.
+  // With no part to buy, the free import of a Search Console file is the way in.
   return (
     <EmptyState
       state={newest ? 'parts' : 'start'}
-      height={420}
-      className="bl3-first"
       backdrop={
         <ul className="bl2-preview">
           {cards.map(([title, kind, source]) => (
@@ -410,13 +414,24 @@ function FirstCheck({
         </ul>
       }
       title={t('b3NoCheck')}
-      note={t('b3NoCheckNote')}
-      fine={
-        <>
-          {t('b2EmptyPrice', { price: euro(fetch.total, locale) })}
-          {newest && <> · {t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}</>}
-        </>
+      note={fetch.reason ?? t('b3NoCheckNote')}
+      action={
+        fetch.canBuy && fetch.parts.length > 0 ? (
+          <Button
+            variant="primary"
+            icon={busy ? 'loading' : 'search'}
+            disabled={busy}
+            onClick={() => fetch.start()}
+          >
+            {t('b3CheckOwn', { domain: site.domain, price: euro(fetch.total, locale) })}
+          </Button>
+        ) : (
+          <Button variant="primary" icon="document" onClick={importFile}>
+            {t('b3ImportHead')}
+          </Button>
+        )
       }
+      fine={newest && t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}
     />
   )
 }
@@ -426,28 +441,27 @@ function FirstCheck({
 export function BacklinkEntry() {
   const { t, site, search, go } = usePage()
   const checks = useBacklinkChecks()
-  const [input, setInput] = useState(site.domain)
-  const parsed = domainOf(input)
-  const [domain, setDomain] = useState(site.domain)
+  const home = marketDomain(site.domain)
+  const [input, setInput] = useState(home)
+  const parsed = backlinkDomain(input)
+  const [domain, setDomain] = useState(home)
   // The price follows the typed domain once it is valid and the typing rests.
   useEffect(() => {
     if (!parsed || parsed === domain) return
     const timer = window.setTimeout(() => setDomain(parsed), 400)
     return () => window.clearTimeout(timer)
   }, [parsed, domain])
-  const own = domain === site.domain
+  const own = domain === home
   const prices = useBacklinkPrices(domain, true)
-  const ownPrices = useBacklinkPrices(site.domain, true)
+  const ownPrices = useBacklinkPrices(home, true)
   // The own website's situation stays on this page below the merged list.
   const base = useBacklinkTarget()
-  const ownTarget = { ...base, domain: site.domain, own: true, at: undefined }
+  const ownTarget = { ...base, domain: home, own: true, at: undefined }
   const ownView = useBacklinkView(ownTarget)
   const sections = () =>
     document.getElementById('bl-situation')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const situation = (target: string, at?: string) =>
-    target === site.domain && !at
-      ? sections()
-      : go('/backlinks', { blDomain: target, ...(at && { blAt: at }) })
+    target === home && !at ? sections() : go('/backlinks', { blDomain: target, ...(at && { blAt: at }) })
   const other = useFetch(
     { domain, draft: input },
     prices.data,
@@ -460,7 +474,7 @@ export function BacklinkEntry() {
     refetch()
   }
   const ownFetch = useFetch(
-    { domain: site.domain, draft: input },
+    { domain: home, draft: input },
     ownPrices.data,
     refreshOwn,
     undefined,
@@ -468,6 +482,7 @@ export function BacklinkEntry() {
   )
   const merged = useBacklinkMerged(mergedQuery(search))
   const [importing, setImporting] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const refetch = () => {
     merged.refetch().catch(() => undefined)
     checks.refetch().catch(() => undefined)
@@ -482,14 +497,39 @@ export function BacklinkEntry() {
   const header = (
     <PageHeader
       title={t('blTitle')}
+      context={site.canStart && <AutomationHeadControl tool="links" compactOnly />}
       actions={
-        <Button icon="document" onClick={() => setImporting(true)}>
-          {t('b3ImportHead')}
-          <span className="bl3-free"> · {t('b3Free')}</span>
-        </Button>
+        <>
+          {!!merged.data?.total && (
+            <Button icon="download" onClick={() => setExporting(true)}>
+              {t('klExport')}
+            </Button>
+          )}
+          <Button icon="document" onClick={() => setImporting(true)}>
+            {t('b3ImportHead')}
+            <span className="bl3-free"> · {t('b3Free')}</span>
+          </Button>
+        </>
       }
     />
   )
+  // The schedule of the regular check, its runs and its alert (backlink_schedules.sql).
+  if (search.ansicht === 'automation')
+    return (
+      <div className="stack bl2 bl3">
+        {header}
+        <div>
+          <Button
+            variant="link"
+            icon="left"
+            onClick={() => go('/backlinks', { ...search, ansicht: undefined })}
+          >
+            {t('back')} · {t('blTitle')}
+          </Button>
+        </div>
+        <AutomationToolView tool="links" />
+      </div>
+    )
   if (checks.isError)
     return (
       <div className="stack bl2 bl3">
@@ -503,9 +543,22 @@ export function BacklinkEntry() {
   const pricesReady = !!(own ? ownPrices.data : prices.data) && domain === (parsed ?? domain)
   // The own website opens its full view only after a fetch from this page.
   const ownOpened = !!ownView.data && ownView.data.opened !== null
+  // The page waits until it knows its order, so nothing moves down afterwards.
+  if (!list || ownView.isPending || ownPrices.isPending || merged.isPending)
+    return (
+      <div className="stack bl2 bl3">
+        {header}
+        <Loading label={t('loading')} />
+      </div>
+    )
+  // Nothing fetched or imported yet, neither for the own website nor for another
+  // domain. Parts other areas brought in stay a hint.
+  const first = !ownOpened && !hasList && !list.checks.some((c) => !c.own)
+  const importFile = () => setImporting(true)
   return (
     <div className="stack bl2 bl3">
       {header}
+      {first && <FirstCheck fetch={ownFetch} importFile={importFile} have={ownView.data?.modules} />}
       <QueryCard
         input={input}
         setInput={setInput}
@@ -514,21 +567,18 @@ export function BacklinkEntry() {
         fetch={fetch}
         pricesReady={pricesReady}
         check={check}
+        quiet={first}
       />
-      {!list ? (
-        <Loading label={t('loading')} />
+      {first || !list.checks.length ? (
+        <SourcesCard merged={merged.data} ownFetch={ownFetch} importFile={importFile} first={first} />
       ) : (
         <div className="bl2-row n2 bl3-pair">
-          {list.checks.length && (ownOpened || !own) ? (
-            <ChecksCard
-              checks={list}
-              open={(c) => situation(c.domain, c.latest ? undefined : c.date)}
-              removed={refetch}
-            />
-          ) : (
-            <FirstCheck fetch={fetch} have={own ? ownView.data?.modules : undefined} />
-          )}
-          <SourcesCard merged={merged.data} ownFetch={ownFetch} importFile={() => setImporting(true)} />
+          <ChecksCard
+            checks={list}
+            open={(c) => situation(c.domain, c.latest ? undefined : c.date)}
+            removed={refetch}
+          />
+          <SourcesCard merged={merged.data} ownFetch={ownFetch} importFile={importFile} />
         </div>
       )}
       {ownView.data && ownOpened && Object.keys(ownView.data.modules).length > 0 && (
@@ -546,6 +596,14 @@ export function BacklinkEntry() {
       {hasList && <MergedList merged={merged} refetch={refetch} />}
       <ReviewDialog fetch={other} />
       <ReviewDialog fetch={ownFetch} />
+      {exporting && merged.data && (
+        <ExportMerged
+          data={merged.data}
+          query={mergedQuery(search)}
+          filtered={merged.data.total < merged.data.overlap.merged}
+          close={() => setExporting(false)}
+        />
+      )}
       {importing && (
         <SearchImport
           close={() => setImporting(false)}

@@ -12,7 +12,6 @@ jobs:
     timeout-minutes: 120
     env:
       CF_TEST_PG_DOCKER: '1'
-      CF_TEST_PARALLEL: '1'
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -38,6 +37,11 @@ jobs:
       - name: Install browsers
         if: startsWith(matrix.suite, 'browser')
         run: corepack pnpm exec playwright install --with-deps chromium firefox webkit
+      # Ubuntu 24.04 blocks the user namespaces of the Chromium sandbox. The renderer
+      # keeps its sandbox in tests as in production, so allow them on this runner.
+      - name: Allow the browser sandbox
+        if: startsWith(matrix.suite, 'browser')
+        run: sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
       - name: Check code and contracts before and after upgrade
         if: matrix.suite == 'checks'
         env:
@@ -48,17 +52,17 @@ jobs:
           corepack pnpm check
           corepack pnpm build
           corepack pnpm test:contracts
-          node tools/rehearse.mjs restore contracts
+          node tools/test.mjs contracts --upgrade
       - if: matrix.suite == 'db'
         run: corepack pnpm test:db
       - if: matrix.suite == 'db-restore'
-        run: node tools/rehearse.mjs restore db
+        run: node tools/test.mjs db --upgrade
       - if: startsWith(matrix.suite, 'browser')
         run: corepack pnpm build
       - if: matrix.suite == 'browser'
         run: corepack pnpm test:browser
       - if: matrix.suite == 'browser-restore'
-        run: node tools/rehearse.mjs restore browser
+        run: node tools/test.mjs browser --upgrade
 
   # Keep the existing required check. A skipped or failed suite must block it.
   verify:

@@ -34,21 +34,24 @@ const reference = z.strictObject({
     .max(64 * 1024 * 1024),
   sha256: z.string().regex(/^[0-9a-f]{64}$/),
 })
-const metadata = z.strictObject({
+export const metadata = z.strictObject({
   version: z.string().regex(/^\d+\.\d+\.\d+$/),
   schema: z.int().positive(),
   source: z.string().regex(/^cf[a-f0-9]{16}$/),
   at: z.int().positive(),
   agentKeyMode: z.literal('isolated').optional(),
+  cloud: z.literal(true).optional(),
   connectSide: z.enum(['local', 'cloud']).optional(),
   tracking: TrackingIdentity.optional(),
 })
 const manifest = metadata.extend({ files: z.array(reference).max(8192) })
 export type Snapshot = z.infer<typeof metadata>
 
-async function keyFrom(path: string) {
+export async function keyFrom(path: string) {
   const info = await lstat(path)
-  if (!info.isFile() || info.size > 66 || (process.platform !== 'win32' && (info.mode & 0o077) !== 0))
+  // Folders shared by Docker Desktop report the same open mode for every file.
+  const modes = process.platform !== 'win32' && !process.env.CRAWLFOUNDRY_DESKTOP
+  if (!info.isFile() || info.size > 66 || (modes && (info.mode & 0o077) !== 0))
     throw new Error('Use an owner-only recovery key')
   const value = z
     .string()
@@ -79,6 +82,20 @@ async function take(handle: FileHandle, size: number, at: number) {
   return out
 }
 
+export async function assetManifest(assets: string) {
+  const files = []
+  for (const entry of await readdir(assets, { withFileTypes: true })) {
+    if (!entry.isFile()) throw new Error('Unexpected public asset')
+    const name = filename.parse(entry.name)
+    const source = join(assets, name)
+    const stat = await lstat(source)
+    if (stat.size > 64 * 1024 * 1024) throw new Error('Oversized public asset')
+    const bytes = await readFile(source)
+    files.push({ name, bytes: bytes.length, sha256: checksum(bytes) })
+  }
+  return files.sort((a, b) => (a.name < b.name ? -1 : a.name === b.name ? 0 : 1))
+}
+
 export async function seal(
   file: string,
   keyfile: string,
@@ -91,16 +108,7 @@ export async function seal(
   if (dirname(resolve(file)) === dirname(resolve(keyfile)))
     throw new Error('Keep the recovery key separate from archives')
   const key = await keyFrom(keyfile)
-  const files = []
-  for (const entry of await readdir(assets, { withFileTypes: true })) {
-    if (!entry.isFile()) throw new Error('Unexpected public asset')
-    const name = filename.parse(entry.name)
-    const source = join(assets, name)
-    const stat = await lstat(source)
-    if (stat.size > 64 * 1024 * 1024) throw new Error('Oversized public asset')
-    const bytes = await readFile(source)
-    files.push({ name, bytes: bytes.length, sha256: checksum(bytes) })
-  }
+  const files = await assetManifest(assets)
   const info = manifest.parse({ ...metadataValue, files })
   if (!!info.tracking !== !!tracking) throw new Error('Missing database or tracking identity')
   const data = Buffer.from(JSON.stringify(info))

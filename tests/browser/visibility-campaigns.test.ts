@@ -6,7 +6,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 await test('draft questions stay in the explorer and only saved prompts enter tracking', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, visible, dialog, accept, screens } = p
   const visit = async (path: string) => page.goto(site.origin + '/#/' + path + '?site=' + site.fixture.a)
   const sample = 'fahrradladen in bad tölz'
@@ -95,7 +95,7 @@ await test('draft questions stay in the explorer and only saved prompts enter tr
 })
 
 await test('stored measurements keep campaigns, repeated responses, weeks, domains and access separate', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, click, screens, dialog } = p
   const owner = await featureClient(site, 'owner')
   async function save(title: string, body: unknown) {
@@ -234,7 +234,7 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
     const result = Visibility.parse(await response.json())
     await route.fulfill({ response, json: { ...result, workspaceId: site.fixture.b } })
   })
-  await page.reload()
+  await page.goto(page.url())
   await visible('Der Server hat keine gültige Antwort gesendet.')
   assert.doesNotMatch(await page.getByRole('main').innerText(), /Beispieldaten|Alpha|Wo gibt es Rosen/)
   p.clean()

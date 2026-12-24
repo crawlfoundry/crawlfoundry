@@ -2,324 +2,41 @@ import { z } from 'zod'
 import { OrganizationId, PackageId, Revision, Site, WorkspaceId } from './access.ts'
 import { ClientName, ReaderKey } from './settings.ts'
 import { RepositoryCheck } from './repository-selection.ts'
+import { Day, SearchRowFailure } from './analytics.ts'
+import { reasonEnum, type FailureFamily } from './errors.ts'
+import {
+  AgentId,
+  AgentRunId,
+  WakeId,
+  ProposalId,
+  agentLimits,
+  AgentType,
+  ModelProvider,
+  ModelName,
+  ChosenBy,
+  Environment,
+  AgentEnvironment,
+  AgentName,
+  Agent,
+} from './agent-configuration.ts'
 export { RepositoryCheck } from './repository-selection.ts'
+export * from './agent-configuration.ts'
 
 // Action Center agents (ADR 0012, decisions 11 to 14). Money in integer EUR
 // cents, times in UTC Unix milliseconds. The raw brief never leaves the
 // server. Public views carry only its summary.
 
-export const AgentId = z.uuid().toLowerCase().brand<'Agent'>()
-export type AgentId = z.infer<typeof AgentId>
-export const AgentRunId = z.uuid().toLowerCase().brand<'AgentRun'>()
-export type AgentRunId = z.infer<typeof AgentRunId>
-export const WakeId = z.uuid().toLowerCase().brand<'TaskWake'>()
-export type WakeId = z.infer<typeof WakeId>
-export const ProposalId = z.uuid().toLowerCase().brand<'ChangeProposal'>()
-export type ProposalId = z.infer<typeof ProposalId>
-const at = z.int().positive()
-const cents = z.int().min(0).max(1_000_000)
+// The same limits as in the configuration of an agent.
+const at = Agent.shape.createdAt
+const cents = Agent.shape.budgetCents
 const key = z.uuid()
 
-export const agentLimits = {
-  budgetCents: 1_000_000,
-  siteCapCents: 10_000_000,
-  instructions: 4000,
-  nameMin: 20,
-  nameMax: 60,
-  workTypes: 20,
-  briefBytes: 65_536,
-  steps: 200,
-  stepSummary: 500,
-  stepResult: 300,
-  wakeNote: 200,
-  dismissalNote: 500,
-  instruction: 2000,
-  runEvents: 500,
-  impactPages: 50,
-  impactTerms: 100,
-  // Tasks one strategist or watcher run may create.
-  createdTasksPerRun: 10,
-  // Tasks one MCP proposer grant may hold at once.
-  proposerClaims: 3,
-  // Rows of one evidence read.
-  evidenceRows: 50,
-  handbacks: 3,
-} as const
 // "Not now" hides a task for 30 days. The task returns afterwards.
 export const deferralMs = 30 * 86_400_000
-// Impact compares the 28 days after going live with the 28 days before.
-export const impactWindowMs = 28 * 86_400_000
-
-// The four base roles of the earlier product. Specialists filter a base role.
-export const AgentRole = z.enum(['strategist', 'watcher', 'maker', 'reviewer'])
-export type AgentRole = z.infer<typeof AgentRole>
-export const WorkType = z.enum([
-  'content',
-  'content.meta',
-  'content.title',
-  'content.snippet',
-  'content.optimize',
-  'content.refresh',
-  'content.decay',
-  'content.new',
-  'content.trend',
-  'content.translation',
-  'technical',
-  'technical.hreflang',
-  'site_audit',
-  'links.internal',
-  'links.external',
-  'authority',
-  'local',
-  'ai_visibility',
-  'keywords',
-  'research',
-  'measurement',
-  'tracking',
-  'reporting',
-])
-export type WorkType = z.infer<typeof WorkType>
-export const AgentType = z.enum([
-  'strategist',
-  'watcher',
-  'content_maker',
-  'technical_maker',
-  'reviewer',
-  'link_builder',
-  'internal_linker',
-  'snippet_specialist',
-  'content_refresher',
-  'topics_writer',
-  'local_seo',
-  'ai_visibility',
-  'keyword_researcher',
-  'competitor_watcher',
-  'international',
-  'relaunch_guard',
-  'measurement_engineer',
-  'reporter',
-  'custom',
-])
-export type AgentType = z.infer<typeof AgentType>
-type CatalogEntry = {
-  role: AgentRole
-  standard: boolean
-  workTypes: readonly WorkType[]
-  skills: readonly string[]
-}
-// Catalog of the earlier product (catalog.support.ts). Five standard agents,
-// thirteen specialists and custom. A custom agent is always a maker.
-export const agentCatalog = {
-  strategist: {
-    role: 'strategist',
-    standard: true,
-    workTypes: [],
-    skills: ['seo-strategy', 'seo-opportunity-sizing', 'seo-experiment'],
-  },
-  watcher: {
-    role: 'watcher',
-    standard: true,
-    workTypes: [],
-    skills: ['seo-traffic-drop', 'seo-site-audit'],
-  },
-  content_maker: {
-    role: 'maker',
-    standard: true,
-    workTypes: ['content'],
-    skills: ['seo-content-refresh', 'seo-content-qa', 'seo-titles-snippets'],
-  },
-  technical_maker: {
-    role: 'maker',
-    standard: true,
-    workTypes: ['technical', 'site_audit', 'links.internal'],
-    skills: ['seo-site-audit', 'seo-page-speed', 'seo-structured-data'],
-  },
-  reviewer: {
-    role: 'reviewer',
-    standard: true,
-    workTypes: [],
-    skills: ['seo-review', 'seo-risk-check'],
-  },
-  link_builder: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['authority', 'links.external'],
-    skills: ['seo-link-building', 'seo-risk-check'],
-  },
-  internal_linker: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['links.internal'],
-    skills: ['seo-internal-linking'],
-  },
-  snippet_specialist: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['content.meta', 'content.title', 'content.snippet'],
-    skills: ['seo-titles-snippets'],
-  },
-  content_refresher: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['content.optimize', 'content.refresh', 'content.decay'],
-    skills: ['seo-content-refresh', 'seo-cannibalization'],
-  },
-  topics_writer: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['content.new', 'content.trend'],
-    skills: ['seo-content-plan', 'seo-content-qa'],
-  },
-  local_seo: { role: 'maker', standard: false, workTypes: ['local'], skills: ['seo-local'] },
-  ai_visibility: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['ai_visibility'],
-    skills: ['seo-ai-search'],
-  },
-  keyword_researcher: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['keywords', 'research'],
-    skills: ['seo-keyword-research', 'seo-cannibalization'],
-  },
-  competitor_watcher: {
-    role: 'watcher',
-    standard: false,
-    workTypes: [],
-    skills: ['seo-strategy', 'seo-risk-check'],
-  },
-  international: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['technical.hreflang', 'content.translation'],
-    skills: ['seo-international'],
-  },
-  relaunch_guard: {
-    role: 'watcher',
-    standard: false,
-    workTypes: [],
-    skills: ['seo-site-migration', 'seo-traffic-drop'],
-  },
-  measurement_engineer: {
-    role: 'maker',
-    standard: false,
-    workTypes: ['measurement', 'tracking'],
-    skills: ['seo-measurement-setup'],
-  },
-  reporter: { role: 'maker', standard: false, workTypes: ['reporting'], skills: ['seo-reporting'] },
-  custom: { role: 'maker', standard: false, workTypes: [], skills: [] },
-} as const satisfies Record<AgentType, CatalogEntry>
-
-// Pace replaces the earlier modes. Hours are local to the organization.
-export const Pace = z.enum(['twice_daily', 'daily', 'every_2_days', 'weekly'])
-export type Pace = z.infer<typeof Pace>
-export const paceTimes = {
-  twice_daily: { hours: [8, 13], everyDays: 1 },
-  daily: { hours: [8], everyDays: 1 },
-  every_2_days: { hours: [8], everyDays: 2 },
-  weekly: { hours: [8], everyDays: 7 },
-} as const satisfies Record<Pace, { hours: readonly number[]; everyDays: number }>
-
-export const AgentState = z.enum(['active', 'paused', 'removed'])
-export type AgentState = z.infer<typeof AgentState>
-export const PausedBy = z.enum(['user', 'budget'])
-export type PausedBy = z.infer<typeof PausedBy>
-
-// Historical provider IDs also occur on external proposals.
-export const ModelProvider = z.enum(['crawlfoundry', 'anthropic', 'openai', 'google'])
-export type ModelProvider = z.infer<typeof ModelProvider>
-export const ModelName = z
-  .string()
-  .min(1)
-  .max(100)
-  .regex(/^[A-Za-z0-9][A-Za-z0-9._:/-]*$/)
-export const FixedModel = z.strictObject({
-  provider: ModelProvider,
-  model: ModelName,
-  connectionId: z.uuid().optional(),
-})
-export type FixedModel = z.infer<typeof FixedModel>
-export const ModelPolicy = z.discriminatedUnion('policy', [
-  z.strictObject({ policy: z.literal('auto') }),
-  z.strictObject({ policy: z.literal('fixed'), fixedModel: FixedModel }),
-])
-export type ModelPolicy = z.infer<typeof ModelPolicy>
-export const ChosenBy = z.enum(['strategist', 'user', 'fixed', 'fallback'])
-export type ChosenBy = z.infer<typeof ChosenBy>
-
-// One working environment per organization. Without a row Crawl Foundry applies.
-export const Environment = z.enum(['crawlfoundry', 'own_computer', 'own_server'])
-export type Environment = z.infer<typeof Environment>
-export const AgentEnvironment = z.strictObject({
-  organizationId: OrganizationId,
-  kind: Environment,
-  revision: Revision,
-  changedAt: at.nullable(),
-})
-export type AgentEnvironment = z.infer<typeof AgentEnvironment>
-export const SetEnvironment = z.strictObject({ kind: Environment, revision: Revision })
-export type SetEnvironment = z.infer<typeof SetEnvironment>
-
-export const AgentName = z
-  .string()
-  .min(agentLimits.nameMin)
-  .max(agentLimits.nameMax)
-  .refine((value) => value === value.trim() && !/[\p{Cc}]/u.test(value))
-export const Agent = z.strictObject({
-  agentId: AgentId,
-  organizationId: OrganizationId,
-  // Null means all websites of the organization.
-  workspaceId: WorkspaceId.nullable(),
-  type: AgentType,
-  role: AgentRole,
-  name: AgentName.nullable(),
-  instructions: z.string().max(agentLimits.instructions),
-  workTypes: z.array(WorkType).max(agentLimits.workTypes),
-  pace: Pace,
-  state: AgentState,
-  pausedBy: PausedBy.nullable(),
-  budgetCents: cents,
-  model: ModelPolicy,
-  revision: z.int().positive(),
-  createdAt: at,
-  removedAt: at.nullable(),
-})
-export type Agent = z.infer<typeof Agent>
-export const AgentResult = z.strictObject({
-  status: z.enum(['created', 'changed', 'same', 'removed']),
-  agent: Agent,
-})
-export type AgentResult = z.infer<typeof AgentResult>
-// Create (no revision) or change (current revision). The server rejects a
-// second strategist in the same scope and a strategist without a fixed model.
-export const ConfigureAgent = z
-  .strictObject({
-    agentId: AgentId,
-    type: AgentType,
-    workspaceId: WorkspaceId.nullable(),
-    name: AgentName.nullable(),
-    instructions: z.string().max(agentLimits.instructions),
-    workTypes: z.array(WorkType).max(agentLimits.workTypes),
-    pace: Pace,
-    state: z.enum(['active', 'paused']),
-    budgetCents: cents,
-    model: ModelPolicy,
-    revision: z.int().positive().optional(),
-  })
-  .refine((a) => (a.type === 'custom') === (a.name !== null), { path: ['name'] })
-  .refine((a) => a.type === 'custom' || a.workTypes.length === 0, { path: ['workTypes'] })
-  .refine((a) => a.type !== 'strategist' || a.model.policy === 'fixed', { path: ['model'] })
-export type ConfigureAgent = z.infer<typeof ConfigureAgent>
-export const RemoveAgent = z.strictObject({ revision: z.int().positive() })
-export type RemoveAgent = z.infer<typeof RemoveAgent>
-export const SiteCap = z.strictObject({
-  workspaceId: WorkspaceId,
-  monthlyCents: z.int().min(0).max(agentLimits.siteCapCents).nullable(),
-})
-export type SiteCap = z.infer<typeof SiteCap>
-export const SetSiteCap = SiteCap.omit({ workspaceId: true })
-export type SetSiteCap = z.infer<typeof SetSiteCap>
+// Impact compares 28 days after going live with 28 days before. The exact days
+// come from data.impact_windows (impact.sql).
+export const impactDays = 28
+export const impactWindowMs = impactDays * 86_400_000
 
 // Who acts in a step or requested a task: agent:<id>, source:<kind>, user:<id> or system.
 export const OriginKind = z.enum([
@@ -459,6 +176,16 @@ export type BriefSummary = z.infer<typeof BriefSummary>
 
 // An outbound agent chooses a locally hosted model. Only its name crosses
 // the MCP boundary. The owner selects the website and consent stays local.
+// The confirmed company profile for an agent outside the installation. No goals,
+// notes or documents: this text leaves the installation.
+export const CompanyFacts = z.strictObject({
+  version: z.int().positive(),
+  brand: z.string(),
+  audience: z.string(),
+  offer: z.string(),
+  tone: z.string().nullable(),
+})
+export type CompanyFacts = z.infer<typeof CompanyFacts>
 export const PullTask = z.strictObject({
   workspaceId: WorkspaceId,
   domain: text(253),
@@ -466,6 +193,8 @@ export const PullTask = z.strictObject({
   agentId: AgentId.optional(),
   model: ModelName,
   requestId: key,
+  // Only on request. An older client refuses a field it does not know.
+  company: z.literal(true).optional(),
 })
 export type PullTask = z.infer<typeof PullTask>
 export const PulledTask = z.strictObject({
@@ -476,6 +205,8 @@ export const PulledTask = z.strictObject({
   brief: BriefSummary.extend({
     userInstructions: z.array(text(agentLimits.instruction)).max(50),
   }),
+  // Missing while no profile is confirmed.
+  company: CompanyFacts.optional(),
 })
 export type PulledTask = z.infer<typeof PulledTask>
 export const TaskPulled = z.strictObject({
@@ -619,8 +350,16 @@ export const SearchMetrics = z.strictObject({
   position: z.number().min(1).nullable(),
 })
 export type SearchMetrics = z.infer<typeof SearchMetrics>
-export const ImpactState = z.enum(['measuring', 'done', 'not_measurable'])
+// Only `done` is a result. `measuring` carries interim values, `ended` belongs to
+// a change that was taken back.
+export const ImpactState = z.enum(['measuring', 'done', 'not_measurable', 'ended'])
 export type ImpactState = z.infer<typeof ImpactState>
+export const impactReasonFamily = {
+  no_pages: 'user',
+  missing_days: 'site',
+} as const satisfies Record<string, FailureFamily>
+export const ImpactReason = reasonEnum(impactReasonFamily)
+export type ImpactReason = z.infer<typeof ImpactReason>
 export const SearchTerm = z.strictObject({
   term: text(200),
   position: z.number().min(1).max(100),
@@ -628,17 +367,105 @@ export const SearchTerm = z.strictObject({
   pageOne: z.boolean(),
 })
 export type SearchTerm = z.infer<typeof SearchTerm>
+const impactRange = z.strictObject({ from: Day, to: Day })
+const clickPair = z.strictObject({ before: z.int().nonnegative(), after: z.int().nonnegative() })
+// What else may explain a change, as far as stored data and Search Console tell.
+export const ImpactContext = z.strictObject({
+  // Clicks of the whole website in the same two windows.
+  site: clickPair.nullable(),
+  // Clicks of the same pages 52 weeks earlier.
+  lastYear: clickPair.nullable(),
+  // Other implemented tasks on the same pages.
+  others: z.array(PackageId).max(20),
+})
+export type ImpactContext = z.infer<typeof ImpactContext>
+const deliveredDays = z.int().min(0).max(impactDays)
 export const ImpactMeasurement = z.strictObject({
   packageId: PackageId,
+  source: z.enum(['github', 'manual']),
+  changedAt: at,
   liveAt: at,
+  // The first moment the last day of the later window is final.
   dueAt: at,
   pages: z.array(text(1024)).max(agentLimits.impactPages),
   state: ImpactState,
-  before: SearchMetrics,
+  reason: ImpactReason.nullable(),
+  windows: z.strictObject({ before: impactRange, after: impactRange }),
+  // Delivered days. A missing day is unknown, never zero.
+  days: z.strictObject({ before: deliveredDays, after: deliveredDays }),
+  before: SearchMetrics.nullable(),
   after: SearchMetrics.nullable(),
+  beforeReadAt: at.nullable(),
+  readAt: at.nullable(),
+  failure: SearchRowFailure.nullable(),
+  context: ImpactContext,
   terms: z.array(SearchTerm).max(agentLimits.impactTerms).nullable(),
 })
 export type ImpactMeasurement = z.infer<typeof ImpactMeasurement>
+
+type Clicks = { clicks: number }
+type Result = Pick<ImpactMeasurement, 'packageId' | 'pages' | 'windows'> & {
+  before: Clicks
+  after: Clicks
+}
+// Search Console reads http, www and a final slash as one page.
+const pageKey = (url: string) =>
+  url
+    .replace(/^https?:\/\/(?:www\.)?([^/]+)/i, (_, host: string) => host.toLowerCase())
+    .replace(/\/+$/, '')
+// The results that may be added up. Every sum of clicks uses this rule.
+// A result covers all pages of its task together, so a shared page cannot be
+// taken out of it. Of results that share a page and whose windows before or
+// windows after overlap, the one with the smallest relative change counts whole
+// and the others not at all. A sum may show too little, never a page twice.
+export function impactOnce<T extends Result>(results: readonly T[]): T[] {
+  const ranked = results.map((result) => {
+    const { before, after } = result
+    const gain = after.clicks - before.clicks
+    // From zero there is no relative change. Such a start is taken last.
+    return { result, gain, change: gain && (before.clicks ? gain / before.clicks : Infinity) }
+  })
+  ranked.sort((a, b) =>
+    a.change !== b.change
+      ? a.change < b.change
+        ? -1
+        : 1
+      : a.gain - b.gain || (a.result.packageId < b.result.packageId ? -1 : 1),
+  )
+  const overlap = (a: z.infer<typeof impactRange>, b: z.infer<typeof impactRange>) =>
+    a.from <= b.to && b.from <= a.to
+  const taken = new Map<string, Result['windows'][]>()
+  const counted = new Set<T>()
+  for (const { result } of ranked) {
+    const { windows } = result
+    const pages = new Set(result.pages.map(pageKey))
+    const shared = [...pages].some((page) =>
+      taken.get(page)?.some((w) => overlap(w.before, windows.before) || overlap(w.after, windows.after)),
+    )
+    if (shared) continue
+    counted.add(result)
+    for (const page of pages) taken.set(page, [...(taken.get(page) ?? []), windows])
+  }
+  return results.filter((result) => counted.has(result))
+}
+// Whether Search Console of the website can deliver values.
+export const ImpactConnection = z.enum(['ready', 'missing', 'failed'])
+export type ImpactConnection = z.infer<typeof ImpactConnection>
+// One task: the pages it is about and what happened after it went live.
+export const TaskImpact = z.strictObject({
+  packageId: PackageId,
+  suggested: z.array(text(1024)).max(agentLimits.impactPages),
+  connection: ImpactConnection,
+  measurement: ImpactMeasurement.nullable(),
+})
+export type TaskImpact = z.infer<typeof TaskImpact>
+const impactPages = z.array(text(1024)).min(1).max(agentLimits.impactPages)
+export const ChangeImpact = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('pages'), pages: impactPages }),
+  z.strictObject({ action: z.literal('start'), pages: impactPages }),
+  z.strictObject({ action: z.literal('end') }),
+])
+export type ChangeImpact = z.infer<typeof ChangeImpact>
 
 // Public views ------------------------------------------------------------
 
@@ -648,7 +475,8 @@ export const Requester = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('user'), mine: z.boolean() }),
 ])
 export type Requester = z.infer<typeof Requester>
-export const Lane = z.enum(['review', 'planned', 'working', 'done'])
+// live: a finished change of the website on its way to the live website.
+export const Lane = z.enum(['review', 'planned', 'working', 'live', 'done'])
 export type Lane = z.infer<typeof Lane>
 // Board card extension of an action package. The card names the requester.
 // The working agent appears only in the detail.
@@ -700,9 +528,11 @@ export const StartTask = z.union([
       maximumCents: cents,
       key,
       direct: directApproval.optional(),
+      connect: directApproval.optional(),
       repositoryCheck: RepositoryCheck.extend({ confirmed: z.literal(true) }).optional(),
     })
-    .refine((command) => !command.repositoryCheck || !!command.direct),
+    .refine((command) => !command.repositoryCheck || !!command.direct)
+    .refine((command) => !command.direct || !command.connect),
 ])
 export type StartTask = z.infer<typeof StartTask>
 export const StartQuote = z.strictObject({
@@ -715,6 +545,8 @@ export const StartQuote = z.strictObject({
       outputUsdPer1M: z.string(),
     })
     .optional(),
+  // Crawl Foundry Connect sells the inference. Its relay names the exact cost.
+  connect: directApproval.extend({ model: ModelName, markupPercent: z.int().nonnegative() }).optional(),
   agentId: AgentId,
   plannedAt: at.nullable(),
   maximumCents: cents,
@@ -755,6 +587,8 @@ export const IssueProposer = z.strictObject({
   client: ClientName,
   domain: Site.shape.domain,
   confirmed: z.literal(true),
+  // How long this computer may stay connected. One hour unless a person says more.
+  hours: z.int().min(1).max(720).optional(),
 })
 export type IssueProposer = z.infer<typeof IssueProposer>
 export const ProposerIssued = z.strictObject({
@@ -776,6 +610,8 @@ export const ProposerGrant = z.strictObject({
   active: z.boolean(),
   approvedBy: z.string(),
   approvedAt: z.int().positive(),
+  // Null until the computer called for the first time.
+  lastSeenAt: z.int().positive().nullable(),
 })
 export const ProposerGrants = z.strictObject({
   workspaceId: WorkspaceId,
@@ -786,6 +622,31 @@ export const ProposerRevoked = z.strictObject({
   grantId: z.uuid(),
   revoked: z.literal(true),
 })
+
+// An outbound client never publishes its own credentials or installed models.
+// A null fixedModel means the manager names the model for this particular task.
+export const TaskAssignmentOptions = z.strictObject({
+  workspaceId: WorkspaceId,
+  packageId: PackageId,
+  revision: Revision,
+  briefVersion: Revision,
+  environment: AgentEnvironment.pick({ kind: true, revision: true }),
+  agents: z.array(
+    Agent.pick({ agentId: true, name: true, type: true, revision: true }).extend({
+      fixedModel: ModelName.nullable(),
+    }),
+  ),
+  devices: z.array(ProposerGrant.pick({ grantId: true, client: true, expiresAt: true })).max(500),
+  assignment: z
+    .strictObject({
+      agentId: AgentId,
+      grantId: z.uuid(),
+      model: ModelName,
+      current: z.boolean(),
+    })
+    .nullable(),
+})
+export type TaskAssignmentOptions = z.infer<typeof TaskAssignmentOptions>
 
 export const RemoveTask = z.strictObject({
   code: DismissalCode,
@@ -840,6 +701,72 @@ export const AgentsView = z.strictObject({
 })
 export type AgentsView = z.infer<typeof AgentsView>
 
+// Two separate questions. source: who sells the inference. place: where the
+// agent works. A computer or server of the customer brings its own model.
+export const AgentSource = z.enum(['cloud', 'connect', 'own_key'])
+export type AgentSource = z.infer<typeof AgentSource>
+export const SourceBlock = z.enum([
+  'not_released',
+  'not_bound',
+  'not_paired',
+  'pairing_expired',
+  'key_missing',
+  'key_untested',
+  'key_limit',
+  'operator_only',
+])
+export const PlaceBlock = z.enum([
+  'service_never',
+  'service_silent',
+  'service_key',
+  'device_never',
+  'device_silent',
+  // The connected computer names its own problem (ComputerFailure).
+  'device_signed_out',
+  'device_limit',
+  'device_outdated',
+  'device_blocked',
+  'device_preview',
+  'device_lost',
+  'device_error',
+])
+export const AgentReadiness = z.strictObject({
+  organizationId: OrganizationId,
+  checkedAt: at,
+  ready: z.boolean(),
+  source: z.strictObject({
+    kind: AgentSource,
+    recommended: AgentSource,
+    // Zero until an operator chose explicitly.
+    revision: Revision,
+    canChange: z.boolean(),
+    options: z
+      .array(
+        z.strictObject({
+          kind: AgentSource,
+          ready: z.boolean(),
+          blockedBy: z.array(SourceBlock).max(8),
+        }),
+      )
+      .min(1)
+      .max(2),
+  }),
+  place: z.strictObject({
+    kind: Environment,
+    revision: Revision,
+    state: z.enum(['running', 'silent', 'never']),
+    lastSeenAt: at.nullable(),
+    ready: z.boolean(),
+    blockedBy: z.array(PlaceBlock).max(2),
+  }),
+})
+export type AgentReadiness = z.infer<typeof AgentReadiness>
+export const SetAgentSource = z.strictObject({
+  kind: AgentSource.exclude(['cloud']),
+  revision: Revision,
+})
+export type SetAgentSource = z.infer<typeof SetAgentSource>
+
 export const RunTotal = z.strictObject({
   agentId: AgentId,
   cents: z.int().nonnegative(),
@@ -871,6 +798,7 @@ export const ImpactView = z.strictObject({
   workspaceId: WorkspaceId,
   period: z.strictObject({ from: z.iso.date(), to: z.iso.date() }),
   search: z.strictObject({ clicks: kpi, impressions: kpi, ctr: kpi, position: kpi }).nullable(),
+  connection: ImpactConnection,
   fixes: z.strictObject({ live: z.int().nonnegative(), measuring: z.int().nonnegative() }),
   months: z
     .array(
@@ -905,5 +833,91 @@ export const EvidenceKind = z.enum([
   'search_console',
   'competitors',
   'domain_profile',
+  'impact',
 ])
 export type EvidenceKind = z.infer<typeof EvidenceKind>
+
+// Schedule ------------------------------------------------------------------------
+
+// Why an agent with a confirmed schedule does not start, or what became of its
+// latest planned time. Limits are checked again before each start.
+export const StartBlock = z.enum([
+  'off',
+  // Faster pace, higher limit or another payer than confirmed.
+  'changed',
+  // The person who confirmed may no longer do so.
+  'approver',
+  // No usable pairing, key or Cloud approval.
+  'payer',
+  'spending',
+  'agent_budget',
+  'site_cap',
+  // Limit of the own key or of the organization.
+  'limit',
+  // Connect or Cloud balance, or the daily limit of the pairing.
+  'balance',
+  'no_model',
+  'busy',
+  'refused',
+])
+export type StartBlock = z.infer<typeof StartBlock>
+export const StartOutcome = z.enum([
+  'started',
+  // Due, waits for the customer's computer.
+  'waiting',
+  'nothing_to_do',
+  'stopped',
+  ...StartBlock.options,
+])
+export type StartOutcome = z.infer<typeof StartOutcome>
+export const AgentStart = z.strictObject({
+  agentId: AgentId,
+  workspaceId: WorkspaceId,
+  blockedBy: StartBlock.nullable(),
+  nextStartAt: z.int().positive().nullable(),
+  // The latest planned time. Null before the first one.
+  last: z
+    .strictObject({
+      plannedAt: z.int().positive(),
+      checkedAt: z.int().positive(),
+      outcome: StartOutcome,
+      packageId: PackageId.nullable(),
+      runId: AgentRunId.nullable(),
+    })
+    .nullable(),
+})
+export type AgentStart = z.infer<typeof AgentStart>
+export const AgentSchedule = z.strictObject({
+  organizationId: OrganizationId,
+  revision: z.int().nonnegative(),
+  active: z.boolean(),
+  approvedAt: z.int().positive().nullable(),
+  approvedByMe: z.boolean(),
+  canConfirm: z.boolean(),
+  place: Environment,
+  source: AgentSource.nullable(),
+  // What is missing before this person can confirm.
+  blockedBy: z.enum(['no_agent', 'payer', 'spending']).nullable(),
+  // Sum of the monthly limits of all active agents. Null without cost access.
+  monthCents: z.int().nonnegative().nullable(),
+  // Identifies exactly what the person sees. Confirming needs it unchanged.
+  stamp: z.string().regex(/^[0-9a-f]{64}$/),
+  starts: z.array(AgentStart),
+})
+export type AgentSchedule = z.infer<typeof AgentSchedule>
+export const SetAgentSchedule = z.discriminatedUnion('active', [
+  z.strictObject({
+    active: z.literal(true),
+    revision: z.int().nonnegative(),
+    stamp: AgentSchedule.shape.stamp,
+  }),
+  z.strictObject({ active: z.literal(false), revision: z.int().positive() }),
+])
+export type SetAgentSchedule = z.infer<typeof SetAgentSchedule>
+export const StopResult = z.strictObject({
+  workspaceId: WorkspaceId,
+  packageId: PackageId,
+  // stopping: ends before its next model call and pays what it used.
+  status: z.enum(['stopping', 'stopped', 'idle']),
+})
+export type StopResult = z.infer<typeof StopResult>

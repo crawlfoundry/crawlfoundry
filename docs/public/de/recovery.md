@@ -1,0 +1,84 @@
+# Sicherung wiederherstellen
+
+Diese Seite hilft nach dem Verlust eines Servers, bei einem Umzug oder nach einem gescheiterten Update. [Lege zuerst Sicherungen an und prüfe sie](installation.md#sichern-und-aktualisieren). Zu einem Zeitpunkt zwischen zwei Sicherungen führt [Einen benannten Datenbankstand wiederherstellen](wal.md).
+
+## In ein neues Verzeichnis wiederherstellen
+
+Offene Bestellungen, Reservierungen und kostenpflichtige Agentenläufe können eine Wiederherstellung sperren. Starte `check-recovery` an der laufenden Quelle und kläre, was der Befehl nennt, zum Beispiel mit den [Belegen des Anbieters](invoice-check.md). Erstelle danach einen neuen Snapshot.
+
+Stoppe die ursprüngliche Installation und verwende ein neues Zielverzeichnis. Alte Sitzungen, Schlüssel und Mitgliedschaften bleiben gesperrt. Mit `candidates` siehst du die Konto-ID, den Betreiberstatus und die Inhaberrollen zum Zeitpunkt der Sicherung. Gleiche spätere Rollenwechsel, Löschungen, Widerrufe und offene Vorgänge ab, bevor du `--reconciled` bestätigst. Ergänze für jedes später gelöschte Paket `--receipt HASH`. Übergib ein neues Passwort aus einer privaten Datei.
+
+Bei einer Einzelinstallation ist der Betreiber in der Regel auch Inhaber der ausgewählten Organisation. Der Controller prüft beide Rollen an der gestoppten Quelle, bevor er sie stilllegt.
+
+```sh
+node dist/cf.mjs restore --home "$HOME/crawl/recovered" --archive "$ARCHIVE" --key "$RECOVERY_KEY" --origin http://127.0.0.1:3100 --mode caddy
+node dist/cf.mjs candidates --home "$HOME/crawl/recovered" --email "$OPERATOR_EMAIL"
+node dist/cf.mjs resume --home "$HOME/crawl/recovered" --from "$HOME/crawl/instance" --email "$OPERATOR_EMAIL" --organization "$ORG_ID" --reconciled < "$NEW_PASSWORD_FILE"
+```
+
+Die Wiederherstellung setzt die Anmeldeepoche und das Passwort neu. Erstelle und prüfe anschließend sofort eine neue Sicherung. Erteile nur noch benötigte Zugänge erneut.
+
+Richte nach `resume` den Mailversand neu ein und bestätige die Empfänger geplanter Berichte erneut. Das gilt auch für SMTP ohne Passwort. Die Wiederherstellung entfernt die alte Verbindung und die Empfängerlisten der Zeitpläne. Sie schließt ausstehende Nachrichten als fehlgeschlagen ab. Prüfe vor einem erneuten Versand die Versandbelege der Quelle. Manche Nachrichten können nach der Sicherung bereits zugestellt worden sein.
+
+Eine Sicherung enthält nie die Schlüssel der GitHub-App. Hat die Quelle GitHub genutzt, [richte es](repository-read.md#github-auf-deiner-installation-einrichten) auf der wiederhergestellten Installation neu ein, verbinde die Websites neu und lösche die alte App bei GitHub.
+
+Alle Zeitpläne, etwa für Audits, Rankings, Backlinks und Berichte, sind nach einer Wiederherstellung pausiert. Es wird nichts von allein gekauft. Wer einen Zeitplan bearbeiten darf, schaltet ihn wieder ein und führt ihn ab dann. Kostenpflichtige Zeitpläne brauchen zusätzlich ein Ausgaberecht.
+
+## Unterschiedliche Inhaber oder mehrere Organisationen
+
+Vor der Stilllegung prüft `--from` für jede gesicherte Organisation, ob das lokale Konto des aktuellen Inhabers im Archiv vorhanden ist. Hat sich ein Inhaber erst später registriert, starte die ursprüngliche Installation und erstelle eine neue Sicherung. Auch bei einer ausdrücklich abgelehnten Stilllegung wegen geänderter Rollen lässt sich die Quelle neu starten. Wurde die Übergabe unterbrochen, wiederhole `resume` mit derselben Quelle und demselben Ziel. Lasse die Sperrdatei bestehen.
+
+Gehört die Organisation einer anderen Person, lasse bei `resume` die Angabe `--organization` weg. Dadurch wird nur das Betreiberkonto freigegeben. Bestätige jede weitere Organisation einzeln mit der E-Mail-Adresse des aktuellen Inhabers. Mit `reset` lässt sich nur das Passwort eines bereits zur Anmeldung freigegebenen Kontos ändern. Bewahre die private Datei `recovery-roles.json` und ihren Prüfschlüssel `secrets/recovery-roles` in der wiederhergestellten Installation auf. Die CLI prüft beide Dateien vor jeder weiteren Freigabe.
+
+```sh
+node dist/cf.mjs recover-organization --home "$HOME/crawl/recovered" --email "$OWNER_EMAIL" --organization "$ORG_ID" --reconciled --new-password < "$OWNER_PASSWORD_FILE"
+```
+
+Verwende `--new-password` und die private Eingabedatei nur bei der ersten Freigabe eines Kontos mit noch gesperrtem Passwort. Lasse beides bei einem bereits freigegebenen Konto weg. Das Passwort bleibt dann erhalten und die Person meldet sich neu an. Fehlende Konten, unklare Besitzverhältnisse und Organisationen mit aktiven Mitgliedern lassen sich auf diesem Weg nicht zuordnen.
+
+## Alte Docker-Ressourcen nach der Übergabe freigeben
+
+Warte, bis `resume --from` erfolgreich war, und prüfe die wiederhergestellte Installation. Die Quelle schreibt `retired` bereits vor Abschluss der Übergabe. Vergleiche beide Dateien `instance.json` mit `restored.json` im Ziel. Dort müssen `source` und `target` den beiden unterschiedlichen IDs entsprechen. In der Quelle muss `retired` die Ziel-ID enthalten und im Ziel muss `approved` mit der aktuellen `epoch` übereinstimmen.
+
+Setze auf dem ursprünglichen Docker-Host `OLD_ID` auf die Quell-ID. Prüfe, dass alle angezeigten Container zur Quelle gehören und beendet sind. Brich bei laufenden Diensten oder unklarer Zuordnung ab.
+
+```sh
+docker container ls --all --no-trunc --filter "label=com.docker.compose.project=$OLD_ID" --format '{{.ID}} {{.Names}} {{.State}}'
+docker network ls --no-trunc --filter "label=com.docker.compose.project=$OLD_ID"
+```
+
+Behalte alte Container, solange du ihre Protokolle brauchst. Um ein leeres Netz freizugeben, setze `NET_ID` auf seine vollständige ID. Prüfe mit `docker network inspect "$NET_ID"`, dass es keine Endpunkte hat, das Projektlabel der Quelle trägt und sein Name aus `OLD_ID`, `_` und dem Label `com.docker.compose.network` besteht. Gib nur dieses Netz mit `docker network rm "$NET_ID"` frei. Einen beendeten Container samt Protokollen kannst du mit `docker container rm "$CONTAINER_ID"` über seine geprüfte vollständige ID entfernen. Bewahre Volumes, Installationsverzeichnisse und Sperrdateien auf. Erzwinge keine Entfernung und verwende kein globales `prune`.
+
+## Quelle vollständig verloren
+
+Lasse die Installation in Quarantäne, bis die alte Quelle sicher stillgelegt und alle Außenwirkungen anhand unabhängiger Unterlagen geklärt sind. Eine leere Auftragsliste beweist nichts über die Zeit nach der Sicherung. Prüfe auch den Zeitraum vor dem ersten bekannten Auftrag. Wiederhole keinen unklaren Versand.
+
+Ersetze bei `resume` die Option `--from DIR` durch `--source-lost --verified-operator ACCOUNT_ID`. Ergänze für jede bei `resume` oder `recover-organization` gewählte Organisation `--verified-owner ORGANIZATION_ID:ACCOUNT_ID`. Verwende jeweils eine eigene Bestätigung mit `--recovery-review DATEI` und `--reconciled`.
+
+Gleiche die geprüften IDs mit den archivierten Konten ab. Lasse unbestätigte Konten und Organisationen gesperrt. Bewahre jede private UTF-8-JSON-Datei (Modus 0600) mit den zugrunde liegenden Nachweisen außerhalb der Installation auf.
+
+Fehlt bei einer noch ausstehenden Freigabe `fingerprint` in `restored.json`, stelle das Archiv mit einem aktuellen kompatiblen Controller in einem neuen Verzeichnis wieder her. Prüfe bei einer bereits freigegebenen älteren Installation das Originalarchiv unabhängig, bevor du weitere Organisationen freigibst.
+
+- `id` ist eine neue UUID je Freigabe. Übernimm `source`, `target`, `epoch` und `at` als `backupAt` aus `restored.json`. Prüfe den SHA-256-Wert des Originalarchivs und trage ihn als `archiveSha256` ein. Aktuelle Controller vergleichen ihn mit `fingerprint`.
+- `from`, `through` und `reviewedAt` sind ganze UTC-Millisekunden seit 1970. Beginne vor dem Sicherungszeitpunkt und prüfe mindestens bis zum Start der aktuellen Quarantäne, für eine weitere Organisation bis nach `resume`. Bestätige erst danach.
+- `operator` ist die unabhängig geprüfte Konto-ID. Für die ausgewählte Organisation gib `organization` und `owner` als Organisations- und Inhaber-ID an. Ohne Organisationsfreigabe stehen beide auf `null`.
+- `rolesAndRevocations`, `callsAndReceipts`, `paymentsAndReservations`, `approvalsAndPublications` und `erasures` enthalten jeweils den SHA-256-Wert des geprüften Nachweises als 64 kleine Hexadezimalzeichen. Dokumentiere auch belegte Zeiträume ohne Aktivität.
+- `erasureReceiptsSha256` enthält zusätzlich in jeder neuen Bestätigung den SHA-256-Wert der vollständigen Löschbelegliste für diese Wiederherstellung. `erasures` bleibt der Hash des unabhängigen Nachweises.
+- Setze `sourceRetired` und `reconciled` nur nach abgeschlossener Prüfung auf `true`. Der Controller prüft die Zuordnung und den Zeitraum. Für Herkunft und Vollständigkeit der Unterlagen ist der Betreiber verantwortlich.
+
+### Löschbelege für die verlorene Quelle
+
+Prüfe für die gesamte Installation, welche Löschungen seit dem Sicherungsstand bis zur endgültigen Stilllegung der Quelle nachzuholen sind. Sichere die vollständige Liste unabhängig vom Ziel. Jede Zeile enthält genau einen Beleg aus 64 kleinen Hexadezimalzeichen und endet mit LF, auch die letzte. Verwende keine Leerzeichen, Leerzeilen, BOM oder CR. Sortiere die Zeilen nach ASCII und entferne Duplikate. Die Grenze liegt bei 16.384 verschiedenen Belegen (1.064.960 Byte). Bei einer Überschreitung bleibt das Ziel gesperrt. Teile die Liste nicht auf mehrere Freigaben auf.
+
+Erstelle aus den geprüften Belegzeilen unter Linux eine private Datei und übernimm die ersten 64 Hexadezimalzeichen der Ausgabe als `erasureReceiptsSha256`.
+
+```sh
+umask 077
+LC_ALL=C sort -u receipts.txt > receipts.lf && sha256sum receipts.lf
+```
+
+Bei nachgewiesen leerer Liste ist die Datei null Byte lang. Trage ausdrücklich `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855` ein. Fehlen die Nachweise, bleibt das Ziel gesperrt.
+
+Gib bei `resume` einmal `--receipt-file receipts.lf` (Modus 0600) oder je Beleg `--receipt HASH` an. Kombiniere beide Formen nicht. Bei leerer Liste kannst du die Datei weglassen. Einzelne Werte ergänzen beim Wiederholen die für diese Epoche gespeicherten Belege aus `erasure-replay.json`. Eine Datei muss immer vollständig sein. Bei vollständigem lokalem Bestand sind keine erneuten Argumente nötig. Der geprüfte Hash bleibt bei Wiederholungen und jeder späteren Organisationsfreigabe gleich. Die Datenbank verarbeitet alle Gruppen zusammen mit der Freigabe in einer Transaktion. Bereits erfasste Belege zählen auch dann, wenn keine Daten mehr zu löschen sind.
+
+Bereits freigegebene ältere Installationen behalten ihre Freigabe. Prüfe für weitere Organisationen die ursprüngliche Liste erneut und gib ihren Hash in der neuen Bestätigung an. `recover-organization` prüft die Belege in der Datenbank ausschließlich lesend. Bei fehlenden Einträgen bleibt die Organisation gesperrt. Kläre die Abweichung vor einer erneuten Wiederherstellung.

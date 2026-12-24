@@ -42,7 +42,10 @@ const allowed = {
 export function inspectFile(file, content = readFileSync(file, 'utf8'), cache) {
   const label = name(file)
   const dependencies = []
-  const source = ts.createSourceFile(file, content, ts.ScriptTarget.Latest, true)
+  const source = ts.createSourceFile(file, content, {
+    languageVersion: ts.ScriptTarget.Latest,
+    jsDocParsingMode: ts.JSDocParsingMode.ParseNone,
+  })
   const owner = pkg(label)
   const browser = ['apps/web', 'packages/ui', 'packages/contracts'].includes(owner)
   function check(specifier, onlyType, dynamic = false) {
@@ -107,7 +110,18 @@ export function inspectFile(file, content = readFileSync(file, 'utf8'), cache) {
       check(node.arguments[0], false, node.expression.kind === ts.SyntaxKind.ImportKeyword)
     ts.forEachChild(node, visit)
   }
-  visit(source)
+  // Most files only import at the top. Look deeper if the remaining text could refer to a module.
+  const declared = source.statements.filter(
+    (node) => ts.isImportDeclaration(node) || ts.isExportDeclaration(node),
+  )
+  let rest = ''
+  let end = 0
+  for (const node of declared) {
+    rest += content.slice(end, node.pos)
+    end = node.end
+  }
+  if (/import|require|module|namespace|\\u/.test(rest + content.slice(end))) visit(source)
+  else declared.forEach(visit)
   return dependencies
 }
 

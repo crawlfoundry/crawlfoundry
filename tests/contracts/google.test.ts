@@ -667,7 +667,9 @@ await test('Google authorization is single-use, scoped and separate from the web
       assert.equal(result.series.current.values.visitors, 16)
       assert.equal(result.series.current.days.length, 480)
       assert.equal(result.series.current.days[0]?.visitors, null)
-      assert.equal(calls.slice(before).filter((path) => path.endsWith(':batchRunReports')).length, 1)
+      // One batch for the totals, one for the visits from AI services.
+      assert.equal(result.series.ai?.value, 0)
+      assert.equal(calls.slice(before).filter((path) => path.endsWith(':batchRunReports')).length, 2)
       assert.equal(calls.slice(before).filter((path) => path.endsWith(':runRealtimeReport')).length, 0)
     },
   )

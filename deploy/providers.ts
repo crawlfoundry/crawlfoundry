@@ -1,5 +1,15 @@
+import { checkedCloudTerms } from '@crawlfoundry/core/cloud-metrics'
 import { randomUUID } from 'node:crypto'
-import { existsSync, unlinkSync, openSync, closeSync, constants, fstatSync, readFileSync } from 'node:fs'
+import {
+  lstatSync,
+  existsSync,
+  unlinkSync,
+  openSync,
+  closeSync,
+  constants,
+  fstatSync,
+  readFileSync,
+} from 'node:fs'
 import { BlockList, isIP } from 'node:net'
 import { join } from 'node:path'
 import { z } from 'zod'
@@ -9,13 +19,18 @@ import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { localFile } from './files.ts'
 import { ConnectSelection, ConnectMount, checkedConnect } from './connect.ts'
 import { createMarketLibrary, libraryBytes } from '@crawlfoundry/core/market-library'
-import { productionSupplier, supplierSecret } from '@crawlfoundry/core/market-supplier-secret'
+import {
+  productionSupplier,
+  supplierJson,
+  supplierSecret,
+} from '@crawlfoundry/core/market-supplier-secret'
 
 const { AllowedOrigin } = outboundPolicy({ BlockList, isIP })
 const Settings = z
   .strictObject({
     external: z.boolean().optional(),
     connect: ConnectSelection.optional(),
+    cloudMetrics: z.literal(true).optional(),
     marketLibrary: z.literal(true).optional(),
     marketSupplier: z.literal(true).optional(),
     google: GoogleConfig.optional(),
@@ -35,7 +50,12 @@ const Settings = z
   })
   .refine(
     (value) =>
-      (value.external || !!value.connect || !!value.autocomplete || value.marketLibrary === true) &&
+      (value.external ||
+        !!value.connect ||
+        !!value.autocomplete ||
+        value.marketLibrary === true ||
+        value.cloudMetrics === true) &&
+      !(value.cloudMetrics && (value.external || value.connect || value.marketLibrary)) &&
       !(value.connect && value.external) &&
       ((!value.google && !value.marketSupplier) || value.external),
   )
@@ -50,13 +70,19 @@ export const ProviderSet = z
     connect: ConnectMount.optional(),
     google: z.boolean(),
     suggestions: z.boolean(),
+    cloudMetrics: z.literal(true).optional(),
     marketLibrary: z.literal(true).optional(),
     marketSupplier: z.literal(true).optional(),
     direct: DirectAutocomplete.optional(),
   })
   .refine(
     (value) =>
-      (value.external || !!value.connect || value.suggestions || value.marketLibrary === true) &&
+      (value.external ||
+        !!value.connect ||
+        value.suggestions ||
+        value.marketLibrary === true ||
+        value.cloudMetrics === true) &&
+      !(value.cloudMetrics && (value.external || value.connect || value.marketLibrary)) &&
       !(value.connect && value.external) &&
       ((!value.google && !value.marketSupplier) || value.external) &&
       (!value.direct || value.suggestions),
@@ -65,6 +91,7 @@ export type ProviderSet = z.infer<typeof ProviderSet>
 
 export function providerTemplates(set?: ProviderSet) {
   return [
+    ...(set?.cloudMetrics ? ['cloud-metrics.yaml', 'cloud-supplier.yaml'] : []),
     ...(set?.external ? ['providers.yaml'] : []),
     ...(set?.connect ? ['connect-' + set.connect.side + '.yaml'] : []),
     ...(set?.marketLibrary ? ['market-library.yaml'] : []),
@@ -77,7 +104,8 @@ export function providerTemplates(set?: ProviderSet) {
     ...(set?.suggestions ? ['suggestions.yaml'] : []),
   ]
 }
-export const marketService = (set?: ProviderSet) => !!(set?.external || set?.connect?.side === 'local')
+export const marketService = (set?: ProviderSet) =>
+  !!(set?.external || set?.cloudMetrics || set?.connect?.side === 'local')
 export function providerServices(set?: ProviderSet) {
   return [...(marketService(set) ? ['market'] : []), ...(set?.suggestions ? ['suggestions'] : [])]
 }
@@ -91,7 +119,7 @@ export async function readProviders(input: AsyncIterable<unknown>) {
       chunks.push(part)
     }
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks))
-    return Settings.parse(JSON.parse(raw))
+    return Settings.parse(supplierJson(raw))
   } catch {
     // Invalid JSON and schema diagnostics may contain credentials.
     throw new Error(
@@ -100,35 +128,48 @@ export async function readProviders(input: AsyncIterable<unknown>) {
   }
 }
 
-type Secret = 'providers' | 'suggestions' | 'market-library' | 'market-supplier' | 'connect'
+type Secret =
+  | 'cloud-card'
+  | 'cloud-supplier'
+  | 'providers'
+  | 'suggestions'
+  | 'market-library'
+  | 'market-supplier'
+  | 'connect'
 function path(home: string, name: Secret, id: string) {
   return join(home, 'secrets', name + '-' + z.uuid().parse(id))
 }
-export function removeProviderFiles(home: string, set?: ProviderSet) {
-  if (!set) return
-  const files = [
+export function providerFiles(home: string, set?: ProviderSet) {
+  if (!set) return []
+  return [
+    ...(set.cloudMetrics
+      ? [path(home, 'cloud-card', set.id), path(home, 'cloud-supplier', set.id)]
+      : []),
     ...(set.connect ? [path(home, 'connect', set.id)] : []),
     ...(set.external ? [path(home, 'providers', set.id)] : []),
     ...(set.marketLibrary ? [path(home, 'market-library', set.id)] : []),
     ...(set.marketSupplier ? [path(home, 'market-supplier', set.id)] : []),
     ...(set.suggestions ? [path(home, 'suggestions', set.id)] : []),
   ]
-  for (const file of files) if (existsSync(file)) unlinkSync(file)
+}
+export function removeProviderFiles(home: string, set?: ProviderSet) {
+  for (const file of providerFiles(home, set)) if (existsSync(file)) unlinkSync(file)
 }
 
-type Target = { home: string; epoch: string; origin: string }
+type Target = { home: string; epoch: string; origin: string; cloud?: true | undefined }
 
-function readPrivateJson(file: string, limit: number, forbidden: number): unknown {
+export function readPrivateJson(file: string, limit: number, forbidden: number): unknown {
   const fd = openSync(file, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
     const info = fstatSync(fd)
     if (
       !info.isFile() ||
+      info.nlink !== 1 ||
       info.size > limit ||
       (process.platform !== 'win32' && (info.mode & forbidden) !== 0)
     )
       throw new Error()
-    return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(fd)))
+    return supplierJson(new TextDecoder('utf-8', { fatal: true }).decode(readFileSync(fd)))
   } finally {
     closeSync(fd)
   }
@@ -158,8 +199,30 @@ function connectFile(
   }
 }
 
-export function checkConnectFile(instance: Target & { providers?: ProviderSet | undefined }) {
+function cloudFiles(instance: Target, previous?: ProviderSet) {
+  const { home, epoch, origin } = instance
+  try {
+    if (!instance.cloud || (previous && !previous.cloudMetrics)) throw new Error()
+    const base = join(home, 'cloud-secrets')
+    if (!previous) {
+      const info = lstatSync(base)
+      if (!info.isDirectory() || (process.platform !== 'win32' && info.mode & 0o077)) throw new Error()
+    }
+    const load = (name: 'cloud-card' | 'cloud-supplier') =>
+      previous
+        ? readPrivateJson(path(home, name, previous.id), 24576, 0o022)
+        : readPrivateJson(join(base, name), 24576, 0o077)
+    const card = load('cloud-card')
+    const supplier = load('cloud-supplier')
+    checkedCloudTerms(card, supplier, origin, epoch)
+    return { card, supplier }
+  } catch {
+    throw new Error('Review the Cloud files, permissions, installation and account')
+  }
+}
+export function checkMarketFiles(instance: Target & { providers?: ProviderSet | undefined }) {
   const set = instance.providers
+  if (set?.cloudMetrics) cloudFiles(instance, set)
   if (set?.connect) connectFile(instance, set.connect, set)
 }
 
@@ -171,12 +234,20 @@ export function prepareAutocomplete(
   if (enabled && current?.suggestions && !current.direct)
     throw new Error('Disable the current autocomplete gateway before selecting direct suggestions.')
   if (enabled === !!current?.suggestions) return current
-  if (!enabled && !current?.external && !current?.marketLibrary && !current?.connect) return undefined
+  if (
+    !enabled &&
+    !current?.external &&
+    !current?.marketLibrary &&
+    !current?.connect &&
+    !current?.cloudMetrics
+  )
+    return undefined
 
   // Only rotate the active, validated copies. An operator may have edited the original import.
   const input: ProviderSettings = {
     external: !!current?.external,
     connect: current?.connect,
+    cloudMetrics: current?.cloudMetrics,
     marketLibrary: current?.marketLibrary,
     marketSupplier: current?.marketSupplier,
     autocomplete: enabled ? { direct: 'google-web' } : undefined,
@@ -218,6 +289,7 @@ function stage(instance: Target, input: ProviderSettings, previous?: ProviderSet
     external: !!external,
     google: !!google,
     suggestions: !!autocomplete,
+    ...(input.cloudMetrics && { cloudMetrics: true }),
     ...(input.marketLibrary && { marketLibrary: true }),
     ...(input.marketSupplier && { marketSupplier: true }),
     ...(autocomplete && 'direct' in autocomplete ? { direct: autocomplete.direct } : {}),
@@ -229,6 +301,11 @@ function stage(instance: Target, input: ProviderSettings, previous?: ProviderSet
     staged.push(file)
   }
   try {
+    if (input.cloudMetrics) {
+      const profile = cloudFiles(instance, previous)
+      save('cloud-card', profile.card)
+      save('cloud-supplier', profile.supplier)
+    }
     if (connect) save('connect', connect.config)
     if (external) save('providers', { id, epoch, origin, external, google })
     if (autocomplete) save('suggestions', autocomplete)

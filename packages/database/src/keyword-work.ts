@@ -5,6 +5,7 @@ import {
   KeywordDelivery,
   OrderPlan,
   OrderState,
+  type KeywordFailure,
   type RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
@@ -74,6 +75,7 @@ export function save(
   generation: number,
   { action, proof, progress, readings }: Update,
   remote?: ConnectProof,
+  reason?: KeywordFailure,
 ) {
   return db.process(async (tx) => {
     if (remote) {
@@ -86,7 +88,30 @@ export function save(
       await tx.execute(sql`SELECT jobs.save_keyword_order(${identity(job)},${generation},${action},
     ${asJson(proof)}::jsonb,${asJson(progress)}::jsonb,${asJson(readings)}::jsonb) AS state`)
     if (remote && !r.rows[0]?.state) throw new Error('Expired Connect receipt fence')
-    return OrderState.nullable().parse(r.rows[0]?.state)
+    const state = OrderState.nullable().parse(r.rows[0]?.state)
+    // Stored in the same transaction, so no unsent order ends without a reason.
+    if (reason && (state === 'blocked' || state === 'failed'))
+      await tx.execute(sql`SELECT jobs.keyword_order_failure(${job.id},${reason})`)
+    return state
+  })
+}
+// Nothing was sent yet. The order waits for its next turn.
+export function requeue(db: Database, job: KeywordDelivery, generation: number) {
+  return db.process(async (tx) => {
+    const r = await tx.execute(
+      sql`SELECT jobs.requeue_keyword_order(${identity(job)},${generation}) AS ok`,
+    )
+    return r.rows[0]?.ok === true
+  })
+}
+// The supplier failed and stated a cost of zero. The order tries again later or,
+// after the third time, ends unbought.
+export function retry(db: Database, job: KeywordDelivery, generation: number) {
+  return db.process(async (tx) => {
+    const r = await tx.execute(
+      sql`SELECT jobs.retry_keyword_order(${identity(job)},${generation}) AS ok`,
+    )
+    return r.rows[0]?.ok === true
   })
 }
 export function due(db: Database, rates?: RateCard) {
@@ -139,5 +164,31 @@ export function redelivery(db: Database, job: KeywordDelivery, profile: string, 
           .nullable()
           .parse(r.rows[0]?.counts)
       }),
+  }
+}
+
+// Late review has no dispatch capability or deliverable data.
+const Released = Claim.pick({ plan: true, generation: true, receipt: true }).extend({
+  sentAt: time,
+  tags: z.array(Subject).min(1).max(100),
+})
+type Released = z.infer<typeof Released>
+type SupplierTicket = { tag: string; taskId: string; costUsd: string }
+
+export function cloudReceiptReview(db: Database, profile: string) {
+  const review = (claim: Released, ticket?: SupplierTicket) =>
+    db.process(async (tx) => {
+      const row = await tx.execute(sql`SELECT jobs.cloud_receipt(
+        ${claim.plan.quote.id},${claim.generation},${profile},${asJson(ticket ?? null)}::jsonb) AS ok`)
+      return row.rows[0]?.ok === true
+    })
+  return {
+    next: () =>
+      db.process(async (tx) => {
+        const row = await tx.execute(sql`SELECT jobs.claim_cloud_receipt(${profile}) AS value`)
+        return Released.nullable().parse(row.rows[0]?.value)
+      }),
+    allowed: (claim: Released) => review(claim),
+    apply: (claim: Released, ticket: SupplierTicket) => review(claim, ticket),
   }
 }

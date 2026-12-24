@@ -1,6 +1,6 @@
 # Optional updates for self-hosted installations · Optionale Updates für eigene Installationen
 
-Status: Proposed · Vorgeschlagen
+Status: Accepted · Angenommen. The commands are `check-channel` and `apply-channel`.
 
 ## English
 
@@ -20,7 +20,7 @@ Today the operator supplies the new package. The [release checks](../../CONTRIBU
 
 ### Consequences
 
-Allow for downtime. Keep the prior package, a new archive outside the installation and a separate recovery key. If `update.json` remains, stop automation and repeat `update` with the same target package, installation and archive. Check readiness and schema. Never roll back automatically after migration. If continuation fails, stop the source, [restore into a new directory](../installation.md), reconcile access changes and external effects, then run `resume`. Later writes may be lost.
+Allow for downtime. Keep the prior package, a new archive outside the installation and a separate recovery key. If `update.json` remains, stop automation and repeat `update` with the same target package, installation and archive. Check readiness and schema. Never roll back automatically after migration. If continuation fails, stop the source, [restore into a new directory](../public/installation.md), reconcile access changes and external effects, then run `resume`. Later writes may be lost.
 
 Ship checks first. Enable unattended installation only after testing tampered and expired releases, offline image lookup, interrupted upgrades and recovery behind both proxies.
 
@@ -28,7 +28,7 @@ Ship checks first. Enable unattended installation only after testing tampered an
 
 ### Ausgangslage
 
-Heute stellt der Betreiber das neue Paket bereit. Die [Freigabeprüfung](../de/mitwirken.md) unterscheidet lokale Builds und signierte Releases. Der [Controller](../../deploy/update.ts) prüft Vorgängerversion und Schema, offene Aufträge, Reservierungen, Speicherplatz und Dienstdefinitionen. Er hält die Verarbeitung an und prüft vor der Migration eine verschlüsselte Sicherung durch eine temporäre Wiederherstellung. Ein Kanal für Versionshinweise oder geplante Updates fehlt.
+Heute stellt der Betreiber das neue Paket bereit. Die [Freigabeprüfung](../../CONTRIBUTING.md) unterscheidet lokale Builds und signierte Releases. Der [Controller](../../deploy/update.ts) prüft Vorgängerversion und Schema, offene Aufträge, Reservierungen, Speicherplatz und Dienstdefinitionen. Er hält die Verarbeitung an und prüft vor der Migration eine verschlüsselte Sicherung durch eine temporäre Wiederherstellung. Ein Kanal für Versionshinweise oder geplante Updates fehlt.
 
 ### Vorgeschlagene Entscheidung
 
@@ -42,6 +42,6 @@ Heute stellt der Betreiber das neue Paket bereit. Die [Freigabeprüfung](../de/m
 
 ### Folgen
 
-Ausfallzeit einplanen. Bisheriges Paket aufbewahren, ein neues Archiv außerhalb der Installation anlegen und den Wiederherstellungsschlüssel getrennt sichern. Bleibt `update.json` bestehen, Automatik stoppen und `update` mit demselben Zielpaket, derselben Installation und demselben Archiv wiederholen. Betriebsbereitschaft und Schema prüfen. Nach einer Migration nie automatisch zurückrollen. Scheitert die Fortsetzung, die Quelle stoppen, [in ein neues Verzeichnis wiederherstellen](../de/betrieb.md), Rechteänderungen und externe Vorgänge abgleichen und erst dann `resume` ausführen. Spätere Änderungen können verloren gehen.
+Ausfallzeit einplanen. Bisheriges Paket aufbewahren, ein neues Archiv außerhalb der Installation anlegen und den Wiederherstellungsschlüssel getrennt sichern. Bleibt `update.json` bestehen, Automatik stoppen und `update` mit demselben Zielpaket, derselben Installation und demselben Archiv wiederholen. Betriebsbereitschaft und Schema prüfen. Nach einer Migration nie automatisch zurückrollen. Scheitert die Fortsetzung, die Quelle stoppen, [in ein neues Verzeichnis wiederherstellen](../public/de/installation.md), Rechteänderungen und externe Vorgänge abgleichen und erst dann `resume` ausführen. Spätere Änderungen können verloren gehen.
 
 Zuerst die Versionsprüfung ausliefern. Die automatische Installation erst nach Tests mit manipulierten und abgelaufenen Releases, lokal verfügbaren Images ohne Netz, unterbrochenen Updates und Wiederherstellung hinter beiden Proxys freigeben.

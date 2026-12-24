@@ -1,12 +1,11 @@
 import { hc } from 'hono/client'
 import type { z } from 'zod'
-import { Problem, type Site } from '@crawlfoundry/contracts/access'
+import type { Site } from '@crawlfoundry/contracts/access'
 import type { RankingApi } from '@crawlfoundry/server/rankings'
 import {
   CompetitorQuery,
   CompetitorTimeline,
   CompetitorTimelineQuery,
-  ExportQuery,
   MeasurePrice,
   MeasurePriceRequest,
   MeasureQuotes,
@@ -29,9 +28,9 @@ import {
   type RetryRequest,
   type ViewArea,
 } from '@crawlfoundry/contracts/rankings'
-import { read, RequestError } from './api.ts'
+import { read } from './api.ts'
 
-// Typed client of the rankings read model (.agent-work/staging/rank-design/API.md).
+// Typed client of the rankings read model (docs/rankings-read.md).
 // Every list is paged, sorted and filtered on the server.
 export function rankingsApi(session: string, { workspaceId, accessRevision }: Site) {
   const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }
@@ -96,13 +95,6 @@ export function rankingsApi(session: string, { workspaceId, accessRevision }: Si
       read(route.competitors.fixed.$put({ param, json: json as AddCompetitor }), FixedCompetitors),
     removeCompetitor: (json: RemoveCompetitor) =>
       read(route.competitors.fixed.$delete({ param, json }), FixedCompetitors),
-    exportCsv: async (json: z.input<typeof ExportQuery>) => {
-      const response = await route.export.$post({ param, json: ExportQuery.parse(json) }).catch(() => {
-        throw new RequestError('network')
-      })
-      if (!response.ok) return read(Promise.resolve(response), Problem).then(() => '')
-      return response.text()
-    },
   }
 }
 export type RankingsClient = ReturnType<typeof rankingsApi>

@@ -21,7 +21,6 @@ export function AuditEmpty({ tab, action }: { tab: string; action: ReactNode }) 
   return (
     <EmptyState
       state={site.canStart ? 'start' : 'locked'}
-      height={420}
       backdrop={<AuditBackdrop tab={tab} />}
       title={t(site.canStart ? 'auEsStart' : 'auEsLocked')}
       ask={lock.ask}

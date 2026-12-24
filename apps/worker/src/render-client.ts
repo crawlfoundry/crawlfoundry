@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { request } from 'node:http'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   type Renderer,
   type RenderResult,
@@ -163,17 +164,7 @@ export function localRenderer(
         // The caller takes back its parallel pages instead of waiting here.
         if (patience !== undefined && Date.now() + wait * 1000 > patienceEnd)
           return { ok: false, reason: 'busy', retryAfter }
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, wait * 1000)
-          until.addEventListener(
-            'abort',
-            () => {
-              clearTimeout(timer)
-              resolve()
-            },
-            { once: true },
-          )
-        })
+        await delay(wait * 1000, undefined, { signal: until }).catch(() => undefined)
         if (until.aborted)
           return patience !== undefined && patient.aborted && !signal.aborted
             ? { ok: false, reason: 'busy', retryAfter }

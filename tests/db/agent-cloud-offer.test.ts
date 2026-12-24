@@ -6,6 +6,7 @@ import { PackageId } from '@crawlfoundry/contracts/access'
 import { digest, policy } from '@crawlfoundry/core'
 import {
   defaultAgentModel,
+  platformPrice,
   operatorCents,
   runCents,
   runAgent,
@@ -14,22 +15,21 @@ import {
 } from '@crawlfoundry/core/agent-loop'
 import { InstructionResult } from '@crawlfoundry/core/tasks'
 import { agents, listScopes, openDatabase } from '@crawlfoundry/database'
-import { migrate } from '@crawlfoundry/database/migrate'
 import { maintain, Maintenance } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { createApp } from '@crawlfoundry/server/app'
 import { agentMeter, pricing, runStore, schedulerStore } from '../../apps/worker/src/agent/store.ts'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { recoveryCheckSql } from '../../deploy/backup-readiness.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { cloudBank } from '../cloud-funding.ts'
 import { agent } from './action-agent-fixture.ts'
+import { checkAgentInvoice } from './agent-invoice-fixture.ts'
 import { isolatedAgent } from './sandbox-access-fixture.ts'
 
 await test('one disclosed Cloud instruction binds the seller, buyer, task, receipt and reservation', async () => {
-  await using pg = await disposablePostgres()
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
+  await using pg = await sharedPostgres()
   const serviceMode = 'cloud'
-  await migrate(urls.migrate, epoch, policy, { serviceMode })
+  const { urls, epoch } = await pg.live(serviceMode)
   const { a, b, org, owner, editor } = await seed(urls.migrate, epoch)
   await using stack = new AsyncDisposableStack()
   const admin = new Client({ connectionString: urls.migrate })
@@ -181,6 +181,7 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
     open: () => ({
       account,
       eurPerUsd: '1',
+      price: platformPrice(model)!,
       client: {
         async chat(request, authorize) {
           assert.ok(await authorize())
@@ -235,6 +236,9 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
       [org, Date.now()],
     )
     assert.deepEqual(state.rows, [{ balance, reserved, matched: true }])
+    assert.deepEqual((await admin.query(recoveryCheckSql)).rows, [
+      { recovery: reserved ? 'agent' : 'ok' },
+    ])
   }
   await funds(1000, 0)
   assert.equal(await prices.price(a), null)
@@ -319,11 +323,19 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   await call(fourth, { quote: true }, 409)
   assert.equal(calls, 3)
   await funds(998, 50)
-  const receipt = await admin.query<{ ref: string }>(
-    'SELECT ref FROM billing.agent_dispatch WHERE run_id=$1',
+  const receipt = await admin.query<{ ref: string; generation: number }>(
+    'SELECT ref,generation FROM billing.agent_dispatch WHERE run_id=$1',
     [held],
   )
-  const reconcile = () =>
+  const { ref, generation } = receipt.rows[0]!
+  const lease = { runId: held, generation }
+  const late = { provider: 'openrouter' as const, hash: digest('vendor-3'), usd: '0.01' }
+  await assert.rejects(agentMeter(shared).record(lease, ref, late))
+  assert.equal(await agentMeter(worker).record(lease, ref, late), false)
+  await assert.rejects(agentMeter(worker).settle(ref, 1))
+  assert.deepEqual(await run(held), { status: 'skipped' })
+  await funds(998, 50)
+  const reconcile = (externalId = 'vendor-3') =>
     maintain(
       urls.migrate,
       epoch,
@@ -335,8 +347,8 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
         confirmed: true,
         receipt: {
           runId: held,
-          ref: receipt.rows[0]?.ref,
-          externalId: 'vendor-3',
+          ref,
+          externalId,
           outcome: 'charged',
           amountUsd: '0.01',
           evidenceSha256: '8'.repeat(64),
@@ -344,7 +356,10 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
       }),
       { operatorCents, runCents },
     )
+  await assert.rejects(reconcile('wrong-vendor-id'))
   assert.deepEqual(await reconcile(), { status: 'reconciled', chargedCents: 0, operatorCents: 1 })
   assert.deepEqual(await reconcile(), { status: 'same', chargedCents: 0, operatorCents: 1 })
   await funds(998, 0)
+  assert.equal(calls, 3)
+  await checkAgentInvoice(urls.migrate, epoch, org, a, ['vendor-1', 'vendor-2', 'vendor-3'], 2)
 })

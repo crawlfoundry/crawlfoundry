@@ -1,8 +1,10 @@
 # Purchasing external SEO data · Einkauf externer SEO-Daten
 
+> Update, December 2026: a separate operator profile is optional. The account stored in the admin area applies to every workspace of the installation. See [providers](../providers.md). · Ein eigenes Betreiberprofil ist optional. Das im Admin-Bereich hinterlegte Konto gilt für alle Workspaces der Installation.
+
 ## English
 
-**Decision.** DataForSEO supplies paid external SEO data. The [operator profile](../market-supplier.md) selects the account, permitted workspace, customer, retention grant, modules and budget. This integration is available for self-hosting. Cloud and Connect require their own operator credentials and grants. Imports, first-party measurements and local suggestions stay independent.
+**Decision.** DataForSEO supplies paid external SEO data. The [operator profile](../public/market-supplier.md) selects the account, permitted workspace, customer, retention grant, modules and budget. This integration is available for self-hosting. Cloud and Connect require their own operator credentials and grants. Imports, first-party measurements and local suggestions stay independent.
 
 1. **Selection.** Check existing results and pending work in the authorized workspace. Preserve the actual scope of the source. Domain and competition share a snapshot. Purchased global backlinks can be reused across markets. A scheduled run needs a fresh measurement.
 2. **Quote.** The [product catalogue](../../packages/core/src/providers/dataforseo-products.ts) owns the endpoint, tariff and receipt identity. The [pricing module](../../packages/core/src/pricing.ts) calculates exact amounts. Keep the approved provider estimate, EUR budget and platform wallet separate. A quote creates no charge.
@@ -16,7 +18,7 @@ Keep product-specific validation close to its adapter. New purchase types must d
 
 ## Deutsch
 
-**Entscheidung.** DataForSEO liefert kostenpflichtige externe SEO-Daten. Das [Betreiberprofil](../market-supplier.md) legt Konto, Workspace, Kunde, Speicherfreigabe, Module und Budget fest. Die direkte Anbindung ist für den Eigenbetrieb verfügbar. Cloud und Connect benötigen eigene Betreiberkonten und Freigaben. Importe, eigene Messungen und lokale Vorschläge bleiben unabhängig.
+**Entscheidung.** DataForSEO liefert kostenpflichtige externe SEO-Daten. Das [Betreiberprofil](../public/market-supplier.md) legt Konto, Workspace, Kunde, Speicherfreigabe, Module und Budget fest. Die direkte Anbindung ist für den Eigenbetrieb verfügbar. Cloud und Connect benötigen eigene Betreiberkonten und Freigaben. Importe, eigene Messungen und lokale Vorschläge bleiben unabhängig.
 
 1. **Auswahl.** Prüfe zuerst gespeicherte Ergebnisse und offene Aufträge im berechtigten Workspace. Maßgeblich ist der Geltungsbereich der Quelle. Domain und Wettbewerb teilen einen Datenstand. Weltweite Linkdaten aus dem Einkauf lassen sich marktübergreifend verwenden. Ein geplanter Messtermin braucht eine frische Messung.
 2. **Angebot.** Der [Produktkatalog](../../packages/core/src/providers/dataforseo-products.ts) ordnet Endpunkt, Tarif und Belegmerkmale einander zu. Die [Preisberechnung](../../packages/core/src/pricing.ts) rechnet mit exakten Beträgen. Der bestätigte Anbieterpreis, das Eurobudget und das Plattformguthaben bleiben getrennt. Das Angebot löst keine Buchung aus.

@@ -43,6 +43,13 @@ export async function discoveryEpoch(tx: Tx, binding: object, domainRows: number
     WHERE data.discovery_profile(${JSON.stringify(binding)}::jsonb,${domainRows})`)
   return z.uuid().safeParse(result.rows[0]?.epoch).data
 }
+// Whether the balance covers this amount. The amount itself stays with billing.
+export async function affordable(tx: Tx, s: Scope, maximumCents: number) {
+  const result = await tx.execute(
+    sql`SELECT billing.purchase_affordable(${s.site},${maximumCents}) AS ok`,
+  )
+  return result.rows[0]?.ok === true
+}
 const taskColumns = sql`id,run_id,kind,state,plan,progress,maximum_cents,charged_cents,held_cents,held_until,found,
   created_at,expires_at,accepted_at,finished_at,issue,
   coalesce(state IN ('queued','running') AND kind<>'collect'
@@ -112,7 +119,15 @@ export async function limits(tx: Tx, s: Scope) {
   return z
     .array(
       z.object({
-        scope: z.enum(['installation', 'person', 'organization', 'customer', 'workspace', 'host']),
+        scope: z.enum([
+          'installation',
+          'person',
+          'organization',
+          'customer',
+          'workspace',
+          'host',
+          'member',
+        ]),
         period: z.enum(['daily', 'monthly', 'lifetime']),
         maximumCents: z.coerce.number().int(),
         usedCents: z.coerce.number().int(),

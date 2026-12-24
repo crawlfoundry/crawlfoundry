@@ -1,3 +1,4 @@
+import './agents.css'
 import { useState } from 'react'
 import {
   Pace,
@@ -5,6 +6,8 @@ import {
   type AgentsView as View,
   type ConfigureAgent,
 } from '@crawlfoundry/contracts/agents'
+import type { AgentModelsView } from '@crawlfoundry/contracts/agent-model-catalog'
+import { AgentModelSelect, ModelsNeeded, resolveModel } from './agent-models.tsx'
 import {
   Button,
   DataTable,
@@ -21,14 +24,12 @@ import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useReadFailure } from './action-failure.tsx'
 import { useCommand } from './evidence.tsx'
-import { Missing, useAgentCommands, useAgents, useBasics } from './action-api.ts'
+import { Missing, useAgentCommands, useAgentModels, useAgents, useBasics } from './action-api.ts'
 import {
   AddAgent,
   BudgetDialog,
   configureOf,
   displayName,
-  EnvironmentDialog,
-  environmentLabel,
   ModelDialog,
   RemoveAgentDialog,
   RightsDots,
@@ -36,6 +37,7 @@ import {
 } from './agents-dialogs.tsx'
 import {
   agentRole,
+  environmentLabel,
   initials,
   paceLabel,
   providerLabel,
@@ -44,6 +46,7 @@ import {
   when,
 } from './agents-labels.ts'
 import { KnowledgeBasics } from './knowledge-basics.tsx'
+import { RepositoryCard } from './repository-connect.tsx'
 
 // Adds an agent from the type catalog. It sits on the agents table.
 function AddAgentButton({ view }: { view: View }) {
@@ -86,11 +89,10 @@ function Budget({ agent }: { agent: AgentRow }) {
   )
 }
 
-type Open =
-  { kind: 'model' | 'budget' | 'remove'; agent: AgentRow } | { kind: 'environment' | 'knowledge' }
+type Open = { kind: 'model' | 'budget' | 'remove'; agent: AgentRow } | { kind: 'knowledge' }
 
 function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
-  const { t } = usePage()
+  const { t, site, openSite } = usePage()
   const basics = useBasics().data?.basics
   const active = view.agents.filter((agent) => agent.state !== 'removed')
   const [name, hint, icon] = environmentLabel[view.environment.kind]
@@ -106,7 +108,11 @@ function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
         title={t('agWhere')}
         tools={
           view.canManage && (
-            <Button variant="link" icon="right" onClick={() => show({ kind: 'environment' })}>
+            <Button
+              variant="link"
+              icon="right"
+              onClick={() => openSite(site, '/action', { action: 'einrichtung' })}
+            >
               {t('agChange')}
             </Button>
           )
@@ -128,20 +134,22 @@ function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
         </div>
       </Panel>
       <Panel title={t('agTogether')}>
-        <ul className="feature-plain feature-pad ac-ticks">
-          <li>
-            <Icon name="check" />
-            {t('agTogether1')}
-          </li>
-          <li>
-            <Icon name="check" />
-            {t('agTogether2')}
-          </li>
-          <li>
-            <Icon name="check" />
-            {t('agTogether3')}
-          </li>
-        </ul>
+        <div className="feature-pad">
+          <ul className="feature-plain ac-ticks">
+            <li>
+              <Icon name="check" />
+              {t('agTogether1')}
+            </li>
+            <li>
+              <Icon name="check" />
+              {t('agTogether2')}
+            </li>
+            <li>
+              <Icon name="check" />
+              {t('agTogether3')}
+            </li>
+          </ul>
+        </div>
       </Panel>
       <Panel
         title={t('agKnowledge')}
@@ -173,6 +181,7 @@ function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
           </p>
         </div>
       </Panel>
+      <RepositoryCard />
     </div>
   )
 }
@@ -276,7 +285,35 @@ function ActionsCell({ agent, show }: { agent: AgentRow; show: (open: Open) => v
   )
 }
 
+// A model outside the selection of the team is offered in the setup only.
+function ModelCell({
+  agent,
+  models,
+  disabled,
+}: {
+  agent: AgentRow
+  models: AgentModelsView
+  disabled: boolean
+}) {
+  const { t } = usePage()
+  const { command, change } = useAgentChange(agent)
+  return (
+    <span className="stack compact as-model">
+      <AgentModelSelect
+        view={models}
+        selection={models.selection}
+        agent={displayName(t, agent)}
+        value={agent.model}
+        disabled={disabled || command.busy}
+        change={(next) => change({ model: resolveModel(models.selection, next) })}
+      />
+      <CellProblem error={command.error} />
+    </span>
+  )
+}
+
 function Table({ view, show }: { view: View; show: (open: Open) => void }) {
+  const models = useAgentModels().data?.models
   const { t, locale } = usePage()
   const agents = view.agents.filter((agent) => agent.state !== 'removed')
   return (
@@ -324,23 +361,26 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
           {
             id: 'model',
             title: t('agModel'),
-            display: (agent) => (
-              <Button
-                className="ac-model"
-                icon={agent.model.policy === 'auto' ? 'plus' : 'bot'}
-                disabled={!view.canManage}
-                onClick={() => show({ kind: 'model', agent })}
-              >
-                {agent.model.policy === 'auto'
-                  ? t('agAuto')
-                  : (view.models.find(
-                      (m) =>
-                        agent.model.policy === 'fixed' &&
-                        m.provider === agent.model.fixedModel.provider &&
-                        m.model === agent.model.fixedModel.model,
-                    )?.label ?? agent.model.fixedModel.model)}
-              </Button>
-            ),
+            display: (agent) =>
+              models && view.environment.kind === 'crawlfoundry' ? (
+                <ModelCell agent={agent} models={models} disabled={!view.canManage} />
+              ) : (
+                <Button
+                  className="ac-model"
+                  icon={agent.model.policy === 'auto' ? 'plus' : 'bot'}
+                  disabled={!view.canManage}
+                  onClick={() => show({ kind: 'model', agent })}
+                >
+                  {agent.model.policy === 'auto'
+                    ? t('agAuto')
+                    : (view.models.find(
+                        (m) =>
+                          agent.model.policy === 'fixed' &&
+                          m.provider === agent.model.fixedModel.provider &&
+                          m.model === agent.model.fixedModel.model,
+                      )?.label ?? agent.model.fixedModel.model)}
+                </Button>
+              ),
           },
           {
             id: 'budget',
@@ -391,6 +431,19 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
             : []),
         ]}
       />
+      {models && view.environment.kind === 'crawlfoundry' && (
+        <div className="as-needed">
+          <ModelsNeeded
+            view={models}
+            selection={models.selection}
+            team={agents.map((agent) => ({
+              id: agent.agentId,
+              name: displayName(t, agent),
+              model: agent.model,
+            }))}
+          />
+        </div>
+      )}
       <p className="data-summary sub">{t('agFoot', { count: agents.length })}</p>
     </Panel>
   )
@@ -407,14 +460,13 @@ export function AgentsView() {
     return (
       <EmptyState
         state={query.isPending ? 'running' : query.isError ? 'failed' : 'start'}
-        height={560}
-        title={query.isError ? failure.title : t(query.isPending ? 'loading' : 'agNoAgents')}
+        title={query.isError ? failure.title : t(query.isPending ? 'loading' : 'agNoTeam')}
         {...(query.isError && { fine: failure.fine, reference: failure.reference })}
         action={
           query.isError
             ? failure.action
             : query.isSuccess &&
-              site.canStart && (
+              view?.canManage && (
                 <Button
                   variant="primary"
                   icon="bot"
@@ -457,7 +509,6 @@ export function AgentsView() {
       )}
       {open?.kind === 'budget' && <BudgetDialog agent={open.agent} close={() => show(undefined)} />}
       {open?.kind === 'remove' && <RemoveAgentDialog agent={open.agent} close={() => show(undefined)} />}
-      {open?.kind === 'environment' && <EnvironmentDialog view={view} close={() => show(undefined)} />}
       {open?.kind === 'knowledge' && <KnowledgeBasics close={() => show(undefined)} />}
     </div>
   )

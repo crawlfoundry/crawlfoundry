@@ -95,7 +95,12 @@ await test('unknown acceptance follows one, five, thirty minutes, hourly, and ex
 })
 await test('both ICU catalogs render the same set of variables and support real plurals', () => {
   for (const [key, [de, en]] of Object.entries(messages)) {
-    const fields = (s: string) => Array.from(s.matchAll(/\{(\w+)[,}]/g), (m) => m[1]).sort()
+    // The text of a plural branch, as in "one {Page}", is no placeholder.
+    const fields = (s: string) =>
+      Array.from(
+        s.matchAll(/(?<!(?:=\d+|\b(?:zero|one|two|few|many|other)) )\{(\w+)[,}]/g),
+        (m) => m[1],
+      ).sort()
     assert.deepEqual(fields(de), fields(en), key)
   }
   assert.equal(translator('de')('count', { sites: 1, orgs: 2 }), '1 Website · 2 Organisationen')

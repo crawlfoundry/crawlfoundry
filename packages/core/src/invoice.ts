@@ -1,9 +1,14 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
+import { Cents } from '@crawlfoundry/contracts/access'
+import { BacklinkRows } from '@crawlfoundry/contracts/market-library'
+import { MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { DecimalAmount as usd } from '@crawlfoundry/contracts/order-money'
 import { decimal, eurOfUsd, units } from './amount.ts'
 import { quotePrice, usdCostCents } from './pricing.ts'
+import { purchaseCharge } from './wallet-purchase.ts'
 import { externalId } from './providers/receipt.ts'
+export { connectReceipt, cloudReceipt } from './connect-invoice.ts'
 
 const provider = z.enum(['dataforseo', 'openai', 'gemini', 'anthropic', 'perplexity', 'openrouter'])
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
@@ -18,6 +23,9 @@ export const Invoice = z
   .strictObject({
     organization: z.uuid().toLowerCase(),
     workspace: z.uuid().toLowerCase(),
+    grant: z.uuid().toLowerCase().optional(),
+    // Only the checks of the organization that belong to no website.
+    checks: z.literal(true).optional(),
     fromMs: z.int().nonnegative(),
     untilMs: z.int().positive(),
     currency: z.literal('USD'),
@@ -25,12 +33,22 @@ export const Invoice = z
     items: z.array(item).max(5000),
   })
   .refine((v) => v.fromMs < v.untilMs && v.untilMs - v.fromMs <= 31 * 86400000)
+  .refine((v) => !v.grant || !v.checks)
 
 const line = z.strictObject({
   provider,
   hash: digest.nullable(),
   usd: usd.nullable(),
   base: usd.nullish(),
+  backlinks: z
+    .strictObject({
+      requested: z.int().positive().nullable(),
+      priceVersion: z.int().positive(),
+      state: MarketOrder.shape.state,
+      rowUsd: usd.nullable(),
+      counts: BacklinkRows.nullable(),
+    })
+    .optional(),
   batch: cents.optional(),
   batchUsd: usd.nullish(),
   metered: z.boolean().nullish(),
@@ -46,7 +64,19 @@ const line = z.strictObject({
   version: z.int().positive().nullish(),
 })
 const order = z.strictObject({
-  source: z.enum(['market', 'keyword', 'area', 'visibility', 'explorer', 'agent', 'discovery']),
+  source: z.enum([
+    'market',
+    'check',
+    'keyword',
+    'area',
+    'visibility',
+    // The purchase of a run over many questions. Its answers have entries of their own.
+    'visibilityRun',
+    'explorer',
+    'agent',
+    'discovery',
+    'connect',
+  ]),
   ref: digest,
   maximum: cents,
   charged: cents.nullable(),
@@ -56,13 +86,29 @@ const order = z.strictObject({
   exposure: cents.nullable(),
   rate: usd.nullable(),
   valid: z.boolean().nullable(),
+  // What the customer of a lasting link received, before the price is rounded.
+  sold: usd.nullish(),
   budgetOpen: z.boolean().nullable(),
+  agent: z
+    .discriminatedUnion('type', [
+      z.strictObject({ type: z.literal('direct') }),
+      z.strictObject({ type: z.literal('instruction'), cents: cents.nullable() }),
+    ])
+    .nullish(),
   reserved: cents,
   captured: cents,
   released: cents,
   lines: z.array(line).max(5000).nullable(),
 })
-const Evidence = z.strictObject({ wallet: z.boolean().nullable(), orders: z.array(order).max(500) })
+const Evidence = z.strictObject({
+  grant: Invoice.shape.grant,
+  wallet: z.boolean().nullable(),
+  orders: z.array(order).max(500),
+  connections: z
+    .array(z.strictObject({ grant: z.uuid(), label: z.string() }))
+    .max(500)
+    .optional(),
+})
 type Order = z.infer<typeof order>
 type Line = z.infer<typeof line>
 type Item = z.infer<typeof item>
@@ -74,6 +120,7 @@ type Issue =
   | 'unknown'
   | 'pending'
   | 'amount'
+  | 'row_amount'
   | 'fee'
   | 'invoice_total'
   | 'order_total'
@@ -89,24 +136,45 @@ type Finding = {
   receipt?: string
   expectedUsd?: string
   invoicedUsd?: string
+  recordedUsd?: string
 }
 type Flag = (issue: Issue, detail?: Omit<Finding, 'issue' | 'order'>) => void
 
-function validateOrder(o: Order, flag: Flag) {
-  if (o.valid === false) flag('receipt')
-  if (o.pending) flag('pending')
+function validateWallet(o: Order, flag: Flag) {
+  const agent = o.source === 'agent' ? o.agent : null
+  const direct = agent?.type === 'direct'
+  const instruction = agent?.type === 'instruction' && !o.pending ? agent : null
   if (
     (o.budgetOpen && !o.pending) ||
-    o.reserved !== o.maximum ||
+    o.reserved !== (direct ? 0 : o.maximum) ||
     o.captured + o.released > o.reserved ||
     (o.charged === null ? o.captured + o.released !== 0 : o.captured + o.released !== o.reserved)
   )
     flag('reservation')
-  if (o.captured !== (o.charged ?? 0)) flag('wallet')
+  if (instruction && (instruction.cents === null || (o.lines?.length ?? 0) > 1)) flag('receipt')
+  if (
+    o.captured !== (direct ? 0 : (o.charged ?? 0)) ||
+    (instruction?.cents != null && instruction.cents !== o.charged)
+  )
+    flag('wallet')
+}
+
+function validateOrder(o: Order, flag: Flag) {
+  if (o.valid === false) flag('receipt')
+  if (o.pending) flag('pending')
+  validateWallet(o, flag)
   if (o.exposure !== null && o.operator !== null && o.operator > o.exposure) flag('ceiling')
   if (o.usd !== null && o.exposure !== null) {
     if (!o.rate || o.operator === null) flag('unknown')
     else if (usdCostCents(o.usd, o.rate) !== o.operator) flag('conversion')
+  }
+  if (o.sold != null && o.charged !== null && o.rate) {
+    const terms = {
+      channel: 'connect',
+      eurPerUsd: o.rate,
+      maximumCents: Cents.parse(o.maximum),
+    } as const
+    if (purchaseCharge(terms, o.sold).chargedCents !== o.charged) flag('conversion')
   }
   if (
     o.source === 'visibility' &&
@@ -117,7 +185,13 @@ function validateOrder(o: Order, flag: Flag) {
     Math.min(o.maximum, usdCostCents(o.usd, o.rate)) !== o.charged
   )
     flag('conversion')
-  if (!o.lines?.length || (o.usd === null && !['agent', 'explorer', 'discovery'].includes(o.source)))
+  if (o.source === 'visibilityRun') return
+  // Both approvals require a durable dispatch before any model request.
+  // A stopped, unspent approval can therefore have no supplier line at all.
+  if (
+    (!o.lines?.length && !(o.source === 'agent' && o.agent && !o.pending && o.charged === 0)) ||
+    (o.usd === null && !['agent', 'explorer', 'discovery'].includes(o.source))
+  )
     flag('unknown')
 }
 
@@ -131,11 +205,12 @@ function validateMeter(o: Order, l: Line, flag: Flag) {
   }
   if (l.operator > l.exposure) flag('ceiling')
   if (!l.usd || !l.rate) return
-  if (l.operator !== usdCostCents(l.usd, l.rate)) flag('conversion')
+  const cost = usdCostCents(l.usd, l.rate)
+  if (l.operator !== cost) flag('conversion')
   if (l.channel && o.maximum > 0 && l.version && l.prior !== undefined) {
     const charged =
       l.channel === 'selfhost'
-        ? usdCostCents(l.usd, l.rate)
+        ? cost
         : quotePrice({
             channel: l.channel,
             priceVersion: l.version,
@@ -143,11 +218,18 @@ function validateMeter(o: Order, l: Line, flag: Flag) {
             eurPerUnit: l.rate,
             lines: [{ id: 'model', quantity: 1, unitPrice: l.usd }],
           }).maximumCents
-    if (
-      charged > (l.maximum ?? 0) ||
-      ((l.following ?? o.charged) !== null && l.prior + charged !== (l.following ?? o.charged))
-    )
-      flag('wallet')
+    const agent = o.source === 'agent' ? o.agent : null
+    if (charged > (l.maximum ?? 0)) flag('ceiling')
+    if (agent?.type === 'instruction') {
+      // The buyer pays only for a delivered instruction. The operator's
+      // supplier cost is checked independently, including on failed runs.
+      if (l.channel !== 'cloud' || (agent.cents && agent.cents !== charged)) flag('receipt')
+    } else {
+      if (agent?.type === 'direct' && l.channel !== 'selfhost') flag('receipt')
+      const after = l.following ?? o.charged
+      if (after !== null && l.prior + charged !== after)
+        flag(agent?.type === 'direct' ? 'conversion' : 'wallet')
+    }
   }
 }
 
@@ -182,10 +264,69 @@ function operatorTotals(o: Order) {
   }
 }
 
+// The accepted tariff applies to the received page, never the index size or
+// the number of links still available in a published document.
+function backlinkTotals(o: Order, flag: Flag) {
+  const page = o.source === 'market' && o.lines?.length === 1 ? o.lines[0] : null
+  if (!page?.backlinks) return {}
+  const { counts, ...terms } = page.backlinks
+  let expectedUsd: string | null = null
+  if (counts) {
+    if (
+      terms.requested == null ||
+      counts.received > terms.requested ||
+      terms.rowUsd == null ||
+      page.base == null ||
+      page.usd == null
+    )
+      flag('receipt')
+    else {
+      const expected = units(page.base) + units(terms.rowUsd) * BigInt(counts.received)
+      expectedUsd = decimal(expected)
+      if (units(page.usd) !== expected) flag('row_amount', { expectedUsd, recordedUsd: page.usd })
+    }
+  }
+  return {
+    backlinkRows: {
+      ...terms,
+      index: counts?.index ?? null,
+      received: counts?.received ?? null,
+      valid: counts?.valid ?? null,
+      discarded: counts ? counts.received - counts.valid : null,
+      expectedUsd,
+    },
+  }
+}
+
+// An incomplete Discovery receipt can still have a local EUR cost.
+// This subtotal never enters the supplier or wallet reconciliation.
+function discoveryGaps(o: Order) {
+  if (o.source !== 'discovery') return {}
+  let withCost = 0
+  let zeroCost = 0
+  let unknownCost = 0
+  let known = 0n
+  for (const line of o.lines ?? []) {
+    if (line.hash && line.usd !== null) continue
+    if (line.eur == null) unknownCost++
+    else {
+      const amount = units(line.eur)
+      if (amount === 0n) zeroCost++
+      else withCost++
+      known += amount
+    }
+  }
+  if (!withCost && !zeroCost && !unknownCost) return {}
+  const knownEur = withCost || zeroCost ? decimal(known) : null
+  return { discoveryUnverified: { withCost, zeroCost, unknownCost, knownEur } }
+}
+
 // Match only provider-issued IDs. No matching by price, arrival time, search
 // term or the local request ID. Never use a missing amount as proof of zero.
 export function compareInvoice(invoice: z.infer<typeof Invoice>, input: unknown) {
-  const { wallet, orders } = Evidence.parse(input)
+  const { wallet, orders, grant, connections } = Evidence.parse(input)
+  if (grant !== invoice.grant || orders.some((o) => (o.source === 'connect') !== !!grant))
+    throw new Error('Invoice scope mismatch')
   const findings: Finding[] = []
   const external = new Map<string, Item>()
   const duplicates = new Set<string>()
@@ -253,6 +394,8 @@ export function compareInvoice(invoice: z.infer<typeof Invoice>, input: unknown)
       source: o.source,
       ref: o.ref,
       ...operatorTotals(o),
+      ...discoveryGaps(o),
+      ...backlinkTotals(o, report),
       invoicedUsd: all ? decimal(invoiced) : null,
       budgetOpen: o.budgetOpen,
       baseFeeUsd: o.lines?.length === 1 ? (o.lines[0]?.base ?? null) : null,
@@ -266,6 +409,8 @@ export function compareInvoice(invoice: z.infer<typeof Invoice>, input: unknown)
     if (!seen.has(receipt)) findings.push({ issue: 'missing_receipt', receipt })
   return {
     matched: !findings.length,
+    ...(grant && { grant }),
+    ...(connections && { connections }),
     walletMatched: wallet,
     fromMs: invoice.fromMs,
     untilMs: invoice.untilMs,

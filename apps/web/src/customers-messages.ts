@@ -3,7 +3,7 @@ export const customerMessages = {
   cuChecking: ['Der Teamzugriff wird geprüft …', 'Checking team access…'],
   cuNoPreview: [
     'Die Vorschau für das aktuelle Team ist nicht verfügbar. Wer den Zugriff nur über den bisherigen Kunden hat, kann ihn verlieren. Prüfe die Zuordnungen im Team.',
-    'A preview for the current team is unavailable. People with access only through the previous customer may lose it. Check the assignments in Team.',
+    'A preview for the current team is unavailable. People with access only through the previous client may lose it. Check the assignments in Team.',
   ],
   cuPlus: ['Erhalten Zugriff', 'Gain access'],
   cuMinus: ['Verlieren Zugriff', 'Lose access'],
@@ -13,7 +13,7 @@ export const customerMessages = {
   cuUnknown: ['Bisheriger Zugriff unklar', 'Previous access uncertain'],
   cuLegacy: [
     'Eine frühere Kundenzuordnung hat keinen Namen. Prüfe den Zugriff dieser Mitglieder im Team.',
-    'A previous customer assignment has no name. Check these members’ access in Team.',
+    'A previous client assignment has no name. Check these members’ access in Team.',
   ],
   cuCurrent: [
     'Nur aktive Mitglieder. Offene Einladungen sind nicht berücksichtigt.',
@@ -22,46 +22,33 @@ export const customerMessages = {
 
   cuStable: ['Stabil', 'Stable'],
   cuEvery: ['Alle', 'All'],
-  cuFilters: ['Filter', 'Filters'],
   cuNative: ['Gespeicherter Zeitraum', 'Saved period'],
   cuUp: ['Wächst', 'Growing'],
   cuDown: ['Rückgang', 'Declining'],
   cuDetail: ['Details für {domain}', 'Details for {domain}'],
   cuNoPeriod: ['Keine Messwerte für diesen Zeitraum.', 'No measurements for this period.'],
-  cuTitle: ['Kunden und Websites', 'Customers and websites'],
-  cuCustomers: ['Kunden', 'Customers'],
-  cuUnassigned: ['Ohne Kundenzuordnung', 'Unassigned'],
-  cuGroup: [
-    '{count, plural, one {# Website} other {# Websites}}',
-    '{count, plural, one {# website} other {# websites}}',
-  ],
-  cuSearch: ['Kunde oder Website suchen', 'Search customers or websites'],
-  cuFilter: ['Nach Kunde filtern', 'Filter by customer'],
-  cuAll: ['Alle Kunden', 'All customers'],
-  cuNoCustomers: ['Noch keine Kunden angelegt', 'No customers yet'],
-  cuNoCustomersHint: [
-    'Bündle Websites eines Kunden, um Zugriffe und Auswertungen gemeinsam zu verwalten.',
-    'Group a customer’s websites to manage access and reporting together.',
-  ],
-  cuEmpty: ['Noch keine Website zugeordnet', 'No websites assigned yet'],
+  cuCustomers: ['Kunden', 'Clients'],
+  cuUnassigned: ['Ohne Kunde', 'No client'],
+  cuNoCustomers: ['Noch keine Kunden angelegt', 'No clients yet'],
   cuNoAccess: [
     'Du hast in dieser Organisation keinen Zugriff auf Websites.',
     'You do not have website access in this organization.',
   ],
-  cuNoVisible: ['Keine Websites in deinem Bereich', 'No websites in your scope'],
-  cuAdd: ['Kunde anlegen', 'Add customer'],
-  cuName: ['Kundenname', 'Customer name'],
+  cuAdd: ['Kunde anlegen', 'Add client'],
+  cuName: ['Kundenname', 'Client name'],
   cuRename: ['Umbenennen', 'Rename'],
-  cuRenameTitle: ['Kunden umbenennen', 'Rename customer'],
+  cuRenameTitle: ['Kunden umbenennen', 'Rename client'],
   cuNewHint: [
     'Lege den Kunden in {name} an. Danach kannst du ihm Websites zuordnen.',
-    'Create this customer in {name}. You can then assign websites to the customer.',
+    'Create this client in {name}. You can then assign websites to the client.',
   ],
-  cuAssign: ['Website zuordnen', 'Assign website'],
+  cuAssign: ['Kunden zuordnen', 'Assign client'],
+  cuAssignSite: ['Website zuordnen', 'Assign website'],
   cuChange: ['Zuordnung ändern', 'Change assignment'],
   cuRemove: ['Zuordnung aufheben', 'Remove assignment'],
-  cuPrevious: ['Bisheriger Kunde', 'Current customer'],
-  cuNext: ['Neue Zuordnung', 'New assignment'],
+  cuPrevious: ['Bisheriger Kunde', 'Current client'],
+  cuNext: ['Neuer Kunde', 'New client'],
+  cuChooseClient: ['Kunde wählen', 'Choose a client'],
   cuWarning: ['Der Zugriff auf diese Website kann sich ändern', 'Website access may change'],
   cuSameOrg: [
     'Die Website bleibt bei {name}. Die Abrechnung ändert sich nicht.',
@@ -74,7 +61,7 @@ export const customerMessages = {
   ],
   cuDocuments: [
     'Das neu berechtigte Team kann bestehende Dokumente sehen. In der Kundenansicht sind Berichte erst nach einer neuen Freigabe für alle berechtigten Personen sichtbar. Gespeicherte Kopien bleiben erhalten.',
-    'Team members who gain access can see existing documents. Reports appear in the customer portal only when shared again with all eligible customers. Saved copies remain available.',
+    'Team members who gain access can see existing documents. Reports appear in the client view only when shared again with all eligible clients. Saved copies remain available.',
   ],
   cuRevokeAccess: [
     'Bisherige Leseschlüssel und Berichtsfreigaben verfallen. Tägliche Abrufe enden. Wir löschen gespeicherte Google-URL-Prüfungen und Messwerte aus der Search Console in Arbeitspaketen.',
@@ -86,7 +73,7 @@ export const customerMessages = {
   ],
   cuNoChange: [
     'Wähle einen anderen Kunden oder hebe die Zuordnung auf.',
-    'Select a different customer or remove the assignment.',
+    'Select a different client or remove the assignment.',
   ],
   cuConflict: [
     'Die Änderung konnte nicht gespeichert werden. Prüfe den aktuellen Stand und öffne den Dialog erneut.',
@@ -118,5 +105,43 @@ export const customerMessages = {
   cuDisconnected: ['Nicht verbunden', 'Not connected'],
   cuMissing: ['Keine Messwerte', 'No measurements'],
   cuPartial: ['Teilauszug', 'Partial data'],
+  // Choosing or entering a client (client-pick.tsx, new-site.tsx).
+  cuGone: [
+    'Diesen Kunden gibt es nicht mehr oder du darfst ihn nicht sehen.',
+    'This client no longer exists or you may not see it.',
+  ],
+  cuFirstSite: ['Noch keine Website bei diesem Kunden', 'No website for this client yet'],
+  clChoose: ['Kunde wählen oder neu anlegen', 'Choose a client or add a new one'],
+  clNew: ['Neuer Kunde …', 'New client …'],
+  clNewName: ['Name des Kunden', 'Client name'],
+  clNone: ['Kein Kunde, eigene Website', 'No client, my own website'],
+  clChooseOther: ['Doch einen vorhandenen Kunden wählen', 'Choose an existing client instead'],
+  clFor: ['Für einen Kunden?', 'For a client?'],
+  clHelp: [
+    'Ein Kunde fasst seine Websites zusammen. Er sieht sie erst, wenn du ihn einlädst.',
+    'A client groups its websites. The client sees them only after you invite them.',
+  ],
+  clPays: ['Bezahlt wird über die Organisation „{name}“.', 'The organization “{name}” pays for it.'],
+  clOwner: ['Sie besitzt die Website und bezahlt dafür.', 'It owns the website and pays for it.'],
+  clOnlyClient: [
+    'Der Kunde „{name}“ ist angelegt, die Website noch nicht. Versuch es noch einmal, der Kunde entsteht nicht doppelt.',
+    'The client “{name}” was added, the website was not. Try again, the client will not be added twice.',
+  ],
+  clNothing: [
+    'Es wurde nichts angelegt. Du kannst es gleich noch einmal versuchen.',
+    'Nothing was added. You can try again right away.',
+  ],
+  clUnclear: [
+    'Ob die Website schon angelegt ist, ließ sich nicht prüfen. Versuch es noch einmal, es entsteht nichts doppelt.',
+    'We could not check whether the website was added. Try again, nothing will be added twice.',
+  ],
+  clOpen: [
+    'Die Website ist angelegt, der Kunde „{name}“ fehlt noch',
+    'The website was added, the client “{name}” is still missing',
+  ],
+  clOpenHint: [
+    'Die Zuordnung hat nicht geklappt. Bis dahin steht die Website unter „Ohne Kunde“.',
+    'The assignment did not work. Until then the website is listed under “No client”.',
+  ],
   cuMeasure: ['Zur Auswertung', 'Open report'],
 } as const

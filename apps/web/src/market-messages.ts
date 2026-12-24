@@ -253,4 +253,4 @@ export const marketMessages = {
     'Anzeigen-Keywords erscheinen nach dem Abruf als eigener Domain-Messstand.',
     'Paid keywords appear as a separate domain snapshot once loaded.',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

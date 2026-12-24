@@ -6,7 +6,7 @@ import type {
   Market,
   Statistics,
 } from '@crawlfoundry/contracts/keywords'
-import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { domainHelp, readDomainInput } from './domain-input.ts'
 import { belongsTo } from './backlinks-data.ts'
 
 // The ranking projection includes subdomains. Overlapping domains can refer to the same organic hit.
@@ -17,15 +17,10 @@ export function overlaps(host: string, domains: readonly string[]) {
 }
 
 export function candidate(text: string, domains: readonly string[]) {
-  const parsed = WebsiteDomain.safeParse(
-    text
-      .trim()
-      .replace(/^https?:\/\//i, '')
-      .replace(/\/$/, ''),
-  )
-  if (!parsed.success) return { error: 'domainHint' } as const
-  if (overlaps(parsed.data, domains)) return { error: 'dmDuplicate' } as const
-  return { domain: parsed.data } as const
+  const input = readDomainInput(text)
+  if (input.kind === 'help') return { error: domainHelp[input.reason] } as const
+  if (overlaps(input.domain, domains)) return { error: 'dmDuplicate' } as const
+  return { domain: input.domain } as const
 }
 
 export function comparisonQuery(

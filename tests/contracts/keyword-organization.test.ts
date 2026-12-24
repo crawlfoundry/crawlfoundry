@@ -45,6 +45,7 @@ await test('lists, rule-based lists, bulk actions, inline fields, matrix, and sa
   }
   const editorAuth = await sessionHeaders('editor')
   const viewerAuth = await sessionHeaders('reader')
+  const managerAuth = await sessionHeaders('owner')
   function sendMethod(
     auth: typeof editorAuth,
     method: 'PATCH' | 'DELETE',
@@ -387,8 +388,12 @@ await test('lists, rule-based lists, bulk actions, inline fields, matrix, and sa
   assert.equal(delView.deleted, true)
 
   // Delete manual list leaves keywords intact.
+  await expectProblem(
+    await sendMethod(editorAuth, 'DELETE', 'keywords/lists/' + createdManual.list.id),
+    403,
+  )
   const delList = DeleteListResult.parse(
-    await ok(await sendMethod(editorAuth, 'DELETE', 'keywords/lists/' + createdManual.list.id)),
+    await ok(await sendMethod(managerAuth, 'DELETE', 'keywords/lists/' + createdManual.list.id)),
   )
   assert.equal(delList.deleted, true)
   assert.equal(

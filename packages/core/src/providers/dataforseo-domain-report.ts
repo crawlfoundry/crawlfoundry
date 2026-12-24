@@ -5,7 +5,7 @@ import { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { RivalFilter } from '@crawlfoundry/contracts/market-reports'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { locationCodes } from './dataforseo-products.ts'
-import { metrics, publicUrl } from './keyword-data-values.ts'
+import { metrics, publicUrl, WithheldRows } from './keyword-data-values.ts'
 
 type Module = DomainReport['type']
 type Fields = Record<string, unknown>
@@ -270,7 +270,7 @@ export function readDomainReport(
       const address = url(row.page_address, domain)
       return address ? [{ url: address, ...row.metrics }] : []
     })
-    if (items.length && !rows.length) throw new Error('No publishable ranking pages')
+    if (items.length && !rows.length) throw new WithheldRows('No publishable ranking pages')
     return output(rows)
   }
   if (type === 'rivals') {

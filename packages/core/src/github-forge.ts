@@ -1,10 +1,11 @@
-import type { RepositoryFiles } from '@crawlfoundry/contracts/repository-source'
+import type { RepositoryFiles, RepositoryListing } from '@crawlfoundry/contracts/repository-source'
 import { z } from 'zod'
 import { digest } from './digest.ts'
 import {
   Connection,
   checked,
   id,
+  Refused,
   requireEvidence,
   session,
   sha,
@@ -14,7 +15,17 @@ import {
   type GithubGrant,
   type GithubOptions as AppOptions,
 } from './github-app.ts'
-import { deployment, gitCommit, patchDigest, passed, readFiles, tip } from './github-repository.ts'
+import {
+  checks,
+  deployment,
+  gitCommit,
+  listFiles,
+  patchDigest,
+  readFiles,
+  tip,
+  type Checks,
+  vercelPreview,
+} from './github-repository.ts'
 import {
   absent,
   branch,
@@ -24,6 +35,7 @@ import {
   type GithubProposal,
   type GithubQuarantine,
 } from './github-quarantine.ts'
+import { ChangeTopic, changeTitle } from './repository-title.ts'
 export {
   sealGithubQuarantine,
   GithubQuarantineTarget,
@@ -32,7 +44,15 @@ export {
   type GithubQuarantine,
 } from './github-quarantine.ts'
 export type GithubOptions = AppOptions & Readonly<{ quarantine?: GithubQuarantine }>
-export { createGithubState, type GithubConnection, type GithubGrant } from './github-app.ts'
+export {
+  createGithubState,
+  endInstallation,
+  listAccounts,
+  refusal,
+  Refused,
+  type GithubConnection,
+  type GithubGrant,
+} from './github-app.ts'
 
 const Change = z.object({
   runId: z.uuid(),
@@ -45,6 +65,8 @@ const Change = z.object({
   pullNumber: id.nullish(),
   proposal: Proposal.optional(),
   quarantined: z.literal(true).optional(),
+  // Kind, number and language only, so the title cannot carry any other text.
+  topic: ChangeTopic.optional(),
 })
 export { Change as GithubChange, Proposal as GithubProposalSchema }
 export type ApprovedChange = Readonly<z.infer<typeof Change>>
@@ -59,14 +81,22 @@ type Inspection = Readonly<{
   base: string
   head: string
   diffDigest: string
-  checks: 'passed' | 'blocked'
+  checks: Checks
   pullNumber: number | null
   pullStatus: 'absent' | 'draft' | 'ready' | 'closed' | 'merged'
+  mergeCommit: string | null
+}>
+export type PullStatus = Readonly<{
+  status: 'open' | 'closed' | 'merged'
+  number: number
+  base: string
+  head: string
   mergeCommit: string | null
 }>
 export type GithubForge = Readonly<{
   verifyInstallation(connection: GithubConnection, grant: GithubGrant): Promise<void>
   readVersion(connection: GithubConnection): Promise<string>
+  listFiles(connection: GithubConnection, signal?: AbortSignal): Promise<RepositoryListing>
   readFiles(
     connection: GithubConnection,
     commit: string,
@@ -78,6 +108,12 @@ export type GithubForge = Readonly<{
     runId: string,
     proposal?: GithubProposal,
   ): Promise<Inspection>
+  // What happened to the pull request, also when a person acted on GitHub.
+  readPull(
+    connection: GithubConnection,
+    runId: string,
+    pullNumber: number | null,
+  ): Promise<PullStatus | null>
   readPreview(connection: GithubConnection, head: string): Promise<Deployment>
   readDeployment(connection: GithubConnection, mergeCommit: string): Promise<Deployment>
   applyApproved(
@@ -153,7 +189,7 @@ async function inspect(
   const base = await tip(api, c.baseBranch)
   if (options.quarantine && proposal && (await absent(api, runId))) {
     requireEvidence(!(await findPull(api, c, options.botId, runId)))
-    const { head, diffDigest } = await prepare(
+    const { head, diffDigest, checks } = await prepare(
       api,
       options.quarantine,
       { connection: c, runId, proposal },
@@ -163,7 +199,7 @@ async function inspect(
       base,
       head,
       diffDigest,
-      checks: 'passed',
+      checks,
       pullNumber: null,
       pullStatus: 'absent',
       mergeCommit: null,
@@ -174,13 +210,13 @@ async function inspect(
   const diffDigest = await patchDigest(api, c, base, head)
   const pull = await findPull(api, c, options.botId, runId)
   if (pull) requireEvidence(pull.head.sha === head && pull.base.sha === base)
-  const checks = (await passed(api, head)) ? 'passed' : 'blocked'
+  const state = await checks(api, head)
   await currentRefs(api, c, runId, base, head)
   return {
     base,
     head,
     diffDigest,
-    checks,
+    checks: state,
     pullNumber: pull?.number ?? null,
     pullStatus: !pull
       ? 'absent'
@@ -245,6 +281,17 @@ async function reconcile(
 const readyQuery =
   'mutation Ready($id: ID!) { markPullRequestReadyForReview(input: {pullRequestId: $id}) { pullRequest { id isDraft } } }'
 
+// Still no pull request, or still the same open one.
+async function nothingDone(options: GithubOptions, c: GithubConnection, change: ApprovedChange) {
+  try {
+    const api = await session(options, c, 'review')
+    const pull = await findPull(api, c, options.botId, change.runId, change.pullNumber)
+    return change.action === 'draft' ? !pull : pull?.state === 'open' && !pull.merged
+  } catch {
+    return false
+  }
+}
+
 async function apply(
   options: GithubOptions,
   c: GithubConnection,
@@ -252,6 +299,15 @@ async function apply(
   authorize: () => Promise<boolean>,
 ): Promise<Effect> {
   let sent = false
+  // The write that decides has either not left yet or was clearly refused.
+  let settled = !change.quarantined
+  const decide = async (write: () => Promise<unknown>) => {
+    settled = false
+    await write().catch((error: unknown) => {
+      settled = error instanceof Refused
+      throw error
+    })
+  }
   const now = options.now ?? Date.now
   const { base, head, runId, action, pullNumber } = change
   try {
@@ -278,6 +334,7 @@ async function apply(
       )
       requireEvidence(plan.head === head && plan.diffDigest === change.diffDigest)
       await transfer(options, read, c, runId, plan, beforeWrite)
+      settled = true
     }
     await currentRefs(read, c, runId, base, head)
     requireEvidence((await patchDigest(read, c, base, head)) === change.diffDigest)
@@ -293,14 +350,16 @@ async function apply(
       }
       const draft = await session(options, c, 'draft')
       await beforeSend()
-      await draft('/pulls', 'POST', {
-        head: branch(runId),
-        base: c.baseBranch,
-        draft: true,
-        maintainer_can_modify: false,
-        title: 'Crawl Foundry',
-        body: marker(change),
-      })
+      await decide(() =>
+        draft('/pulls', 'POST', {
+          head: branch(runId),
+          base: c.baseBranch,
+          draft: true,
+          maintainer_can_modify: false,
+          title: changeTitle(change.topic),
+          body: marker(change),
+        }),
+      )
     } else {
       requireEvidence(
         pull &&
@@ -308,7 +367,7 @@ async function apply(
           pull.base.sha === base &&
           pull.state === 'open' &&
           !pull.merged &&
-          (await passed(read, head)),
+          (await checks(read, head)) === 'passed',
       )
       if (pull.draft) {
         const ready = await session(options, c, 'draft')
@@ -325,15 +384,27 @@ async function apply(
           !current.merged &&
           current.head.sha === head &&
           current.base.sha === base &&
-          (await passed(read, head)),
+          (await checks(read, head)) === 'passed',
       )
       await beforeSend()
-      await merge('/pulls/' + current.number + '/merge', 'PUT', { sha: head, merge_method: 'merge' })
+      await decide(() =>
+        merge('/pulls/' + current.number + '/merge', 'PUT', { sha: head, merge_method: 'merge' }),
+      )
     }
   } catch {
-    if (!sent) return blocked
+    if (!sent || (settled && (await nothingDone(options, c, change)))) return blocked
   }
   return reconcile(options, c, change)
+}
+
+// Only for the broker, before it shows a bypass secret to a protected preview.
+export async function protectedPreview(
+  options: GithubOptions,
+  connection: GithubConnection,
+  commit: string,
+) {
+  const c = checked(Connection, connection)
+  return vercelPreview(await session(options, c, 'deployment'), checked(sha, commit))
 }
 
 export function createGithubForge(options: GithubOptions): GithubForge {
@@ -351,6 +422,24 @@ export function createGithubForge(options: GithubOptions): GithubForge {
     async readVersion(connection) {
       const c = checked(Connection, connection)
       return tip(await session(options, c, 'source'), c.baseBranch)
+    },
+    async readPull(connection, runId, pullNumber) {
+      const c = checked(Connection, connection)
+      const api = await session(options, c, 'review')
+      const pull = await findPull(api, c, options.botId, runId, pullNumber)
+      if (!pull) return null
+      requireEvidence(!pull.merged || pull.merge_commit_sha)
+      return {
+        status: pull.merged ? 'merged' : pull.state,
+        number: pull.number,
+        base: pull.base.sha,
+        head: pull.head.sha,
+        mergeCommit: pull.merged ? pull.merge_commit_sha : null,
+      }
+    },
+    async listFiles(connection, signal) {
+      const c = checked(Connection, connection)
+      return listFiles(await session(options, c, 'source', signal), c)
     },
     async readFiles(connection, commit, paths, signal) {
       const c = checked(Connection, connection)

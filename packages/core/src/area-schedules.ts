@@ -13,19 +13,24 @@ import {
 import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import {
   areaSchedules,
-  readBalance,
+  keywordOrders,
+  purchaseCover,
   settings,
   type Database,
   type Principal,
   type Scope,
+  type Tx,
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { areaPrice } from './area-price.ts'
+import { isCloudCard } from './cloud-metrics.ts'
+import { rateScope } from './keyword-quote.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents, quotedUnitPrice } from './pricing.ts'
 
 function validRate(policy: RateCard | undefined, scope: Scope, now: number) {
   if (!policy) return undefined
+  if (isCloudCard(policy)) return policy.validUntil > now ? policy : undefined
   const rates = RateCard.parse(policy)
   if (rates.validUntil <= now) return undefined
   const enabled = rates.simulated
@@ -93,7 +98,18 @@ function offerStamp(
   )
 }
 
-export function areaScheduleService(db: Database, current: (scope: Scope) => RateCard | undefined) {
+export function areaScheduleService(
+  base: Database,
+  policy: (scope: Scope) => RateCard | undefined,
+  hosted?: RateCard,
+) {
+  // The hosted account is bound to the transaction like any keyword purchase.
+  const db =
+    hosted && isCloudCard(hosted) ? keywordOrders.withProfile(base, rateScope(hosted), 'cloud') : base
+  const current = (s: Scope) => hosted ?? policy(s)
+  const open = async (tx: Tx, s: Scope, card: RateCard | undefined) =>
+    !!card &&
+    (!isCloudCard(card) || (await keywordOrders.cloudEnabled(tx, s, card, rateScope(card), 'area')))
   function list(actor: Principal, site: WorkspaceId, page: number) {
     if (!Number.isInteger(page) || page < 1 || page > 9999) throw new Fault('invalid_request')
     return moduleQuery('keywords', db, actor, site, AreaSchedulePage, async (tx, s) => {
@@ -109,9 +125,9 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
       const now = Date.now()
       const pointsCount = gridPointCount(request.config.grid)
       const unitCount = areaCheckUnits(request.config)
-      const balance = await readBalance(tx, s.org)
       const card = validRate(current(s), s, now)
-      if (!card) {
+      if (!card || !(await open(tx, s, card))) {
+        const { availableCents } = await purchaseCover(tx, s, 0)
         return AreaQuote.parse({
           workspaceId: s.site,
           pointsCount,
@@ -131,19 +147,19 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
           breakdown: null,
           availability: {
             checkedAt: now,
-            availableCents: balance.availableCents,
+            availableCents,
             giftCents: null,
             reason: null,
           },
         })
       }
       const computed = priceFor(card, request)
+      const needed = computed.quote.maximumCents
+      const { availableCents, coveredCents } = await purchaseCover(tx, s, needed)
       const overCap =
         (request.capPerRunCents != null && computed.effectivePerRunCents > request.capPerRunCents) ||
         (request.capTotalCents != null && computed.effectiveTotalCents > request.capTotalCents)
-      const shortFunds =
-        card.channel !== 'selfhost' &&
-        (balance.availableCents === null || balance.availableCents < computed.quote.maximumCents)
+      const shortFunds = card.channel !== 'selfhost' && coveredCents < needed
       const reason = overCap ? ('budget' as const) : shortFunds ? ('balance' as const) : null
       const validUntil = Math.min(now + 300000, card.validUntil)
       // Older simulation clients validate a closed response shape and send neither field.
@@ -174,7 +190,12 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
         breakdown: computed.breakdown,
         availability: {
           checkedAt: now,
-          availableCents: balance.availableCents,
+          // What one run holds in euros on the account of the installation.
+          ...(card.channel === 'selfhost' &&
+            !card.simulated && {
+              budget: { maximumCents: computed.exposureCents, eurPerUsd: card.eurPerUsd },
+            }),
+          availableCents,
           giftCents: null,
           reason: shortFunds ? ('balance' as const) : null,
         },
@@ -190,7 +211,7 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
       if (command.action === 'activate' || command.action === 'resume') {
         const now = Date.now()
         const card = validRate(current(s), s, now)
-        if (!card) throw new Fault('unavailable')
+        if (!card || !(await open(tx, s, card))) throw new Fault('unavailable')
         if (!card.simulated && !command.offerId) throw new Fault('conflict')
         const existing = await areaSchedules.read(tx, s, command.id)
         if (!existing) throw new Fault('not_found')
@@ -219,11 +240,8 @@ export function areaScheduleService(db: Database, current: (scope: Scope) => Rat
           existing.maximumRuns !== command.maximumRuns
         )
           throw new Fault('conflict')
-        const balance = await readBalance(tx, s.org)
-        if (
-          card.channel !== 'selfhost' &&
-          (balance.availableCents === null || balance.availableCents < computed.quote.maximumCents)
-        )
+        const needed = computed.quote.maximumCents
+        if (card.channel !== 'selfhost' && (await purchaseCover(tx, s, needed)).coveredCents < needed)
           throw new Fault('limit_reached')
         verifiedPricing = {
           offerStamp: offerStamp(s, request, card, computed),

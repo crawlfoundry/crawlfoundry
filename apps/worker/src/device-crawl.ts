@@ -15,6 +15,7 @@ import {
 } from '@crawlfoundry/contracts/devices'
 import {
   ProofPath,
+  ownedPageLimit,
   variesByAgent,
   type CrawlScope,
   type FetchJob,
@@ -365,9 +366,9 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
     }
     const list: DeviceGroup[] = templates.slice(0, deviceGroupLimit).map((template) => ({
       pattern: template.pattern,
-      pages: Math.min(template.pages, 5000),
-      checked: Math.min(template.checked, 5000),
-      differing: Math.min(template.differing, template.checked, 5000),
+      pages: Math.min(template.pages, ownedPageLimit),
+      checked: Math.min(template.checked, ownedPageLimit),
+      differing: Math.min(template.differing, template.checked, ownedPageLimit),
       decision:
         template.decision === 'render'
           ? 'desktop'
@@ -384,16 +385,16 @@ export function deviceCrawl(options: DeviceCrawlOptions) {
     const summary = DeviceSummary.safeParse({
       state: stop ? 'partial' : 'complete',
       ...(stop && { stop }),
-      pages: Math.min(observed + separate, 5000),
-      checked: Math.min(checked, 5000),
-      differing: Math.min(differing, checked, 5000),
-      failed: Math.min(failed, 5000),
-      requests: Math.min(requests, 5000),
-      groups: Math.min(templates.length, 5000),
-      control: Math.min(control, 5000),
-      controlHits: Math.min(controlHits, control, 5000),
-      vary: Math.min(vary, 5000),
-      separate: Math.min(separate, 5000),
+      pages: Math.min(observed + separate, ownedPageLimit),
+      checked: Math.min(checked, ownedPageLimit),
+      differing: Math.min(differing, checked, ownedPageLimit),
+      failed: Math.min(failed, ownedPageLimit),
+      requests: Math.min(requests, ownedPageLimit),
+      groups: Math.min(templates.length, ownedPageLimit),
+      control: Math.min(control, ownedPageLimit),
+      controlHits: Math.min(controlHits, control, ownedPageLimit),
+      vary: Math.min(vary, ownedPageLimit),
+      separate: Math.min(separate, ownedPageLimit),
       ms: Math.min(Math.round(desktopMs), 86_400_000),
       list,
       ...(Object.values(shift).some(Boolean) && { desktop: shift }),

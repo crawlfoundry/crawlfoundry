@@ -11,6 +11,7 @@ import { runEnd, span, useCrawlHistory, useCrawlLog } from './audit-crawl.tsx'
 import { duration } from './audit-performance-charts.tsx'
 import type { Operation } from '@crawlfoundry/contracts/audit'
 import type { Locale, Translate } from './messages.ts'
+import { auditTime } from './audit-time.ts'
 import { euro } from './order-money.tsx'
 
 type List = Pick<ReturnType<typeof useJobList>, 'rows' | 'paged'>
@@ -36,8 +37,6 @@ export function crawlChargeText(
     .filter(Boolean)
     .join(' · ')
 }
-export const auditTime = (value: number, locale: string) =>
-  new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'medium' }).format(value)
 export function AuditRuns({ rows, paged }: List) {
   const ids = rows.flatMap((job) => (job.status === 'completed' && job.auditId ? [job.auditId] : []))
   if (!ids[0]) return <Jobs rows={rows} paged={paged} />
@@ -188,7 +187,7 @@ function RunTable({ rows, paged, target, ids }: List & { target: AuditId; ids: s
       identify={(row) => row.job.operationId}
       marked={(row) => underway(row.job.status)}
       rows={jobs}
-      empty={<CardEmpty height={240} text={t('emptyJobs')} />}
+      empty={<CardEmpty text={t('emptyJobs')} />}
     />
   )
 }

@@ -5,7 +5,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 await test('an organic comparison group keeps market, source, coverage and exact changes on both pages', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { page, site, click, visible, screens } = p
   const owner = await featureClient(site, 'owner')
   const day = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 10)

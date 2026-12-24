@@ -10,7 +10,9 @@ import {
   VisibilityWallet,
   type VisibilityAction,
   VisibilityOffer,
+  type VisibilityTerms,
 } from '@crawlfoundry/contracts/visibility'
+import { VisibilityOverview } from '@crawlfoundry/contracts/visibility-schedule'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 import { files } from './history.ts'
@@ -78,6 +80,15 @@ export async function recover(tx: Tx) {
 export async function duePriceVersions(tx: Tx) {
   const r = await tx.execute(sql`SELECT data.due_visibility_wallets() AS versions`)
   return z.array(z.int().positive()).parse(r.rows[0]?.versions ?? [])
+}
+
+// Suppliers whose answers the balance cannot buy at the moment. With a purchase, a closing at the same
+// time waits for its end, and a purchase that was accepted earlier meets no closed supplier.
+export async function closedSuppliers(tx: Tx, s: Scope, purchase?: string) {
+  const r = await tx.execute(
+    sql`SELECT jobs.visibility_closed_suppliers(${s.site},${purchase ?? null}) AS closed`,
+  )
+  return z.array(z.string()).parse(r.rows[0]?.closed)
 }
 
 export async function status(tx: Tx, s: Scope, prompt: DocumentId, offers: readonly VisibilityOffer[]) {
@@ -178,11 +189,86 @@ export async function readReceipt(tx: Tx, s: Scope, runId: DocumentId) {
   return RunReceipt.nullable().parse(r.rows[0]?.row ?? null)
 }
 
-export async function reconcile(tx: Tx, s: Scope, runId: DocumentId, resolution: Resolution) {
+export async function reconcile(
+  tx: Tx,
+  s: Pick<Scope, 'site'>,
+  runId: DocumentId,
+  resolution: Resolution,
+) {
   const r = await tx.execute(
     sql`SELECT data.reconcile_visibility(${s.site},${runId},${JSON.stringify(resolution)}::jsonb) AS ok`,
   )
   return r.rows[0]?.ok === true
+}
+
+// ---- One run for many questions (jobs.visibility_batch) ----
+export async function overview(tx: Tx, s: Scope) {
+  const r = await tx.execute(sql`SELECT jobs.visibility_overview(${s.site}) AS value`)
+  return VisibilityOverview.parse(r.rows[0]?.value)
+}
+
+export async function startBatch(
+  tx: Tx,
+  s: Scope,
+  request: string,
+  prompts: readonly { prompt: DocumentId; version: number }[],
+  terms: VisibilityTerms,
+  maximumCents: number,
+) {
+  const r = await tx.execute(sql`SELECT jobs.start_visibility_batch(
+    ${s.site},${request},${JSON.stringify(prompts)}::jsonb,${JSON.stringify(terms)}::jsonb,${maximumCents}) AS status`)
+  return z.enum(['ok', 'replay', 'conflict', 'limit', 'balance', 'closed']).parse(r.rows[0]?.status)
+}
+
+// Ends the single plans of a website in the transaction that saves its schedule.
+export async function retirePlans(tx: Tx, s: Scope) {
+  const r = await tx.execute(sql`SELECT jobs.retire_visibility_plans(${s.site}) AS count`)
+  return z.int().nonnegative().parse(r.rows[0]?.count)
+}
+
+const OpenBatch = z.strictObject({
+  id: z.uuid(),
+  workspaceId: WorkspaceId,
+  organizationId: OrganizationId,
+  customerId: z.uuid(),
+  priceVersion: z.int().positive(),
+})
+export async function nextBatch(tx: Tx, supplier: string, providers: readonly VisibilityProvider[]) {
+  const r = await tx.execute(
+    sql`SELECT jobs.next_visibility_batch(${supplier},${sql.param([...providers])}::text[]) AS value`,
+  )
+  return OpenBatch.nullable().parse(r.rows[0]?.value ?? null)
+}
+
+// 'next': this run has nothing to send right now. Null: the account is busy or paused.
+export async function takeAsk(
+  tx: Tx,
+  supplier: string,
+  run: string,
+  offers: readonly (Pick<
+    VisibilityOffer,
+    'provider' | 'model' | 'profile' | 'priceVersion' | 'eurPerUsd' | 'maximumUsd'
+  > & { payer: VisibilityTerms['payer']; maximumMicros: number })[],
+) {
+  const r = await tx.execute(
+    sql`SELECT jobs.take_visibility_ask(${supplier},${run},${JSON.stringify(offers)}::jsonb) AS ticket`,
+  )
+  return Ticket.or(z.literal('next'))
+    .nullable()
+    .parse(r.rows[0]?.ticket ?? null)
+}
+
+export async function settleBatch(tx: Tx) {
+  const r = await tx.execute(sql`SELECT jobs.settle_visibility_batch() AS id`)
+  return z
+    .uuid()
+    .nullable()
+    .parse(r.rows[0]?.id ?? null)
+}
+
+export async function nextReceipt(tx: Tx) {
+  const r = await tx.execute(sql`SELECT jobs.next_visibility_receipt() AS row`)
+  return RunReceipt.nullable().parse(r.rows[0]?.row ?? null)
 }
 
 export async function explorerStatus(

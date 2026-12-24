@@ -47,7 +47,7 @@ await test('the bell in the top bar lists notifications of every website, marks 
     items = items.map((entry) => (ids.includes(entry.id) ? { ...entry, readAt: Date.now() } : entry))
     await route.fulfill({ response: await route.fetch(), json: { marked: ids.length } })
   })
-  await page.reload()
+  await page.goto(page.url())
   const top = page.locator('header.top')
   const bell = top.getByRole('button', { name: '2 ungelesene Meldungen' })
   await bell.waitFor()

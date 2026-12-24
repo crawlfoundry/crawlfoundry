@@ -1,0 +1,74 @@
+.domain-help {
+  margin: 0;
+}
+.domain-found {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.domain-found > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--sub);
+}
+.domain-found strong {
+  min-width: 0;
+  font-weight: 610;
+}
+.domain-found .btn {
+  min-width: 0;
+  white-space: normal;
+}
+/* Below a field on its own the recognized website stands out. */
+.field + .domain-found {
+  margin-top: 4px;
+  min-height: 46px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--inset);
+}
+/* The dialog for a new website (new-site.tsx) and the choice of a client. */
+.client-pick {
+  display: grid;
+  gap: 6px;
+}
+.client-pick :is(.select, select, .field, input) {
+  width: 100%;
+  max-width: none;
+}
+.client-pick > .sub {
+  font-weight: 400;
+}
+.client-new {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+}
+.site-dialog .client-ask {
+  justify-self: start;
+  align-self: flex-start;
+  padding-inline: 0;
+}
+.site-dialog p {
+  margin: 0;
+}
+.site-dialog .notice {
+  min-height: 0;
+  margin-top: 4px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+@media (max-width: 430px) {
+  .site-dialog .site-cancel {
+    display: none;
+  }
+  .site-dialog .actions .btn {
+    flex: 1;
+  }
+}

@@ -1,20 +1,17 @@
 import type { Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { gapRows, standing, type CardStatus, type FieldEntry } from './domain-view-data.ts'
-import { Scatter, Strip } from './domain-view-charts.tsx'
 import {
-  AllLink,
-  Card,
-  Fit,
-  Missing,
-  Num,
-  Row,
-  StateCard,
-  useFit,
-  useOpenList,
-} from './domain-view-parts.tsx'
+  gapKeywords,
+  standing,
+  type CardStatus,
+  type FieldEntry,
+  type GapKeyword,
+} from './domain-view-data.ts'
+import { Scatter, Strip } from './domain-view-charts.tsx'
+import { AllLink, Card, Fit, Missing, Num, Row, StateCard, useFit } from './domain-view-parts.tsx'
 import type { Shared } from './domain-view-model.ts'
-import { KeywordList, KeywordTable, keywordColumns } from './domain-view-keywords.tsx'
+import { useWindow } from './domain-view-open.ts'
+import { KeywordTable, keywordColumns } from './domain-view-keywords.tsx'
 import { RivalsCard, EditCompare } from './domain-view-rivals.tsx'
 import {
   Anchors,
@@ -174,34 +171,8 @@ function gapState(shared: Shared, rivals: string[]): CardStatus {
 function KeywordGap({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const fit = useFit(12)
-  const openList = useOpenList()
-  const rows = gapRows(shared.docs).filter((r) => shared.gapRivals.includes(r.rival))
-  const best = new Map<string, (typeof rows)[number]>()
-  for (const row of rows) {
-    const held = best.get(row.phrase)
-    if (!held || row.position < held.position) best.set(row.phrase, row)
-  }
-  const list = [...best.values()]
-    .map((r) => ({
-      phrase: r.phrase,
-      position: r.position,
-      url: r.url,
-      volume: r.stats?.volume ?? null,
-      traffic: r.traffic ?? null,
-      difficulty: r.stats?.difficulty ?? null,
-      intent: r.stats?.intent ?? null,
-      cpcMinor: r.stats?.cpc?.minor ?? null,
-      currency: r.stats?.cpc?.currency ?? null,
-      change: null,
-      serpTypes: r.stats?.serpTypes ?? [],
-      branded: false,
-      pageRank: null,
-      serpRank: null,
-      pageLinks: null,
-      trend: r.stats?.trend.map((p) => p.volume) ?? [],
-      rival: r.rival,
-    }))
-    .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))
+  const { open } = useWindow()
+  const list = gapKeywords(shared.docs, shared.gapRivals).best
   if (!list.length) {
     // Without compared competitors there is nothing to buy yet.
     if (!shared.gapRivals.length)
@@ -234,9 +205,8 @@ function KeywordGap({ shared }: { shared: Shared }) {
       />
     )
   }
-  type GapRow = (typeof list)[number]
   const base = keywordColumns(shared, t).filter((c) => c.id !== 'url' && c.id !== 'traffic')
-  const rivalColumn: Column<GapRow> = {
+  const rivalColumn: Column<GapKeyword> = {
     id: 'rival',
     title: t('dvRival'),
     sort: (r) => r.rival,
@@ -246,14 +216,19 @@ function KeywordGap({ shared }: { shared: Shared }) {
       </span>
     ),
   }
-  const columns: Column<GapRow>[] = [...base.slice(0, 1), rivalColumn, ...base.slice(2)]
+  const columns: Column<GapKeyword>[] = [...base.slice(0, 1), rivalColumn, ...base.slice(2)]
   return (
     <Card
       title={t('dvKeywordGap')}
       info={t('dvKeywordGapInfo')}
       span={8}
       tools={<EditCompare shared={shared} />}
-      foot={<AllLink count={list.length} open={() => openList('gap')} />}
+      foot={
+        <AllLink
+          count={list.length}
+          open={() => open({ kind: 'keywords', axis: 'gap', value: 'all' })}
+        />
+      }
     >
       <Fit fit={fit}>
         <KeywordTable
@@ -263,21 +238,6 @@ function KeywordGap({ shared }: { shared: Shared }) {
           columns={columns}
         />
       </Fit>
-      <KeywordList
-        shared={shared}
-        list="gap"
-        title={t('dvKeywordGap')}
-        rows={list}
-        columns={[
-          ...base.slice(0, 1),
-          rivalColumn,
-          ...keywordColumns(shared, t, { full: true }).filter(
-            (c) => !['phrase', 'position', 'traffic', 'url'].includes(c.id),
-          ),
-        ]}
-        fallback="-volume"
-        dialog
-      />
     </Card>
   )
 }

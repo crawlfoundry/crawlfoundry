@@ -94,6 +94,8 @@ export function useModels({ api, scope }: Discovery, enabled: boolean) {
     staleTime: 60000,
   })
 }
+// Known only after the answer. While it loads or fails, nothing is ruled out.
+export const withoutModels = (list: { models: unknown[] } | undefined) => list?.models.length === 0
 // Known competitors of the website, free, for the competitor purchase.
 export function useCompetitors({ api, scope }: Discovery, enabled: boolean) {
   return useQuery({

@@ -81,7 +81,7 @@ await test('a defect answers internal_error and logs its frames under the same r
     const error = line.error as { name: string; frames: string[] }
     assert.equal(error.name, 'Error')
     assert.ok(error.frames.length > 0)
-    assert.ok(error.frames.some((frame) => frame.includes('tests/fast/errors.test.ts')))
+    assert.ok(error.frames.some((frame) => frame.includes('fast/errors.test.')))
     assert.doesNotMatch(JSON.stringify(log.lines), /canary|database said|Users/)
   } finally {
     log.restore()
@@ -151,6 +151,10 @@ await test('an invalid input answers without quoting it', async () => {
   assert.equal(
     Problem.parse(problemBody('conflict', crypto.randomUUID(), { reason: 'already_sent' })).reason,
     'already_sent',
+  )
+  assert.equal(
+    Problem.parse(problemBody('conflict', crypto.randomUUID(), { reason: 'sale_closed' })).reason,
+    'sale_closed',
   )
   assert.equal(
     problemBody('unavailable', crypto.randomUUID(), { reason: 'already_sent' }).reason,
@@ -274,7 +278,7 @@ await test('failure texts share placeholders and the error reference names every
   const holes = (text: string) => [...text.matchAll(/\{(\w+)\}/g)].map((m) => m[1]).sort()
   for (const [key, [de, en]] of Object.entries(failureMessages))
     assert.deepEqual(holes(de), holes(en), key)
-  for (const file of ['docs/errors.md', 'docs/de/fehler.md']) {
+  for (const file of ['docs/public/errors.md', 'docs/public/de/errors.md']) {
     const text = readFileSync(new URL('../../' + file, import.meta.url), 'utf8')
     for (const code of ErrorCode.options) assert.ok(text.includes('`' + code + '`'), file + ' ' + code)
   }

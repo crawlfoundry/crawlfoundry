@@ -1,9 +1,10 @@
 import assert from 'node:assert/strict'
-import { generateKeyPairSync } from 'node:crypto'
-import { writeFileSync } from 'node:fs'
+import { generateKeyPairSync, randomUUID } from 'node:crypto'
+import { unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { checkUpdate } from '../../deploy/check-update.ts'
+import { beginCapture, endCapture, requireWalIdle } from '../../deploy/wal-session.ts'
 import { sourceDigest } from '../../deploy/hash.ts'
 import { packagePredecessors } from '../../tools/release-package.ts'
 import { signedBundle } from './signed-bundle.ts'
@@ -61,6 +62,14 @@ await test('preview checks local evidence, publishes only signed notes and never
   const report = preview(db)
   assert.equal(report.compatibility, 'compatible')
   assert.deepEqual(report.notes, notes)
+  assert.equal(report.notesStatus, 'unknown')
+  assert.equal(report.automation, 'manual')
+  const absent = signedBundle(t, version, previousVersion, undefined, null)
+  const legacy = checkUpdate(installed, absent.bundle, absent.root, absent.key, () => db)
+  assert.equal(legacy.compatibility, 'compatible')
+  assert.equal(legacy.notes, null)
+  assert.equal(legacy.notesStatus, 'unknown')
+  assert.equal(legacy.automation, 'manual')
   assert.equal(report.backup, 'missing')
   assert.ok(!JSON.stringify(report).includes('private'))
   for (const change of [{ pending: 1 }, { paused: true }, { reserved: '1' }, { schema: 2 }])
@@ -131,6 +140,40 @@ await test('only matching signed offers qualify for the selected policy', (t) =>
   const check = (o: typeof patch, policy = '', state: Record<string, unknown> = db) =>
     checkUpdate(installed, o.bundle, o.root, o.key, () => state, { ...env, CF_UPDATE_POLICY: policy })
   assert.equal(check(patch).matchesPolicy, false)
+  assert.equal(check(patch).notesStatus, undefined)
+  const source = { home: old.home, id: 'cf' + '1'.repeat(16), epoch: randomUUID() }
+  const image = 'sha256:' + '1'.repeat(64)
+  const vault = join(old.root, 'offline')
+  const token = beginCapture(source, vault, image)
+  assert.throws(() => beginCapture(source, vault, image))
+  const blocked = check(patch, 'patch')
+  assert.equal(blocked.compatibility, 'blocked')
+  assert.match(blocked.next, /wal-stop/)
+  assert.throws(() => endCapture(source, vault + '-other', assert.fail), /owner/)
+  assert.throws(() => endCapture({ ...source, epoch: randomUUID() }, vault, assert.fail), /owner/)
+  assert.throws(
+    () =>
+      endCapture(source, vault, () => {
+        throw new Error('daemon')
+      }),
+    /daemon/,
+  )
+  assert.throws(() => requireWalIdle(source.home), /wal-stop/)
+  const stopped: string[] = []
+  assert.equal(
+    endCapture(source, undefined, (tag, id) => stopped.push(tag, id)),
+    true,
+  )
+  assert.deepEqual(stopped, [token, image])
+  assert.equal(endCapture(source, vault, assert.fail), false)
+  requireWalIdle(source.home)
+  // Never silently replace a partially written ownership record.
+  const interrupted = join(source.home, 'wal-capture.json')
+  writeFileSync(interrupted, '', { flag: 'wx' })
+  assert.throws(() => beginCapture(source, vault, image), { code: 'EEXIST' })
+  assert.throws(() => endCapture(source, vault, assert.fail), /Invalid wal-capture/)
+  assert.throws(() => requireWalIdle(source.home), /wal-stop/)
+  unlinkSync(interrupted)
   assert.equal(check(patch, 'patch').matchesPolicy, true)
   assert.equal(check(feature, 'patch').matchesPolicy, false)
   assert.equal(check(feature, 'feature').matchesPolicy, true)

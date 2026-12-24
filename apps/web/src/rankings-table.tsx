@@ -130,7 +130,7 @@ export function RankingsTable({
   measurePrice,
   canEdit,
   stamp,
-  exportCsv,
+  exportSelection,
   bulk,
   views,
   full = false,
@@ -150,7 +150,7 @@ export function RankingsTable({
   measurePrice: Price | undefined
   canEdit: boolean
   stamp: string | undefined
-  exportCsv: () => void
+  exportSelection: () => void
   bulk: (change: { type: 'tag'; list: string } | { type: 'untrack' }) => void
   views: {
     items: SavedFilterView[]
@@ -415,27 +415,18 @@ export function RankingsTable({
       <TableFilters
         lead={<KeywordSearch />}
         end={
-          <>
-            {layout && (
-              <Segments
-                label={t('rkLayout')}
-                value={layout.value}
-                change={layout.change}
-                options={[
-                  { value: 'table', label: t('rkLayoutTable'), icon: 'rows' },
-                  { value: 'heatmap', label: t('rkLayoutHeatmap'), icon: 'grid' },
-                  { value: 'scatter', label: t('rkLayoutScatter'), icon: 'chart' },
-                ]}
-              />
-            )}
-            <Button
-              icon="download"
-              className="icon-only"
-              aria-label={t('kdCsv')}
-              title={t('kdCsv')}
-              onClick={exportCsv}
+          layout && (
+            <Segments
+              label={t('rkLayout')}
+              value={layout.value}
+              change={layout.change}
+              options={[
+                { value: 'table', label: t('rkLayoutTable'), icon: 'rows' },
+                { value: 'heatmap', label: t('rkLayoutHeatmap'), icon: 'grid' },
+                { value: 'scatter', label: t('rkLayoutScatter'), icon: 'chart' },
+              ]}
             />
-          </>
+          )
         }
         quick={quick}
         quickValue={search.rkShow ?? 'all'}
@@ -520,12 +511,12 @@ export function RankingsTable({
                 ]
               : []),
             {
-              id: 'csv',
-              label: t('kdCsv'),
-              short: t('kdCsv'),
+              id: 'export',
+              label: t('klExportSelected'),
+              short: t('klExport'),
               icon: 'download' as const,
               priority: 2,
-              run: exportCsv,
+              run: exportSelection,
             },
             ...(canEdit
               ? [

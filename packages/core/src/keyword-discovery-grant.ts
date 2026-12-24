@@ -5,6 +5,7 @@ import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type { keywordDiscovery as store } from '@crawlfoundry/database'
 import { workspaceSupplier, type DataForSeoProfile } from './provider-settings.ts'
 import { maximumUsd, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
+import type { MarketSupplier } from './providers/market-supplier.ts'
 import type { RunnerDeps } from './keyword-discovery-runner.ts'
 
 export function discoveryBinding(p: DataForSeoProfile) {
@@ -14,6 +15,17 @@ export function discoveryBinding(p: DataForSeoProfile) {
     priceVersion: p.priceVersion,
     validUntil: p.validUntil,
     eurPerUsd: p.settings.eurPerUsd,
+  }
+}
+
+// The hosted account is known by its digest, never by a grant or its login.
+export function hostedBinding(config: MarketSupplier | undefined) {
+  if (!config?.wallet || !config.dataforseo || config.validUntil <= Date.now()) return null
+  return {
+    accountHash: config.wallet.scope,
+    priceVersion: config.priceVersion,
+    validUntil: config.validUntil,
+    eurPerUsd: config.dataforseo.eurPerUsd,
   }
 }
 
@@ -38,10 +50,25 @@ const supplierPlan = z.object({
   keys: z.array(z.string()).optional(),
 })
 
-export function discoverySupplier(deps: RunnerDeps, task: store.Claimed, run: store.RunRow) {
-  const profile = deps.profile().dataforseo
-  if (!profile?.opened || !profile.settings.keywords || profile.validUntil <= Date.now()) return null
-  const binding = discoveryBinding(profile)
+export function discoverySupplier(
+  deps: Pick<RunnerDeps, 'profile' | 'former' | 'supplier'>,
+  task: Pick<store.Claimed, 'organizationId' | 'workspaceId' | 'customerId' | 'plan'>,
+  run: Pick<store.RunRow, 'market' | 'language'>,
+) {
+  // Never switch a queued purchase to a file profile or a different workspace.
+  const scope = { org: task.organizationId, site: task.workspaceId, customer: task.customerId }
+  // After a change of the source a started research ends with its own account.
+  const { binding: bound } = task.plan
+  const former = deps.former?.()
+  const profile =
+    former && z.object({ grantId: z.literal(former.grantId) }).safeParse(bound).success
+      ? former
+      : deps.profile().dataforseo
+  const own =
+    profile?.opened && profile.settings.keywords && profile.validUntil > Date.now() ? profile : null
+  const market = own && own === former ? workspaceSupplier(own, scope) : deps.supplier(scope)
+  const binding = task.plan.channel === 'cloud' ? hostedBinding(market) : own && discoveryBinding(own)
+  if (!market || !binding) return null
   const plan = supplierPlan.safeParse(task.plan).data
   if (
     !plan ||
@@ -52,9 +79,6 @@ export function discoverySupplier(deps: RunnerDeps, task: store.Claimed, run: st
   )
     return null
 
-  // Never switch a queued purchase to a file profile or a different workspace.
-  const scope = { org: task.organizationId, site: task.workspaceId, customer: task.customerId }
-  const market = deps.supplier(scope)
-  if (!market || !isDeepStrictEqual(market, workspaceSupplier(profile, scope))) return null
+  if (own && !market.wallet && !isDeepStrictEqual(market, workspaceSupplier(own, scope))) return null
   return { market, binding, plan: { ...plan, eurPerUsd: binding.eurPerUsd } }
 }

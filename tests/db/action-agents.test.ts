@@ -21,7 +21,7 @@ await test('action center agents, tasks and runs', async (suite) => {
   const siteLead = agent('strategist', 500, a)
   const writer = agent('content_maker', 300)
 
-  await suite.test('one strategist per scope, with a fixed model', async () => {
+  await suite.test('one strategist per scope, with a fixed or the automatic model', async () => {
     assert.equal((await org(t, owner, (tx) => agents.configureAgent(tx, team, lead))).status, 'created')
     const second = agent('strategist', 500)
     assert.equal(
@@ -48,12 +48,23 @@ await test('action center agents, tasks and runs', async (suite) => {
       state: 'active',
       budgetCents: 0,
     }
-    assert.equal(await raw({ ...base, model: { policy: 'auto' } }), 'invalid')
     assert.equal(
       await raw({ ...base, model: { policy: 'fixed', fixedModel: { provider: 'anthropic' } } }),
       'invalid',
     )
     assert.equal(await raw({ ...base, type: 'robot', model: { policy: 'auto' } }), 'invalid')
+    // Every run keeps its exact model and price, so the choice may be automatic.
+    // Such a strategist is still the only one of its website.
+    const auto = { ...agent('strategist', 500, b), model: { policy: 'auto' as const } }
+    const made = await org(t, owner, (tx) => agents.configureAgent(tx, team, auto))
+    assert.ok(made.status === 'created' && made.agent.model.policy === 'auto')
+    assert.equal(await raw({ ...base, model: { policy: 'auto' } }), 'strategist_exists')
+    const third = agent('strategist', 500, b)
+    assert.equal(
+      (await org(t, owner, (tx) => agents.configureAgent(tx, team, third))).status,
+      'strategist_exists',
+    )
+    await org(t, owner, (tx) => agents.removeAgent(tx, team, auto.agentId, made.agent.revision))
   })
 
   await suite.test('changes need the current revision and a manager', async () => {
@@ -527,32 +538,16 @@ await test('action center agents, tasks and runs', async (suite) => {
       ['user:' + owner.subject, 'strategist', 2],
     )
 
+    // The rest of the way to the result is in impact.test.ts.
     const live = now - 29 * day
     await t.admin.query(
       `UPDATE data.work_package SET decision='applied',decided_at=$2,decided_by=$3 WHERE id=$1`,
       [id, live, owner.subject],
     )
-    const before = { clicks: 10, impressions: 400, ctr: 0.025, position: 8.2 }
-    const measuring = await site(t, owner, a, 'start', (tx, s) =>
-      agents.recordLive(tx, s, id, ['https://garten.example/beete'], before),
-    )
-    assert.deepEqual(measuring, { status: 'measuring', dueAt: live + 28 * day })
-    const due = await work((tx) => agents.measureDue(tx, now))
-    assert.deepEqual(
-      due.map((x) => x.packageId),
-      [id],
-    )
-    const after = { clicks: 18, impressions: 420, ctr: 0.043, position: 6.1 }
-    assert.equal(
-      await work((tx) =>
-        agents.completeMeasurement(tx, a, id, { state: 'done', after, terms: [] }, now),
-      ),
-      'done',
-    )
     const impact = await site(t, owner, a, 'read', (tx, s) => agents.impact(tx, s))
     assert.deepEqual(
-      impact.map((x) => [x.packageId, x.state, x.after?.clicks, x.agentId, x.chargedCents]),
-      [[id, 'done', 18, writer.agentId, 0]],
+      impact.map((x) => [x.packageId, x.state, x.liveAt, x.agentId, x.chargedCents]),
+      [[id, 'measuring', live, writer.agentId, 0]],
     )
     const planned = await work((tx) => agents.schedule(tx))
     assert.ok(planned.some((x) => x.agentId === siteLead.agentId && x.workspaceId === a))

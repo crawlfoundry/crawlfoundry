@@ -115,10 +115,13 @@ export const AuthorizationServerMetadata = z.strictObject({
 })
 export type AuthorizationServerMetadata = z.infer<typeof AuthorizationServerMetadata>
 
+// Registration metadata only. Both client types use the same redirect and consent checks.
+const applicationType = z.enum(['native', 'web']).optional()
 const OAuthRedirectUri = z.string().max(512).refine(isAllowedRedirectUri)
 const OAuthPublicUrl = z.string().max(256).refine(isAllowedPublicUrl)
 
 export const OAuthClientRegistrationRequest = z.strictObject({
+  application_type: applicationType,
   client_name: OAuthClientName.optional(),
   redirect_uris: z.array(OAuthRedirectUri).min(1).max(10),
   grant_types: z
@@ -157,6 +160,7 @@ export const OAuthClientRegistrationRequest = z.strictObject({
 export type OAuthClientRegistrationRequest = z.infer<typeof OAuthClientRegistrationRequest>
 
 export const OAuthClientRegistrationResponse = z.strictObject({
+  application_type: applicationType,
   client_id: OAuthClientId,
   client_id_issued_at: z.int().nonnegative(),
   client_name: OAuthClientName,

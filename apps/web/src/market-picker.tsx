@@ -9,6 +9,7 @@ import {
   type MarketLinks,
 } from '@crawlfoundry/contracts/documents'
 import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { RequestError } from './api.ts'
 import { linkChecks } from './market-export-data.ts'
 import { formatDay } from './analytics-labels.ts'
@@ -37,6 +38,7 @@ type Props = MarketTarget &
 
 export function MarketPicker(props: Props) {
   const { site, search } = usePage()
+  const domain = marketDomain(props.domain)
   if (!site.modules?.includes(ownerOf[props.kind]))
     return <>{props.children(null, null, { items: [], choose: () => {} })}</>
   return (
@@ -45,11 +47,12 @@ export function MarketPicker(props: Props) {
         site.workspaceId,
         site.accessRevision,
         props.kind,
-        props.domain,
+        domain,
         props.market,
         search.zeit,
       ])}
       {...props}
+      domain={domain}
     />
   )
 }

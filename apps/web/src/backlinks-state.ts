@@ -6,24 +6,31 @@ import {
 } from '@crawlfoundry/contracts/backlinks'
 import { useMemo } from 'react'
 import type { DashboardSpan } from '@crawlfoundry/contracts/monitoring'
-import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { MarketDomain, marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { usePage, type Search } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { RequestError } from './api.ts'
 import { resolveSearchPeriod, storedSearchPeriodRequest } from './backlinks-search-gap-data.ts'
 import { backlinkApi } from './backlinks-api.ts'
 import { defaultStep, periodStep } from './period.ts'
+import { foundDomain } from './domain-input.ts'
 import type { Locale } from './messages.ts'
 
 // The domain, period and day the backlink page reads, all from the address.
 export function useBacklinkTarget() {
   const { site, search } = usePage()
+  const home = marketDomain(site.domain)
   const foreign = search.blDomain
-    ? WebsiteDomain.safeParse(search.blDomain.trim().toLowerCase())
+    ? MarketDomain.safeParse(search.blDomain.trim().toLowerCase())
     : undefined
-  const domain = foreign?.success ? foreign.data : site.domain
+  const domain = foreign?.success ? foreign.data : home
   const span = Number(periodStep(search.zeit) ?? defaultStep) as BacklinkQuery['span']
-  return { domain, own: domain === site.domain, span, at: search.blAt }
+  return { domain, own: domain === home, span, at: search.blAt }
+}
+// Backlinks count per website, so www is left out.
+export function backlinkDomain(value: string) {
+  const domain = foundDomain(value)
+  return domain && marketDomain(domain)
 }
 export type BacklinkTarget = ReturnType<typeof useBacklinkTarget>
 

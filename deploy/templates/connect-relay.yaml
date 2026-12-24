@@ -1,0 +1,46 @@
+# Relay for connected self-hosted installations. Only a Cloud installation runs it.
+# Same image and database role as the app, own process, own port on loopback.
+# The proxy of the server ends TLS for connect.crawlfoundry.com.
+services:
+  connect-relay:
+    image: ${CF_APP_IMAGE:?}
+    pull_policy: never
+    command: ['src/connect-relay.mjs']
+    restart: unless-stopped
+    init: true
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 96
+    mem_limit: 512m
+    environment:
+      CF_EPOCH: ${CF_EPOCH:?}
+      CF_SERVICE_MODE: cloud
+      CF_DB_HOST: postgres
+    networks: [state, connect-relay]
+    ports: ['127.0.0.1:8360:8360']
+    secrets: [app, connect-relay]
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "fetch('http://127.0.0.1:8360/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))",
+        ]
+      interval: 15s
+      timeout: 8s
+      start_period: 60s
+      retries: 4
+    # Paid answers that are still under way get stored first.
+    stop_grace_period: 150s
+secrets:
+  connect-relay: { file: ./secrets/connect-relay }
+networks:
+  connect-relay:
+    driver: bridge

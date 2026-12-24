@@ -5,7 +5,12 @@ import { CheckedPage, ProofValue, Rule } from './evidence.ts'
 export * from './market-reader.ts'
 export * from './measurement-reader.ts'
 
-export const Cursor = z.string().regex(/^[1-9][0-9]{0,3}\.[a-f0-9]{64}$/)
+// Findings are counted per URL and criterion. read_slice accepts an integer offset.
+const offset = z.int32().positive()
+export const Cursor = z
+  .string()
+  .regex(/^[1-9][0-9]{0,9}\.[a-f0-9]{64}$/)
+  .refine((value) => offset.safeParse(Number.parseInt(value, 10)).success)
 const range = {
   rule: Rule.optional(),
   limit: z.int().min(1).max(20).optional(),
@@ -55,9 +60,12 @@ export const RunInfo = z.strictObject({
   rendering: z.boolean(),
 })
 export type RunInfo = z.infer<typeof RunInfo>
-export const WebsiteContext = z.strictObject({
+export const WorkspaceBinding = z.strictObject({
   workspaceId: WorkspaceId,
   domain: Site.shape.domain,
+})
+export type WorkspaceBinding = z.infer<typeof WorkspaceBinding>
+export const WebsiteContext = WorkspaceBinding.extend({
   revision: Revision,
   source: AuditSummary.shape.source,
   rendering: z.literal(false),

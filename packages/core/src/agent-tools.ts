@@ -19,6 +19,9 @@ import {
   type TaskStep,
 } from '@crawlfoundry/contracts/agents'
 import type { agents } from '@crawlfoundry/database'
+import { CompanyProposal, CompanyProposalId } from '@crawlfoundry/contracts/company'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { analysisTask, needsProfile, type SeenEvidence, type CompanyPort } from './agent-company.ts'
 import {
   activeTasks,
   agentLabel,
@@ -107,12 +110,17 @@ export type TaskState = {
 export type ToolContext = {
   runId: string
   directTask: PackageId | null
+  // The one task this run was started for, whoever pays for it.
+  startedFor?: PackageId | null
   agent: Agent
   tasks: Map<PackageId, TaskState>
   team: readonly TeamMember[]
   models: readonly AvailableModel[]
   evidence: EvidenceReader
   knowledge: KnowledgePort | null
+  // Confirmed company state and the reads and proposal bound to this run.
+  company?: CompanyPort | undefined
+  seen?: SeenEvidence | undefined
   sandbox?: ((program: string) => Promise<SandboxResult>) | undefined
   writes: Writes
   now: () => number
@@ -245,6 +253,11 @@ async function step(ctx: ToolContext, state: TaskState, input: StepInput) {
   state.progress = taskProgress([added], state.progress)
 }
 
+const noTasksYet =
+  'No confirmed company profile yet. New tasks start after a person confirmed it. Report the finding in your summary.'
+const profileFirst =
+  'No confirmed company profile yet. Read the website and call propose_company_profile. Planning starts after a person confirmed it.'
+
 const evidenceInput = z.strictObject({
   url: z.string().max(1024).optional().describe('Limit to one page URL'),
   query: z.string().max(200).optional().describe('Search term, keyword or finding code'),
@@ -351,6 +364,77 @@ const tools: AgentTool[] = [
     'domain_profile',
     'Profile of the website: market, language, topics, strength and backlinks.',
   ),
+  tool('company_profile', {
+    description:
+      'What people confirmed about the company: profile, goals and reviewed notes with their IDs. Pass id to read one note in full, part by part. Notes marked competitor or industry are not about the company.',
+    input: z.strictObject({
+      id: DocumentId.optional().describe('Note ID from the list'),
+      part: z.int().min(1).max(20).default(1),
+    }),
+    effect: 'read',
+    untrusted: true,
+    async run(ctx, input) {
+      if (!ctx.company?.state.available) return fail('This data is not available.')
+      if (input.id) {
+        const note = await ctx.company.note(input.id, input.part)
+        return note ? { ok: true, data: note } : fail('Unknown note or part.')
+      }
+      const { profile, goals, notes, noteTotal } = ctx.company.state
+      return { ok: true, data: { profile, goals, notes, noteTotal } }
+    },
+  }),
+  tool('site_pages', {
+    description:
+      'Pages of the website from the latest site audit with title and description, important pages first. Pass query to filter. The text of a page is not stored.',
+    input: z.strictObject({
+      query: z.string().max(200).optional(),
+      limit: z.int().min(1).max(50).default(40),
+    }),
+    effect: 'read',
+    untrusted: true,
+    async run(ctx, input) {
+      if (!ctx.company) return fail('This data is not available.')
+      return { ok: true, data: await ctx.company.pages(input.query, input.limit) }
+    },
+  }),
+  tool('propose_company_profile', {
+    description:
+      'Strategist only. Propose the company profile. Every statement needs a source this run has read: tool, ref (address, search term, host or note ID exactly as returned) and quote (words or a number of the same entry). Everything without proof belongs in questions. A person confirms or edits it.',
+    input: z.strictObject(CompanyProposal.shape),
+    effect: 'platform',
+    async run(ctx, input) {
+      const { company } = ctx
+      if (ctx.agent.role !== 'strategist' || !company?.state.available)
+        return fail('The company profile is not available.')
+      if (ctx.directTask && !analysisTask(ctx.tasks.get(ctx.directTask)?.task.fingerprint ?? ''))
+        return fail('This run is for another task.')
+      const body = CompanyProposal.safeParse(input)
+      if (!body.success) return fail('Propose at least one statement or question.')
+      const missing = body.data.statements.flatMap((statement, index) =>
+        statement.sources.every((source) => ctx.seen?.proves(source)) ? [] : [index + 1],
+      )
+      if (missing.length)
+        return fail(
+          `No proof in this run for statement ${missing.join(', ')}. Read the source first and quote it exactly, or ask it as a question.`,
+        )
+      const id = CompanyProposalId.parse(
+        uuidFrom(digest(JSON.stringify(['cf/company-proposal/v1', ctx.runId, body.data]))),
+      )
+      const outcome = await company.propose(id, body.data)
+      if (outcome !== 'open' && outcome !== 'same')
+        return fail('The proposal was not accepted: ' + outcome)
+      const { statements, questions } = body.data
+      return {
+        ok: true,
+        data: 'Proposed. A person decides.',
+        finish: `Proposed the company profile with ${statements.length} proven statements and ${questions.length} open questions`,
+      }
+    },
+  }),
+  evidenceTool(
+    'impact',
+    'What implemented tasks brought: clicks, impressions and position of their pages 28 days before and after. Only state done is a result. It never proves the cause.',
+  ),
   tool('seo_knowledge', {
     description:
       'The SEO knowledge base with evidence-graded rules. Actions: topics, search (query), rule (id), chapter (topic, chapter), skill (skill, part).',
@@ -380,6 +464,9 @@ const tools: AgentTool[] = [
     input: createInput,
     effect: 'platform',
     async run(ctx, input) {
+      // New tasks wait for the profile, whichever agent finds them.
+      if (needsProfile(ctx.company))
+        return fail(ctx.agent.role === 'strategist' ? profileFirst : noTasksYet)
       const fingerprint = taskFingerprint(input.workType, input.subject)
       const brief: Partial<WorkBrief> = {
         goal: input.title,
@@ -435,6 +522,12 @@ const tools: AgentTool[] = [
     async run(ctx, input) {
       const state = stateOf(ctx, input.packageId)
       if (!state) return fail('Unknown, closed or removed task. Removed tasks are never replaced.')
+      if (analysisTask(state.task.fingerprint))
+        return fail('This task is yours. Finish it with propose_company_profile.')
+      // A run for one task may plan that task without a profile. Regular work
+      // on all tasks waits until a person confirmed one.
+      if ((ctx.directTask ?? ctx.startedFor) !== input.packageId && needsProfile(ctx.company))
+        return fail(profileFirst)
       if (state.progress.waitingForUser) return fail('This task waits for a person. Do not plan it now.')
       if (state.progress.handbacks >= handbackLimit) {
         await step(ctx, state, { kind: 'waitingForUser', ...stepText.waiting })
@@ -693,19 +786,31 @@ const tools: AgentTool[] = [
     run: (_ctx, input) => Promise.resolve({ ok: true, data: 'Done.', finish: input.summary }),
   }),
 ]
+const companyTools: ReadonlySet<ToolName> = new Set([
+  'company_profile',
+  'site_pages',
+  'propose_company_profile',
+])
 export const agentTools: ReadonlyMap<ToolName, AgentTool> = new Map(tools.map((t) => [t.name, t]))
 
 // The tools of one role. Evidence without a reader and the knowledge base
 // without a port are left out, so the model never sees a dead tool.
 export function toolsFor(
   role: Agent['role'],
-  available: { evidence: EvidenceReader; knowledge: boolean; sandbox?: boolean; direct?: boolean },
+  available: {
+    evidence: EvidenceReader
+    knowledge: boolean
+    company?: boolean
+    sandbox?: boolean
+    direct?: boolean
+  },
 ) {
   return roleSpecs[role].tools.flatMap((name) => {
     const found = agentTools.get(name)
     if (!found) return []
     if (EvidenceKind.safeParse(name).success && !available.evidence[name as EvidenceKind]) return []
     if (name === 'seo_knowledge' && !available.knowledge) return []
+    if (companyTools.has(name) && !available.company) return []
     if (name === 'sandbox_python' && !available.sandbox) return []
     if (available.direct && (name === 'wake_agent' || name === 'create_task')) return []
     return [found]
@@ -767,6 +872,7 @@ export async function runToolCall(
     const content = JSON.stringify({ error: out.error })
     return { content, event: { name, ok: false, error: out.error.slice(0, 120), chars: content.length } }
   }
+  if (found.effect === 'read') ctx.seen?.add(found.name, out.data)
   const content = found.untrusted
     ? untrusted(found.name, out.data, maxChars)
     : bounded(JSON.stringify(out.data ?? null), maxChars)

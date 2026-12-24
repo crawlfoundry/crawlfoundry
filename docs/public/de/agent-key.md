@@ -1,0 +1,69 @@
+# Agenten mit eigenem Schlüssel betreiben
+
+Eine neue Installation läuft ohne Agentendienst. Die App liest den Modellschlüssel mit der gemeinsamen Verschlüsselung der Anbieter, bis du ihn trennst. Mit den folgenden Schritten bekommt der Agentendienst einen eigenen Schlüssel für die Verschlüsselung und einen eigenen Datenbankzugang. Sobald er läuft, kann er freigegebene, kostenpflichtige Aufträge ausführen. Prüfe deshalb zuerst Zeitpläne, Höchstbeträge und Budgets.
+
+## Schlüssel trennen
+
+Der Eintrag für OpenRouter unter **Admin-Bereich** → **Anbieter** braucht einen Schlüssel, die erlaubten Modelle, ein Monatslimit und einen erfolgreichen Verbindungstest. Teste nach jeder Änderung erneut. Der Test belegt nicht, dass jedes Modell gerade erreichbar ist. Persönliche Abos gehören nicht hierher. Für eigene Modelle oder dein eigenes KI-Konto gibt es [den eigenen Computer oder Server](external-agent.md).
+
+Sichere die Installation, pausiere Importe und Agenten und lass laufende Aufträge abschließen. Halte den API-Schlüssel bereit. Führe die Befehle auf dem Installationsrechner im passenden Quellverzeichnis aus.
+
+```sh
+dir="$HOME/crawl/instance"
+node dist/cf.mjs stop --home "$dir"
+node dist/cf.mjs agent-isolate --home "$dir" --confirm
+node dist/cf.mjs start --home "$dir"
+```
+
+Gib danach den OpenRouter-Schlüssel unter **Admin-Bereich** → **Anbieter** erneut ein. Speichern ohne Schlüssel behält den alten verschlüsselten Wert, den die App nicht mehr lesen kann. Suche vor dem nächsten Schritt im Protokoll der App nach `provider_setting.unreadable`. Importierst du den Schlüssel aus einer Datei, setze für den Import `CF_AGENT_KEY_MODE=isolated`.
+
+## Datenbankzugang anlegen
+
+Das ist einmal je Installation nötig und erst nach `agent-isolate`. Gibt es die Rolle schon vorher, scheitert jede Sicherung mit `PostgreSQL backup or restore failed`. Erzeuge im Passwortmanager ein Passwort aus 32 zufälligen Bytes als 64 kleine Hexzeichen. Prüfe `deploy/agent-role.sql` und führe den Block als Administrator aus.
+
+```sh
+project=$(node -p "require(process.argv[1]).id" "$dir/instance.json")
+cfpsql() {
+  docker compose -p "$project" --env-file "$dir/.env" -f "$dir/compose.yaml" \
+    exec "$@" -u postgres postgres psql -X -v ON_ERROR_STOP=1 -d crawl
+}
+cfpsql -T < deploy/agent-role.sql && cfpsql
+```
+
+Gib in der geöffneten Sitzung diese Befehle ein.
+
+```sql
+SET password_encryption = 'scram-sha-256';
+\password cf_agent
+ALTER ROLE cf_agent LOGIN;
+\q
+```
+
+Lege dasselbe Passwort einzeilig in `$dir/secrets/agent` ab. Das Installationsverzeichnis und `secrets` bleiben auf Modus 0700, die Datei auf 0444, damit die Benutzerkennung 1000 im Container sie lesen kann. Übergib nie ein Passwort als Befehlsargument.
+
+## Starten und stoppen
+
+```sh
+node dist/cf.mjs agent-start --home "$dir" --confirm
+node dist/cf.mjs status --home "$dir"
+node dist/cf.mjs agent-stop --home "$dir"
+```
+
+Prüfe `agent.state` in der Statusausgabe. Ein laufender Prozess belegt noch keinen Zugang zum Modellanbieter. Der reguläre Worker muss weiterlaufen, denn er überwacht die Warteschlange und die Monatslimits. Führe `agent-stop` aus, wenn die Aufträge abgeschlossen sind.
+
+## Einen Lauf bezahlen
+
+Im Eigenbetrieb bezahlt der Betreiber den Modellanbieter direkt. Er muss aktiver Inhaber der Organisation mit Zugriff auf alle ihre Websites sein und das lokale Guthaben muss unbenutzt sein. Crawl Foundry schlägt nichts auf und verändert das Guthaben nie.
+
+Öffne eine Aufgabe und prüfe Modell, Tokenpreise, Wechselkurs und Höchstbetrag, bevor du **Jetzt starten** wählst. Das Angebot gilt fünf Minuten und für einen Start. Ändern sich Aufgabe, Modell, Schlüssel oder Preis, brauchst du ein neues Angebot. Ist die Antwort des Anbieters unklar, bleibt der Betrag reserviert. [Prüfe ihn mit dem Originalbeleg](invoice-check.md), statt noch einmal zu starten.
+
+Nach Zeitplan starten Agenten erst, wenn der Betreiber das einmal bestätigt hat. `GET /api/v1/organizations/{org}/agents/schedule` zeigt Tempo, Zahler und die Summe der Monatsgrenzen. Bestätige genau diesen Stand mit `PUT` und `{"active":true,"revision":0,"stamp":"…"}`. Jeder Termin ist danach ein eigener Lauf mit eigenem Höchstbetrag. Ein schnelleres Tempo, eine höhere Grenze oder ein anderer Zahler braucht eine neue Bestätigung. Von mehreren verpassten Terminen wird höchstens einer nachgeholt. `{"active":false,"revision":1}` schaltet den Zeitplan aus.
+
+`POST /api/v1/workspaces/{workspace}/tasks/{task}/stop` beendet einen Lauf. Ein bereits gesendeter Modellaufruf wird noch bezahlt, weitere folgen nicht.
+
+## Passwortwechsel, Update und Wiederherstellung
+
+- Passwortwechsel. Stoppe den Agentendienst, wiederhole `\password cf_agent`, ersetze die Datei und starte den Dienst wieder. Bestehende Sitzungen laufen nach einem Passwortwechsel weiter. Prüfe deshalb, dass keine mehr offen ist.
+- Update. Ein Update gibt der Rolle die Rechte der neuen Version selbst. Den Agentendienst startet es nicht. Starte ihn wieder mit `agent-start`.
+- Wiederherstellung. Eine Sicherung nach der Umstellung behält die Trennung. Die wiederhergestellte Rolle hat weder Login noch das Recht, sich zu verbinden. Stoppe die Installation, wiederhole `agent-isolate`, starte sie, führe die `GRANT`-Befehle aus `deploy/agent-role.sql` ohne `CREATE ROLE` aus, setze ein neues Passwort, schalte den Login frei und gib den API-Schlüssel erneut ein.
+- Stilllegen. Führe nach `agent-stop` den Befehl `ALTER ROLE cf_agent NOLOGIN` aus. Die App behält ihren getrennten Schlüssel. Binde nie ersatzweise die Dateien `worker` oder `providers-key` ein und starte diese Installation nie mit einer älteren Version des Installers.

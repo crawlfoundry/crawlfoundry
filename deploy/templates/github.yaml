@@ -1,0 +1,56 @@
+# GitHub access for approved website changes. The operator registers the GitHub
+# App in the browser. Its keys exist only in the volume of the github service.
+services:
+  app:
+    environment:
+      CF_GITHUB_APP: '1'
+      CF_GITHUB_STORE: '1'
+    group_add: ['10001']
+    volumes:
+      - type: volume
+        source: github-socket
+        target: /run/cf-github
+        read_only: true
+  github:
+    image: ${CF_APP_IMAGE:?}
+    pull_policy: never
+    command: ['src/github.mjs']
+    restart: unless-stopped
+    init: true
+    user: '10001:10001'
+    read_only: true
+    security_opt: [no-new-privileges:true]
+    cap_drop: [ALL]
+    pids_limit: 32
+    mem_limit: 256m
+    environment:
+      CF_GITHUB_APP: '1'
+      CF_GITHUB_STORE: '1'
+      CF_ORIGIN: ${CF_ORIGIN:?}
+      CF_EPOCH: ${CF_EPOCH:?}
+    networks: [github-outbound]
+    volumes:
+      - github-socket:/run/cf-github
+      - github-store:/var/lib/cf-github
+    logging:
+      driver: local
+      options:
+        max-size: '10m'
+        max-file: '3'
+    healthcheck:
+      test:
+        [
+          'CMD',
+          'node',
+          '-e',
+          "if(!require('node:fs').statSync('/run/cf-github/broker.sock').isSocket()) process.exit(1)",
+        ]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+networks:
+  github-outbound:
+    driver: bridge
+volumes:
+  github-socket:
+  github-store:

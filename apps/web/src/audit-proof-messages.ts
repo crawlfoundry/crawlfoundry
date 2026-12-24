@@ -589,4 +589,4 @@ export const auditProofMessages = {
     'Every click on an HTTP link costs a redirect, and crawlers follow the old address first. Without a redirect visitors land on the insecure version.',
   ],
   ...auditRemedyMessages,
-} as const
+} satisfies Record<string, readonly [string, string]>

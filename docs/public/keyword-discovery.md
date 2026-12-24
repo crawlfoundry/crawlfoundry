@@ -1,0 +1,46 @@
+# Keyword research
+
+Keyword research turns 1 to 20 seed terms into a list of possible keywords for one country and one language. It supports German, English, French and Spanish. Starting costs nothing. Metrics and further sources are bought only after you confirm a maximum.
+
+## Free sources
+
+Every run first collects what is already there.
+
+- Saved keywords of the website and their metrics from the last 30 days.
+- Search terms from Search Console with clicks, impressions, position and page.
+- Page titles of the latest site audit, as far as they read like a search term.
+- [Suggestions](providers.md#keyword-suggestions) for questions, prepositions, modifiers and, if you like, every letter of the alphabet. A suggestion remains only if it fits the seed. If the service for bought data is not running when you start, the run ends without suggestions.
+- Questions users also ask and related searches from stored search results.
+
+Without a seed the page suggests search terms with the most clicks and those on positions 8 to 20. Duplicates, addresses, bare numbers and very long phrases are removed. Every result shows where it comes from.
+
+## Paid sources
+
+| Source           | What you get                                                           |
+| ---------------- | ---------------------------------------------------------------------- |
+| Metrics          | Volume, difficulty and cost per click for up to 700 keywords per order |
+| Related keywords | Similar terms and longer variants of the seeds or of selected keywords |
+| Competitor       | Keywords of another domain, or only those your website lacks           |
+| AI questions     | Search queries AI models use to answer a question about your topic     |
+
+AI questions are currently not available in a Docker installation. The card for AI searches then says so and cannot be selected.
+
+The quote shows every line and a maximum and is valid for 10 minutes. You pay the actual amount, rounded up to a full cent, never more than the maximum. Metrics from the last 30 days are not bought again, and a competitor analysis from the domain overview is reused for free.
+
+For AI questions the result separates observed search queries, which the model really sent, from stated ones it only suggested. A model may also answer without searching. That costs money as well and is not repeated automatically.
+
+If an answer is lost, the order stays open and stops further purchases of this run. The maximum keeps counting for up to 24 hours. [Check the invoice](invoice-check.md) instead of buying again.
+
+## Topics and priority
+
+Keywords with common word stems form topics. The opportunity runs from 0 to 100 and combines volume (50%), low difficulty (35%) and your own position (15%, with positions 4 to 20 counting most). From 70 it is high, from 40 medium, below that low. The page also names the next step, for example improving a page or creating new content.
+
+## Save and keep
+
+Saved keywords go to the keyword database together with metrics you have bought. That is possible for German and English. For French and Spanish use the CSV export.
+
+A website keeps its 20 latest runs. Older ones are deleted when you start a new one, unless an order is still open. Amounts and receipts remain for the invoice check, without search terms or answers. Only people who may edit the website see orders and receipts.
+
+## AI questions in your own installation
+
+A Docker installation does not offer AI questions at the moment, even with a connected OpenRouter account. The service that buys data for keyword research deliberately does not open the key for AI models. AI visibility and agents keep using your OpenRouter account.

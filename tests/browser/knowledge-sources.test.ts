@@ -6,7 +6,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 await test('knowledge separates sources by scope and builds a local brief only from selected current entries', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, visible, screens } = p
   const owner = await featureClient(site, 'owner')
   const root = site.origin + '/#/wissen?site=' + site.fixture.a
@@ -199,7 +199,7 @@ await test('knowledge separates sources by scope and builds a local brief only f
 })
 
 await test('a change while loading a multi-page selection discards the entire brief', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, visible } = p
   const owner = await featureClient(site, 'owner')
   const body: Note = {

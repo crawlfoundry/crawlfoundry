@@ -5,7 +5,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 await test('competitor research compares a linked rival and checks landing pages before selecting keywords for a list', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, dialog, visible, click, accept, screens } = p
   const path = site.origin + '/#/domains?site=' + site.fixture.a
   const details: string[] = []
@@ -96,7 +96,6 @@ await test('competitor research compares a linked rival and checks landing pages
   }
 
   await page.goto(path + '&rivals=shop.example')
-  await page.reload()
   await visible('garten.example im Vergleich mit shop.example')
   await click('Chancen')
   const ideas = page.getByRole('table', { name: 'Chancen' })

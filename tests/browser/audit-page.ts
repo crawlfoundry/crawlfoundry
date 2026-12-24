@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { chromium } from 'playwright'
 import { Client } from 'pg'
 import { openDatabase } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
@@ -8,6 +7,7 @@ import { getOperation, policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import type { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 
 export async function auditPage(
   t: Awaited<ReturnType<typeof local>>,
@@ -35,10 +35,10 @@ export async function auditPage(
   const { auditId } = await getOperation(t.db, owner, a, operationId)
   assert.ok(auditId)
 
-  const browser = await chromium.launch()
+  const browser = await launch()
   cleanup.defer(() => browser.close())
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 940 } })).newPage()
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(20_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   return { a, auditId, page, errors }

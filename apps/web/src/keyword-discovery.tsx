@@ -20,6 +20,7 @@ import {
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Preferences } from '@crawlfoundry/contracts/settings'
 import { errorLabel, RequestError } from './api.ts'
+import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteOptions } from './site-options.ts'
@@ -36,6 +37,7 @@ import {
   useRuns,
   useStarts,
   useTopics,
+  withoutModels,
   type Discovery,
 } from './keyword-discovery-data.ts'
 import {
@@ -124,6 +126,7 @@ function Research() {
     known.current.clear()
   }, [number])
   const collecting = isCollecting(current)
+  const models = useModels(discovery, site.canStart && !!current)
   const rows = candidates.data?.rows ?? []
   // Rows seen on any page of this run, so a selection across pages can be copied.
   const known = useRef(new Map<string, Row>())
@@ -209,9 +212,10 @@ function Research() {
               <CardEmpty
                 height={320}
                 text={t('kdAiEmpty')}
-                note={t('kdAiEmptyHint')}
+                note={t(withoutModels(models.data) ? 'kdAiOffText' : 'kdAiEmptyHint')}
                 action={
-                  site.canStart && (
+                  site.canStart &&
+                  !withoutModels(models.data) && (
                     <Button icon="bot" onClick={() => purchases.start(fanoutBase)}>
                       {t('kdAskModels')}
                     </Button>
@@ -398,7 +402,7 @@ function HeadActions({
   open: RunSummary | undefined
   purchases: Purchases
 }) {
-  const { t, go, href, site } = usePage()
+  const { t, go, href, site, data } = usePage()
   const [deleting, setDeleting] = useState<number>()
   return (
     <>
@@ -421,7 +425,7 @@ function HeadActions({
           onClick={purchases.receipts}
         />
       )}
-      {open && site.canStart && (
+      {open && managesSite(data, site) && (
         <Button
           variant="ghost"
           icon="trash"
@@ -639,11 +643,13 @@ function Cards({
 }) {
   const { t, locale, site } = usePage()
   const prices = useBarPrices(discovery, run)
-  const models = useModels(discovery, site.canStart && !run)
-  const cheapest = (run ? prices.models.data : models.data)?.models.reduce<number | null>(
+  const early = useModels(discovery, site.canStart && !run)
+  const models = run ? prices.models.data : early.data
+  const cheapest = models?.models.reduce<number | null>(
     (low, m) => (low === null || m.maximumCents < low ? m.maximumCents : low),
     null,
   )
+  const noModels = withoutModels(models)
   const actionable = !!run && site.canStart && run.state === 'ready' && !prices.setup
   const cards: {
     id: string
@@ -687,22 +693,26 @@ function Cards({
       icon: 'target',
       title: t('kdCompetitors'),
       text: t('kdCompetitorText'),
-      price: prices.competitor.data
-        ? t('kdUpTo', { price: euro(prices.competitor.data.maximumCents, locale) })
-        : t('kdPerDomain'),
+      price: !prices.competitor.data
+        ? t('kdPerDomain')
+        : prices.competitor.data.blocked === 'unavailable'
+          ? t('kdStoredOnly')
+          : t('kdUpTo', { price: euro(prices.competitor.data.maximumCents, locale) }),
       start: () => purchases.start({ kind: 'competitor' }),
     },
     {
       id: 'ai',
       icon: 'bot',
       title: t('kdAi'),
-      text: t('kdAiText'),
-      price: prices.fanout.data
-        ? euro(prices.fanout.data.maximumCents, locale)
-        : cheapest !== null && cheapest !== undefined
-          ? t('kdFrom', { price: euro(cheapest, locale) })
-          : t('kdPriceLater'),
-      start: () => purchases.start(fanoutBase),
+      text: t(noModels ? 'kdAiOffText' : 'kdAiText'),
+      price: noModels
+        ? t('kdAiOff')
+        : prices.fanout.data
+          ? euro(prices.fanout.data.maximumCents, locale)
+          : cheapest !== null && cheapest !== undefined
+            ? t('kdFrom', { price: euro(cheapest, locale) })
+            : t('kdPriceLater'),
+      ...(noModels ? {} : { start: () => purchases.start(fanoutBase) }),
     },
   ]
   const missing = run && prices.setup

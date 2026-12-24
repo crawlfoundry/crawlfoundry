@@ -131,7 +131,7 @@ function TransferList({
       refresh()
       if (answer.action !== 'issue') feed.refresh()
       if (answer.action === 'accept' && currentAddress() === origin)
-        go('/org', { org: org.organizationId })
+        go('/dashboard', { org: org.organizationId })
     } catch (e) {
       if (feed.getSnapshot().generation !== generation) return
       if (e instanceof RequestError && e.code === 'unauthorized') {

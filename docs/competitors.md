@@ -1,45 +1,38 @@
-# Competitor pool
+# Competitors
 
-Every website keeps one competitor pool. Rankings, the competitor analysis and keyword research read and write the same entries, so a competitor followed in rankings appears in the analysis and the other way round.
+Each website keeps one competitor pool. Rankings, the competitor analysis and keyword research read and write the same entries. The schemas live in `@crawlfoundry/contracts/competitors`, the browser client in `apps/web/src/competitor-pool-api.ts`.
 
-## States and sources
+## Pool
 
-Each host appears once per website, lowercase and without `www.`. The own domain and its subdomains are never competitors.
+A host appears once per website, in lower case and without `www.`. The own domain and its subdomains are never competitors.
 
-- **In the pool** (`confirmed`): chosen by a person. These hosts are the fixed competitors of rankings, at most 10 per website. The limit is checked in the service and again in the database.
-- **Suggestion** (`suggested`): found in the result lists of tracked keywords or named elsewhere and waiting for a decision. Platforms such as video sites, social networks, marketplaces and encyclopedias are not shown as suggestions.
-- **Hidden** (`hidden`): dismissed. Discovery never brings a hidden host back. Hidden hosts also stay out of the comparison suggestions of the competitor analysis.
+- `confirmed`: chosen by a person, at most 10 per website. The service and the database both check the limit.
+- `suggested`: found in result lists or named elsewhere. Platforms such as social networks and marketplaces are left out.
+- `hidden`: dismissed. Discovery never brings the host back and the analysis does not suggest it.
 
-Sources record who named a host: `tracking`, `analysis`, `research` or `manual`. A host keeps every source it ever got.
+Sources record who named a host: `tracking`, `analysis`, `research` or `manual`. A host keeps all of them. Removing a host makes it a suggestion again while tracked result lists still show it. Otherwise the entry is deleted.
 
-## Discovery and evidence
+After each measured day the worker refreshes the suggestions from the view with the most hosts, up to 40 hosts with at least two keywords. A suggestion that only `tracking` named leaves the pool when it drops out of the newest lists. Saving a domain analysis confirms its domain while there is room.
 
-After the worker computes the host sums of the newest measured day (docs/rankings-read.md), it refreshes the suggestions of that website. It reads the view and segment with the most hosts on that day and keeps up to 40 hosts with at least two keywords. Each entry carries:
+## Analysis
 
-- **Keywords**: tracked keywords with the host in the newest result list.
-- **Shared**: of those, keywords on which the own website ranks too.
-- **Top 10**: keywords with the host in the top 10.
-- **Overlap**: share of the own ranking keywords on which the host ranks too.
-- **Visibility**: estimated clicks of the host on the tracked keywords against position 1 on every keyword.
+The analysis compares the own website with the confirmed pool on the rankings measurement of the selected period. It is free and makes no supplier call.
 
-A suggestion that only tracking named and that drops out of the newest result lists leaves the pool. Hosts in the pool or hidden keep their state, their evidence is cleared.
+- Every figure reads the newest stored result list of each keyword. Manual and archived measurements without a list do not count.
+- A host includes its subdomains.
+- `entered` and `left` count only keywords measured at least twice in the period.
+- AI overview, featured snippet and local pack are `null` while no list of the selection stored its element types.
+- Topics come from tracked keywords. Without topics the answer also groups by list and by shared main term.
 
-Saving a competitor analysis puts its domain into the pool. A new host becomes confirmed while there is room, otherwise it waits as a suggestion.
+## Routes
 
-Taking a host out of the pool makes it a suggestion again when tracked result lists still show it. Otherwise the entry is deleted. Restoring a hidden host works the same way.
+All routes start with `/api/v1/workspaces/{id}/competitors` and need `X-Crawl-Session` and `X-Crawl-Access`. Reading needs the keyword module, changing needs edit access. Unknown and foreign websites answer alike.
 
-## API
-
-Every route needs the app headers `X-Crawl-Session` and `X-Crawl-Access`, takes a JSON body and no query string. Reading needs the keyword module, changing needs edit access to the website. Unknown and foreign websites answer alike.
-
-| Method and path                                      | Body                                                                                                     | Answer                                                                                              |
-| ---------------------------------------------------- | -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------- |
-| `POST /api/v1/workspaces/{id}/competitors/pool/list` | `{ state?: 'confirmed' \| 'suggested' \| 'hidden', page?: number }`                                      | `CompetitorPool`: one page of 10 entries, the counts of all three states, the limit and `canManage` |
-| `PUT /api/v1/workspaces/{id}/competitors/pool`       | `{ domain, state, source?: 'tracking' \| 'analysis' \| 'research' \| 'manual', label?: string \| null }` | `PoolResult` with the entry. A full pool answers 409 `limit_reached`                                |
-| `DELETE /api/v1/workspaces/{id}/competitors/pool`    | `{ domain }`                                                                                             | `PoolResult`. An unknown host answers 404                                                           |
-
-The schemas live in `@crawlfoundry/contracts/competitors`, the browser client in `apps/web/src/competitor-pool-api.ts`. The former rankings routes `GET`, `PUT` and `DELETE /rankings/competitors/fixed` stay and read and write the confirmed entries of the pool.
-
-## Upgrade
-
-The upgrade moves the fixed competitors of rankings into the pool first, in the order they were added and with their names. Then it adds the domains of saved competitor analyses and computes the suggestions from the stored host sums. Running it again changes nothing. The former table of fixed competitors stays readable for the database owner and takes no more writes from the app.
+| Method and path   | Answer                                                                          |
+| ----------------- | ------------------------------------------------------------------------------- |
+| `POST /pool/list` | One page of ten entries with the counts of all states                           |
+| `PUT /pool`       | The saved entry. A full pool answers 409 `limit_reached`.                       |
+| `DELETE /pool`    | The remaining entry or `null`. An unknown host answers 404.                     |
+| `POST /analysis`  | Standing of every host, topics and AI citations                                 |
+| `POST /duel`      | Two hosts of the pool or the own website against each other. Others answer 404. |
+| `POST /prices`    | Maximum price per module, as a new quote would state it. Creates no offer.      |

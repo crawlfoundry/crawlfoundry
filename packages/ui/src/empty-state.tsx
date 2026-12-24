@@ -1,13 +1,15 @@
-import type { CSSProperties, ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { Icon } from './primitives.tsx'
 
 // The one empty and first-fetch state of every page and tab. Behind it stands
 // the shape of what the area will show once data exists (labels, frames and
 // lines, never numbers), faded and softly blurred once for the whole frame.
 // In front: a short title, at most one primary action with its price and one
-// short line. The frame keeps the height of the later content, so nothing
-// jumps when the data arrives. Every tab of an area uses the same state and
-// passes only its own backdrop.
+// short line. Every tab of an area uses the same state and passes only its own
+// backdrop. The frame stands directly below the page head, outside any panel, and
+// has one height on every page, which follows from the window alone. Title and
+// action stand at the same place in every state. More content of the page
+// follows below (tests/browser/empty-state-size.test.ts).
 export type EmptyStateKind =
   'start' | 'parts' | 'running' | 'failed' | 'connect' | 'locked' | 'empty' | 'filtered'
 
@@ -50,8 +52,7 @@ export function EmptyState({
   reference,
   cancel,
   ask,
-  height = 400,
-  className = '',
+  tool = false,
 }: {
   state: EmptyStateKind
   backdrop: ReactNode
@@ -71,16 +72,19 @@ export function EmptyState({
   cancel?: ReactNode
   // Locked: who can unlock it and the request to them, for example "Ask Lena".
   ask?: ReactNode
-  // Height of the later content in pixels.
+  // A tool asks before it shows, so its frame is half as high and leaves room for
+  // the options below. Every state of every tool uses it, pages never do.
+  tool?: boolean
+  /** @deprecated Ignored. The frame sets its own size. */
   height?: number | undefined
+  /** @deprecated Ignored. The frame looks the same everywhere. */
   className?: string | undefined
 }) {
   const running = state === 'running'
   const failed = state === 'failed'
   return (
     <section
-      className={['empty-state', 'es-' + state, className].join(' ')}
-      style={{ '--es-height': height + 'px' } as CSSProperties}
+      className={'empty-state es-' + state + (tool ? ' es-tool' : '')}
       aria-busy={running || undefined}
     >
       <div className="es-backdrop" aria-hidden="true" inert>
@@ -93,7 +97,9 @@ export function EmptyState({
           {state === 'locked' && <Icon name="shield" />}
           <span>{title}</span>
         </h2>
-        {note && <p className="es-note">{note}</p>}
+        {/* The line keeps its place without a text, so the action never moves.
+            A request to the owner brings its own line. */}
+        {(note || !ask || action) && <p className="es-note">{note}</p>}
         {progress ? (
           <div className="es-progress">
             <div
@@ -162,12 +168,12 @@ export function EmptyState({
 export function CardEmpty({
   text,
   shape = 'rows',
-  height = 168,
   note,
   action,
 }: {
   text: ReactNode
   shape?: 'rows' | 'line' | 'bars'
+  /** @deprecated Ignored. Every card keeps the same height. */
   height?: number
   // One short sentence on what to do next.
   note?: ReactNode
@@ -175,7 +181,7 @@ export function CardEmpty({
   action?: ReactNode
 }) {
   return (
-    <div className="empty-state es-card" style={{ '--es-height': height + 'px' } as CSSProperties}>
+    <div className="empty-state es-card">
       <div className="es-backdrop" aria-hidden="true" inert>
         {shape === 'rows' ? (
           <GhostRows rows={4} />

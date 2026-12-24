@@ -15,6 +15,7 @@ import {
   monthsBack,
   movements,
   pageList,
+  paidKeywords,
   serpCounts,
   totalsRow,
   volumeBounds,
@@ -22,9 +23,11 @@ import {
   type PageRow,
   type Ranked,
 } from './domain-view-data.ts'
+import { OpenList } from './keyword-window.tsx'
 import { BarList, Columns, Diverge, Swatch, TimeChart } from './domain-view-charts.tsx'
-import { Card, Missing, Num, Renew, Row, Table, useListQuery } from './domain-view-parts.tsx'
+import { AllLink, Card, Missing, Num, Renew, Row, Table, useListQuery } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
+import { useWindow } from './domain-view-open.ts'
 import { Distribution, TopPages } from './domain-view-overview.tsx'
 import { KeywordList, keywordColumns } from './domain-view-keywords.tsx'
 
@@ -71,6 +74,7 @@ export function RankingsTab({ shared }: { shared: Shared }) {
 
 function Difficulty({ shared }: { shared: Shared }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const values = shared.ranked.flatMap((r) => (r.difficulty == null ? [] : [r.difficulty]))
   if (!values.length)
     return <Missing shared={shared} block="rankings" title={t('dvDifficulty')} span={4} />
@@ -93,6 +97,7 @@ function Difficulty({ shared }: { shared: Shared }) {
           value: v,
           color: colors[i]!,
           tip: t('dvKeywords'),
+          open: v ? () => open({ kind: 'keywords', axis: 'difficulty', value: String(i) }) : undefined,
         }))}
       />
     </Card>
@@ -101,6 +106,7 @@ function Difficulty({ shared }: { shared: Shared }) {
 
 function LongTail({ shared }: { shared: Shared }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const values = shared.ranked.flatMap((r) => (r.volume == null ? [] : [r.volume]))
   if (!values.length)
     return <Missing shared={shared} block="rankings" title={t('dvLongTail')} span={4} />
@@ -116,6 +122,7 @@ function LongTail({ shared }: { shared: Shared }) {
           value: v,
           color: `var(--viz-chan-${Math.min(7, 5 - i + 1)})`,
           tip: t('dvKeywords'),
+          open: v ? () => open({ kind: 'keywords', axis: 'volume', value: String(i) }) : undefined,
         }))}
       />
     </Card>
@@ -124,14 +131,20 @@ function LongTail({ shared }: { shared: Shared }) {
 
 function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const m = movements(shared.docs, shared.ranked)
   if (!m) return <Missing shared={shared} block="rankings" title={t('dvMoves')} span={span} />
   const items = [
-    { label: t('dvNew'), value: m.new, color: 'var(--viz-new)' },
-    { label: t('dvUp'), value: m.up, color: 'var(--viz-up)' },
-    ...(m.same === null ? [] : [{ label: t('dvSame'), value: m.same, color: 'var(--viz-flat)' }]),
-    { label: t('dvDown'), value: m.down, color: 'var(--viz-down)' },
-    ...(m.lost === null ? [] : [{ label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' }]),
+    { key: 'new', label: t('dvNew'), value: m.new, color: 'var(--viz-new)' },
+    { key: 'up', label: t('dvUp'), value: m.up, color: 'var(--viz-up)' },
+    ...(m.same === null
+      ? []
+      : [{ key: 'same', label: t('dvSame'), value: m.same, color: 'var(--viz-flat)' }]),
+    { key: 'down', label: t('dvDown'), value: m.down, color: 'var(--viz-down)' },
+    // Lost keywords have no position any more, so there is no list of them.
+    ...(m.lost === null
+      ? []
+      : [{ key: undefined, label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' }]),
   ]
   return (
     <Card title={t('dvMoves')} info={t('dvMovesInfo')} span={span}>
@@ -139,7 +152,14 @@ function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
         label={t('dvMoves')}
         height={200}
         format={(v) => shared.fmt.int(v)}
-        items={items.map((i) => ({ ...i, tip: t('dvKeywords') }))}
+        items={items.map(({ key, ...i }) => ({
+          ...i,
+          tip: t('dvKeywords'),
+          open:
+            key && i.value && shared.ranked.length
+              ? () => open({ kind: 'keywords', axis: 'change', value: key })
+              : undefined,
+        }))}
       />
     </Card>
   )
@@ -147,11 +167,24 @@ function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
 
 function Serp({ shared, span }: { shared: Shared; span: 3 | 4 }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const counts = serpCounts(shared.ranked)
   if (!counts.length)
     return <Missing shared={shared} block="rankings" title={t('dvSerpFeatures')} span={span} />
   return (
-    <Card title={t('dvSerpFeatures')} info={t('dvSerpFeaturesInfo')} span={span}>
+    <Card
+      title={t('dvSerpFeatures')}
+      info={t('dvSerpFeaturesInfo')}
+      span={span}
+      foot={
+        counts.length > 8 && (
+          <AllLink
+            count={shared.ranked.length}
+            open={() => open({ kind: 'keywords', axis: 'serp', value: 'all' })}
+          />
+        )
+      }
+    >
       <BarList
         rows={counts.slice(0, 8).map((c) => ({
           key: c.type,
@@ -160,6 +193,7 @@ function Serp({ shared, span }: { shared: Shared; span: 3 | 4 }) {
           text: shared.fmt.int(c.keywords),
           sub: shared.fmt.pct(c.share * 100),
           color: 'var(--viz-domain-8)',
+          open: () => open({ kind: 'keywords', axis: 'serp', value: c.type }),
         }))}
       />
     </Card>
@@ -173,26 +207,25 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
     (p) => p.paidTraffic !== null,
   )
   const paid = totalsRow(shared.docs)?.paid
-  const rows = shared.docs.paid
-    ? shared.docs.paid.rows.flatMap((row) => {
-        const hit = row.paid?.find((h) => h.url.includes(shared.domain)) ?? row.paid?.[0]
-        return hit
-          ? [
-              {
-                phrase: row.phrase,
-                position: hit.position,
-                volume: row.stats?.volume ?? null,
-                cpc: row.stats?.cpc ?? null,
-              },
-            ]
-          : []
-      })
-    : []
+  const { open } = useWindow()
+  const rows = paidKeywords(shared.docs, shared.domain)
   if (!paid && !rows.length)
     return <Missing shared={shared} block="figures" title={t('dvPaid')} span={span} />
-  const top = [...rows].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)).slice(0, 5)
+  const top = rows.slice(0, 5)
   return (
-    <Card title={t('dvPaid')} info={t('dvPaidInfo')} span={span}>
+    <Card
+      title={t('dvPaid')}
+      info={t('dvPaidInfo')}
+      span={span}
+      foot={
+        rows.length > 0 && (
+          <AllLink
+            count={rows.length}
+            open={() => open({ kind: 'keywords', axis: 'paid', value: 'all' })}
+          />
+        )
+      }
+    >
       <dl className="dv-facts row">
         <div>
           <dt>{t('dvKeywords')}</dt>
@@ -215,11 +248,12 @@ function Paid({ shared, span }: { shared: Shared; span: 3 | 4 }) {
             title: r.phrase,
             value: r.volume ?? 0,
             text: shared.fmt.big(r.volume),
-            sub: r.cpc
-              ? new Intl.NumberFormat(locale, { style: 'currency', currency: r.cpc.currency }).format(
-                  r.cpc.minor / 100,
-                )
-              : '',
+            sub:
+              r.cpcMinor !== null && r.currency
+                ? new Intl.NumberFormat(locale, { style: 'currency', currency: r.currency }).format(
+                    r.cpcMinor / 100,
+                  )
+                : '',
             color: 'var(--viz-warn)',
           }))}
         />
@@ -361,6 +395,7 @@ function Depth({ shared, span }: { shared: Shared; span: 3 | 4 }) {
 
 function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
   const { t } = usePage()
+  const { open } = useWindow()
   const pages = pageList(shared.docs, shared.ranked).filter((p) => (p.up ?? 0) + (p.down ?? 0) > 0)
   if (!pages.length)
     return <Missing shared={shared} block="pages" title={t('dvPageMoves')} span={span} />
@@ -373,11 +408,18 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
       id: 'page',
       title: t('dvPage'),
       mobile: true,
-      display: (p) => (
-        <bdi className="dv-url" title={p.url}>
-          {p.path === '/' ? t('dvHome') : p.path}
-        </bdi>
-      ),
+      display: (p) => {
+        const name = p.path === '/' ? t('dvHome') : p.path
+        return shared.ranked.length ? (
+          <OpenList cover title={p.url} open={() => open({ kind: 'page', url: p.url })}>
+            {name}
+          </OpenList>
+        ) : (
+          <bdi className="dv-url" title={p.url}>
+            {name}
+          </bdi>
+        )
+      },
     },
     {
       id: 'swing',

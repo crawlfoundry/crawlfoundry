@@ -107,3 +107,107 @@
 .gi-history .toolbar .select {
   max-width: 100%;
 }
+
+/* Connecting a Google property. Searching, found and not found fill the same
+   block, so the dialog never changes its height while it looks. */
+.gp-flow .gp-stage,
+.gp-body {
+  min-height: 16rem;
+}
+.gp-body {
+  display: grid;
+  grid-template-rows: 1fr auto;
+}
+.gp-body > .gp-stage {
+  min-height: 0;
+}
+.gp-stage {
+  display: grid;
+  justify-items: center;
+  align-content: center;
+  gap: 8px;
+  text-align: center;
+}
+.gp-stage > .tile {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  margin-bottom: 4px;
+}
+.gp-stage > .tile svg {
+  width: 22px;
+  height: 22px;
+}
+.gp-stage p {
+  margin: 0;
+  max-width: 52ch;
+  line-height: 1.55;
+}
+.gp-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 1.1rem;
+}
+.gp-stage .gp-account,
+.gp-account {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.gp-account svg {
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.gp-choice {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+  justify-items: stretch;
+  align-content: start;
+  text-align: left;
+}
+.gp-choice .gp-title {
+  justify-content: space-between;
+  font-size: 1rem;
+}
+.gp-stage p strong,
+.gp-choice .choice-card {
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.gp-choice .choice-card input {
+  flex: none;
+}
+/* The main step stays on the right, also where a narrow dialog wraps the row. */
+.gp-foot > :last-child {
+  margin-left: auto;
+}
+.gp-failures {
+  display: grid;
+  gap: 10px;
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--line);
+  list-style: none;
+}
+.gp-failures li {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px;
+}
+.gp-failures li > svg {
+  color: var(--viz-warn-text);
+}
+.gp-failures li > span {
+  display: grid;
+}

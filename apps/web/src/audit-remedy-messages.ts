@@ -671,4 +671,4 @@ export const auditRemedyMessages = {
     'Site Audit {domain}: offene Probleme. Jede Zeile nennt Schweregrad, Kategorie, Regel, betroffene URLs und den nächsten Schritt. Lies die betroffenen URLs je Regel aus dem Audit, behebe die Ursache in der gemeinsamen Vorlage und prüfe danach erneut.',
     'Site audit {domain}: open issues. Each line names severity, category, rule, affected URLs and the next step. Read the affected URLs per rule from the audit, fix the cause in the shared template and check again.',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

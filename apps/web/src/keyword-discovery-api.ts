@@ -36,7 +36,7 @@ import {
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { quietHeaders, read, RequestError } from './api.ts'
 
-// Typed client of keyword discovery (.agent-work/staging/keyword-design/API.md).
+// Typed client of keyword discovery (docs/keyword-discovery.md).
 // Runs are addressed by their number inside the workspace.
 export function keywordDiscoveryApi(session: string, { workspaceId, accessRevision }: Site) {
   const headers = { 'X-Crawl-Session': session, 'X-Crawl-Access': accessRevision }

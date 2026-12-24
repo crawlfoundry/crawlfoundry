@@ -12,9 +12,11 @@ import { useCommand } from './feature-state.tsx'
 import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
 import { formatDay } from './analytics-labels.ts'
 import { euro } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { marketWindow, priceOf, shortHost, type Line, type Side } from './competitors-data.ts'
 import { buyAnalysis, keyOf, type PurchaseBlock } from './competitors-purchase.ts'
 import { Mark } from './competitors-chart.tsx'
+import { accessLost, useCutOrder } from './backlinks-purchase.tsx'
 
 // Market modules of the analysis as one matrix: a row per domain, a column per
 // module, a box and the price in each cell. Prices come from the preview
@@ -57,6 +59,7 @@ export const moduleNames = {
 
 const blockedLabels = {
   budget: 'mlOverBudget',
+  spending: 'spendingLimit',
   offers: 'caTooManyOffers',
   changed: 'koStale',
   stopped: 'dvBuyStopped',
@@ -92,19 +95,23 @@ export function useBuy({
   const preference = usePurchasePreference()
   const [matrix, setMatrix] = useState<{ scope: string; selected: Set<string>; ordered?: Line[] }>()
   const [blocked, setBlocked] = useState<PurchaseBlock>()
+  const [short, setShort] = useState<{ needed: number; available: number }>()
   const { from, to } = marketWindow(period)
+  // Without the right to edit the page asks for no prices at all.
+  const stop = useCutOrder('competitors', site.canStart && prices?.canManage)
+  // Not the site revision or the price list: every delivered part changes both,
+  // and the rest of a confirmed order would be dropped. Each quote is compared
+  // with the price shown at the click.
   const scope = JSON.stringify([
     generation,
     site.workspaceId,
     site.organizationId,
-    site.revision,
     site.accessRevision,
     market,
     from,
     to,
     gapDomain,
     sides.map((s) => s.host),
-    prices,
   ])
   const open = matrix?.scope === scope ? matrix.selected : undefined
   const ordered = open ? matrix?.ordered : undefined
@@ -153,17 +160,28 @@ export function useBuy({
       feed.getSnapshot().generation === generation &&
       marketWindow(period).to === to
     clear()
+    stop.clear()
     setBlocked(undefined)
+    setShort(undefined)
     run(
       async () => {
         if (!active()) return
-        await before?.()
-        return buyAnalysis(
-          { workspaceId: site.workspaceId, prices, lines, market, from, to },
-          client,
-          active,
-          quiet,
-        )
+        try {
+          await before?.()
+          const result = await buyAnalysis(
+            { workspaceId: site.workspaceId, prices, lines, market, from, to },
+            client,
+            active,
+            quiet,
+          )
+          // A lost right or another selection. The rest was not ordered.
+          const lost = feed.getSnapshot().generation !== generation
+          if (result.blocked && !active() && (lost || result.ordered.length)) stop.note()
+          return result
+        } catch (error) {
+          if (accessLost(error)) stop.note()
+          throw error
+        }
       },
       (result) => {
         if (!active() || !result) return
@@ -171,6 +189,7 @@ export function useBuy({
           setMatrix({ scope, selected: new Set(lines.map(keyOf)), ordered: result.ordered })
         else setMatrix(undefined)
         setBlocked(result.blocked)
+        setShort(result.short)
         if (result.blocked === 'changed')
           queries
             .invalidateQueries({ queryKey: ['competitor-prices', generation, site.workspaceId] })
@@ -315,15 +334,24 @@ export function useBuy({
   const notice = (
     <>
       {!open && problem}
+      {!blocked && stop.notice}
       {blocked && (
-        <Notice
-          tone="amber"
-          icon="clock"
-          title={t(blockedLabels[blocked])}
-          action={<Button onClick={() => setBlocked(undefined)}>{t('close')}</Button>}
-        />
+        <OwnLimit refused={blocked === 'spending'} {...short} close={() => setBlocked(undefined)}>
+          <Notice
+            tone="amber"
+            icon="clock"
+            title={t(blockedLabels[blocked])}
+            action={<Button onClick={() => setBlocked(undefined)}>{t('close')}</Button>}
+          />
+        </OwnLimit>
       )}
     </>
   )
-  return { start, busy: pending, blocked: blocked === 'budget', dialog, notice }
+  return {
+    start,
+    busy: pending,
+    blocked: blocked === 'budget',
+    dialog,
+    notice,
+  }
 }

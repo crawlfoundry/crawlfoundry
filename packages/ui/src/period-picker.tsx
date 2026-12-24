@@ -1,4 +1,5 @@
 import { useLayoutEffect, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { Button, Icon } from './primitives.tsx'
 
 export type PeriodOption<T extends string> = { value: T; label: string; title: string }
@@ -66,13 +67,13 @@ export function PeriodPicker<T extends string>({
       [...bar.children]
         .filter((part) => getComputedStyle(part).position !== 'absolute')
         .reduce((sum, part) => sum + width(part) + 20, 0)
-    const check = () => {
+    const check = (fold: () => void) => {
       const isNarrow = own.dataset.narrow === 'true'
       if (!isNarrow) {
         folded.current = width(own)
         if (over()) {
           foldedAt.current = bar.clientWidth
-          setNarrow(true)
+          fold()
         }
         return
       }
@@ -86,11 +87,15 @@ export function PeriodPicker<T extends string>({
       )
         setNarrow(false)
     }
-    check()
-    const size = new ResizeObserver(check)
+    check(() => setNarrow(true))
+    // An observer runs outside of React, which would fold in a later task. Until then the
+    // row had no room and the head showed its tabs in a second one. Folding at once lets
+    // the head fit again before anything is painted. Unfolding may wait.
+    const observed = () => check(() => flushSync(() => setNarrow(true)))
+    const size = new ResizeObserver(observed)
     // Only the width of the head row: its height changes with every fit.
     size.observe(bar.querySelector(':scope > .page-measure') ?? bar)
-    const fit = new MutationObserver(check)
+    const fit = new MutationObserver(observed)
     fit.observe(bar, { attributes: true, attributeFilter: ['data-fit'] })
     return () => {
       size.disconnect()

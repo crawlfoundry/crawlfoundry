@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Identity, OrganizationId, Revision, WorkspaceId } from './access.ts'
-import { Permission } from './organization.ts'
+import { Permission, Spending } from './organization.ts'
 
 // A member asks for more access from a locked view. The server names the
 // person who decides, merges repeated asks and lets them expire after 30 days.
@@ -99,10 +99,68 @@ export const AccessNotice = z.strictObject({
   read: z.boolean(),
 })
 export type AccessNotice = z.infer<typeof AccessNotice>
+// A request for permission to spend. maximumCents null means without a limit:
+// the wanted amount when asked, the granted one when approved.
+const Wanted = z.int().min(1).max(2147483646).nullable()
+export const SpendingNotice = z.strictObject({
+  id: Id,
+  organizationId: OrganizationId,
+  organization: z.string().min(1).max(150),
+  kind: z.enum(['asked', 'approved', 'declined']),
+  person: Name,
+  maximumCents: Wanted,
+  reason: Note.nullable(),
+  at: Time,
+  read: z.boolean(),
+})
+export type SpendingNotice = z.infer<typeof SpendingNotice>
 export const AccessNotices = z.strictObject({
   items: z.array(AccessNotice).max(50),
   unread: z.int().min(0),
+  spending: z.array(SpendingNotice).max(50),
+  spendingUnread: z.int().min(0),
 })
 export type AccessNotices = z.infer<typeof AccessNotices>
 export const AccessNoticeRead = z.strictObject({ ids: z.array(Id).min(1).max(50) })
 export const AccessNoticeReadResult = z.strictObject({ marked: z.int().min(0).max(50) })
+
+// The reader's own allowance in one organization. remainingCents null: no
+// personal limit. approver: who can allow any amount, null only for owners.
+export const MySpending = z.strictObject({
+  organizationId: OrganizationId,
+  spending: Spending,
+  usedCents: z.int().min(0),
+  remainingCents: z.int().min(0).nullable(),
+  windowEnd: Time,
+  approver: z.strictObject({ name: Name, role: z.enum(['owner', 'admin']) }).nullable(),
+  request: z
+    .strictObject({ requestId: Id, maximumCents: Wanted, createdAt: Time, expiresAt: Time })
+    .nullable(),
+})
+export type MySpending = z.infer<typeof MySpending>
+export const SpendingAsk = z.strictObject({ maximumCents: Wanted, reason: Note.optional() })
+export type SpendingAsk = z.infer<typeof SpendingAsk>
+export const SpendingRequest = z.strictObject({
+  id: Id,
+  requester: z.strictObject({ id: Identity.shape.subject, name: Name, email: z.email().max(254) }),
+  maximumCents: Wanted,
+  reason: Note.nullable(),
+  spending: Spending,
+  spentCents: z.int().min(0),
+  approver: Name,
+  mine: z.boolean(),
+  createdAt: Time,
+  expiresAt: Time,
+})
+export type SpendingRequest = z.infer<typeof SpendingRequest>
+export const SpendingRequestList = z.strictObject({ requests: z.array(SpendingRequest).max(200) })
+export type SpendingRequestList = z.infer<typeof SpendingRequestList>
+export const SpendingDecision = z.discriminatedUnion('decision', [
+  z.strictObject({
+    decision: z.literal('approve'),
+    revision: Revision,
+    spending: Spending.refine((s) => s.mode !== 'none'),
+  }),
+  z.strictObject({ decision: z.literal('decline'), reason: Note.optional() }),
+])
+export type SpendingDecision = z.infer<typeof SpendingDecision>

@@ -1,25 +1,20 @@
 import { useState } from 'react'
 import { canAdminister, type Permission, type TeamView } from '@crawlfoundry/contracts/organization'
-import { Badge, Check, Field, Select } from '@crawlfoundry/ui'
-import type { Translate } from './messages.ts'
+import { Check, Field, Icon, Select } from '@crawlfoundry/ui'
+import type { Label, Translate } from './messages.ts'
 import {
-  administrator,
+  accessKind,
   choices,
-  forLevel,
+  forKind,
   forScope,
-  levels,
+  grantableKinds,
   scopes,
   type Access,
+  type AccessKind,
 } from './team-access.ts'
 
 const role = { owner: 'tmOwner', admin: 'tmAdmin', member: 'tmMember' } as const
 const level = { manage: 'tmManage', edit: 'tmEdit', read: 'tmRead', customer: 'tmCustomer' } as const
-const help = {
-  manage: 'tmManageHelp',
-  edit: 'tmEditHelp',
-  read: 'tmReadHelp',
-  customer: 'tmCustomerHelp',
-} as const
 const scope = { all: 'tmAll', site: 'tmSites', customer: 'tmCustomers', none: 'tmNone' } as const
 const scopeHelp = {
   all: 'tmAllHelp',
@@ -31,19 +26,6 @@ const scopeHelp = {
 export function roleLabel(access: Access, t: Translate) {
   if (access.role !== 'member') return t(role[access.role])
   return t(access.scope === 'none' ? 'tmNone' : level[access.level])
-}
-
-export function Role({ access, t }: { access: Access; t: Translate }) {
-  const member = access.role === 'member'
-  return (
-    <div className="tm-role">
-      <Badge tone={member ? 'neutral' : access.role === 'owner' ? 'teal' : 'blue'}>
-        {t(role[access.role])}
-      </Badge>
-      {member && access.scope !== 'none' && <span>{t(level[access.level])}</span>}
-      {member && access.scope !== 'none' && access.billing && <span>{t('tmBilling')}</span>}
-    </div>
-  )
 }
 
 export function area(view: TeamView, access: Access, t: Translate, full = false) {
@@ -101,70 +83,105 @@ function Targets({ view, value, update, t }: Props) {
   )
 }
 
+// What the chosen access allows and what it does not, in plain words.
+const allows: Record<AccessKind, Label[]> = {
+  read: ['tmCanSee'],
+  edit: ['tmCanSee', 'tmCanStart', 'tmCanBuy'],
+  manage: [
+    'tmCanSee',
+    'tmCanStart',
+    'tmCanBuy',
+    'tmCanApprove',
+    'tmCanDelete',
+    'tmCanSettings',
+    'tmCanInvite',
+  ],
+  customer: ['tmCanReports'],
+  none: ['tmCanBilling'],
+  admin: ['tmCanAll', 'tmCanTeam', 'tmCanApprove', 'tmCanBilling'],
+}
+const denies: Record<AccessKind, Label[]> = {
+  read: ['tmCanStart', 'tmCanBuy', 'tmCanSettings'],
+  edit: ['tmCanApprove', 'tmCanDelete', 'tmCanSettings'],
+  manage: ['tmCanRemove'],
+  customer: ['tmCanSee', 'tmCanCosts', 'tmCanSettings'],
+  none: ['tmCanSee'],
+  admin: ['tmCanAdmins', 'tmCanTransfer'],
+}
+export function Rights({ access, t }: { access: Access; t: Translate }) {
+  const kind = accessKind(access)
+  const billing: Label[] =
+    access.role === 'member' && kind !== 'none' && kind !== 'customer' ? ['tmCanBilling'] : []
+  const list = (labels: Label[], can: boolean) =>
+    labels.map((label) => (
+      <li key={label} className={can ? 'can' : 'cannot'}>
+        <Icon name={can ? 'check' : 'close'} />
+        <span>
+          <span className="sr">{t(can ? 'tmMay' : 'tmMayNot')} </span>
+          {t(label)}
+        </span>
+      </li>
+    ))
+  return (
+    <aside className="tm-rights">
+      <strong>{roleLabel(access, t)}</strong>
+      <ul>
+        {list([...allows[kind], ...(access.billing ? billing : [])], true)}
+        {list([...denies[kind], ...(access.billing ? [] : billing)], false)}
+      </ul>
+    </aside>
+  )
+}
+
 export function Permissions(props: Props) {
-  const { t, view, value, update } = props
+  const { t, view, value, update, memberOnly } = props
   const admin = canAdminister(view.organization)
-  const areas = scopes(view)
-  const options = areas.map((item) => ({ value: item, label: t(scope[item]) }))
-  if (!areas.includes(value.scope)) options.unshift({ value: value.scope, label: t('tmMissing') })
+  const kind = accessKind(value)
+  const kinds = grantableKinds(view, memberOnly)
+  const areas = scopes(view).filter((item) => item !== 'none')
+  const options: { value: Permission['scope']; label: string }[] = areas.map((item) => ({
+    value: item,
+    label: t(scope[item]),
+  }))
+  if (!areas.some((item) => item === value.scope))
+    options.unshift({ value: value.scope, label: t('tmMissing') })
   const targets = value.scope === 'site' || value.scope === 'customer'
+  const websites = kind !== 'admin' && kind !== 'none'
   return (
     <>
-      {admin && !props.memberOnly && (
-        <div className="field">
-          <span>{t('tmRole')}</span>
-          <Select<Permission['role']>
-            label={t('tmRole')}
-            value={value.role}
-            options={(['member', 'admin'] as const).map((item) => ({
-              value: item,
-              label: t(role[item]),
-            }))}
-            change={(next) => update(next === 'admin' ? administrator : forScope(areas[0] ?? 'site'))}
-          />
-        </div>
-      )}
-      {value.role === 'admin' ? (
-        <p>{t('tmAdminHelp')}</p>
-      ) : (
+      <div className="field">
+        <span>{t('tmKind')}</span>
+        <Select<AccessKind>
+          label={t('tmKind')}
+          value={kind}
+          options={(kinds.includes(kind) ? kinds : [kind, ...kinds]).map((item) => ({
+            value: item,
+            label: t(item === 'admin' ? 'tmAdmin' : item === 'none' ? 'tmNone' : level[item]),
+          }))}
+          change={(next) => update(forKind(view, value, next))}
+        />
+      </div>
+      {websites && (
         <>
           <div className="field">
-            <span>{t('tmScope')}</span>
+            <span>{t('sites')}</span>
             <Select
-              label={t('tmScope')}
+              label={t('sites')}
               value={value.scope}
               options={options}
               change={(next) => update(forScope(next, value))}
             />
-            <span className="sub">{t(scopeHelp[value.scope])}</span>
+            {!targets && <span className="sub">{t(scopeHelp[value.scope])}</span>}
           </div>
           {targets && <Targets key={value.scope} {...props} />}
-          {value.scope !== 'none' && (
-            <div className="field">
-              <span>{t('tmLevel')}</span>
-              <Select
-                label={t('tmLevel')}
-                value={value.level}
-                options={levels
-                  .filter((item) => admin || item !== 'manage')
-                  .map((item) => ({ value: item, label: t(level[item]) }))}
-                change={(next) => update(forLevel(value, next))}
-              />
-              <span className="sub">{t(help[value.level])}</span>
-            </div>
-          )}
-          {admin && value.level !== 'customer' && (
-            <div className="stack compact">
-              <Check
-                label={t('tmBilling')}
-                checked={value.billing}
-                disabled={value.scope === 'none'}
-                change={(billing) => update({ ...value, billing })}
-              />
-              <span className="sub">{t('tmBillingHelp')}</span>
-            </div>
-          )}
         </>
+      )}
+      {admin && websites && kind !== 'customer' && (
+        <Check
+          label={t('tmBilling')}
+          checked={value.billing}
+          change={(billing) => update({ ...value, billing })}
+        />
       )}
     </>
   )

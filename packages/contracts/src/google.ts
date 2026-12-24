@@ -5,14 +5,20 @@ import { Sitemap } from './monitoring.ts'
 import { SourceFailure } from './sources.ts'
 import { PagePath } from './fetch.ts'
 import { propertyPage } from './analytics.ts'
+import { WebsiteDomain } from './settings.ts'
 
 export const GoogleProvider = z.enum(['gsc', 'ga4'])
 export type GoogleProvider = z.infer<typeof GoogleProvider>
-export const GoogleRequest = z.strictObject({
+export const GoogleDraft = z.strictObject({
   provider: GoogleProvider,
   label: shortText(100),
   shared: z.boolean(),
 })
+// A renewal signs in again for one own account and keeps its name and sharing.
+export const GoogleRequest = z.union([
+  GoogleDraft,
+  z.strictObject({ provider: GoogleProvider, renew: z.uuid() }),
+])
 export type GoogleRequest = z.infer<typeof GoogleRequest>
 export const OAuthStart = z.strictObject({
   url: z.url().refine((value) => {
@@ -48,6 +54,41 @@ export const AccountList = z.strictObject({
 export type AccountList = z.infer<typeof AccountList>
 export const Forget = z.strictObject({ provider: GoogleProvider, account: z.uuid() })
 export type Forget = z.infer<typeof Forget>
+export const GoogleChange = GoogleDraft.extend({ account: z.uuid() })
+export type GoogleChange = z.infer<typeof GoogleChange>
+
+// What a Search Console property covers of one website. A part never stands for
+// the whole website. Null: the property belongs to another website.
+export const PropertyReach = z.enum(['domain', 'https', 'http', 'part'])
+export type PropertyReach = z.infer<typeof PropertyReach>
+export function propertyReach(property: string, domain: string): PropertyReach | null {
+  if (property.startsWith('sc-domain:')) {
+    const host = WebsiteDomain.safeParse(property.slice(10)).data
+    return host && (host === domain || domain.endsWith('.' + host)) ? 'domain' : null
+  }
+  const url = URL.parse(property)
+  if (!url || url.hostname !== domain) return null
+  if (url.pathname !== '/') return 'part'
+  return url.protocol === 'https:' ? 'https' : 'http'
+}
+export const GoogleFind = z.strictObject({ provider: GoogleProvider, fresh: z.boolean() })
+export type GoogleFind = z.infer<typeof GoogleFind>
+// `reach` is null for Google Analytics, whose web stream names the exact host.
+export const GoogleMatch = z.strictObject({
+  account: z.uuid(),
+  target: shortText(500),
+  name: shortText(500),
+  reach: PropertyReach.nullable(),
+})
+export type GoogleMatch = z.infer<typeof GoogleMatch>
+export const GoogleFound = AccountList.extend({
+  // The account this website reads with, if this person may use it.
+  current: z.uuid().nullable(),
+  // Best match first.
+  matches: z.array(GoogleMatch).max(1000),
+  failures: z.array(z.strictObject({ account: z.uuid(), issue: SourceFailure })).max(100),
+})
+export type GoogleFound = z.infer<typeof GoogleFound>
 export const Inspect = z.strictObject({
   source: z.uuid(),
   remember: z.literal(true).optional(),

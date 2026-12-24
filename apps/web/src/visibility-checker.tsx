@@ -1,6 +1,7 @@
 import { createContext, useContext, useState } from 'react'
 import { Button, Field, Notice, PageHeader, Segments, Select } from '@crawlfoundry/ui'
-import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { DomainAnswer } from './domain-field.tsx'
+import { foundDomain } from './domain-input.ts'
 import { promptLimit, type Visibility } from '@crawlfoundry/contracts/visibility'
 import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
@@ -15,18 +16,18 @@ import './visibility-checker-style.css'
 const Comparison = createContext(false)
 
 function Reports({ entries }: { entries: Entry[] }) {
-  const { site, locale } = usePage()
+  const { site, locale, t } = usePage()
   const c = checkerCopy[locale]
   const compare = useContext(Comparison)
   const [domains, setDomains] = useState<string[]>([])
   const [input, setInput] = useState('')
   const [invalid, warn] = useState(false)
 
+  const found = foundDomain(input)
+  const known = found === site.domain || domains.includes(found ?? '')
   const add = () => {
-    const parsed = WebsiteDomain.safeParse(input)
-    if (!parsed.success || parsed.data === site.domain || domains.includes(parsed.data))
-      return warn(true)
-    setDomains([...domains, parsed.data])
+    if (!found || known) return warn(true)
+    setDomains([...domains, found])
     setInput('')
     warn(false)
   }
@@ -42,14 +43,15 @@ function Reports({ entries }: { entries: Entry[] }) {
                 setInput(value)
                 warn(false)
               }}
-              maxLength={253}
+              maxLength={2048}
             />
             <Button icon="plus" onClick={add}>
               {c.add}
             </Button>
             <small>{c.same}</small>
           </div>
-          {invalid && <Notice tone="amber" title={c.invalid} />}
+          <DomainAnswer t={t} value={input} change={setInput} row tried={invalid} />
+          {invalid && known && <Notice tone="amber" title={c.known} />}
           {domains.length > 0 && (
             <div className="feature-row">
               {domains.map((domain) => (

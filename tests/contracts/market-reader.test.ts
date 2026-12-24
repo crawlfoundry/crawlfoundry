@@ -8,6 +8,9 @@ import { DomainSnapshot, MarketLinks, SaveDocument, Stored } from '@crawlfoundry
 import { MarketOffers, MarketReceipt, MarketSelection } from '@crawlfoundry/contracts/market-library'
 import { MarketCatalogue, MarketEvidence } from '@crawlfoundry/contracts/reader'
 import { Issued, Readers } from '@crawlfoundry/contracts/settings'
+import { policy } from '@crawlfoundry/core'
+import { domainProfileService } from '@crawlfoundry/core/domain-profile'
+import { openDatabase } from '@crawlfoundry/database'
 import { local } from '../../tools/local.ts'
 import { connect, expectProblem, legacy, modern, readHeaders } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
@@ -120,7 +123,7 @@ await test('market readers share only chosen, bounded imports with both MCP prof
   const apiB = await issue(b, 'api')
   const restricted = randomUUID()
   await suite.test(
-    'an unlicensed stored purchase never reaches REST, catalogue paging or CSV',
+    'an unlicensed stored purchase never reaches REST or catalogue paging, only the CSV of a signed-in selfhost member',
     async () => {
       // Historical document without a matching account-bound receipt.
       await admin.query('ALTER TABLE data.document DISABLE TRIGGER library_guard')
@@ -143,7 +146,7 @@ await test('market readers share only chosen, bounded imports with both MCP prof
       assert.equal(page.nextCursor, null)
       const decision = (id: string) =>
         owner.call('domain-profile/export', { kind: 'links', id, revision: 0 })
-      assert.deepEqual(await ok(await decision(restricted)), { allowed: false })
+      assert.deepEqual(await ok(await decision(restricted)), { allowed: true })
       assert.deepEqual(await ok(await decision(backlinks.id)), { allowed: true })
       await expectProblem(
         await owner.call(
@@ -485,6 +488,48 @@ await test('market readers share only chosen, bounded imports with both MCP prof
       await expectProblem(await get(linkPath, api), 401)
       await expectProblem(await get('context', api), 401)
       assert.equal((await get('context', apiB, b)).status, 200)
+    },
+  )
+
+  // The binding is one way, so this case runs last.
+  await suite.test(
+    'an installation bound to Connect exports only what its purchase licence covers',
+    async () => {
+      await ok(
+        await owner.call('settings/modules', {
+          level: 'organization',
+          feature: 'backlinks',
+          version: 2,
+          enabled: true,
+        }),
+      )
+      const serviceMode = 'connect-local'
+      const decide = async (mode: 'selfhost' | typeof serviceMode) => {
+        const db = await openDatabase({
+          url: t.urls.app,
+          role: 'app',
+          epoch: t.epoch,
+          policy,
+          serviceMode: mode,
+        })
+        try {
+          const profile = domainProfileService(db)
+          const allowed = async (id: string) =>
+            (await profile.exportDecision(t.fixture.owner, a, { kind: 'links', id, revision: 0 }))
+              .allowed
+          return [await allowed(restricted), await allowed(backlinks.id)]
+        } finally {
+          await db.close()
+        }
+      }
+      assert.deepEqual(await decide('selfhost'), [true, true])
+      await admin.query('BEGIN')
+      await admin.query('UPDATE app.installation SET paused=true')
+      await admin.query("SELECT set_config('cf.bind_service_mode',$1,true)", [serviceMode])
+      await admin.query('UPDATE app.installation SET service_mode=$1', [serviceMode])
+      await admin.query('UPDATE app.installation SET paused=false')
+      await admin.query('COMMIT')
+      assert.deepEqual(await decide(serviceMode), [false, true])
     },
   )
 })

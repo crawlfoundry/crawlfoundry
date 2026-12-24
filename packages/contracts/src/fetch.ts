@@ -6,6 +6,9 @@ import { OrganizationId, WorkspaceId } from './access.ts'
 // pages, with or without the optional owner proof. Local samples, previews and lab
 // approvals stay at unverifiedPageLimit.
 export const auditPageLimit = 5000
+// Only a separately granted, free file-verified self-hosted run can exceed the
+// ordinary cap. Readers must accept its actual page count on every installation.
+export const ownedPageLimit = 10_000
 export const unverifiedPageLimit = 100
 // A new crawl covers the whole website up to the instance limit.
 export const defaultPageLimit = auditPageLimit
@@ -407,6 +410,14 @@ export const CrawlScope = z
   })
   .refine(({ maxDepth, include, exclude }) => !!(maxDepth || include || exclude))
 export type CrawlScope = z.infer<typeof CrawlScope>
+
+// Website settings of a new crawl beside its page limit. Null: every click depth.
+export const CrawlDefaults = z.strictObject({
+  rendering: z.enum(['auto', 'all', 'off']),
+  maxDepth: z.int().min(1).max(depthLimit).nullable(),
+  exclude: z.array(prefix.min(2)).max(excludeLimit),
+})
+export type CrawlDefaults = z.infer<typeof CrawlDefaults>
 
 // The homepage is the only seed. Include rules select HTML paths, exclusions
 // also cover optional resources. Never treat /shopper as a child of /shop.

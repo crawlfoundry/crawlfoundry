@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { WebsiteDomain } from './settings.ts'
+import { UpdateNotice } from './update-notice.ts'
 export const Credentials = z.strictObject({
   email: z.email().max(254),
   password: z.string().min(1).max(128),
@@ -15,6 +16,10 @@ export const Capabilities = z.strictObject({
   sample: z.boolean(),
   release: z.string().min(1),
   setup: z.boolean(),
+  // This service sells to self-hosted installations. Absent everywhere else.
+  connect: z.literal(true).optional(),
+  // This installation still buys through a former pairing. Absent everywhere else.
+  formerConnect: z.literal(true).optional(),
 })
 export const Setup = z.strictObject({
   domain: WebsiteDomain.optional(),
@@ -66,6 +71,19 @@ export const OperatorStatus = z.strictObject({
           'update_finished',
           'provider_saved',
           'provider_removed',
+          'sales_approved',
+          'sales_stopped',
+          'payment_account_saved',
+          'payment_account_approve',
+          'payment_account_enable',
+          'payment_account_disable',
+          'payment_account_retire',
+          'payment_account_forget',
+          'payment_bank',
+          'refund_approved',
+          'refund_declined',
+          'refund_bank',
+          'refund_checked',
         ]),
         at: z.int().positive(),
       }),
@@ -74,6 +92,7 @@ export const OperatorStatus = z.strictObject({
 })
 
 export const OperatorDiagnostics = OperatorStatus.extend({
+  update: UpdateNotice.optional(),
   diagnostics: z
     .strictObject({
       observedAt: z.int().positive(),

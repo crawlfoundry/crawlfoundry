@@ -35,14 +35,16 @@ await test('an owner grants imported evidence to a named client and revokes it o
   await page.getByRole('link', { name: 'Einstellungen', exact: true }).first().click()
   await page.getByRole('link', { name: 'Zugriff', exact: true }).click()
   await page.getByText('Agenten und API', { exact: true }).first().waitFor()
-  const optIn = page.getByRole('checkbox', { name: 'Auch importierte Rankings und Backlinks freigeben' })
+  await click('Leseschlüssel erstellen')
+  const optIn = dialog.getByRole('checkbox', {
+    name: 'Auch importierte Rankings und Backlinks freigeben',
+  })
   assert.equal(await optIn.isChecked(), false)
   await page.getByLabel('Client-Name').fill('market-reader')
   await optIn.press('Space')
   await page.getByText(/aller untersuchten Domains/).waitFor()
-  await click('Leseschlüssel erstellen')
   await dialog.getByText('garten.example', { exact: true }).waitFor()
-  await dialog.getByText(/importierte Rankings und Backlinks/).waitFor()
+  await dialog.getByText(/^Audits.*importierte Rankings und Backlinks/).waitFor()
   await page.setViewportSize({ width: 375, height: 900 })
   await verifyLayout(page, 'Market consent DE')
   const created = page.waitForResponse(
@@ -54,7 +56,9 @@ await test('an owner grants imported evidence to a named client and revokes it o
   await dialog.getByText(/Dein einmalig sichtbarer Schlüssel/).waitFor()
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'hidden' })
+  await click('Leseschlüssel erstellen')
   assert.equal(await optIn.isChecked(), false)
+  await accept('Abbrechen')
   const grant = { token: issued.token, identity: { client: issued.client } }
   const client = await connect(site, modern, grant)
   try {

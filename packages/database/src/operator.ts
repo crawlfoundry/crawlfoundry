@@ -2,11 +2,11 @@ import { createHash, randomBytes } from 'node:crypto'
 import { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import { administer } from './admin.ts'
 export { Maintenance, maintain, requireKeywordIdle } from './maintenance.ts'
+export { importPaymentAccount } from './payment-import.ts'
 
-// This command has no reverse path. The installer stops admission and checks
-// outstanding sales. The trigger repeats the checks under the schema lock.
-export async function bindConnect(url: string, epoch: string, mode: 'connect-local' | 'connect-cloud') {
-  if (mode !== 'connect-local' && mode !== 'connect-cloud') throw new Error('Invalid Connect side')
+// The installer stops admission and checks outstanding sales. The trigger
+// repeats the checks under the schema lock.
+async function changeMode(url: string, epoch: string, from: ServiceMode, to: ServiceMode) {
   return administer(url, async (db) => {
     const installed = await db.query<{ service_mode: string }>(
       `SELECT service_mode FROM app.installation WHERE epoch=$1 AND enabled AND NOT paused
@@ -14,14 +14,29 @@ export async function bindConnect(url: string, epoch: string, mode: 'connect-loc
       [epoch],
     )
     const prior = installed.rows[0]?.service_mode
-    if (prior === mode) return
-    if (prior !== 'selfhost') throw new Error('Installation mode mismatch')
+    if (prior === to) return
+    if (prior !== from) throw new Error('Installation mode mismatch')
     await db.query('UPDATE app.installation SET paused=true WHERE epoch=$1', [epoch])
-    await db.query("SELECT set_config('cf.bind_service_mode',$1,true)", [mode])
-    await db.query('UPDATE app.installation SET service_mode=$1 WHERE epoch=$2', [mode, epoch])
+    // A former pairing buys nothing any more. Its receipts stay.
+    if (to === 'selfhost')
+      await db.query(
+        `UPDATE billing.connect_grant SET revoked_at=billing.now_ms()
+          WHERE term=1 AND price_version>1 AND revoked_at IS NULL`,
+      )
+    await db.query("SELECT set_config('cf.bind_service_mode',$1,true)", [to])
+    await db.query('UPDATE app.installation SET service_mode=$1 WHERE epoch=$2', [to, epoch])
     await db.query('UPDATE app.installation SET paused=false WHERE epoch=$1', [epoch])
   })
 }
+
+export async function bindConnect(url: string, epoch: string, mode: 'connect-local' | 'connect-cloud') {
+  if (mode !== 'connect-local' && mode !== 'connect-cloud') throw new Error('Invalid Connect side')
+  return changeMode(url, epoch, 'selfhost', mode)
+}
+// The only way back: a buyer of the former profile becomes a normal self-host
+// and connects again with a lasting link.
+export const releaseConnect = (url: string, epoch: string) =>
+  changeMode(url, epoch, 'connect-local', 'selfhost')
 
 export async function issueCode(url: string, epoch: string) {
   const code = randomBytes(24).toString('base64url')

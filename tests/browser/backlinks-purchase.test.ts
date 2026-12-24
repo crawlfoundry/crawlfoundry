@@ -84,7 +84,7 @@ await test('backlink purchases bind every order to the displayed scope and spend
       })
   `
   await withComponent(component, async (page, mount, errors) => {
-    page.setDefaultTimeout(3500)
+    page.setDefaultTimeout(20_000)
     let advertised = preview()
     await page.route('**/*', async (route) => {
       const path = new URL(route.request().url()).pathname
@@ -119,6 +119,7 @@ await test('backlink purchases bind every order to the displayed scope and spend
     let offers: MarketQuote[] = []
     let replies: string[] = []
     let delayed: Promise<void> | undefined
+    let renew = 0
     const requests: QuoteMarket[] = []
     const bought: ConfirmMarket[] = []
     const quiet: (string | undefined)[] = []
@@ -128,7 +129,7 @@ await test('backlink purchases bind every order to the displayed scope and spend
         request.report?.type === 'linkDays' ? 0 : request.report?.type === 'linkChanges' ? 1 : 2
       requests.push(request)
       await delayed
-      return MarketQuote.parse(offers[index])
+      return MarketQuote.parse(offers[index + renew])
     })
     await page.route('**/documents/buy-market', (route) => {
       const consent = ConfirmMarket.parse(route.request().postDataJSON())
@@ -154,7 +155,8 @@ await test('backlink purchases bind every order to the displayed scope and spend
         }),
       })
     })
-    await page.goto('http://backlinks.invalid/')
+    // Purchases need crypto.randomUUID, which browsers offer on secure origins only.
+    await page.goto('http://backlinks.localhost/')
     await mount()
     let round = 0
     const setup = async (prices = preview(), entry = false) => {
@@ -164,6 +166,7 @@ await test('backlink purchases bind every order to the displayed scope and spend
       quiet.length = 0
       replies = []
       delayed = undefined
+      renew = 0
       offers = prices.sources
         .flatMap((s) => s.parts)
         .map((p) =>
@@ -266,6 +269,8 @@ await test('backlink purchases bind every order to the displayed scope and spend
           maximumCents: q.maximumCents,
           confirmed: true,
           externalUsd: q.pricing!.externalUsd,
+          // Both parts belong to one purchase.
+          bundle: { id: bought[0]!.bundle!.id, kind: 'links' },
         })),
       )
       assert.equal(await dialog.count(), 0)
@@ -292,7 +297,7 @@ await test('backlink purchases bind every order to the displayed scope and spend
           await dialog.getByText(/Menge oder Preis/).waitFor()
           assert.equal(bought.length, 0, change)
           if (change === 'usd') {
-            assert.match(await confirm.innerText(), /0,028 USD/)
+            assert.match(await confirm.innerText(), /0,03 USD/)
             await confirm.click()
             await wait()
             assert.deepEqual(
@@ -438,6 +443,60 @@ await test('backlink purchases bind every order to the displayed scope and spend
           domain,
         )
         assert.match(saved ?? '', /"modules":\["linkDays"\]/)
+      },
+    )
+    await suite.test('a right refused after the first part stops the rest with a notice', async () => {
+      await setup(preview([2, 3, 5]))
+      replies[1] = 'forbidden'
+      await start.click()
+      await confirm.click()
+      await page.getByText('Die weiteren Bereiche wurden nicht bestellt').waitFor()
+      assert.deepEqual(
+        bought.map((o) => o.id),
+        offers.slice(0, 2).map((o) => o.id),
+      )
+      // Only the accepted part keeps running, and it stays locked against a second purchase.
+      const saved = await page.evaluate((d) => sessionStorage.getItem('cf-backlinks-wait:' + d), domain)
+      assert.match(saved ?? '', /"modules":\["linkDays"\]/)
+      await wait()
+    })
+    await suite.test(
+      'a price that moves after the first part needs a new confirmation and never buys that part again',
+      async () => {
+        await setup(preview([2, 3, 5]))
+        const [first, ...open] = offers.map((o) => o.id)
+        replies[1] = 'conflict'
+        await start.click()
+        await confirm.waitFor()
+        // The new price list applies from here on. The open review keeps its own prices.
+        const shown = offers
+        offers = offers.map((o, i) => {
+          const cents = i ? o.maximumCents + 1 : o.maximumCents
+          return { ...o, id: randomUUID(), maximumCents: cents, pricing: invoice(cents) }
+        })
+        const renewed = offers
+        offers = [...shown, ...renewed]
+        const answer = requests.length
+        renew = 3
+        await confirm.click()
+        await dialog.getByText(/Menge oder Preis/).waitFor()
+        assert.match(await confirm.innerText(), /0,10 USD/)
+        assert.ok(await confirm.isEnabled())
+        assert.deepEqual(
+          bought.map((o) => o.id),
+          [first, open[0]],
+        )
+        assert.deepEqual(
+          requests.slice(answer).map((r) => r.report?.type),
+          ['linkChanges', undefined],
+        )
+        await confirm.click()
+        await dialog.waitFor({ state: 'hidden' })
+        assert.deepEqual(
+          bought.slice(2).map((o) => [o.id, o.maximumCents]),
+          renewed.slice(1).map((o) => [o.id, o.maximumCents]),
+        )
+        assert.ok(quiet.every((q) => q === undefined))
       },
     )
   })

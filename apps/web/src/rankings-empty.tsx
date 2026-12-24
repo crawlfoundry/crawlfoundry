@@ -60,7 +60,6 @@ export function RankingsEmpty({
   return (
     <EmptyState
       state={title !== undefined ? (action ? 'connect' : 'locked') : site.canStart ? 'start' : 'locked'}
-      height={440}
       backdrop={backdrop}
       title={title ?? t('rkEmptyTitle')}
       note={note}

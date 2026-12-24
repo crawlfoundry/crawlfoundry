@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { once } from 'node:events'
+import { getEventListeners, once } from 'node:events'
 import { test } from 'node:test'
 import { setTimeout as sleep } from 'node:timers/promises'
 import type { OperationId } from '@crawlfoundry/contracts/access'
@@ -271,9 +271,14 @@ await test('HTTP 429 fails over to another instance or waits for Retry-After bef
   })
 
   const retryClient = createLabClient({ urls: [recUrl], secret, busyMs: 5000 })
+  const combined = t.mock.method(AbortSignal, 'any')
   const retried = await retryClient.measure({ origin, path: '/two' }, AbortSignal.timeout(5000))
   assert.equal(retried.result.state, 'measured')
   assert.equal(count, 2)
+  const patience = combined.mock.calls[0]?.result
+  assert.ok(patience instanceof AbortSignal)
+  assert.equal(getEventListeners(patience, 'abort').length, 0)
+  combined.mock.restore()
 
   // 3) Persistent 429 exceeding client patience ends as timeout without throwing.
   const impatient = createLabClient({ urls: [busyUrl], secret, busyMs: 250 })

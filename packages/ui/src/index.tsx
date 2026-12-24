@@ -19,6 +19,7 @@ import {
 import { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { Dialog } from './dialog.tsx'
+export { ActionMenu, type MenuAction } from './action-menu.tsx'
 
 export function Brand({ home, href }: { home?: () => void; href?: string }) {
   const contents = (
@@ -167,9 +168,12 @@ export function PageHeader<T extends string>({
     const content = new MutationObserver(refit)
     size.observe(ruler)
     content.observe(bar, { childList: true, subtree: true, characterData: true })
+    // Text in the replacement font has another width. Its exchange changes no element.
+    document.fonts.addEventListener('loadingdone', refit)
     return () => {
       size.disconnect()
       content.disconnect()
+      document.fonts.removeEventListener('loadingdone', refit)
     }
   }, [])
   return (
@@ -638,12 +642,14 @@ export function Check({
   change,
   hiddenLabel = false,
   disabled = false,
+  note,
 }: {
   label: string
   checked: boolean
   change: (value: boolean) => void
   hiddenLabel?: boolean
   disabled?: boolean
+  note?: string
 }) {
   return (
     <label className="check-control">
@@ -654,17 +660,20 @@ export function Check({
         onChange={(event) => change(event.currentTarget.checked)}
       />
       <span className={hiddenLabel ? 'sr' : undefined}>{label}</span>
+      {note && <span className="sub">{note}</span>}
     </label>
   )
 }
 // One choice of a named group. The surrounding fieldset names the group.
 export function Radio({
   label,
+  note,
   name,
   checked,
   change,
 }: {
   label: string
+  note?: string | undefined
   name: string
   checked: boolean
   change: () => void
@@ -672,7 +681,14 @@ export function Radio({
   return (
     <label className="check-control">
       <input type="radio" name={name} checked={checked} onChange={change} />
-      <span>{label}</span>
+      {note ? (
+        <span>
+          {label}
+          <span className="sub">{note}</span>
+        </span>
+      ) : (
+        <span>{label}</span>
+      )}
     </label>
   )
 }
@@ -857,6 +873,9 @@ export {
   ReadonlyField,
   type BrandVars,
 } from './report-parts.tsx'
+export { CheckTile } from './check-tile.tsx'
+export { Dot, Bar, Tap, ShareSplit, TwoSides } from './tool-parts.tsx'
+export { Spark, PlaceGrid, Course, StepBars } from './tool-charts.tsx'
 export {
   CardEmpty,
   EmptyState,

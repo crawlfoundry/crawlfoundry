@@ -16,6 +16,7 @@ import {
 } from '@crawlfoundry/ui'
 import { runLimits, type StartQuery } from '@crawlfoundry/contracts/keyword-discovery'
 import { errorLabel, RequestError } from './api.ts'
+import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useRefresh, useRunPage, useStarts, type Discovery } from './keyword-discovery-data.ts'
@@ -81,7 +82,8 @@ function EarlierRuns({
   // Reports the number of listed runs, so the other card shows as many rows.
   shown: (rows: number) => void
 }) {
-  const { t, locale, go, href, site } = usePage()
+  const { t, locale, go, href, site, data } = usePage()
+  const canDelete = managesSite(data, site)
   const [page, setPage] = useState(1)
   const [deleting, setDeleting] = useState<number>()
   const runs = useRunPage(discovery, page, perPage)
@@ -175,7 +177,7 @@ function EarlierRuns({
                     <span className="sr">{t('kdRunSpent')}</span>
                   </span>
                 </Button>
-                {site.canStart && (
+                {canDelete && (
                   <Button
                     variant="ghost"
                     icon="trash"

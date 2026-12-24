@@ -7,7 +7,7 @@ import {
 } from '@crawlfoundry/contracts/audit-preferences'
 import { usePage } from './context.ts'
 import { useAuditRules } from './audit-alert-state.ts'
-import { auditTime } from './audit-runs.tsx'
+import { auditTime } from './audit-time.ts'
 import { errorLabel } from './api.ts'
 import { LoadProblem } from './evidence.tsx'
 

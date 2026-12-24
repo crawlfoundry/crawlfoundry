@@ -96,6 +96,7 @@ export const publicHttpsApprovals = app
       sourceId: uuid('source_id'),
       cadence: text(),
       fileDigest: text('file_digest'),
+      maxPages: integer('max_pages').notNull().default(5000),
       fileSession: text('file_session'),
       fileState: text('file_state'),
       fileAttemptedAt: millis('file_attempted_at'),
@@ -114,6 +115,11 @@ export const publicHttpsApprovals = app
         .on(t.origin)
         .where(sql`${t.revokedAt} is null`),
       check(
+        'public_https_pages',
+        sql`${t.maxPages}=5000 or (${t.maxPages}=10000 and ${t.fileDigest} is not null
+          and ${t.sourceId} is null and ${t.cadence} is null)`,
+      ),
+      check(
         'public_https_lifetime',
         sql`${t.version}>0 and ${t.origin} ~ '^https://[a-z0-9.-]+[.][a-z0-9-]+$' and ${t.expiresAt}>${t.approvedAt}
           and (${t.cadence} is null or (${t.cadence} in ('hourly','daily','weekly') and ${t.lease} is null))
@@ -122,7 +128,7 @@ export const publicHttpsApprovals = app
       check('public_https_lease', sql`num_nonnulls(${t.lease},${t.leaseUntil},${t.request}) in (0,3)`),
       check(
         'public_https_method',
-        sql`num_nonnulls(${t.sourceId},${t.fileDigest})=1 and ${t.fileDigest} ~ '^[0-9a-f]{64}$' and
+        sql`num_nonnulls(${t.sourceId},${t.fileDigest})<=1 and ${t.fileDigest} ~ '^[0-9a-f]{64}$' and
           (${t.fileState} is null or (${t.fileDigest} is not null and ${t.fileSession} is not null and
             ${t.lease} is not null and ${t.fileState} in ('pending','checking','verified','denied','unavailable')))`,
       ),
@@ -161,9 +167,10 @@ export const operations = jobs
       computeCharged: integer('compute_charged'),
       computePages: integer('compute_pages'),
       computeRendered: integer('compute_rendered'),
-      // The Lighthouse share of the confirmed maximum (lab_charge.sql). Reserved
-      // separately when the measurement starts after publication.
+      // A separate maximum only for legacy runs. New offers include this
+      // exposure in computeMaximum and freeze the number of eligible URLs.
       computeLab: integer('compute_lab'),
+      computeLabUrls: integer('compute_lab_urls'),
     },
     (t) => [
       unique().on(t.workspaceId, t.id, t.resultId),
@@ -180,6 +187,11 @@ export const operations = jobs
       check(
         'op_compute_lab',
         sql`${t.computeLab} is null or (${t.computeVersion} is not null and ${t.computeLab}>=0)`,
+      ),
+      check(
+        'op_compute_urls',
+        sql`${t.computeLabUrls} is null or (${t.computeLab} is not null
+          and ${t.computeLabUrls} between 1 and least(100,(${t.input}->>'pageLimit')::integer))`,
       ),
       index('operations_by_workspace').on(t.workspaceId, t.createdAt),
       check(
@@ -371,7 +383,7 @@ export const auditProgress = jobs
     (t) => [
       check(
         'audit_progress_bounds',
-        sql`${t.generation}>0 and ${t.savedAt}>0 and jsonb_typeof(${t.details})='object' and octet_length(${t.details}::text)<=4194304`,
+        sql`${t.generation}>0 and ${t.savedAt}>0 and jsonb_typeof(${t.details})='object' and octet_length(${t.details}::text)<=67108864`,
       ),
     ],
   )
@@ -385,10 +397,12 @@ export const urls = data
       id: uuid().$type<UrlId>().notNull().defaultRandom(),
       normalization: integer().notNull(),
       path: text().notNull(),
+      host: smallint().notNull().default(0),
     },
     (t) => [
       primaryKey({ columns: [t.workspaceId, t.id] }),
-      unique().on(t.workspaceId, t.normalization, t.path),
+      uniqueIndex('url_ref_host_identity').on(t.workspaceId, t.normalization, t.path, t.host),
+      check('url_ref_host_check', sql`${t.host} between 0 and 30000`),
     ],
   )
   .enableRLS()
@@ -408,7 +422,7 @@ export const pages = data
     },
     (t) => [
       primaryKey({ columns: [t.workspaceId, t.auditId, t.ordinal] }),
-      unique().on(t.workspaceId, t.auditId, t.urlId),
+      unique().on(t.workspaceId, t.urlId, t.auditId),
       foreignKey({
         name: 'page_audit',
         columns: [t.workspaceId, t.auditId],

@@ -98,6 +98,7 @@ export const knowledgeMessages = {
   knCategory: ['Kategorie', 'Category'],
   knCategories: ['Alle Kategorien', 'All categories'],
   knCompany: ['Marke', 'Brand'],
+  knGoal: ['Ziele', 'Goals'],
   knFact: ['Fakten', 'Facts'],
   knRule: ['Richtlinie', 'Guideline'],
   knOther: ['Sonstiges', 'Other'],

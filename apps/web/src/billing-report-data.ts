@@ -21,13 +21,23 @@ export function dailyLimit(funds: Funds) {
 }
 
 export const services = {
-  audit: 'fundsAudit',
-  market: 'fundsMarket',
+  audit: 'audit',
+  market: 'brMarket',
+  visibility: 'brVisibility',
+  agent: 'fundsAgent',
+  discovery: 'fundsDiscovery',
+  area: 'fundsArea',
+  brief: 'odBrief',
   metrics: 'koMetrics',
   serp: 'kwSerp',
   tracking: 'koTracking',
 } as const
-export const bases = { platform: 'brPlatform', direct: 'brDirect', unpriced: 'brUnpriced' } as const
+export const bases = {
+  platform: 'brPlatform',
+  direct: 'brDirect',
+  undelivered: 'brUndelivered',
+  unpriced: 'brUnpriced',
+} as const
 
 export function statementRows(report: BillingReport, t: Translate) {
   const customer = [t('brPreview'), report.customer.name, report.month]

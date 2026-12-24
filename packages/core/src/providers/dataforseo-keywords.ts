@@ -1,7 +1,8 @@
 import type { KeywordSource } from '../keyword-worker.ts'
 import { products } from './dataforseo-products.ts'
 import { cloudSupplier } from '../cloud-metrics.ts'
-import { dataAccount, hostedMetricsAccount } from './dataforseo-client.ts'
+import type { Order } from '../connect-relay/account.ts'
+import { dataAccount, hostedKeywordAccount, type DataAccount } from './dataforseo-client.ts'
 import { keywordRates } from './dataforseo-config.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import type { KeywordDataBatch, prepareKeywordData } from './keyword-data.ts'
@@ -11,7 +12,7 @@ import { MarketSupplier } from './market-supplier.ts'
 import type { Transport } from './provider-http.ts'
 
 // Keep credentials out of the serializable tariff and reject copied or fabricated live sources.
-const accounts = new WeakMap<KeywordSource, ReturnType<typeof dataAccount>>()
+const accounts = new WeakMap<KeywordSource, DataAccount>()
 
 export function keywordSource(config: MarketSupplier, send?: Transport): KeywordSource | undefined {
   const supplier = MarketSupplier.parse(config)
@@ -31,12 +32,13 @@ export function cloudKeywordSource(
 ): KeywordSource {
   const { rates, account } = cloudSupplier(raw, origin, epoch)
   const source = Object.freeze({ rates })
-  accounts.set(source, hostedMetricsAccount(account, send))
+  accounts.set(source, hostedKeywordAccount(account, send))
   return source
 }
 
-export function keywordAccount(source: KeywordSource) {
-  return accounts.get(source)
+export function keywordAccount(source: KeywordSource, order?: Order) {
+  const account = accounts.get(source)
+  return order ? account?.for(order) : account
 }
 
 export async function recoverKeywords(

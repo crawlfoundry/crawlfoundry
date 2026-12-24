@@ -6,7 +6,7 @@ import { policy } from '@crawlfoundry/core'
 import { openDatabase, organizations } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
 import { seed, welcomeGifts } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { setup, type TestSystem } from '../setup.ts'
 
@@ -257,7 +257,7 @@ await test('monthly commitments and mixed payments use a single ceiling and a ro
 })
 
 await test('an isolated restored database retains the promise, open reservation and original daily allowance', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const db = await testDatabase(pg)
   const { org, owner } = await seed(db.urls.migrate, db.epoch)
   const app = await openDatabase({ url: db.urls.app, role: 'app', epoch: db.epoch, policy })

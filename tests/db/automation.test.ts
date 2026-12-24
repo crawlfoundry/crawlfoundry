@@ -411,7 +411,7 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         assert.equal(results[5], 'blocked_quota')
 
         const notifs = await svc.listNotifications(mgrExtra, extraWs, true)
-        assert.ok(notifs.items.some((n) => n.event === 'threshold_reached'))
+        assert.ok(notifs.items.some((n) => n.event === 'budget_low'))
 
         // Only scheduled runs count. With the 5 runs above, 25 more fill the account.
         const nowMs = Date.now()
@@ -602,6 +602,20 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         const paid = await svc.createSchedule(manager, a, { ...capped, state: 'paused' })
         await assert.rejects(svc.resumeSchedule(editorA, a, paid.id), { code: 'forbidden' })
         await assert.rejects(svc.runNow(editorA, a, paid.id), { code: 'forbidden' })
+        // Edit may rename a paid schedule. Its buyer stays the one who pays for runs.
+        const buyer = `SELECT created_by,access_stamp,modules_stamp FROM jobs.automation_schedule WHERE id=$1`
+        const before = (await t.admin.query(buyer, [paid.id])).rows
+        assert.equal(
+          (await svc.updateSchedule(editorA, a, paid.id, { name: 'Neuer Name' })).name,
+          'Neuer Name',
+        )
+        assert.deepEqual((await t.admin.query(buyer, [paid.id])).rows, before)
+        // Deleting belongs to manage, one by one and in bulk.
+        await assert.rejects(svc.deleteSchedule(editorA, a, paid.id), { code: 'forbidden' })
+        assert.deepEqual(
+          await svc.bulkWorkspaceAction(editorA, a, { action: 'delete', ids: [paid.id] }),
+          { affected: 0, started: [], failed: [{ id: paid.id, reason: 'forbidden' }] },
+        )
         await assert.rejects(svc.updateSchedule(manager, a, paid.id, { capPerMonthCents: null }), {
           code: 'invalid_request',
         })

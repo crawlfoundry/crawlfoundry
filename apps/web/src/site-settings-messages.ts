@@ -1,9 +1,11 @@
 export const siteSettingsMessages = {
   ssSections: ['Bereiche der Einstellungen', 'Settings sections'],
-  ssSubtitle: [
-    'Gilt nur für {domain}. Jeder Abschnitt speichert für sich.',
-    'For {domain} only. Each section saves separately.',
-  ],
+  ssPersonal: ['Persönlich', 'Personal'],
+  ssEditSite: ['Angaben ändern', 'Edit details'],
+  ssEditName: ['Name ändern', 'Change name'],
+  ssMarketLanguage: ['Markt und Sprache', 'Market and language'],
+  ssPassword: ['Passwort', 'Password'],
+  ssPasswordHint: ['Beim Ändern enden alle anderen Sitzungen.', 'Changing it ends all other sessions.'],
   ssSiteHelp: [
     'Name und Markt gelten als Vorgabe in den Werkzeugen.',
     'Tools use this name and market by default.',
@@ -21,13 +23,12 @@ export const siteSettingsMessages = {
     'Enter a name of 1 to 100 characters. Include at least one non-space character.',
   ],
   ssSaving: ['Wird gespeichert …', 'Saving…'],
-  ssDiscard: ['Verwerfen', 'Discard'],
-  ssCustomer: ['Kunde', 'Customer'],
+  ssCustomer: ['Kunde', 'Client'],
   ssCustomerHelp: [
     'Die Zuordnung regelt den Zugriff über den Kunden. In der Kundenansicht sind nur freigegebene Berichte sichtbar.',
-    'This assignment controls access through the customer. The customer portal shows shared reports only.',
+    'This assignment controls access through the client. The client view shows shared reports only.',
   ],
-  ssCustomerNone: ['Kein Kunde', 'No customer'],
+  ssCustomerNone: ['Kein Kunde', 'No client'],
   ssAssignmentPaused: [
     'Warte mit der Zuordnung, bis alle Aufträge der Website abgeschlossen oder geklärt sind.',
     'Finish or resolve pending jobs for this website before changing its assignment.',

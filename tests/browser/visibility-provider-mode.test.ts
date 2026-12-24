@@ -29,7 +29,7 @@ await test('operator web search policy survives editing the limit and invalidate
       },
     },
   }
-  await using p = await product(providers)
+  await using p = await product(providers, undefined, undefined, { open: false })
   const { site, page, dialog } = p
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
@@ -95,7 +95,7 @@ await test('operator web search policy survives editing the limit and invalidate
   assert.notEqual(text.line.profile, original.line.profile)
   await expectProblem(await owner.call(path, original.buy), 409, 'conflict')
   assert.equal(sent.length, 0)
-  await page.goto(origin + '/#/betreiber')
+  await page.goto(origin + '/admin/providers')
   await page
     .getByRole('row')
     .filter({ hasText: 'Google Gemini' })

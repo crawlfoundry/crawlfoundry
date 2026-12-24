@@ -34,6 +34,8 @@ export type AccessRequestState = {
   // ask, or the person already has this access.
   status: 'loading' | 'ready' | 'pending' | 'unavailable'
   contact: AccessContact | undefined
+  // The own role there. Owners and admins never ask: only an owner can do what an admin cannot.
+  role: 'owner' | 'admin' | 'member' | undefined
   // Domain or client name, when known.
   label: string | undefined
   level: RequestLevel
@@ -138,6 +140,7 @@ export function useAccessRequest(scope: AccessScope, minimum: RequestLevel): Acc
   return {
     status,
     contact: query.data,
+    role: org?.role,
     label: resolved?.label,
     level,
     setLevel: (next) => {

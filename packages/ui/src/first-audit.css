@@ -48,6 +48,53 @@
 .fa-target strong {
   display: block;
 }
+.fa-extent {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.fa-areas {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.fa-areas .check-control {
+  min-height: 40px;
+  max-width: 100%;
+  padding: 4px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  overflow-wrap: anywhere;
+}
+.fa-areas .check-control:has(:checked) {
+  border-color: var(--primary);
+  background: var(--inset);
+}
+.fa-areas .check-control:has(:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 1px;
+}
+.fa-areas input {
+  flex: none;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.fa-areas .sub {
+  font-variant-numeric: tabular-nums;
+}
+.fa-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fa-foot > .actions {
+  margin-inline-start: auto;
+}
 .fa-scope summary {
   cursor: pointer;
   font-weight: 600;

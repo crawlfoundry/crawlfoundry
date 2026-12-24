@@ -658,4 +658,4 @@ export const auditMessages = {
   auSideIn: ['Eingehende Links zu {path}', 'Incoming links to {path}'],
   auOriginal: ['Verlinkt', 'Linked URL'],
   ...auditAnalysisMessages,
-} as const
+} satisfies Record<string, readonly [string, string]>

@@ -27,8 +27,8 @@ async function exercise() {
     let writes = 0,
       external = 0
     const asset = (url: string) => url.includes('/assets/previous-settings-')
-    // The shell preloads every screen when idle. Hold only the fixture's optional
-    // request until each tab is ready to test the real proxy after the upgrade.
+    // The shell fetches a screen on the first hover or click of its link. Hold only the
+    // fixture's request until each tab is ready to test the real proxy after the upgrade.
     const retain = Promise.withResolvers<void>()
     const retire = Promise.withResolvers<void>()
     function open(context: BrowserContext, resume: Promise<void>) {

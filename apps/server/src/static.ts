@@ -39,7 +39,9 @@ const compress = (raw: Bytes, method: Encoding, best: boolean): Promise<Bytes> =
 // change, the published folder also holds the predecessor's files, and neither the build
 // nor the package changes. The first request compresses quickly (brotli 9, under 50 ms
 // for the 0.8 MB message bundle), then brotli 11 replaces it in the background (7 %
-// smaller). The cache is bounded and holds only hashed files.
+// smaller). That takes about 8 s of processor time for the whole app, so it waits until
+// the first visitors have their pages. The cache is bounded and holds only hashed files.
+const settleTime = 60_000
 const cacheLimit = 64 * 1024 * 1024
 const cache = new Map<string, Promise<Bytes>>()
 const sizes = new Map<string, number>()
@@ -67,16 +69,16 @@ function compressed(file: string, method: Encoding) {
   const key = method + ':' + file
   const known = cache.get(key)
   if (known) return known
-  const raw = readFile(file)
-  const quick = raw.then((bytes) => compress(bytes, method, false))
+  const quick = readFile(file).then((bytes) => compress(bytes, method, false))
   remember(key, quick)
   if (method === 'br')
-    void quick
-      .then(async () => {
-        const best = await compress(await raw, method, true)
-        if (cache.has(key)) remember(key, Promise.resolve(best))
-      })
-      .catch(() => undefined)
+    setTimeout(() => {
+      if (cache.has(key))
+        void readFile(file)
+          .then((bytes) => compress(bytes, method, true))
+          .then((best) => cache.has(key) && remember(key, Promise.resolve(best)))
+          .catch(() => undefined)
+    }, settleTime).unref()
   return quick
 }
 

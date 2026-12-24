@@ -1,8 +1,10 @@
 import { agentPlanMessages } from './agent-plans-messages.ts'
+import { agentModelsMessages } from './agent-models-messages.ts'
 import { agentsMessages } from './agents-messages.ts'
 
 export const actionMessages = {
   ...agentPlanMessages,
+  ...agentModelsMessages,
   ...agentsMessages,
   acTitle: ['Action Center', 'Action Center'],
   acTabs: ['Bereiche im Action Center', 'Action Center sections'],
@@ -20,6 +22,16 @@ export const actionMessages = {
     'Pending rechecks and queued jobs appear here.',
   ],
   acEmptyWorking: ['Gerade läuft keine Prüfung.', 'No checks are running.'],
+  acLiveConnect: [
+    'Verbinde GitHub, damit fertige Änderungen hier auf deine Freigabe warten.',
+    'Connect GitHub so finished changes wait here for your approval.',
+  ],
+  acLiveUnknown: ['Stand noch nicht bekannt', 'Status not known yet'],
+  acLiveFailed: ['Prüfung fehlgeschlagen', 'Check failed'],
+  acLiveAgain: ['Muss neu freigegeben werden', 'Needs a new approval'],
+  acOpenTask: ['Aufgabe ansehen', 'View task'],
+  acReviewChange: ['Änderung prüfen', 'Review change'],
+  acViewChange: ['Änderung ansehen', 'View change'],
   acEmptyDone: ['Hier erscheinen abgeschlossene Arbeiten.', 'Completed work appears here.'],
   acRecent: [
     'Der Plan zeigt die letzten {count} Aufträge. Ältere findest du unter Läufe.',
@@ -118,10 +130,6 @@ export const actionMessages = {
   acReviewCount: [
     '{count, plural, one {# Freigabe prüfen} other {# Freigaben prüfen}}',
     '{count, plural, one {Review # approval} other {Review # approvals}}',
-  ],
-  acEmptyHint: [
-    'Starte einen Site Audit. Aus den Befunden entstehen Aufgaben für dich und deine Agenten.',
-    'Run a site audit. Its findings become tasks for you and your agents.',
   ],
   acMore: ['Weitere Aktionen für {task}', 'More actions for {task}'],
   acMoreShort: ['Weitere Aktionen', 'More actions'],
@@ -238,10 +246,12 @@ export const actionMessages = {
   acFixedIn: ['Behoben im {month}', 'Fixed in {month}'],
   acVsMonth: ['{change} gegenüber {month}', '{change} vs {month}'],
   acClicksChanged: ['Klicks, geänderte Seiten', 'Clicks, changed pages'],
+  acNoClicksBefore: ['Vorher keine Klicks', 'No clicks before'],
+  acNeedsSearch: ['Braucht Search Console', 'Needs Search Console'],
   acStillMeasuringShort: ['Messung läuft noch', 'Still measuring'],
   acPagesMeasured: [
-    '{count, plural, one {# Seite gemessen} other {# Seiten gemessen}}',
-    '{count, plural, one {# page measured} other {# pages measured}}',
+    '{count, plural, one {# Aufgabe gemessen} other {# Aufgaben gemessen}}',
+    '{count, plural, one {# task measured} other {# tasks measured}}',
   ],
   acCostPerFix: ['Kosten je Behebung', 'Cost per fix'],
   acPoints: ['{value} Pp.', '{value} pt'],
@@ -264,6 +274,13 @@ export const actionMessages = {
   acOneLarge: ['Eine groß', 'One large'],
   acAllFour: ['Alle vier', 'All four'],
   acNoSearchYet: ['Noch keine Wirkung messbar', 'No impact to measure yet'],
+  acSearchPending: ['Der erste Suchbericht fehlt noch', 'The first search report is still missing'],
+  acSearchPendingHint: [
+    'Die Search Console ist verbunden. Sobald ihr Bericht da ist, steht hier die Entwicklung der ganzen Website.',
+    'Search Console is connected. Once its report arrives, the development of the whole website appears here.',
+  ],
+  acSearchGone: ['Search Console nicht verbunden', 'Search Console is not connected'],
+  acSearchGoneHint: ['Fertige Messungen bleiben unten stehen.', 'Finished measurements stay below.'],
   acImpactEmptyHint: [
     'Mit Search Console misst jede Änderung 28 Tage lang.',
     'With Search Console every change is measured for 28 days.',
@@ -282,20 +299,52 @@ export const actionMessages = {
   acConfirmedCount: ['{count} bestätigt', '{count} confirmed'],
   acClicksOnChanged: ['Klicks auf geänderten Seiten', 'Clicks on changed pages'],
   acVsBefore: ['vorher {value}', 'before {value}'],
-  acPagesMore: ['Seiten mit mehr Klicks', 'Pages with more clicks'],
-  acPagesFewer: ['Seiten mit weniger Klicks', 'Pages with fewer clicks'],
+  acPagesMore: ['Aufgaben mit mehr Klicks', 'Tasks with more clicks'],
+  acPagesFewer: ['Aufgaben mit weniger Klicks', 'Tasks with fewer clicks'],
   acWindowHint: [
-    'Klicks der geänderten Seiten, 4 Wochen nach dem Livegang gegen die 4 Wochen davor. Die Wirkung zeigt sich oft erst nach einem Monat.',
-    'Clicks of the changed pages, 4 weeks after going live vs the 4 weeks before. The effect often shows a month later.',
+    'Klicks der geänderten Seiten, 4 Wochen nach dem Livegang gegen die 4 Wochen davor. Der Vergleich belegt keine Ursache. Andere Änderungen, Saison und Google-Updates können mitwirken.',
+    'Clicks of the changed pages, 4 weeks after going live vs the 4 weeks before. The comparison does not prove a cause. Other changes, season and Google updates can contribute.',
   ],
+  acGoogleUpdates: ['Google-Updates im Zeitraum ansehen', 'See Google updates in this period'],
   acLiveSince: ['Live seit {date}', 'Live since {date}'],
-  acNotMeasurable: ['Nicht messbar', 'Not measurable'],
-  acMeasuringDay: ['Messung läuft · Tag {day} von {total}', 'Still measuring · day {day} of {total}'],
+  acLiveAt: ['Live seit', 'Live since'],
+  acImpactNoPages: ['Keine Messung, weil keine Seite hinterlegt ist', 'Not measured, no page is named'],
+  acImpactMissingDays: [
+    'Nicht messbar, Google hat nicht alle Tage geliefert',
+    'Not measurable, Google did not deliver every day',
+  ],
+  acImpactEnded: ['Änderung zurückgenommen, Messung beendet', 'Change taken back, measurement ended'],
+  acImpactWaits: ['Wartet auf Daten der Search Console', 'Waiting for Search Console data'],
+  acImpactConnect: ['Die Messung braucht die Search Console', 'The measurement needs Search Console'],
+  acImpactConnectHint: [
+    'Nach dem Verbinden holt Crawl Foundry auch die Werte vor der Umsetzung nach. Google hält sie 16 Monate vor.',
+    'After connecting, Crawl Foundry also reads the values from before the change. Google keeps them for 16 months.',
+  ],
+  acImpactReconnect: [
+    'Die Search Console ist nicht mehr erreichbar',
+    'Search Console can no longer be reached',
+  ],
+  acMeasuringDay: [
+    'Vorläufig · {day} von {total} Tagen ausgewertet',
+    'Provisional · {day} of {total} days read',
+  ],
+  acPerDay: ['{before} → {after} pro Tag', '{before} → {after} per day'],
+  acImpactSite: [
+    'Ganze Website im selben Zeitraum {change}',
+    'Whole website in the same period {change}',
+  ],
+  acImpactLastYear: ['Klicks derselben Seiten im Vorjahr', 'Clicks of the same pages last year'],
+  acImpactOthers: [
+    '{count, plural, one {Eine weitere Aufgabe} other {# weitere Aufgaben}} an denselben Seiten',
+    '{count, plural, one {One more task} other {# more tasks}} on the same pages',
+  ],
+  acImpactBefore: ['Werte vor der Umsetzung', 'Values from before the change'],
+  acImpactFilled: ['nachträglich geholt', 'read afterwards'],
   acMeasured: ['Gemessen · {total} von {total} Tagen', 'Measured · {total} of {total} days'],
   acCheckedOn: ['Nachgeprüft am {date}', 'Rechecked {date}'],
   acRecheck: ['Nachprüfung durch Crawl', 'Recheck by crawl'],
   acPreviousCount: ['vorher {count}', 'before {count}'],
-  acClicksDelta: ['{change} Klicks', '{change} clicks'],
+  acClicksDelta: ['Klicks {change}', 'Clicks {change}'],
   acPerTask: ['{price} je Aufgabe', '{price} per task'],
   acNoTerms: ['Noch keine neuen Suchbegriffe', 'No new search terms yet'],
   acTerm: ['Suchbegriff', 'Search term'],
@@ -331,4 +380,4 @@ export const actionMessages = {
     '{count, plural, one {# Lauf} other {# Läufe}}',
     '{count, plural, one {# run} other {# runs}}',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

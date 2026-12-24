@@ -241,7 +241,6 @@ function FirstReport({ create }: { create: () => void }) {
     return (
       <EmptyState
         state="connect"
-        height={420}
         backdrop={
           <GhostGrid columns="1fr 2fr">
             <GhostList label={t('rsDepth')} rows={6} />
@@ -345,6 +344,8 @@ function ReportsIndex() {
     (data.workspaceId === site.workspaceId &&
       data.items.every((row) => row.kind === 'report' && row.workspaceId === site.workspaceId))
   const empty = valid && status === 'all' && !filter.trim() && page === 1 && data?.total === 0
+  // Before the first report its start stands first and the sources follow below.
+  const narrowed = status !== 'all' || !!filter.trim() || page > 1
   const rows: Row[] = (valid && data ? data.items : []).map((row) => ({
     id: row.id,
     title: row.title,
@@ -400,7 +401,7 @@ function ReportsIndex() {
         </>
       ) : (
         <>
-          <ReportSources />
+          {!empty && (query.data || query.isError || narrowed) && <ReportSources />}
           {query.isError ? (
             <ResultPanel query={query}>{() => null}</ResultPanel>
           ) : !valid ? (
@@ -410,6 +411,7 @@ function ReportsIndex() {
           ) : (
             <List rows={rows} total={data?.total ?? 0} pending={!data} />
           )}
+          {empty && <ReportSources />}
         </>
       )}
       {creating && <CreateReportModal close={() => setCreating(false)} />}

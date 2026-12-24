@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import {
   OrganizationResult,
@@ -11,6 +11,7 @@ import {
 import { local, type Local } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
 import { login } from '../client.ts'
+import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 
 async function issuer(t: Local) {
@@ -68,7 +69,7 @@ async function register(page: Page, name: string, password: string) {
 
 await test('invitation links open privately and end at the appropriate organization destination', async (runner) => {
   await using t = await local({ web: true, worker: false })
-  const browser = await chromium.launch()
+  const browser = await launch()
   const { invite, renew } = await issuer(t)
   const site: Permission = {
     role: 'member',
@@ -95,7 +96,7 @@ await test('invitation links open privately and end at the appropriate organizat
       assert.equal(account.status(), 200)
     }
     const page = await context.newPage()
-    page.setDefaultTimeout(9000)
+    page.setDefaultTimeout(20_000)
     page.on('pageerror', () => leaks.push('Unexpected browser error'))
     page.on('console', (message) => {
       if (contains(message.text())) leaks.push('Console')
@@ -138,7 +139,8 @@ await test('invitation links open privately and end at the appropriate organizat
   }
   // Organization pages live under the readable organization address (ADR 0010).
   const orgPaths: Record<string, string> = {
-    '/org': '/o/studio-nord',
+    // The only website somebody may see opens directly.
+    '/org': '/o/studio-nord/w/garten-example',
     '/org/berichte': '/o/studio-nord/reports',
     '/org/guthaben': '/o/studio-nord/funds',
   }
@@ -163,6 +165,7 @@ await test('invitation links open privately and end at the appropriate organizat
         assert.equal(await page.locator('input').count(), 0)
         await privatePage(page)
         await button(page, 'Konto wechseln').click()
+        await button(page, 'Ich habe ein Konto').click()
         const password = page.getByLabel('Passwort', { exact: true })
         await password.fill(secret())
         await button(page, 'Anmelden und Einladung prüfen').click()
@@ -173,14 +176,28 @@ await test('invitation links open privately and end at the appropriate organizat
         await button(page, 'Einladung annehmen').waitFor()
         await privatePage(page)
         await button(page, 'Einladung annehmen').click()
-        await destination(page, '/org', 'Studio Nord')
-        const sites = await page.locator('.org-area').innerText()
+        await destination(page, '/org', 'Übersicht')
+        const sites = await page.locator('body').innerText()
         assert.match(sites, /garten\.example/)
         assert.doesNotMatch(sites, /radhaus\.example|atelier\.example/)
         await page.goto(link(token))
         await page.getByText(invalid, { exact: true }).waitFor()
         await privatePage(page)
         await page.context().close()
+        // Without a session both ways are offered, so the page never tells whether
+        // the address already has an account.
+        const guest = await recipient()
+        const again = await invite('owner@foreign.example', site)
+        sensitive.add(again)
+        await guest.goto(link(again))
+        const known = button(guest, 'Ich habe ein Konto')
+        await known.waitFor()
+        assert.equal(await button(guest, 'Konto erstellen').getAttribute('aria-pressed'), 'true')
+        await known.click()
+        await button(guest, 'Anmelden und Einladung prüfen').waitFor()
+        assert.equal(await guest.getByLabel('Dein Name').count(), 0)
+        await privatePage(guest)
+        await guest.context().close()
       },
     )
     await runner.test(
@@ -204,7 +221,7 @@ await test('invitation links open privately and end at the appropriate organizat
         const token = await renew(email)
         sensitive.add(token)
         await register(page, 'Vorheriger Entwurf', password)
-        await page.getByText(invalid, { exact: true }).waitFor()
+        await page.getByText(/^Das hat nicht geklappt\. Hast du schon ein Konto/).waitFor()
         await page.goto(link(token))
         const name = page.getByLabel('Dein Name')
         await name.waitFor()
@@ -213,10 +230,7 @@ await test('invitation links open privately and end at the appropriate organizat
         await register(page, 'Mara König', password)
         await destination(page, '/org/berichte', 'Freigegebene Berichte')
         const body = await page.locator('body').innerText()
-        assert.doesNotMatch(
-          body,
-          /Guthaben|Aufladen|Mitglied einladen|radhaus\.example|atelier\.example/,
-        )
+        assert.doesNotMatch(body, /Guthaben|Aufladen|Person einladen|radhaus\.example|atelier\.example/)
         await page.reload()
         await destination(page, '/org/berichte', 'Freigegebene Berichte')
         await page.context().close()

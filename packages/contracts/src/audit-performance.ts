@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { reasonEnum } from './errors.ts'
 import { AuditId, UrlId, WorkspaceId } from './access.ts'
-import { CrawlPath } from './fetch.ts'
+import { CrawlPath, ownedPageLimit } from './fetch.ts'
 
 // Site Audit performance (16 Dec 2026). Every crawled HTML page keeps a few
 // resource counts read from its markup at no extra request. A small sample of
@@ -176,10 +176,10 @@ export const LabStatus = z.enum(['good', 'improve', 'poor'])
 // Five ordered buckets per distribution. The bounds are part of the response.
 const Distribution = z.strictObject({
   bounds: z.array(z.number()).length(4),
-  counts: z.array(z.int().min(0).max(5000)).length(5),
+  counts: z.array(z.int().min(0).max(ownedPageLimit)).length(5),
   median: z.number().nullable(),
   p75: z.number().nullable(),
-  measured: z.int().min(0).max(5000),
+  measured: z.int().min(0).max(ownedPageLimit),
 })
 export type Distribution = z.infer<typeof Distribution>
 
@@ -234,8 +234,8 @@ const Lab = z.strictObject({
 })
 
 export const PerformanceSummary = z.strictObject({
-  pages: z.int().min(0).max(5000),
-  recorded: z.int().min(0).max(5000),
+  pages: z.int().min(0).max(ownedPageLimit),
+  recorded: z.int().min(0).max(ownedPageLimit),
   elapsed: Distribution,
   htmlBytes: Distribution,
   blocking: Distribution,
@@ -285,7 +285,7 @@ export const AuditPerformance = z.discriminatedUnion('part', [
   Base.extend({
     part: z.literal('pages'),
     page: z.int().min(1),
-    total: z.int().min(0).max(5000),
+    total: z.int().min(0).max(ownedPageLimit),
     rows: z.array(PerformanceRow).max(performancePageSize),
   }),
   Base.extend({

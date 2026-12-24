@@ -1,9 +1,11 @@
 import { cloudBinding } from '@crawlfoundry/core/cloud-metrics'
 import { keywordWorker } from './keyword-orders.ts'
 import { automationWorker } from './automation.ts'
-import { marketWorker } from './market.ts'
+import { marketProcessor, marketWorker } from './market.ts'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { simulatedMarket, type MarketSupplier } from '@crawlfoundry/core/market-supplier'
+import { checkAccount, type CheckAccount } from '@crawlfoundry/core/check-account'
+import { checkRunner, maintainChecks } from '@crawlfoundry/core/domain-check-runner'
 import { providerHub, type ProviderHub } from '@crawlfoundry/core/provider-settings'
 import { KeywordDelivery } from '@crawlfoundry/contracts/keyword-orders'
 import { JobMessage } from '@crawlfoundry/contracts/audit'
@@ -14,11 +16,14 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { localFetch } from './fetch-client.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
+import { readCompanyPage } from '@crawlfoundry/core/company-brief'
 import {
   processAreaSchedule,
   processKeywordOrder,
   reconcileKeywordReceipt,
   resumeAccountOrders,
+  warnAgreements,
+  warnSupply,
   fillLinkMetrics,
   processAudit,
   type AuditSource,
@@ -26,13 +31,18 @@ import {
 } from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
 import { sharedReports, type ConnectClient } from '@crawlfoundry/core'
+import { researchWorker, type ResearchOptions } from './discovery.ts'
+import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
+import { setTimeout as delay } from 'node:timers/promises'
 import { withLogContext } from '@crawlfoundry/core/log'
 import {
   auditPerformance,
+  company,
   keywordQueue,
   queueName,
   type Database,
   installation,
+  providerSettings,
   work,
   suggestions,
   daily,
@@ -70,27 +80,94 @@ function pollAreas(reconcile: () => Promise<void>) {
   return poll(reconcile, 15000, logged('area.reconcile_failed'), 'now')
 }
 
-export async function runConnectWorker(db: Database, connect: ConnectClient) {
+// Checks of any domain. Their order lies in the database, so this needs no queue.
+function pollChecks(db: Database, source: () => CheckAccount | undefined, stop: AbortSignal) {
+  return poll(checkRunner(db, source, stop), 3000, logged('check.reconcile_failed'), 'now')
+}
+
+// Without a mail service nobody could be warned, so its worker asks once an hour.
+export function contractWarnings(db: Database) {
+  return poll(
+    async () => {
+      await warnAgreements(db)
+      if (db.serviceMode === 'cloud') await warnSupply(db)
+    },
+    3600000,
+    logged('supplier.contract_check_failed'),
+    'now',
+  )
+}
+
+// The containers get 75 seconds to stop (deploy/templates). A purchase that left needs up
+// to 40, an answer of an AI system up to 60. Both are stored first.
+// Everything else keeps the 25 seconds it had before.
+export async function closeWorker(db: Database, stopped: unknown[], patience = 25000) {
+  await Promise.all([
+    finishPurchases(db),
+    Promise.race([Promise.all(stopped), delay(patience, undefined, { ref: false })]),
+  ])
+  await db.close()
+}
+
+export async function runConnectWorker(
+  db: Database,
+  connect: ConnectClient,
+  research?: ResearchOptions,
+) {
   if (db.serviceMode !== 'connect-local' || connect.simulated)
     throw new Error('Expected a local Connect installation')
-  return runMetricsWorker(db, { rates: connect.rates, connect })
+  // Connect sells no research. The free suggestions need no account.
+  const stopResearch = await researchWorker(db, providerHub(db, undefined), research)
+  return runMetricsWorker(db, { rates: connect.rates, connect }, undefined, stopResearch)
 }
-export async function runCloudWorker(db: Database, source: KeywordSource) {
+// One hosted account sells keyword data and, with its market profile, domain
+// and backlink data. SQL decides per product and customer what may be sent.
+export async function runCloudWorker(
+  db: Database,
+  source: KeywordSource,
+  hub?: ProviderHub,
+  research?: ResearchOptions,
+) {
   if (!cloudBinding(source.rates, db)) throw new Error('Expected a Cloud installation')
-  return runMetricsWorker(db, source)
-}
-async function runMetricsWorker(db: Database, source: KeywordSource) {
   const shutdown = new AbortController()
+  const market =
+    hub &&
+    (await marketWorker(
+      db,
+      shutdown.signal,
+      { scope: () => hub.marketScope(), resolve: (grant) => hub.supplierByGrant(grant) },
+      'defer',
+    ))
+  const stopMarket = market && poll(market, 3000, logged('supplier.reconcile_failed'), 'now')
+  const stopResearch = hub && (await researchWorker(db, hub, research))
+  const stopAreas = pollAreas(() =>
+    processAreaSchedule(db, () => Promise.resolve(source), shutdown.signal),
+  )
+  const stopChecks = hub && pollChecks(db, () => hub.checkAccount(), shutdown.signal)
+  return runMetricsWorker(db, source, shutdown, () =>
+    Promise.all([stopMarket?.(), stopResearch?.(), stopAreas(), stopChecks?.()]),
+  )
+}
+async function runMetricsWorker(
+  db: Database,
+  source: KeywordSource,
+  shutdown = new AbortController(),
+  stopOther?: () => Promise<unknown> | undefined,
+) {
   const keywords = await keywordWorker(db, shutdown.signal, source, 'defer')
   const stop = poll(keywords, 10000, logged('supplier.reconcile_failed'), 'now')
   return async () => {
     shutdown.abort()
-    await stop()
-    await db.close()
+    await closeWorker(db, [stop(), stopOther?.()])
   }
 }
 
-export async function runSupplierWorker(db: Database, config: MarketSupplier) {
+// The file profile covers one workspace and has no key for provider settings.
+export async function runSupplierWorker(
+  db: Database,
+  config: MarketSupplier,
+  research?: ResearchOptions & { hub?: ProviderHub },
+) {
   if ((db.serviceMode ?? 'selfhost') !== 'selfhost') throw new Error('Direct supplier unavailable')
   const shutdown = new AbortController()
   const onError = logged('supplier.reconcile_failed')
@@ -103,9 +180,15 @@ export async function runSupplierWorker(db: Database, config: MarketSupplier) {
       { config, ...(config.simulated && { send: simulatedMarket(config) }) },
       'defer',
     )
-    const keywords = source && (await keywordWorker(db, shutdown.signal, source, 'defer'))
+    const keywords = await keywordWorker(db, shutdown.signal, source, 'defer')
+    const stopResearch = await researchWorker(
+      db,
+      research?.hub ?? providerHub(db, undefined, { marketSupplier: config }),
+      research,
+    )
     const stopMarket = poll(market, 3000, onError, 'now')
-    const stopKeywords = keywords && poll(keywords, 10000, onError, 'now')
+    const stopKeywords = poll(keywords, 10000, onError, 'now')
+    const stopChecks = pollChecks(db, () => checkAccount(config, false), shutdown.signal)
     const stopAreas =
       source?.rates.direct &&
       pollAreas(() =>
@@ -123,8 +206,7 @@ export async function runSupplierWorker(db: Database, config: MarketSupplier) {
       )
     return async () => {
       shutdown.abort()
-      await Promise.all([stopMarket(), stopKeywords?.(), stopAreas?.()])
-      await db.close()
+      await closeWorker(db, [stopMarket(), stopKeywords(), stopAreas?.(), stopResearch(), stopChecks()])
     }
   } catch (error) {
     shutdown.abort()
@@ -148,8 +230,15 @@ export function installationKeywordReview(db: Database, stop: AbortSignal) {
 
 // Serves the DataForSEO account from the installation settings. Each order
 // runs with the profile derived for its own workspace. A changed profile
-// applies at the next order without restarting this worker.
-export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
+// applies at the next order without restarting this worker. Keyword research
+// runs here too, except questions to AI models, whose keys stay elsewhere.
+export async function runInstallationSupplier(
+  db: Database,
+  hub: ProviderHub,
+  research?: ResearchOptions,
+  // Keeps the link to Crawl Foundry alive and settles what was bought with it.
+  link?: () => Promise<void>,
+) {
   if ((db.serviceMode ?? 'selfhost') !== 'selfhost') throw new Error('Direct supplier unavailable')
   const shutdown = new AbortController()
   const onError = logged('supplier.reconcile_failed')
@@ -163,9 +252,15 @@ export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
     }
     return found ?? undefined
   }
-  const resolve = async (job: Pick<KeywordDelivery, 'workspaceId' | 'organizationId'>) => {
+  // An order ends with the account it was bought with, also after a change
+  // between the own account and Crawl Foundry.
+  const resolve = async (
+    job: Pick<KeywordDelivery, 'workspaceId' | 'organizationId'> & { id: string },
+  ) => {
     const scope = await hub.scopeOf(job.workspaceId)
-    return scope?.org === job.organizationId ? sourceOf(hub.supplier(scope)) : undefined
+    if (scope?.org !== job.organizationId) return undefined
+    if (!hub.former() && !hub.linked()) return sourceOf(hub.supplier(scope))
+    return sourceOf(hub.supplierOf(scope, await providerSettings.boughtThroughLink(db, job.id)))
   }
   try {
     const market = await marketWorker(
@@ -174,6 +269,14 @@ export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
       { scope: () => hub.marketScope(), resolve: (grant) => hub.supplierByGrant(grant) },
       'defer',
     )
+    const former = marketProcessor(db, shutdown.signal, {
+      scope: () => hub.formerScope(),
+      resolve: (grant) => hub.supplierByGrant(grant),
+    })
+    const markets = async () => {
+      await market()
+      if (hub.formerScope()) await former.tick()
+    }
     await workJobs(
       db,
       keywordQueue,
@@ -185,15 +288,20 @@ export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
           await processKeywordOrder(db, job, await resolve(job), shutdown.signal)
       },
     )
+    const stopResearch = await researchWorker(db, hub, research)
     const review = installationKeywordReview(db, shutdown.signal)
     const keywords = async () => {
       await hub.refresh()
-      const all = (await hub.scopes()).flatMap((scope) => sourceOf(hub.supplier(scope)) ?? [])
+      const all = (await hub.scopes()).flatMap((scope) =>
+        [hub.supplier(scope), hub.formerSupplier(scope)].flatMap((config) => sourceOf(config) ?? []),
+      )
       await resumeAccountOrders(db, all, resolve, shutdown.signal)
       await review(all)
     }
-    const stopMarket = poll(market, 3000, onError, 'now')
+    const stopMarket = poll(markets, 3000, onError, 'now')
     const stopKeywords = poll(keywords, 10000, onError, 'now')
+    const stopChecks = pollChecks(db, () => hub.checkAccount(), shutdown.signal)
+    const stopLink = link && poll(link, 30_000, logged('connect.upkeep_failed'), 'now')
     const stopAreas = pollAreas(() => {
       let refreshed: Promise<boolean> | undefined
       return processAreaSchedule(
@@ -208,8 +316,14 @@ export async function runInstallationSupplier(db: Database, hub: ProviderHub) {
     })
     return async () => {
       shutdown.abort()
-      await Promise.all([stopMarket(), stopKeywords(), stopAreas()])
-      await db.close()
+      await closeWorker(db, [
+        stopMarket(),
+        stopKeywords(),
+        stopAreas(),
+        stopResearch(),
+        stopChecks(),
+        stopLink?.(),
+      ])
     }
   } catch (error) {
     shutdown.abort()
@@ -338,6 +452,8 @@ export async function runWorker(
       slots.run(id, audit(id), false)?.catch(onError)
     }
   }
+  // Report the fetch service first. Lost crawls continue only while it is known.
+  await pulse()
   await reconcile()
   await daily.consume(db, shutdown.signal)
   await sharedReports.consumeEditions(db, shutdown.signal)
@@ -356,6 +472,7 @@ export async function runWorker(
     shutdown.signal,
     orders ? () => orders.rates : (s) => prices?.lookupRates(s),
     onError,
+    (s) => prices?.lookupMarket(s),
   )
   let sitesAt = 0
   async function automationTick() {
@@ -378,6 +495,8 @@ export async function runWorker(
     await suggestions.expire(db)
     await daily.dispatch(db)
     await sharedReports.issueEditions(db)
+    await company.closeBriefs(db)
+    await maintainChecks(db)
   }
   await cleanup()
   // One delivery per slot. Only wait between polls once the backlog is empty.
@@ -396,11 +515,16 @@ export async function runWorker(
       await slots.run(message.operationId, audit(message.operationId), true)
     },
   )
-  await pulse()
   const stopHeartbeat = poll(pulse, 10000, onError)
   const stopKeywords = reconcileOrders && poll(reconcileOrders, 10000, onError)
   const stopAutomation = poll(automationTick, 5000, onError)
   const stopCleanup = poll(cleanup, 60000, onError)
+  // Pages people named for the text about their company. A slow one holds up no other.
+  const fetchPage = localFetch()
+  const readPages = async () => {
+    while (await readCompanyPage(db, fetchPage, shutdown.signal));
+  }
+  const stopPages = Array.from({ length: 4 }, () => poll(readPages, 2000, onError))
   let verifying: Promise<void> | undefined
   const timer = setInterval(() => {
     if (publicProfile)
@@ -423,6 +547,7 @@ export async function runWorker(
       stopAutomation(),
       stopHeartbeat(),
       stopCleanup(),
+      ...stopPages.map((stop) => stop()),
       pending,
       verifying,
     ])

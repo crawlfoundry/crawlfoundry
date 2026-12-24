@@ -2,7 +2,10 @@ import { useState } from 'react'
 import { Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import { usePage, type Route } from './context.ts'
 import type { Label } from './messages.ts'
-import { groupsOf, type Source, type State, type Website } from './dashboard-data.ts'
+import type { ClientRow } from './customers-data.ts'
+import type { Block } from './dashboard-blocks.ts'
+import { BlockAction } from './dashboard-clients.tsx'
+import type { Source, State, Website } from './dashboard-data.ts'
 import { services, serviceLabel, type Service } from './dashboard-services.ts'
 import {
   Change,
@@ -128,6 +131,8 @@ function ReadingCell({ row, source, index }: { row: Website; source: 'b' | 'g'; 
 function SiteJobs({ row, states, jobs }: { row: Website; states: State[]; jobs: ShowJobs }) {
   const { t, openSite } = usePage()
   const state = states.find((s) => siteCount(row, s))
+  // The job list knows single websites, so a client only shows its state.
+  if ('client' in row) return state ? <JobTag state={state} /> : '–'
   const site = row.site
   if (!state)
     return site ? (
@@ -151,7 +156,8 @@ function SiteJobs({ row, states, jobs }: { row: Website; states: State[]; jobs: 
 
 type Sort = { index: number; desc: boolean }
 export function WebsiteGrid({
-  rows,
+  blocks,
+  note,
   source,
   states,
   matrix,
@@ -159,7 +165,9 @@ export function WebsiteGrid({
   jobs,
   searching,
 }: {
-  rows: Website[]
+  blocks: Block[]
+  // The client and organization of a website the blocks do not name.
+  note: (row: Website) => string
   source: Source
   states: State[]
   matrix: boolean
@@ -167,15 +175,17 @@ export function WebsiteGrid({
   jobs: ShowJobs
   searching: boolean
 }) {
-  const { t, openSite, locale } = usePage()
+  const { t, openSite, locale, go, href, search } = usePage()
   const [sort, setSort] = useState<Sort>()
   const columns: Label[] = matrix
     ? services.map(serviceLabel)
     : source === 'a'
       ? states.map((s) => stateTitle(s, true))
       : [...columnLabels(source), 'jobs']
-  // Every live row carries its website.
-  const open = (row: Website) => row.site && openSite(row.site)
+  const target = (row: ClientRow) => ({ org: row.org, kunde: row.id, zeit: search.zeit })
+  // Every live row carries its website, a client its own page.
+  const open = (row: Website | ClientRow) =>
+    'client' in row ? go('/org/kunden', target(row)) : row.site && openSite(row.site)
   function compare(a: Website, b: Website) {
     if (!sort) return 0
     const direction = sort.desc ? -1 : 1
@@ -196,6 +206,7 @@ export function WebsiteGrid({
       const state = states[index]
       if (!state || !siteCount(row, state)) return '–'
       const n = siteCount(row, state)
+      if ('client' in row) return n
       return (
         <Button
           variant="link"
@@ -236,43 +247,68 @@ export function WebsiteGrid({
           )
         })}
       </div>
-      {groupsOf(rows).map((group) => (
-        <details open className="db-group" key={group.id + String(searching)}>
-          <summary>
-            <Icon name="next" />
-            {group.name}
-            <span>{group.rows.length}</span>
-          </summary>
-          {(sort ? group.rows.sort(compare) : group.rows).map((row) => {
-            return (
-              <div key={row.id} className="db-row">
-                <Button className="db-site" variant="link" title={row.domain} onClick={() => open(row)}>
-                  <span className="db-monogram" aria-hidden="true" data-viz="neutral">
-                    {row.domain[0]?.toUpperCase()}
-                  </span>
-                  <strong>
-                    {row.site?.displayName && <span>{row.site.displayName}</span>}
-                    {row.domain}
-                  </strong>
-                </Button>
-                {columns.map((label, i) => (
-                  <div className="db-cell" key={label}>
-                    <span className="db-cell-label">{t(label)}</span>
-                    {cell(row, i)}
-                  </div>
-                ))}
-                <Button
-                  className="db-more"
-                  variant="link"
-                  icon="next"
-                  aria-label={t('dbView', { domain: row.domain })}
-                  onClick={() => open(row)}
-                />
+      {blocks.map((block) => {
+        const lines = (sort ? [...block.rows].sort(compare) : block.rows).map(line)
+        if (block.title === undefined) return <div key={block.id}>{lines}</div>
+        return (
+          <div className="db-block" key={block.id}>
+            <details open className="db-group" key={String(searching)}>
+              <summary>
+                <Icon name="next" />
+                {block.title}
+                <span>{block.rows.length}</span>
+              </summary>
+              {lines}
+            </details>
+            {block.lead && (
+              <div className="db-block-tools">
+                <BlockAction lead={block.lead} />
               </div>
-            )
-          })}
-        </details>
-      ))}
+            )}
+          </div>
+        )
+      })}
     </div>
   )
+  function line(row: Website | ClientRow) {
+    const client = 'client' in row
+    const sub = client
+      ? row.websites
+        ? t('siteCount', { count: row.websites })
+        : t('dbNoClientSite')
+      : note(row)
+    return (
+      <div key={row.id} className={client ? 'db-row db-client' : 'db-row'}>
+        <Button
+          className="db-site"
+          variant="link"
+          title={row.domain}
+          href={client ? href('/org/kunden', target(row)) : undefined}
+          onClick={() => open(row)}
+        >
+          <span className="db-monogram" aria-hidden="true" data-viz="neutral">
+            {client ? <Icon name="folder" /> : row.domain[0]?.toUpperCase()}
+          </span>
+          <strong>
+            {row.site?.displayName && <span>{row.site.displayName}</span>}
+            <bdi>{row.domain}</bdi>
+            {sub && <small className="sub">{sub}</small>}
+          </strong>
+        </Button>
+        {columns.map((label, i) => (
+          <div className="db-cell" key={label}>
+            <span className="db-cell-label">{t(label)}</span>
+            {client && !row.websites ? '–' : cell(row, i)}
+          </div>
+        ))}
+        <Button
+          className="db-more"
+          variant="link"
+          icon="next"
+          aria-label={t('dbView', { domain: row.domain })}
+          onClick={() => open(row)}
+        />
+      </div>
+    )
+  }
 }

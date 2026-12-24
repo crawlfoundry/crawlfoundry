@@ -1,0 +1,123 @@
+# SEO-Daten einkaufen
+
+Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks kommen von DataForSEO. Im Eigenbetrieb verwendest du dort dein eigenes Konto. Die meisten Betreiber [tragen es nur unter **Admin-Bereich** → **Anbieter** ein](providers.md). Diese Seite erklärt Angebote und Belege, das Konto in einer Datei und den Anschluss eines eigenen Gateways.
+
+Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Vergleiche die [Preise deines Kontos](https://docs.dataforseo.com/v3/appendix/user_data/) mit dem ersten Angebot.
+
+## Angebot und Kauf
+
+Sieh zuerst nach gespeicherten Ständen und [lizenzierten Daten](market-library.md), denn jede Aktualisierung kostet den vollen Betrag, auch wenn sich nichts geändert hat. Ein Angebot reserviert kein Geld. Es zeigt Grundpreis, Stückpreis, Menge, Schätzung und Zahler und gilt höchstens fünf Minuten.
+
+- Der Betrag in Euro ist die Schätzung in US-Dollar zu deinem Wechselkurs, aufgerundet auf ganze Cent. Dein Konto zahlt den tatsächlichen Betrag. Der Anbieter kennt keine Preisobergrenze je Anfrage.
+- Zeilenzahlen sind Obergrenzen. Ranking-Keywords bestellen ab Werk 500 Zeilen, andere Listen 100, ein Verlauf zwölf Monate. Darüber hinaus wird nie automatisch nachgeladen.
+- Unmittelbar vor dem Versand prüft Crawl Foundry Preise und Guthaben des Kontos. Passt etwas nicht, stoppt der Auftrag, bevor er etwas kostet.
+- Das Tageslimit richtet sich nach dem UTC-Tag. Für Keyword-Aufträge gilt zusätzlich ein Limit über die letzten 24 Stunden. Ein neuer Auftrag kann deshalb gesperrt sein, obwohl der Tag noch Budget hat.
+- Ein Zeitplan läuft wöchentlich oder monatlich mit 2 bis 12 Läufen. Er braucht eine eigene Freigabe mit Höchstbetrag je Lauf und insgesamt. Du kannst ihn jederzeit pausieren oder beenden. Bereits gesendete Abrufe werden noch berechnet.
+
+Rankings werden mit einer Tiefe von 10 oder 100 Positionen gekauft. Google zeigt manchmal weniger Ergebnisse. Die Seite zeigt dann die wirklich gemessene Tiefe.
+
+## Nach einer Unterbrechung
+
+Öffne **Alle Aufträge** und sieh dir den ursprünglichen Auftrag an. Crawl Foundry sendet eine bezahlte Anfrage nie doppelt.
+
+| Stand                          | Kosten                                                                                                                     |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| Vor dem Versand gestoppt       | Keine                                                                                                                      |
+| Beleg gefunden, Daten verloren | Der Betrag bleibt und die Lieferung gilt als fehlgeschlagen.                                                               |
+| Kein Beleg                     | Unbekannt. Das Budget bleibt reserviert. Nach 24 Stunden ist der Einkauf gesperrt, bis er [geprüft](invoice-check.md) ist. |
+
+Der Dienst sucht bis zu 30 Tage nach verspäteten Belegen. Kläre den ursprünglichen Auftrag, bevor du Ersatz kaufst oder das Konto wechselst. Trage das Konto nach einer Wiederherstellung neu ein.
+
+## Konto in einer Datei
+
+Verwende eine Datei, wenn das Konto nur für eine Website oder nur für einzelne Datenarten gelten darf. Ein unter **Anbieter** gespeichertes Konto hat Vorrang. Speichere die Datei als `DIR/market-supplier.json` mit Modus 0600 und höchstens 16 KiB und ergänze `"external": true` und `"marketSupplier": true` in deiner [Auswahl der Quellen](providers.md#quellen-mit-einer-privaten-datei-wählen). Alle folgenden Werte sind Beispiele.
+
+```json
+{
+  "provider": "dataforseo",
+  "organizationId": "adfb6cb7-e54b-4ff7-ab5c-c8d457b82bd2",
+  "workspaceId": "0cc954fd-1368-4507-8cb1-a218357bbb96",
+  "customerId": "f83fb15f-1516-4777-a2d5-83527c2556e6",
+  "grantId": "c0d0a246-5166-46ef-a3dc-502ad98dbf81",
+  "keepCopy": true,
+  "login": "operator@example.invalid",
+  "password": "replace-locally",
+  "priceVersion": 1,
+  "validUntil": 1798761600000,
+  "dailyBudgetCents": 500,
+  "eurPerUsd": "0.95",
+  "keywords": true,
+  "domainSnapshot": { "rows": 50 },
+  "marketLinks": { "rows": 50 }
+}
+```
+
+- `grantId` ist eine eigene UUID für die Erlaubnis, die Daten zu speichern. Behalte sie und den Login, wenn du das Passwort wechselst.
+- `keywords` erlaubt Kennzahlen, Suchergebnisse und geplante Rankings. `domainSnapshot` erlaubt Domainanalysen, `marketLinks` Backlinks, jeweils mit 1 bis 1.000 Zeilen je Auftrag. Lass weg, was nicht erlaubt ist.
+- Ab `validUntil`, angegeben in UTC-Millisekunden, gibt es keine neuen Aufträge. Prüfe vor einer Verlängerung die Preise und erhöhe `priceVersion`, wenn sie sich ändern.
+
+Führe nach einer Änderung den Befehl `providers` erneut aus und prüfe `services.market` in der Statusausgabe. Kläre vorher offene Aufträge.
+
+## Eigenes Gateway
+
+Ein eigenes Gateway kann Marktdaten im Format von Crawl Foundry liefern. Die Datei enthält dann `origin` (HTTPS), `bearer` und `simulated` statt `provider`, `login`, `password` und `eurPerUsd`. `domainSnapshot` und `marketLinks` brauchen zusätzlich `maximumCents`.
+
+```http
+POST /v1/market/orders HTTP/1.1
+Authorization: Bearer <secret>
+Idempotency-Key: <order UUID>
+Content-Type: application/json
+
+{
+  "id": "063994fc-a22f-4e31-b012-cbc41827cc77",
+  "kind": "domainSnapshot",
+  "domain": "shop.example",
+  "market": { "engine": "google", "market": "AT", "language": "de", "device": "mobile", "location": "Wien" },
+  "from": "2025-03-01",
+  "to": "2025-03-31",
+  "keepCopy": true,
+  "priceVersion": 4,
+  "maximumCents": 75,
+  "rows": 200
+}
+```
+
+Die UUID des Auftrags ist zugleich der `Idempotency-Key` und bleibt bei jedem Versuch gleich. `GET /v1/market/orders/{id}` liest den Stand. Antworte mit genau einem JSON-Objekt.
+
+```json
+{ "id": "063994fc-a22f-4e31-b012-cbc41827cc77", "state": "pending" }
+```
+
+```json
+{ "id": "063994fc-a22f-4e31-b012-cbc41827cc77", "state": "failed", "chargedCents": 0 }
+```
+
+```json
+{
+  "id": "063994fc-a22f-4e31-b012-cbc41827cc77",
+  "state": "complete",
+  "chargedCents": 57,
+  "priceVersion": 4,
+  "keepCopy": true,
+  "body": {
+    "kind": "domainSnapshot",
+    "domain": "shop.example",
+    "market": {
+      "engine": "google",
+      "market": "AT",
+      "language": "de",
+      "device": "mobile",
+      "location": "Wien"
+    },
+    "date": "2025-03-31",
+    "origin": "snapshot",
+    "source": "Example",
+    "depth": 10,
+    "partial": true,
+    "total": 7,
+    "rows": [{ "phrase": "Rosen", "organic": [{ "position": 3, "url": "https://shop.example/rosen" }] }]
+  }
+}
+```
+
+Domain, Markt und Zeitraum müssen zum Auftrag passen, der Inhalt darf bis zu 2 MiB groß sein und `partial` kennzeichnet unvollständige Daten. `chargedCents` ist ein ganzer Betrag innerhalb des freigegebenen Höchstbetrags.

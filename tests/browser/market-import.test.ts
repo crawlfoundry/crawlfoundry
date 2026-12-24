@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { product } from './product.ts'
 
 await test('domain import is previewed, saved once and scoped to the named market and period', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, dialog, click, accept, screens } = p
   const saved: string[] = []
   const purchases: string[] = []
@@ -56,7 +56,7 @@ await test('domain import is previewed, saved once and scoped to the named marke
       source: 'Messung West',
     },
   })
-  await page.reload()
+  await page.goto(page.url())
   await picker
     .locator('option:checked')
     .filter({ hasText: 'Messung West' })

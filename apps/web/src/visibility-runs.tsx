@@ -8,12 +8,16 @@ import type {
   VisibilityQuote,
   VisibilityState,
 } from '@crawlfoundry/contracts/visibility'
+import type { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { RequestError } from './api.ts'
 import { useExpired } from './evidence.tsx'
 import { displayDate, usePage } from './context.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
-import { decimal, euro, usd } from './order-money.tsx'
+import { decimal, euro, unitPrice, usd } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { ReadAnswer } from './visibility-editor.tsx'
+import { ScheduleSetup } from './visibility-schedule-setup.tsx'
+import { directPayer } from './visibility-payer.ts'
 
 const outcomes = {
   completed: 'visRunCompleted',
@@ -125,14 +129,14 @@ function useRunQuote(offer: VisibilityOffer | null) {
 
 function RunPanel({ state, question }: { state: VisibilityState; question: Question }) {
   const { t, client, locale } = usePage()
-  const { offers, plans, wallet, quotas } = state
+  const { offers, wallet, quotas } = state
+  // Single plans from before. An ended one says nothing about the schedule of the website.
+  const plans = state.plans.filter((plan) => plan.remaining > 0)
   const [selectedProvider, setProvider] = useState<VisibilityProvider | ''>('')
   const offer = offers.find((o) => o.provider === selectedProvider) ?? offers[0] ?? state.offer
-  const activePlan = (offer ? plans.find((p) => p.provider === offer.provider) : undefined) ?? state.plan
   const command = useCommand()
-  const [mode, choose] = useState<'run' | 'schedule'>()
-  const [days, interval] = useState('7')
-  const [runs, count] = useState('4')
+  const [asking, confirming] = useState(false)
+  const [schedulePage, setup] = useState<VisibilitySchedulePage>()
   const [requestId, setRequestId] = useState(() => crypto.randomUUID())
   const { quote, price, expired, affordable, stale } = useRunQuote(offer)
   const [issue, report] = useState<VisibilityState['issue']>()
@@ -141,11 +145,10 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
     (r) =>
       (r.state === 'running' || r.state === 'unresolved') && (!offer || r.provider === offer.provider),
   )
-  const scheduled = mode === 'schedule'
-  const close = () => choose(undefined)
+  const close = () => confirming(false)
 
   if (!offers.length && !plans.length && !state.runs.length)
-    return state.canManage ? <span className="sub">{t('visLocalOff')}</span> : null
+    return state.canBuy ? <span className="sub">{t('visLocalOff')}</span> : null
 
   const send = (input: VisibilityAction) => {
     report(undefined)
@@ -167,31 +170,20 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
   const target = { prompt: question.id, version: question.version }
   const direct = offer?.payer === 'operator'
   const perRunCents = offer?.externalMaximumCents ?? offer?.maximumCents ?? 0
-  const requiredCents = perRunCents * (scheduled ? Number(runs) : 1)
 
-  function openDialog(nextMode: 'run' | 'schedule', nextDays = days, nextRuns = runs) {
+  function ask() {
     if (!offer) return
     price(undefined)
     if (!offer.paid) {
       setRequestId(crypto.randomUUID())
-      choose(nextMode)
+      confirming(true)
       return
     }
-    const base = { ...target, provider: offer.provider }
     command.run(
       async () => {
         const reply = await client.visibilityRuns({
           action: 'quote',
-          target:
-            nextMode === 'run'
-              ? { ...base, action: 'run' }
-              : {
-                  ...base,
-                  action: 'schedule',
-                  previous: activePlan?.version ?? null,
-                  days: nextDays === '1' ? 1 : 7,
-                  runs: Number(nextRuns),
-                },
+          target: { ...target, provider: offer.provider, action: 'run' },
         })
         if (
           reply.workspaceId !== state.workspaceId ||
@@ -205,44 +197,42 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
       },
       (preview) => {
         price(preview)
-        interval(nextDays)
-        count(nextRuns)
-        choose(nextMode)
+        confirming(true)
       },
     )
   }
 
+  // One schedule covers the whole website. The window opens with this question chosen.
+  function plan() {
+    command.run(async () => {
+      const page = await client.visibilitySchedule()
+      if (page.workspaceId !== state.workspaceId) throw new RequestError('proxy')
+      return page
+    }, setup)
+  }
+
   function confirm() {
-    if (!offer || !mode || stale || !affordable) return
-    const base = {
+    if (!offer || !asking || stale || !affordable) return
+    send({
       ...target,
+      action: 'run',
       provider: offer.provider,
       profile: offer.profile,
       maximumCents: offer.maximumCents,
       priceVersion: quote?.priceVersion ?? offer.priceVersion,
       approval: quote?.approval,
-      confirmed: true as const,
-    }
-    send(
-      scheduled
-        ? {
-            ...base,
-            action: 'schedule',
-            days: days === '1' ? 1 : 7,
-            runs: Number(runs),
-            previous: activePlan?.version ?? null,
-          }
-        : { ...base, action: 'run', request: quote?.approval.request ?? requestId },
-    )
+      confirmed: true,
+      request: quote?.approval.request ?? requestId,
+    })
   }
 
   function renderConfirmation() {
     return (
-      mode &&
+      asking &&
       offer &&
-      state.canManage && (
+      state.canBuy && (
         <Dialog
-          title={t(scheduled ? 'visRunSchedule' : 'visRunNow')}
+          title={t('visRunNow')}
           closeLabel={t('close')}
           close={() => {
             if (!command.pending) {
@@ -261,38 +251,10 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
                 {t(offer.webSearch ? 'visWebSearchOn' : 'visWebSearchOff')}
               </Badge>
             </span>
-            {scheduled && (
-              <div className="feature-row">
-                <Select
-                  label={t('visRunInterval')}
-                  disabled={busy}
-                  value={days}
-                  change={(value) =>
-                    offer.paid ? openDialog('schedule', value, runs) : interval(value)
-                  }
-                  options={[
-                    { value: '1', label: t('visEveryDay') },
-                    { value: '7', label: t('visEveryWeek') },
-                  ]}
-                />
-                <Select
-                  label={t('visRunCount')}
-                  disabled={busy}
-                  value={runs}
-                  change={(value) => (offer.paid ? openDialog('schedule', days, value) : count(value))}
-                  options={Array.from({ length: 30 }, (_, i) => ({
-                    value: String(i + 1),
-                    label: t('visRequestCount', { count: i + 1 }),
-                  }))}
-                />
-              </div>
-            )}
             {offer.paid && (
               <dl className="details">
                 <dt>{t('visProviderLabel')}</dt>
-                <dd>
-                  {scheduled ? runs : 1} × {offer.label}
-                </dd>
+                <dd>1 × {offer.label}</dd>
                 {quote && (
                   <>
                     <dt>{t('validUntil')}</dt>
@@ -302,7 +264,7 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
                 {offer.unitFeeUsd && (
                   <>
                     <dt>{t('visUnitFee')}</dt>
-                    <dd>{usd(offer.unitFeeUsd, locale)}</dd>
+                    <dd>{unitPrice(offer.unitFeeUsd, locale)}</dd>
                   </>
                 )}
                 {offer.estimatedUsd && (
@@ -321,27 +283,19 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
                 <dd>
                   <strong>{euro(perRunCents, locale)}</strong>
                 </dd>
-                {scheduled && (
-                  <>
-                    <dt>{t('visScheduleCeiling')}</dt>
-                    <dd>
-                      <strong>{euro(requiredCents, locale)}</strong>
-                    </dd>
-                  </>
-                )}
                 {direct ? (
                   <>
                     <dt>{t('odBilling')}</dt>
-                    <dd>{t('visOperatorPays')}</dd>
+                    <dd>{t(directPayer([offer]))}</dd>
                   </>
                 ) : (
                   <>
                     <dt>{t('visAvailableBalance')}</dt>
                     <dd>{euro(quote?.availableCents ?? wallet.availableCents, locale)}</dd>
-                    {wallet.dailyRemainingCents !== null && (
+                    {wallet.limitRemainingCents !== null && (
                       <>
-                        <dt>{t('visDailyCapRemaining')}</dt>
-                        <dd>{euro(wallet.dailyRemainingCents, locale)}</dd>
+                        <dt>{t('visLimitRemaining')}</dt>
+                        <dd>{euro(wallet.limitRemainingCents, locale)}</dd>
                       </>
                     )}
                   </>
@@ -349,32 +303,40 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
               </dl>
             )}
             <span>{t('visRunConsent', { tokens: offer.outputTokens })}</span>
-            {scheduled && <span className="sub">{t('visFirstRun', { days: Number(days) })}</span>}
-            <span className="sub">{t(direct ? 'odBudgetNote' : 'visRunLimits')}</span>
+            <span className="sub">
+              {t(offer.via === 'connect' ? 'cnBudgetNote' : direct ? 'odBudgetNote' : 'visRunLimits')}
+            </span>
             {quote && expired && <Notice tone="amber" title={t('visQuoteExpired')} />}
             {quote && !affordable && (
-              <Notice
-                tone="amber"
-                title={t(
-                  quote.availableCents < quote.totalMaximumCents ? 'visRunBalance' : 'visRunBudgetLimit',
-                )}
-              />
-            )}
-            {command.problem}
-            <div className="actions end">
-              <Button
-                variant="primary"
-                icon={command.pending ? 'loading' : 'check'}
-                disabled={busy || !affordable || stale}
-                onClick={confirm}
+              <OwnLimit
+                needed={perRunCents}
+                available={Math.min(quote.availableCents, quote.limitRemainingCents ?? Infinity)}
               >
-                {offer.paid
-                  ? t(scheduled ? 'visPlanConfirmPaid' : 'visRunConfirmPaid', {
-                      amount: euro(requiredCents, locale),
-                    })
-                  : t(scheduled ? 'visPlanConfirm' : 'visRunConfirm')}
-              </Button>
-            </div>
+                <Notice
+                  tone="amber"
+                  title={t(
+                    quote.availableCents < quote.totalMaximumCents
+                      ? 'visRunBalance'
+                      : 'visRunBudgetLimit',
+                  )}
+                />
+              </OwnLimit>
+            )}
+            {command.problemIn(close)}
+            {!command.saleClosed && (
+              <div className="actions end">
+                <Button
+                  variant="primary"
+                  icon={command.pending ? 'loading' : 'check'}
+                  disabled={busy || !affordable || stale}
+                  onClick={confirm}
+                >
+                  {offer.paid
+                    ? t('visRunConfirmPaid', { amount: euro(perRunCents, locale) })
+                    : t('visRunConfirm')}
+                </Button>
+              </div>
+            )}
           </div>
         </Dialog>
       )
@@ -413,21 +375,17 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
                 })}
                 {offer.paid &&
                   (direct
-                    ? ` · ${t('visOperatorPays')}`
+                    ? ` · ${t(directPayer([offer]))}`
                     : ` · ${t('visAvailableBalance')}: ${euro(wallet.availableCents, locale)}`)}
               </div>
             </div>
-            {state.canManage && (
+            {state.canBuy && (
               <div className="feature-row">
-                <Button
-                  icon="bot"
-                  disabled={busy || runningSameProvider}
-                  onClick={() => openDialog('run')}
-                >
+                <Button icon="bot" disabled={busy || runningSameProvider} onClick={ask}>
                   {t('visRunNow')}
                 </Button>
-                {question.body.tracked && !activePlan?.active && (
-                  <Button disabled={busy || runningSameProvider} onClick={() => openDialog('schedule')}>
+                {state.canManage && question.body.tracked && (
+                  <Button disabled={busy} aria-haspopup="dialog" onClick={plan}>
                     {t('visRunSchedule')}
                   </Button>
                 )}
@@ -452,11 +410,9 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
                 <div className="sub">{t('visNextRun', { date: displayDate(plan.nextAt, locale) })}</div>
               </div>
             ) : (
-              <span className="sub">
-                {t(plan.remaining ? 'visConsentExpired' : 'visStopped', { model: plan.model })}
-              </span>
+              <span className="sub">{t('visConsentExpired', { model: plan.model })}</span>
             )}
-            {state.canManage && !!plan.remaining && (
+            {state.canManage && (
               <Button
                 disabled={busy}
                 onClick={() =>
@@ -474,7 +430,7 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
           </div>
         ))}
         {issue && <Notice tone="amber" title={t(issueKey(issue))} />}
-        {!mode && command.problem}
+        {!asking && command.problem}
         <Attempts
           runs={state.runs}
           question={question}
@@ -483,6 +439,9 @@ function RunPanel({ state, question }: { state: VisibilityState; question: Quest
         />
       </div>
       {renderConfirmation()}
+      {schedulePage && (
+        <ScheduleSetup page={schedulePage} prompt={question.id} close={() => setup(undefined)} />
+      )}
     </Panel>
   )
 }

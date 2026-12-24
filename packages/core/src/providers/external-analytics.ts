@@ -1,3 +1,4 @@
+import { aiService } from '@crawlfoundry/contracts/ai-services'
 import { Day, type Window } from '@crawlfoundry/contracts/analytics'
 import { PagePath } from '@crawlfoundry/contracts/fetch'
 import type { AnalyticsValues, Rankings } from '@crawlfoundry/contracts/monitoring'
@@ -56,7 +57,8 @@ export function label(group: Group, value: unknown, domain: string, token: strin
     }
     // A source can be an arbitrary campaign parameter. Only keep known service names.
     if (
-      !/^(google|bing|duckduckgo|yahoo|ecosia|baidu|yandex|facebook|instagram|linkedin|pinterest|twitter|reddit|youtube|tiktok|chatgpt|perplexity|brave|github|newsletter|email|x)$/i.test(
+      !aiService(raw) &&
+      !/^(google|bing|duckduckgo|yahoo|ecosia|baidu|yandex|facebook|instagram|linkedin|pinterest|twitter|reddit|youtube|tiktok|brave|github|newsletter|email|x)$/i.test(
         raw,
       )
     )

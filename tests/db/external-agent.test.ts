@@ -56,10 +56,12 @@ await test('outbound agents on the owner’s computer and server', async (suite)
   let drop = ''
   let dropped = 0
   const lab = await externalAgentLab(t, stack, inferencePort, secret, model, async (request, send) => {
+    // Count on arrival. The client can give up on an attempt before the answer exists.
+    const lost = request.headers.get('mcp-name') === drop
+    if (lost) dropped++
     const reply = await send()
-    if (request.headers.get('mcp-name') !== drop) return reply
+    if (!lost) return reply
     assert.match(await reply.text(), /"status":"(ready|released|same)"/)
-    dropped++
     return new Response(null, { status: 502 })
   })
   const { domain, issue, work, environment, config } = lab

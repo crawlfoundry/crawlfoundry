@@ -8,7 +8,7 @@ import { daySteps, periodPicker } from './period.ts'
 import { product } from './product.ts'
 
 await test('local tracking imports evidence, shows every point and compares only matching dated locations', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, dialog, click, accept, screens } = p
   const owner = await featureClient(site, 'owner')
   const now = Date.now() - 60000
@@ -18,7 +18,7 @@ await test('local tracking imports evidence, shows every point and compares only
   })
   const url = site.origin + '/#/gebiet?site=' + site.fixture.a
   await page.goto(url)
-  await visible('Keine Gebietsmessung in diesem Zeitraum')
+  await visible('Keine Messung im Zeitraum')
   const earlier = areaFixture(now - 12 * 86400000)
   earlier.points.reverse()
   const differentDevice = areaFixture(now - 3 * 86400000)
@@ -40,7 +40,7 @@ await test('local tracking imports evidence, shows every point and compares only
       }),
     )
   }
-  await page.reload()
+  await page.goto(page.url())
   await page.getByRole('heading', { name: 'Lokale Rankings' }).waitFor()
   const search = page.getByRole('searchbox', { name: 'Keywords durchsuchen' })
   await page.locator('.ar-terms button').nth(2).waitFor()
@@ -186,7 +186,7 @@ await test('local tracking imports evidence, shows every point and compares only
     },
     { times: 1 },
   )
-  await page.reload()
+  await page.goto(page.url())
   await page.locator('.ar-tracking [role="alert"]').waitFor()
   assert.equal(await markers.count(), 0)
   assert.deepEqual(requests, [])

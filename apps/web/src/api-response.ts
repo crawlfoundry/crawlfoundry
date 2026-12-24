@@ -86,17 +86,23 @@ export function errorLabel(e: unknown): Label {
       return 'forbidden'
     case 'limit_reached':
       return 'limit'
+    case 'spending_limit':
+      return 'spendingLimit'
+    case 'mail_unavailable':
+      return 'mailUnavailable'
     case 'rate_limited':
       return 'rateLimited'
     case 'duplicate':
       return 'duplicate'
     case 'quotes_open':
       return 'quotesOpen'
+    case 'service_stopped':
+      return 'serviceStopped'
     case 'too_large':
     case 'invalid_request':
       return 'invalid'
     case 'conflict':
-      return 'conflict'
+      return e.reason === 'sale_closed' ? 'visSaleClosed' : 'conflict'
     case 'unsupported_version':
     case 'internal_error':
       return 'unavailable'

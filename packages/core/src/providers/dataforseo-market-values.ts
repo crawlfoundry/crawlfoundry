@@ -7,10 +7,10 @@ import {
   MarketLinks,
 } from '@crawlfoundry/contracts/documents'
 import { SerpType, type SerpFeatures } from '@crawlfoundry/contracts/keywords'
-import { MarketSelection } from '@crawlfoundry/contracts/market-library'
+import { MarketSelection, type BacklinkRows } from '@crawlfoundry/contracts/market-library'
 import { reportSource } from '@crawlfoundry/contracts/market-reports'
 import { locationCodes } from './dataforseo-products.ts'
-import { metrics, publicUrl, utc } from './keyword-data-values.ts'
+import { metrics, publicUrl, utc, WithheldRows } from './keyword-data-values.ts'
 
 const google = z.literal('google')
 const desktop = z.literal('desktop').optional()
@@ -20,7 +20,7 @@ const resultPage = z.object({
   total_count: z.int().nonnegative(),
   items_count: z.int().nonnegative(),
   items: z.array(z.unknown()).max(1000).nullable(),
-  offset: z.literal(0).optional(),
+  offset: z.int().nonnegative().optional(),
 })
 const national = z.object({
   se_type: google,
@@ -125,7 +125,7 @@ const backlink = z.object({
   domain_to: z.string(),
   url_from: z.string(),
   url_to: z.string(),
-  is_lost: z.literal(false),
+  is_lost: z.boolean(),
   first_seen: date.nullish(),
   last_seen: date.nullish(),
   dofollow: z.boolean().nullish(),
@@ -181,9 +181,12 @@ function page(raw: string, host: string) {
   return publicUrl(raw)
 }
 
-function readLink(raw: unknown, domain: string, day: string) {
+function readLink(raw: unknown, domain: string, day: string, lost: boolean) {
   const link = backlink.parse(raw)
   if (
+    link.is_lost !== lost ||
+    // The day a link was last seen is the only date of its loss.
+    (lost && !link.last_seen) ||
     belongsTo(link.domain_from, domain) ||
     !belongsTo(link.domain_to, domain) ||
     (link.first_seen && link.first_seen > day) ||
@@ -195,7 +198,7 @@ function readLink(raw: unknown, domain: string, day: string) {
     from: page(link.url_from, link.domain_from)?.url,
     to: page(link.url_to, link.domain_to)?.url,
     first: link.first_seen ?? null,
-    lost: null,
+    lost: lost ? (link.last_seen ?? null) : null,
     follow: link.dofollow ?? null,
     anchor: anchor.success ? anchor.data : null,
     ...(link.page_from_rank != null && {
@@ -235,6 +238,9 @@ export function readMarketValues(
   day: string,
   limit: number,
   channel: 'organic' | 'paid' = 'organic',
+  onLinks?: (rows: BacklinkRows) => void,
+  // The row a link list continues from, and whether it holds lost links.
+  { offset = 0, lost = false }: { offset?: number; lost?: boolean } = {},
 ): DomainSnapshot | MarketLinks {
   const { kind, domain, market, from, to, page: pageNumber } = MarketSelection.parse(selection)
   const data = resultPage.parse(result)
@@ -249,7 +255,8 @@ export function readMarketValues(
     limit > 1000 ||
     items.length !== data.items_count ||
     items.length > limit ||
-    items.length > data.total_count
+    (data.offset ?? offset) !== offset ||
+    (items.length > 0 && offset + items.length > data.total_count)
   )
     throw new Error('Invalid market result')
   const snapshot = { domain, market, date: day, origin: 'snapshot', total: data.total_count }
@@ -260,12 +267,20 @@ export function readMarketValues(
     // that link and never the paid page. A page without a single readable link fails.
     const links = items.flatMap((item) => {
       try {
-        return [readLink(item, domain, day)]
+        return [readLink(item, domain, day, lost)]
       } catch {
         return []
       }
     })
-    if (items.length > 0 && links.length === 0) throw new Error('Invalid backlinks')
+    // The billable page includes rejected links, even if none can be published.
+    if (items.length || data.total_count === 0)
+      onLinks?.({ index: data.total_count, received: data.items_count, valid: links.length })
+    if (items.length > 0 && links.length === 0) {
+      // A row with the known shape was refused by our rules, not by a new format.
+      if (items.some((item) => backlink.safeParse(item).data?.is_lost === lost))
+        throw new WithheldRows('No publishable backlinks')
+      throw new Error('Invalid backlinks')
+    }
     // Only the highest-ranked link per referring page is returned, even in as_is mode.
     // The selected market binds the order. The link index itself is global.
     return MarketLinks.parse({
@@ -330,12 +345,14 @@ export function readMarketValues(
       ...context,
     }
   })
+  const published = rows.filter((row) => row !== null)
+  if (rows.length && !published.length) throw new WithheldRows('No publishable ads')
   return DomainSnapshot.parse({
     ...snapshot,
     kind,
     source: channel === 'paid' ? reportSource.paid : 'Ranked keywords',
     depth: 100,
     partial,
-    rows: rows.filter((row) => row !== null),
+    rows: published,
   })
 }

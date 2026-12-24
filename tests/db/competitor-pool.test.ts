@@ -12,7 +12,7 @@ import { rankingService } from '@crawlfoundry/core/rankings'
 import type { ImportKeywords } from '@crawlfoundry/contracts/keywords'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { setup } from '../setup.ts'
 
 const day = 86400000
@@ -283,7 +283,7 @@ await test('the competitor pool is shared, discovered and bounded', async (suite
 const marker = 'One competitor pool per website (18 Dec 2026'
 
 await test('the upgrade moves fixed competitors and saved analyses into the pool once', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { epoch, urls } = await pg.create()
   await migrate(urls.migrate, epoch, policy, { baseline: true })
   const f = await seed(urls.migrate, epoch)

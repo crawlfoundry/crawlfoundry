@@ -3,7 +3,7 @@ import { Badge, Button, DataTable, Panel, SiteMark } from '@crawlfoundry/ui'
 import type { OrganizationAudits as Audits } from '@crawlfoundry/contracts/audit-stats'
 import type { OrganizationPage } from './organization-context.ts'
 import { api } from './api.ts'
-import { auditTime } from './audit-runs.tsx'
+import { auditTime } from './audit-time.ts'
 import { LoadProblem } from './evidence.tsx'
 import { Change, Meter } from './audit-statistics-charts.tsx'
 import { grade, gradeTone } from './audit-statistics-data.tsx'
@@ -12,7 +12,14 @@ type Row = Audits['rows'][number]
 
 // Audit state of every readable website in this organization. A row opens
 // the website's audit. The table replaces a separate audit domain list.
-export function OrganizationAudits({ page }: { page: OrganizationPage }) {
+export function OrganizationAudits({
+  page,
+  only,
+}: {
+  page: Pick<OrganizationPage, 't' | 'locale' | 'data' | 'generation' | 'view' | 'openSite' | 'href'>
+  // The websites of one client instead of the whole organization.
+  only?: string[]
+}) {
   const { t, locale, data, generation, view, openSite, href } = page
   const { organizationId, accessRevision } = view.organization
   const session = data.identity.session
@@ -23,7 +30,9 @@ export function OrganizationAudits({ page }: { page: OrganizationPage }) {
     retry: false,
   })
   if (query.isError) return <LoadProblem query={query} />
-  const rows = (query.data?.rows ?? []).filter((row) => row.latest)
+  const rows = (query.data?.rows ?? []).filter(
+    (row) => row.latest && (!only || only.includes(row.workspaceId)),
+  )
   if (!rows.length) return null
   const open = (row: Row) => {
     const site = data.sites.find((s) => s.workspaceId === row.workspaceId)

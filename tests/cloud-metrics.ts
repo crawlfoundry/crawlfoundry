@@ -1,40 +1,31 @@
 import assert from 'node:assert/strict'
 import { randomUUID, createHash } from 'node:crypto'
-import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
+import type { Client } from 'pg'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { cloudCard } from '@crawlfoundry/core/cloud-metrics'
-import { keywordOrders as orders, openDatabase } from '@crawlfoundry/database'
-import { migrate } from '@crawlfoundry/database/migrate'
-import { seed } from '@crawlfoundry/database/testing'
-import { hashPassword } from '@crawlfoundry/server/auth'
+import { keywordOrders as orders } from '@crawlfoundry/database'
 import { rateScope } from '../packages/core/src/keyword-quote.ts'
 import { recordSupplierContract } from '../packages/database/src/supplier-contract.ts'
-import { disposablePostgres } from '../tools/postgres.ts'
+import { installation } from './connect-installation.ts'
 import { cloudBank } from './cloud-funding.ts'
 import { metrics, clock, posted } from './keyword-supplier.ts'
 import { priceReply } from './dataforseo-rates.ts'
 export const fingerprint = (value: string) => createHash('sha256').update(value).digest('hex')
 
 export async function cloudFixture(resources: AsyncDisposableStack, password?: string) {
-  const pg = resources.use(await disposablePostgres())
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  const serviceMode = 'cloud'
-  await migrate(urls.migrate, epoch, policy, { serviceMode })
-  const { org, a, owner, foreignOrg } = await seed(
-    urls.migrate,
+  const {
+    db: app,
+    sql: cash,
     epoch,
-    password ? { passwordHash: await hashPassword(password) } : {},
-  )
-  const cash = new Client({ connectionString: urls.migrate })
-  await cash.connect()
-  resources.defer(() => cash.end())
+    urls,
+    fixture,
+    worker: openWorker,
+    copy,
+    call,
+  } = await installation(resources, 'cloud', password)
+  const { org, a, owner, foreignOrg } = fixture
   await cash.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const app = await openDatabase({ url: urls.app, role: 'app', policy, epoch, serviceMode })
-  resources.defer(() => app.close())
-  const worker = await openDatabase({ url: urls.worker, role: 'worker', policy, epoch, serviceMode })
-  resources.defer(() => worker.close())
+  const worker = await openWorker()
   const origin = 'https://cloud.example.org'
   const account = { login: 'measure@example.org', password: randomUUID() }
   const card = {
@@ -82,6 +73,8 @@ export async function cloudFixture(resources: AsyncDisposableStack, password?: s
     )
   return {
     urls,
+    call,
+    copy,
     payment,
     app,
     worker,
@@ -92,6 +85,10 @@ export async function cloudFixture(resources: AsyncDisposableStack, password?: s
     owner,
     a,
     foreignOrg,
+    // Owner of the foreign organization, without any right here.
+    other: fixture.other,
+    editor: fixture.editor,
+    reader: fixture.reader,
     epoch,
     profile,
     bank,

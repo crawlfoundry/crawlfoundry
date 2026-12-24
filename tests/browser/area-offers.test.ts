@@ -31,7 +31,6 @@ await test('local tracking confirms only a current preview and asks again on res
     if (body.action === 'activate' || body.action === 'resume') confirmed.push(body.offerId)
   })
   await page.goto(site.origin + '/#/gebiet?site=' + site.fixture.a)
-  await page.reload()
   await click('Messung planen')
   await dialog.getByLabel('Standort').fill('Berlin Mitte')
   await dialog.getByRole('textbox', { name: /Keywords/ }).fill('gärtnerei')

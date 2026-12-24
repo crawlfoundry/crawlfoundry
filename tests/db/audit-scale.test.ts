@@ -9,6 +9,7 @@ import { hostConnections, type FetchPage } from '@crawlfoundry/contracts/fetch'
 import { samples } from '@crawlfoundry/worker/sample'
 import { setup, type TestSystem } from '../setup.ts'
 import { publicRun } from './audit-public-run.ts'
+import { articlePage } from './article-page.ts'
 
 // Synthetic pages only. The fetch adapter never opens a connection.
 function site(size: number) {
@@ -24,32 +25,7 @@ function site(size: number) {
       requested.push(path)
       hook(requested.length)
     }
-    const n = path === '/' ? 0 : Number(path.split('/')[2])
-    if (path !== '/' && !(n >= 1 && n <= size))
-      return Promise.resolve({ ok: true, path, status: 404, html: '', redirects: 0 })
-    const links = [1, 2, 3, 7]
-      .map((step) => n + step)
-      .filter((next) => next <= size)
-      .map((next) => '<a href="/artikel/' + next + '">Artikel ' + next + ' lesen</a>')
-      .join('')
-    return Promise.resolve({
-      ok: true,
-      path,
-      status: 200,
-      redirects: 0,
-      html:
-        '<html lang="de"><title>Gartenpflege Teil ' +
-        n +
-        '</title><meta name="description" content="Tipps zur Gartenpflege, Teil ' +
-        n +
-        '"><h1>Gartenpflege ' +
-        n +
-        '</h1><nav><a href="/">Start</a><a href="/artikel/1">Erster Artikel</a></nav><main><p>' +
-        'Rasen, Beete und Hecken brauchen im Jahr unterschiedliche Pflege. '.repeat(20) +
-        '</p>' +
-        links +
-        '</main><footer><a href="/">Impressum</a></footer></html>',
-    })
+    return articlePage(path, size, 'navigation')
   }
   return {
     fetch,

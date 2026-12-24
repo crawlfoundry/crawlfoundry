@@ -12,6 +12,7 @@ import {
   fromPath,
   pathTable,
   readLegacyHash,
+  routeAt,
   toPath,
   type AddressBook,
   type NumberKind,
@@ -64,12 +65,25 @@ const samples: [Route, Search][] = [
   ['/dashboard', { ansicht: 'services' }],
   ['/organisation/neu', {}],
   ['/einladung', {}],
+  ['/passwort', {}],
+  ['/adresse', {}],
   ['/oauth/authorize', {}],
+  ['/verbinden', { entry: work }],
   ['/konto', {}],
   ['/konto', { s: 'notifications' }],
+  ['/konto', { s: 'security' }],
   ['/betreiber', {}],
+  ['/betreiber', { s: 'providers' }],
+  ['/betreiber', { s: 'connect' }],
+  ['/betreiber', { s: 'system' }],
+  ['/betreiber', { s: 'users' }],
+  ['/betreiber', { s: 'users', entry: 'Zk3v9QpLw2XsT7bNc1RfYh8GdM4JaE6u' }],
+  ['/betreiber', { s: 'users', entry: work }],
+  ['/betreiber', { s: 'organizations' }],
+  ['/betreiber', { s: 'payments' }],
   ['/tools', {}],
   ['/tools', { tool: 'keywords' }],
+  ['/tools', { org, check: 17 }],
   ['/org', { org }],
   ['/organisation', { org }],
   ['/org/kunden', { org }],
@@ -79,6 +93,7 @@ const samples: [Route, Search][] = [
   ['/org/berichte', { org }],
   ['/org/einstellungen', { org }],
   ['/org/einstellungen', { org, s: 'connections' }],
+  ['/org/einstellungen', { org, s: 'connect' }],
   ['/lauf', { site, job }],
   ['/audit', { site, ansicht: 'automation' }],
   ['/uebersicht', { site }],
@@ -185,9 +200,27 @@ await test('each path reads back to the same view', () => {
     // The schedules of one website read back as the website filter of the organization.
     // Without the organization directory the same address opens the single organization view.
     assert.equal(back.state.route, route === '/organisation' ? '/org' : route, href)
+    // The form of an address already tells its screen. All organization pages share one, and
+    // the schedules of one website need the query to differ from those of the organization.
+    const early = url.pathname.endsWith('/schedules') ? '/dashboard' : back.state.route
+    assert.equal(routeAt(url.pathname), early.startsWith('/org/') ? '/org' : early, href)
     for (const [key, value] of Object.entries(expected))
       if (key !== 'org' || !('site' in expected))
         assert.equal((back.state.search as Record<string, unknown>)[key], value, href + ' ' + key)
+  }
+})
+
+await test('an address without a view has no screen either', () => {
+  for (const path of [
+    '/unknown',
+    '/constructor',
+    '/toString',
+    '/__proto__',
+    '/connect/17',
+    '/o/agentur/w/kunde-de/nirgends',
+  ]) {
+    assert.equal(routeAt(path), undefined, path)
+    assert.equal(fromPath(path, new URLSearchParams(), book()).state, undefined, path)
   }
 })
 
@@ -219,7 +252,9 @@ await test('readable paths carry slugs and numbers instead of UUIDs', () => {
     const { href } = toPath(route, searchSchema.parse(search), book())
     const path = href.split('?')[0] ?? ''
     // A page address keeps its URL ID after "~": pages have no number of their own.
-    assert.doesNotMatch(path.replace(/\/~[0-9a-f-]{36}/, ''), uuid, href)
+    // A connect request comes from another installation and has no number (ADR 0010).
+    const readable = route === '/verbinden' ? path.replace(/^\/connect\/[0-9a-f-]{36}$/, '') : path
+    assert.doesNotMatch(readable.replace(/\/~[0-9a-f-]{36}/, ''), uuid, href)
     assert.doesNotMatch(href.split('?')[1] ?? '', uuid, href)
   }
   assert.equal(

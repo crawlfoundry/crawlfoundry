@@ -7,6 +7,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
+import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { operatorReasons } from '@crawlfoundry/contracts/reasons'
 import { noticeOperator } from '@crawlfoundry/core/worker'
@@ -15,6 +16,7 @@ import { setup, type TestSystem } from '../setup.ts'
 const hex = () => createHash('sha256').update(randomUUID()).digest('hex')
 const checks = [
   { table: 'jobs.market_order', name: 'market_failure', values: MarketFailure.options },
+  { table: 'jobs.keyword_order', name: 'keyword_failure', values: KeywordFailure.options },
   { table: 'app.mail_outbox', name: 'mail_outbox_bound', values: MailFailure.options },
 ]
 

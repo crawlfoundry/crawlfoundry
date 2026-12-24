@@ -25,3 +25,26 @@ export function invoiceJson(raw: string) {
     return value
   })
 }
+
+const status = z.int().min(10000).max(60000)
+const fault = z.looseObject({
+  status_code: status,
+  cost: DecimalAmount,
+  tasks: z.array(z.looseObject({ status_code: status, cost: DecimalAmount })).nullish(),
+})
+// The supplier failed itself (5xxxx) and stated a cost of zero for everything.
+// Only then is a new attempt certainly no second purchase. A missing or
+// unreadable cost is no proof.
+export function unbilledFault(raw: string) {
+  let value: unknown
+  try {
+    value = invoiceJson(raw)
+  } catch {
+    return false
+  }
+  const { data } = fault.safeParse(value)
+  if (!data || units(data.cost) !== 0n) return false
+  return data.tasks?.length
+    ? data.tasks.every((task) => task.status_code >= 50000 && units(task.cost) === 0n)
+    : data.status_code >= 50000
+}

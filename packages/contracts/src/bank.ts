@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { DecimalAmount } from './order-money.ts'
 
 export const bankHash = z.string().regex(/^[0-9a-f]{64}$/)
 const id = z.uuid().toLowerCase()
@@ -40,7 +41,6 @@ function validBankReceipt(v: z.infer<typeof BankEntry>) {
     v.grossCents === v.netCents + v.taxCents &&
     (v.kind === 'payment') === (v.paymentId === v.id) &&
     (v.kind === 'payment') === (v.basis === 'payment') &&
-    !(v.channel === 'connect' && v.kind === 'payment') &&
     (v.kind === 'refund' || v.kind === 'chargeback') === (v.cumulativeGrossCents !== undefined)
   )
 }
@@ -51,7 +51,9 @@ const signedEntry = BankEntry.extend({ bankReference: bankHash, evidenceHash: ba
 export const BankCommand = z.strictObject({
   action: z.literal('record-payment'),
   ...confirmed,
-  entry: signedEntry.refine(validBankReceipt),
+  entry: signedEntry.refine(
+    (v) => validBankReceipt(v) && !(v.channel === 'connect' && v.kind === 'payment'),
+  ),
 })
 export const cloudApproval = z.strictObject({
   ...bankScope,
@@ -84,6 +86,48 @@ export const CreditCloud = z.strictObject({
   entry: signedEntry
     .extend({ channel: z.literal('cloud'), kind: z.literal('payment') })
     .refine(validBankReceipt),
+})
+export const CreditConnect = z.strictObject({
+  action: z.literal('credit-connect-payment'),
+  ...confirmed,
+  grant: id,
+  entry: signedEntry
+    .extend({
+      channel: z.literal('connect'),
+      kind: z.literal('payment'),
+      agreement: id,
+      linked: z.null(),
+    })
+    .refine(validBankReceipt),
+})
+const invoiceScope = { organization: id, workspace: id, epoch: id, priceVersion: z.int().min(2) }
+const invoicePosting = {
+  ...confirmed,
+  evidenceHash: bankHash,
+  postedAtMs: z.int().positive(),
+  supplierTask: z.guid().toLowerCase(),
+  supplierTag: bankHash,
+  costUsd: DecimalAmount,
+  actualCents: amount,
+}
+export const connectInvoiceScope = { ...invoiceScope, accountHash: bankHash, agreement: id }
+export const ReconcileConnect = z.strictObject({
+  action: z.literal('reconcile-connect'),
+  ...invoicePosting,
+  ...connectInvoiceScope,
+  grant: id,
+  requestHash: bankHash,
+})
+export const cloudInvoiceScope = { ...invoiceScope, order: id, accountId: id }
+export const ReconcileCloud = z.strictObject({
+  action: z.literal('reconcile-cloud'),
+  ...invoicePosting,
+  ...cloudInvoiceScope,
+  requests: z.array(bankHash).min(1).max(2),
+  supplierTask: invoicePosting.supplierTask.refine(
+    (id) => id !== '00000000-0000-0000-0000-000000000000',
+  ),
+  eurPerUsd: DecimalAmount,
 })
 export const StatementCommand = z
   .strictObject({

@@ -60,7 +60,7 @@ export const fanoutStandard = [
   },
   {
     label: VISIBILITY_MODEL_DEFAULTS.gemini.label,
-    model: 'google/' + VISIBILITY_MODEL_DEFAULTS.gemini.defaultModel,
+    model: 'google/gemini-3.8-flash',
   },
 ] as const
 const isStandard = (provider: string, model: string) =>

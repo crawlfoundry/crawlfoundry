@@ -55,7 +55,7 @@ jobs:
           node tools/inspect-source.mjs
           corepack pnpm install --frozen-lockfile
           unset CF_RELEASE_PUBLIC_KEY CF_RELEASE_EVIDENCE CF_PREDECESSOR_DIST CF_PREDECESSOR_EVIDENCE
-          node --test tests/fast/release.test.ts tests/fast/release-update.test.ts tests/fast/check-update.test.ts tests/fast/update-channel.test.ts tests/fast/update-source.test.ts
+          node --test tests/fast/release.test.ts tests/fast/release-update.test.ts tests/fast/check-update.test.ts tests/fast/update-channel.test.ts tests/fast/update-admission.test.ts tests/fast/update-source.test.ts
       - name: Rebuild release
         run: corepack pnpm package
       - name: Create offline signing request
@@ -68,12 +68,33 @@ jobs:
         run: node tools/release-update.ts verify "$RUNNER_TEMP/channel" "$SEQUENCE" "$EXPIRY" "$CF_INPUT/stable.sig"
       - name: Require a manual channel when the proxy lab is not selected
         if: inputs.phase == 'verify' && !inputs.proxy_lab
+        env:
+          CF_RELEASE_PUBLICATION: ${{ runner.temp }}/publication
         run: corepack pnpm test:release --manual-channel "$RUNNER_TEMP/channel"
       - name: Require signed channel installation through Caddy and Nginx
         if: inputs.phase == 'verify' && inputs.proxy_lab
         env:
           CF_ISOLATED_INSTALL_TEST: 'yes'
+          CF_RELEASE_PUBLICATION: ${{ runner.temp }}/publication
         run: corepack pnpm test:release --channel "$RUNNER_TEMP/channel"
+      - name: Prepare the verified package for manual installation and intermediate upgrades
+        if: inputs.phase == 'verify'
+        run: node tools/release-operator.ts "$RUNNER_TEMP/channel" "$RUNNER_TEMP/operator"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.phase == 'verify'
+        with:
+          name: operator-${{ github.sha }}
+          path: ${{ runner.temp }}/operator/crawlfoundry-*-operator.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: inputs.phase == 'verify'
+        with:
+          name: publication-${{ github.sha }}
+          path: ${{ runner.temp }}/publication/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: stable-${{ inputs.phase }}-${{ github.sha }}

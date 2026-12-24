@@ -1,15 +1,21 @@
+import { operatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
 import { signedRelease } from './attestation.ts'
 import { sourceDigest } from './hash.ts'
 import { spawnSync, type SpawnSyncOptionsWithStringEncoding } from 'node:child_process'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { pinnedImage, pinnedReference, Release, Upstream } from './manifest.ts'
+import type { z } from 'zod'
+import { pinnedImage, pinnedReference, Published, Release, Upstream, upgradeFrom } from './manifest.ts'
 export { Release } from './manifest.ts'
 
 export const templates = join(import.meta.dirname, 'templates')
 const images = join(import.meta.dirname, 'images')
 const base = Upstream.parse(JSON.parse(readFileSync(join(templates, 'images.json'), 'utf8')))
 export const release = Release.parse(JSON.parse(readFileSync(join(images, 'release.json'), 'utf8')))
+// Present in the published installer image only.
+const lock = join(images, 'published.json')
+const published = existsSync(lock) ? Published.parse(JSON.parse(readFileSync(lock, 'utf8'))) : undefined
+const platforms: string[] = published?.platforms ?? ['linux/amd64']
 
 if (release.migrations.length !== release.schema) throw new Error('Incomplete schema manifest')
 export function supports(version: string, schema: number) {
@@ -21,9 +27,35 @@ export function supports(version: string, schema: number) {
 export const cleanEnv = Object.fromEntries(
   Object.entries(process.env).filter(([key]) => !key.startsWith('CF_') && !key.startsWith('COMPOSE_')),
 )
+const operatorHints = new Map<string, string>([
+  [
+    operatorRefusal.pairing,
+    'Check the statement account and agreement against the fresh Connect pairing. Verify source retirement, recovery and the statement period.',
+  ],
+  [
+    operatorRefusal.statement,
+    'Compare the complete statement with the original Connect book, including amounts, refunds and chargebacks.',
+  ],
+  [operatorRefusal.recovery, 'Check the installation and complete recovery before continuing.'],
+  [
+    operatorRefusal.review,
+    'Reconcile outstanding orders, reservations and conflicting records before retrying.',
+  ],
+  [
+    operatorRefusal.unknown,
+    'Check the command, operator permissions, database version and recovery state.',
+  ],
+])
+
 export function execute(
   args: string[],
-  options: { cwd?: string; input?: string | Buffer; optional?: boolean; wait?: number } = {},
+  options: {
+    cwd?: string
+    input?: string | Buffer
+    optional?: boolean
+    wait?: number
+    failure?: string
+  } = {},
 ) {
   const settings: SpawnSyncOptionsWithStringEncoding = {
     encoding: 'utf8',
@@ -36,11 +68,32 @@ export function execute(
   if (options.cwd) settings.cwd = options.cwd
   const result = spawnSync('docker', args, settings)
   if (result.status !== 0) {
+    if (result.error && 'code' in result.error && result.error.code === 'ENOENT')
+      throw new Error(
+        'Docker was not found. Install Docker Desktop, or Docker Engine with the Compose plugin ' +
+          '(https://docs.docker.com/get-started/get-docker/), and open a new terminal.',
+      )
     if (options.optional) return ''
+    if (
+      args[0] === 'run' &&
+      args.at(-1) === 'src/operator.mjs' &&
+      result.status === 1 &&
+      !result.error &&
+      !result.signal &&
+      result.stdout === ''
+    ) {
+      const hint = operatorHints.get(result.stderr)
+      if (hint) throw new Error('Local operation refused. ' + hint)
+    }
+    if (result.stderr?.includes('all predefined address pools have been fully subnetted'))
+      throw new Error(
+        'Docker has no free network ranges. Check unused networks or assign a non-overlapping address pool, then repeat the command.',
+      )
     throw new Error(
-      'Docker ' +
-        (args[0] ?? 'operation') +
-        ' failed. Verify the local daemon, version and service health.',
+      options.failure ??
+        'Docker ' +
+          (args[0] ?? 'operation') +
+          ' failed. Verify the local daemon, version and service health.',
     )
   }
   return result.stdout.trim()
@@ -50,9 +103,22 @@ export function localEngine() {
     throw new Error('A local Docker engine is required')
   const endpoint = execute(['context', 'inspect', '--format', '{{.Endpoints.docker.Host}}'])
   if (!/^(unix|npipe):\/\//.test(endpoint)) throw new Error('Switch to a local Docker context')
-  const details = execute(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'])
-  if (details !== 'linux/amd64') throw new Error('A Linux amd64 Docker engine is required')
-  execute(['compose', 'version', '--short'])
+  const details = execute(['version', '--format', '{{.Server.Os}}/{{.Server.Arch}}'], {
+    failure:
+      'The Docker engine does not answer. Start Docker Desktop, or on Linux start the docker ' +
+      'service and check that this account may use it. Then repeat the command.',
+  })
+  if (!platforms.includes(details))
+    throw new Error(
+      'This package supports ' +
+        platforms.join(' and ') +
+        '. The Docker engine reports ' +
+        details +
+        '.',
+    )
+  execute(['compose', 'version', '--short'], {
+    failure: 'Docker Compose is missing. Install the Compose plugin and repeat the command.',
+  })
 }
 const inspect = (name: string) =>
   execute(['image', 'inspect', '--format', '{{.Id}}', name], { optional: true })
@@ -65,6 +131,14 @@ export function runningImage(id: string, reference: string) {
       expected + ' true'
   )
 }
+// A vault accepts only the database engine bundled with the matching controller.
+export function postgresImageId(ref: string) {
+  const id = inspect(ref)
+  if (!base.postgres || !pinnedImage(base.postgres, id))
+    throw new Error('Use the pinned PostgreSQL image')
+  return id
+}
+
 export function localTag(name: string) {
   const info = base[name]
   if (!info) throw new Error('Missing pinned image')
@@ -97,6 +171,8 @@ function baseImage(name: string, offline: boolean) {
 
 export function trackingImage(offline: boolean) {
   const info = base.umami
+  if (execute(['version', '--format', '{{.Server.Arch}}']) !== 'amd64')
+    throw new Error('Internal tracking currently requires an amd64 Docker engine')
   if (info?.image !== 'ghcr.io/umami-software/umami:3.5.1') throw new Error('Wrong tracking version')
   const tag = baseImage('umami', offline)
   if (
@@ -136,6 +212,35 @@ function buildContext(dir: string) {
   return packed.stdout
 }
 
+const repository = (ref: string) => ref.slice(0, ref.lastIndexOf('/'))
+// An installation from published images continues with the same publisher only.
+export const samePublisher = (ref: string) =>
+  !!published && repository(ref) === repository(published.images.app)
+
+// The verified installer image names every other image by digest, so Docker
+// itself rejects any other content. Compose downloads all of them in parallel.
+function publishedImages(refs: z.infer<typeof Published>['images'], offline: boolean, mode: string) {
+  const names = (Object.keys(refs) as (keyof typeof refs)[]).filter(
+    (name) => name !== 'caddy' || mode === 'caddy',
+  )
+  const present = () =>
+    execute(['image', 'inspect', '--format', '{{.Id}}', ...names.map((name) => refs[name])], {
+      optional: true,
+    })
+  if (!present()) {
+    if (offline) throw new Error('Load all images of this release before an offline installation')
+    console.log('Downloading images')
+    const services = Object.fromEntries(names.map((name) => [name, { image: refs[name] }]))
+    execute(['compose', '--project-name', 'crawlfoundry-images', '-f', '-', 'pull', '--quiet'], {
+      input: JSON.stringify({ services }),
+      wait: 1800000,
+      failure: 'The images could not be downloaded. Check the connection and repeat the command.',
+    })
+    if (!present()) throw new Error('Incomplete image download')
+  }
+  return Object.fromEntries(names.map((name) => ['CF_' + name.toUpperCase() + '_IMAGE', refs[name]]))
+}
+
 export function buildImages(offline: boolean, mode: 'caddy' | 'nginx', previous?: string) {
   if (sourceDigest(join(images, 'app', 'web')) !== release.web) throw new Error('Web build mismatch')
   const proof = process.env.CF_RELEASE_EVIDENCE
@@ -143,14 +248,7 @@ export function buildImages(offline: boolean, mode: 'caddy' | 'nginx', previous?
   if (proof !== undefined || key !== undefined) {
     if (!proof || !key) throw new Error('Provide both a release record and an independent public key')
     const data = signedRelease(proof, key, import.meta.dirname, release)
-    if (
-      previous !== undefined &&
-      (data.previousVersion !== previous ||
-        data.version.localeCompare(previous, 'en', { numeric: true }) <= 0 ||
-        !release.predecessors.some(
-          (p) => p.version === previous && !p.fixture && p.webCompatible && p.schema <= release.schema,
-        ))
-    )
+    if (previous !== undefined && (data.previousVersion !== previous || !upgradeFrom(release, previous)))
       throw new Error('Require signed upgrade evidence for the installed version')
     const pinned: Record<string, string> = {}
     for (const name of ['app', 'worker', 'browser', 'postgres', 'valkey', 'proxy'] as const) {
@@ -182,6 +280,7 @@ export function buildImages(offline: boolean, mode: 'caddy' | 'nginx', previous?
     }
     return pinned
   }
+  if (published) return publishedImages(published.images, offline, mode)
   console.warn('Using a local source build without a signed release record.')
   const pinned: Record<string, string> = {}
   for (const service of ['postgres', 'valkey', ...(mode === 'caddy' ? ['caddy'] : [])]) {
@@ -215,8 +314,8 @@ export function buildImages(offline: boolean, mode: 'caddy' | 'nginx', previous?
         ],
         { input: buildContext(dir), wait: 900000 },
       )
+      if (fingerprint() !== checksum) throw new Error('Unverified image ' + name)
     }
-    if (fingerprint() !== checksum) throw new Error('Unverified image ' + name)
     pinned['CF_' + name.toUpperCase() + '_IMAGE'] = tag
   }
   return pinned

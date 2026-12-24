@@ -1,6 +1,6 @@
 export const researchMessages = {
   researchGroup: ['Recherche', 'Research'],
-  siteGroup: ['Meine Website', 'My website'],
+  siteGroup: ['Diese Website', 'This website'],
   tools: ['Werkzeuge', 'Tools'],
   keywordResearch: ['Keyword-Recherche', 'Keyword research'],
   keywordLibrary: ['Keyword-Datenbank', 'Keyword database'],
@@ -166,18 +166,86 @@ export const researchMessages = {
   kwCsv: ['CSV auswählen', 'Choose CSV'],
   kwPaste: ['Begriffe einfügen', 'Paste keywords'],
   kwCsvHelp: [
-    'Bis zu 200 Zeilen. Die erste Zeile enthält keyword und optional topic, volume, difficulty, competition, cpc_minor, currency, intent, date, trend. Für Messwerte ist ein Datum erforderlich.',
-    'Up to 200 rows. The first row contains keyword and optionally topic, volume, difficulty, competition, cpc_minor, currency, intent, date, trend. Metrics require a date.',
+    'Bis zu {max} Zeilen. Welche Spalte was enthält, legst du unten fest.',
+    'Up to {max} rows. Choose below what each column contains.',
   ],
-  kwCsvHint: [
-    'Datumsformat JJJJ-MM-TT. Gib Klickpreise in Cent und den Trend als Monat=Wert an, getrennt durch Leerzeichen.',
-    'Use dates in YYYY-MM-DD format, costs per click in minor units and monthly trends as month=value pairs separated by spaces.',
+  kwInputHelp: [
+    'Bis zu {max} Keywords, eins je Zeile. Zellen aus Excel oder Google Tabellen kannst du direkt einfügen.',
+    'Up to {max} keywords, one per line. You can paste cells from Excel or Google Sheets.',
+  ],
+  kwFileProblem: [
+    'Diese Datei lässt sich nicht lesen. Möglich sind CSV und TSV bis {size} KB.',
+    'This file cannot be read. Use CSV or TSV up to {size} KB.',
+  ],
+  kwTooMany: [
+    'Ein Import fasst {max} Keywords, hier sind es {count}. Teile die Liste auf.',
+    'An import holds {max} keywords, this list has {count}. Split the list.',
+  ],
+  kwColumns: ['Spalten zuordnen', 'Match columns'],
+  kwColumnsMore: ['Weitere Spalten zuordnen', 'Match more columns'],
+  kwColumnsHint: [
+    'Kennzahlen brauchen ein Datum. Ein Verlauf steht als Monat=Wert, getrennt durch Leerzeichen, zum Beispiel 2026-01=300 2026-02=320.',
+    'Metrics need a date. A trend lists month=value pairs separated by spaces, for example 2026-01=300 2026-02=320.',
+  ],
+  kwFirstRow: ['Erste Zeile enthält Spaltennamen', 'First row contains column names'],
+  kwColumn: ['Spalte {number}', 'Column {number}'],
+  kwColumnPick: ['Spalte wählen', 'Choose a column'],
+  kwColumnNone: ['Nicht übernehmen', 'Leave out'],
+  kwColumnKeyword: ['Keyword', 'Keyword'],
+  kwColumnDate: ['Datum', 'Date'],
+  kwDataDay: ['Stand der Kennzahlen', 'Date of the metrics'],
+  kwDataDayMissing: ['Gib an, von wann die Kennzahlen sind.', 'Enter the date these metrics are from.'],
+  kwRefused: [
+    '{count, plural, one {Eine Zeile wird nicht importiert} other {# Zeilen werden nicht importiert}}',
+    '{count, plural, one {One row is not imported} other {# rows are not imported}}',
+  ],
+  kwRefusedRow: [
+    'Zeile {line} · {field} nicht lesbar: {value}',
+    'Row {line} · cannot read {field}: {value}',
+  ],
+  kwRefusedLong: [
+    'Zeile {line} · {field} hat mehr als {max} Zeichen: {value}',
+    'Row {line} · {field} has more than {max} characters: {value}',
+  ],
+  kwRefusedEmpty: ['Zeile {line} · {field} fehlt', 'Row {line} · {field} is missing'],
+  kwDuplicates: [
+    '{count, plural, one {Eine doppelte Zeile, die erste zählt} other {# doppelte Zeilen, jeweils die erste zählt}}',
+    '{count, plural, one {One duplicate row, the first one counts} other {# duplicate rows, the first of each counts}}',
+  ],
+  kwDuplicateRow: [
+    'Zeile {line} · {text} steht schon in Zeile {first}',
+    'Row {line} · {text} is already in row {first}',
+  ],
+  kwMoreRows: ['und {count} weitere', 'and {count} more'],
+  kwRowsExport: ['Liste herunterladen', 'Download list'],
+  kwRowsReason: ['Grund', 'Reason'],
+  kwRowsLine: ['Zeile', 'Row'],
+  kwImportDone: ['Fertig', 'Done'],
+  kwLeftConflict: [
+    'Für dieses Datum sind andere oder neuere Kennzahlen gespeichert.',
+    'Other or newer metrics are already stored for this date.',
+  ],
+  kwLeftLimit: [
+    'Das Keyword ist schon in der höchsten Zahl an Listen oder Tags.',
+    'The keyword already has the maximum number of lists or tags.',
+  ],
+  kwLeftInvalid: ['Das Datum passt nicht zu den Kennzahlen.', 'The date does not fit the metrics.'],
+  kwProgress: ['{done} von {total} Keywords verarbeitet', '{done} of {total} keywords processed'],
+  kwPauseImport: ['Anhalten', 'Stop'],
+  kwResumeImport: ['Fortsetzen', 'Continue'],
+  kwImportRest: [
+    'Verarbeitete Keywords sind gespeichert. Fortsetzen oder ein neuer Import derselben Liste ergänzt nur den Rest.',
+    'Processed keywords are saved. Continuing or importing the same list again only adds the rest.',
+  ],
+  kwCheckFailed: [
+    'Der Abgleich mit der Datenbank ist gerade nicht möglich. Vorhandene Keywords werden trotzdem nicht doppelt angelegt.',
+    'The database cannot be checked right now. Existing keywords are still never added twice.',
   ],
   kwCsvOnly: ['CSV-Import', 'CSV import'],
   kwPreview: ['Vorschau', 'Preview'],
   kwRecordCount: [
-    '{count} Begriffe · doppelte Einträge werden zusammengeführt',
-    '{count} terms · duplicate entries are merged',
+    '{count, plural, one {# Keyword} other {# Keywords}}',
+    '{count, plural, one {# keyword} other {# keywords}}',
   ],
   kwInvalid: [
     'Überprüfe die Eingabe. Verwende höchstens 200 gültige Zeilen und eine Datei bis 512 KB.',
@@ -241,4 +309,4 @@ export const researchMessages = {
   kwInfo: ['Informationen zur Herkunft', 'About the source'],
   kwAllHistory: ['Gesamter Verlauf ({n})', 'Full history ({n})'],
   kwPeriodHistory: ['Nur gewählter Zeitraum', 'Selected period only'],
-} as const
+} satisfies Record<string, readonly [string, string]>

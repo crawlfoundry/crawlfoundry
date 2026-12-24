@@ -1,7 +1,11 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Readable } from 'node:stream'
 import { Client } from 'pg'
-import { issueCode } from '@crawlfoundry/database/operator'
+import { issueCode, maintain, Maintenance } from '@crawlfoundry/database/operator'
+import { UpdateNotice } from '@crawlfoundry/contracts/update-notice'
+import { readOperatorInput } from '../../apps/server/src/operator-input.ts'
+import { operatorInput } from '../../deploy/receipts.ts'
 import { openDatabase, installation } from '@crawlfoundry/database'
 import { policy, digest } from '@crawlfoundry/core'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
@@ -75,6 +79,90 @@ await test('an empty installation can be claimed once with a live local ticket a
     assert.equal((await fetch(root + '/operator')).status, 401)
     const diagnosticRequest = () =>
       fetch(root + '/operator', { headers: { cookie, 'X-Crawl-Diagnostics': '1' } })
+    const requestPreview = () =>
+      fetch(root + '/operator', {
+        headers: { cookie, 'X-Crawl-Diagnostics': '1', 'X-Crawl-Update-Preview': '1' },
+      })
+    const preview = async () => OperatorDiagnostics.parse(await (await requestPreview()).json()).update
+    assert.equal(await preview(), undefined)
+    const current = (await status()).release
+    const target = '999.0.0'
+    const checkedAt = Date.now()
+    const lists = {
+      fixes: [],
+      security: [],
+      breaking: [],
+      steps: ['Review'],
+      features: ['A'.repeat(500)],
+    }
+    const notice = UpdateNotice.parse({
+      current,
+      checkedAt,
+      target,
+      sequence: 1,
+      expiresAt: checkedAt + 86400000 * 2,
+      status: 'available',
+      schema: 1,
+      targetSchema: 2,
+      notes: {
+        version: target,
+        automation: 'manual',
+        downtimeMinutes: 12,
+        published: '2025-01-01',
+        en: lists,
+        de: { ...lists, steps: ['Prüfen'], features: Array.from({ length: 10 }, () => 'Ä'.repeat(500)) },
+      },
+    })
+    const wire = operatorInput({ action: 'update-notice', notice })
+    assert.ok(wire.length > 4096)
+    const cmd = Maintenance.parse(
+      await readOperatorInput(Readable.from([wire.slice(0, 8), wire.slice(8, 4097), wire.slice(4097)])),
+    )
+    await assert.rejects(maintain(t.urls.app, t.epoch, cmd), /migration role/)
+    await assert.rejects(maintain(t.urls.migrate, crypto.randomUUID(), cmd), /Epoch mismatch/)
+    const save = () => maintain(t.urls.migrate, t.epoch, cmd)
+    await save()
+    await save()
+    assert.deepEqual(await preview(), notice)
+    // Owning this organization alone grants no installation diagnostics.
+    await admin.query('UPDATE app.installation SET operator_id=NULL')
+    assert.equal(Dashboard.parse(await (await get('/dashboard')).json()).sites.length, 1)
+    assert.equal((await requestPreview()).status, 404)
+    await admin.query('UPDATE app.installation SET operator_id=(SELECT id FROM auth."user")')
+    assert.equal((await requestPreview()).headers.get('cache-control'), 'private, no-store')
+    assert.equal(OperatorDiagnostics.parse(await (await get('/operator')).json()).update, undefined)
+    assert.equal(OperatorDiagnostics.parse(await (await diagnosticRequest()).json()).update, undefined)
+    assert.equal(
+      (
+        await admin.query(
+          "SELECT 1 FROM app.update_notice WHERE NOT has_table_privilege('cf_app','app.update_notice','SELECT')",
+        )
+      ).rowCount,
+      1,
+    )
+    await admin.query('UPDATE app.update_notice SET epoch=$1', [crypto.randomUUID()])
+    assert.equal(await preview(), undefined)
+    await save()
+    await admin.query(
+      "UPDATE app.update_notice SET value=value || jsonb_build_object('current','999.0.0')",
+    )
+    assert.equal(await preview(), undefined)
+    await save()
+    for (const patch of [{ expiresAt: checkedAt }, { checkedAt: checkedAt - 86400000 }]) {
+      await admin.query('UPDATE app.update_notice SET value=value || $1::jsonb', [JSON.stringify(patch)])
+      assert.deepEqual(await preview(), {
+        current,
+        checkedAt,
+        status: 'unknown',
+        reason: 'stale',
+        ...('checkedAt' in patch && { checkedAt: patch.checkedAt }),
+      })
+      await save()
+    }
+    const failed = { current, checkedAt: Date.now(), status: 'unknown', reason: 'unverified' } as const
+    await maintain(t.urls.migrate, t.epoch, { action: 'update-notice', notice: failed })
+    assert.deepEqual(await preview(), failed)
+    await assert.rejects(save(), /preview unavailable/)
     const diagnostic = async () =>
       OperatorDiagnostics.parse(await (await diagnosticRequest()).json()).diagnostics
     await installation.heartbeat(worker, true, true)
@@ -116,8 +204,10 @@ await test('an empty installation can be claimed once with a live local ticket a
     assert.equal(recovered.verifiedAt, null)
     await admin.query('UPDATE app.membership SET active=false')
     assert.equal((await get('/operator')).status, 200)
+    assert.deepEqual(await preview(), failed)
     await admin.query('UPDATE app.installation SET operator_id=NULL')
     assert.equal((await get('/operator')).status, 404)
+    assert.equal((await requestPreview()).status, 404)
     assert.equal((await diagnosticRequest()).status, 404)
     const login = await post('/login', { email: owner.email, password: owner.password })
     assert.equal(login.status, 200)

@@ -11,6 +11,7 @@ import { standard } from '../setup.ts'
 import { migrationCatalog, migrationStartData } from './migration-catalog.ts'
 
 await test('restore a populated predecessor, quarantine authorization and jobs, migrate twice and reauthorize explicitly', async () => {
+  // Upgrades grant to cf_agent once the role exists, new installations get it after the migration.
   await using pg = await disposablePostgres()
   const old = await pg.create()
   await migrate(old.urls.migrate, old.epoch, policy, { baseline: true })
@@ -85,6 +86,8 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
           'billing.compute_price',
           'billing.limit_default',
           'cf_schema.change',
+          // An unused identity sequence, which always has its start value.
+          'jobs.computer_call_seq_seq',
           'pgboss.queue',
           'pgboss.version',
         ],

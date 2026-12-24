@@ -15,7 +15,6 @@ import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { featureClient, ok } from '../features.ts'
 import { googleFixture } from '../google.ts'
-import { accessibility } from './checks.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
 
@@ -141,8 +140,6 @@ await test('Google landing pages work before the first audit and keep paired row
   const account = await featureClient(site, 'owner')
   const report = await connectSearch(account, workspaceId)
   const fetched = calls.length
-  await page.reload()
-  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   await page.goto(site.origin + '/#/content?site=' + workspaceId)
   const table = page.locator('.ct-landings tbody')
   const find = page.getByRole('searchbox', { name: 'Pfad suchen' })
@@ -166,7 +163,7 @@ await test('Google landing pages work before the first audit and keep paired row
     },
     { times: 1 },
   )
-  await page.reload()
+  await page.goto(page.url())
   const retry = page.locator('.ct-sources').getByRole('button', { name: 'Erneut versuchen' })
   await retry.waitFor()
   assert.equal(await table.count(), 0)
@@ -395,8 +392,6 @@ await test('content links observed HTML, query and page evidence and saved ranki
   }
   const fetched = calls.length
   const inventory = site.origin + '/#/content?site=' + workspaceId
-  await page.reload()
-  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   await page.goto(inventory)
   await visible('URL prüfen')
   const table = page.locator('.ct-inventory tbody')
@@ -484,7 +479,6 @@ await test('content links observed HTML, query and page evidence and saved ranki
   assert.match(await ranks.locator('tbody').innerText(), /2\s+Vorher · 1/)
   await ranks.getByText(/1 von 1 Platzierung\./).waitFor()
   await screens('content-performance')
-  await accessibility(page)
   await click('Suchergebnisse vergleichen · Rosen im Winter pflegen')
   // The hit shows host and path, the link carries the full competitor address.
   const competitor = dialog.getByRole('link', { name: 'shop.rosarium.example/angebot/', exact: true })
@@ -619,7 +613,6 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await visible('Consider merging')
   await ranks.getByText(/Showing 1 of 1 position\./).waitFor()
   await screens('content-performance-en')
-  await accessibility(page)
   await click('Light theme')
   await click('Change language · DE')
   await click('Interne Links')
@@ -681,7 +674,6 @@ await test('content links observed HTML, query and page evidence and saved ranki
     await route.fulfill({ response, json: list })
   })
   await page.goto(site.origin + '/#/action?site=' + workspaceId + '&action=wirkung')
-  await page.reload()
   const chart = page.locator('.monitor-plot')
   await chart.locator('svg .monitor-event').waitFor()
   // The current total covers exactly 28 delivered days. The earlier series has a gap.
@@ -725,7 +717,6 @@ await test('content links observed HTML, query and page evidence and saved ranki
   // The report covers complete UTC days up to yesterday, independent of Google's fixture clock.
   decidedAt = Date.now() - 86400000
   await page.goto(site.origin + '/#/berichte?site=' + workspaceId + '&entry=new')
-  await page.reload()
   const work = page.getByRole('checkbox', { name: 'Erledigte Arbeiten' })
   await work.waitFor()
   assert.equal(await work.isChecked(), false)

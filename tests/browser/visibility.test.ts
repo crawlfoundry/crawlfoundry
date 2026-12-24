@@ -47,7 +47,7 @@ await test('an existing observation distinguishes citations, additional sources 
       },
     }),
   )
-  await page.reload()
+  await page.goto(page.url())
   await visible('Assistant A')
   await screens('ai-history')
   await open('KI-Sichtbarkeit')
@@ -82,15 +82,17 @@ await test('an existing observation distinguishes citations, additional sources 
   await open('KI-Sichtbarkeit')
   await visible('Noch keine Fragen im Tracking')
   await open('Übersicht')
+  // The head of the tracking has the same words as the tab and stays until the next page is here.
+  await page.getByRole('main').getByRole('heading', { name: 'Übersicht', exact: true }).waitFor()
   await page.getByRole('main').getByText('KI-Sichtbarkeit', { exact: true }).first().click()
   await visible('Welcher Händler hat Rosen?')
   await open('Werkzeuge')
   await page.getByRole('main').getByRole('button', { name: 'Prompt Explorer', exact: true }).click()
+  await visible('Prüfungen sind hier noch nicht möglich')
+  // Without a supplier a question still goes to the tracking of a website.
+  await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.b)
   await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Wer verkauft Gartenmöbel?')
   await click('Prompt hinzufügen')
-  const destination = dialog.getByRole('combobox', { name: 'Zielwebsite auswählen' })
-  assert.equal(await destination.inputValue(), '')
-  await destination.selectOption(site.fixture.b)
   let release!: () => void
   const hold = new Promise<void>((resolve) => {
     release = resolve
@@ -106,13 +108,12 @@ await test('an existing observation distinguishes citations, additional sources 
   try {
     await page.keyboard.press('Escape')
     assert.ok(await dialog.isVisible())
-    assert.ok(await destination.isDisabled())
   } finally {
     release()
   }
   await dialog.waitFor({ state: 'hidden' })
-  // The prompt opens in the chosen website, under its readable address.
-  await page.waitForURL((url) => url.pathname.includes('/w/radhaus-example/'))
+  // The prompt opens in its website, under a readable address.
+  await page.waitForURL(/\/w\/radhaus-example\/ai\/prompts\/\d+$/)
   await visible('Wer verkauft Gartenmöbel?')
   assert.ok(!page.url().includes('verkauft'))
   p.clean()

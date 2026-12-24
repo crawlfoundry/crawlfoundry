@@ -256,9 +256,6 @@
   .audit-inventory .audit-lenses .segment {
     flex-basis: 100%;
   }
-  .audit-inventory .audit-lenses .segment .btn.ghost {
-    min-height: 36px;
-  }
   .audit-inventory .audit-filters .select {
     max-width: 100%;
     flex: 1 1 180px;
@@ -561,7 +558,6 @@
   }
   .audit-compare-mode .segment .btn.ghost {
     flex-grow: 1;
-    min-height: 36px;
   }
 }
 

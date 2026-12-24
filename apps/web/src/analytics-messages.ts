@@ -264,4 +264,4 @@ export const analyticsMessages = {
   msMeta: ['Datei · {date}', 'File · {date}'],
   msCheck: ['Werte prüfen', 'Review metrics'],
   msMore: ['Verlauf und Details', 'Trends and details'],
-} as const
+} satisfies Record<string, readonly [string, string]>

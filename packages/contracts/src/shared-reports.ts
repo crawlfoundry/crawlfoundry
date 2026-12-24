@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Revision, Site, WorkspaceId } from './access.ts'
 import { MailAddress } from './mail.ts'
 import type { Window } from './analytics.ts'
+import type { ImpactMeasurement } from './agents.ts'
 import type { AuditSummary } from './audit.ts'
 import { DocumentId, DocumentTitle, Report, ReportBrand } from './documents.ts'
 import { belongsTo } from './market-snapshots.ts'
@@ -221,6 +222,13 @@ export const reportSectionMessages = {
   rpSearchImpact: [
     'Je Aufgabe zählt die Entwicklung der Klicks oder der Position. Ein Anstieg allein belegt keine technische Korrektur.',
     'Each task tracks clicks or position. An improvement alone cannot confirm a technical fix.',
+  ],
+  rpImpact: ['Wirkung nach 28 Tagen gemessen', 'Impact measured after 28 days'],
+  rpImpactMore: ['Danach mehr Klicks aus Google', 'More clicks from Google afterwards'],
+  rpImpactFewer: ['Danach weniger Klicks aus Google', 'Fewer clicks from Google afterwards'],
+  rpImpactDetail: [
+    'Die Wirkung vergleicht je Aufgabe die Klicks auf den geänderten Seiten in 28 Tagen vor und 28 Tagen nach der Umsetzung laut Google Search Console. Andere Änderungen, Saison und Google-Updates können mitwirken. Der Vergleich belegt keine Ursache.',
+    'Impact compares, for each task, the clicks on the changed pages in the 28 days before and the 28 days after the change, according to Google Search Console. Other changes, season and Google updates can contribute. The comparison does not prove a cause.',
   ],
   rpWorkLocal: [
     'Korrekturen im HTML-Export belegen keine Änderung an der veröffentlichten Website.',
@@ -744,14 +752,33 @@ export function reportWork<T extends ReportWorkItem>(
   return rows
 }
 
+// Finished measurements of implemented tasks (ImpactMeasurement), dated by the day
+// their later window was complete. Interim values never enter a report.
+export type ReportImpactItem = Pick<ImpactMeasurement, 'state' | 'readAt' | 'before' | 'after'>
+// A result belongs to the day it became final, so one that arrives late is still reported once.
+export function reportImpact(
+  site: Pick<ReportWorkSite, 'modules'>,
+  measurements: readonly ReportImpactItem[],
+  includes: (date: string) => boolean,
+) {
+  if (!site.modules?.includes('googleSearch')) return []
+  return measurements.flatMap(({ state, readAt, before, after }) =>
+    state === 'done' && readAt && before && after && includes(day(readAt))
+      ? [{ date: day(readAt), change: after.clicks - before.clicks }]
+      : [],
+  )
+}
+
 export function workPart(
   rows: ReturnType<typeof reportWork>,
   { language }: Context,
+  impact: ReturnType<typeof reportImpact> = [],
 ): ReportPart | undefined {
   const t = reportText(language)
   const days = rows.flatMap(({ applied, checked }) =>
     [applied, checked].filter((date) => date !== undefined),
   )
+  days.push(...impact.map((item) => item.date))
   days.sort()
   const from = days[0],
     to = days.at(-1)
@@ -786,6 +813,13 @@ export function workPart(
         value: count(search.filter(({ task }) => task.state === state).length),
       })
   }
+  // Tasks are counted, not clicks: two tasks may share a page.
+  if (impact.length)
+    metrics.push(
+      { label: t('rpImpact'), value: count(impact.length) },
+      { label: t('rpImpactMore'), value: count(impact.filter((item) => item.change > 0).length) },
+      { label: t('rpImpactFewer'), value: count(impact.filter((item) => item.change < 0).length) },
+    )
   return {
     key: 'work',
     period: { from, to },
@@ -798,6 +832,7 @@ export function workPart(
         t('rpWorkDetail'),
         rows.some((row) => row.source === 'export') && t('rpWorkLocal'),
         search.length > 0 && t('rpSearchImpact'),
+        impact.length > 0 && t('rpImpactDetail'),
       ),
       metrics,
     },

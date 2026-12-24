@@ -3,6 +3,17 @@ import { Button, FileField, Notice, TextArea } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { csvTemplate, importSize, RowError } from './delimited.ts'
 
+// Excel saves CSV in the Windows code page, some SEO tools in UTF-16.
+function decode(data: ArrayBuffer) {
+  const [a, b] = new Uint8Array(data)
+  if (a === 0xff && b === 0xfe) return new TextDecoder('utf-16le').decode(data)
+  try {
+    return new TextDecoder('utf-8', { fatal: true }).decode(data)
+  } catch {
+    return new TextDecoder('windows-1252').decode(data)
+  }
+}
+
 export function ImportError({ error }: { error: unknown }) {
   const { t } = usePage()
   return error ? (
@@ -23,6 +34,7 @@ export function ImportFields({
   change,
   isFile,
   placeholder,
+  maxBytes = importSize,
 }: {
   label: string
   hint: string
@@ -32,6 +44,7 @@ export function ImportFields({
   change: (text: string, file: boolean) => void
   isFile: boolean
   placeholder?: string
+  maxBytes?: number
 }) {
   const { t } = usePage()
   const [failed, setFailed] = useState(false)
@@ -45,8 +58,10 @@ export function ImportFields({
     const current = ++version.current
     change('', true)
     try {
-      if (!file || file.size > importSize) throw new Error('size')
-      const text = new TextDecoder('utf-8', { fatal: true }).decode(await file.arrayBuffer())
+      if (!file || file.size > maxBytes) throw new Error('size')
+      const text = decode(await file.arrayBuffer())
+      // Control characters mark a spreadsheet or another binary file.
+      if (text.includes('\0')) throw new Error('binary')
       if (version.current === current) edit(text, true)
     } catch {
       if (version.current === current) setFailed(true)
@@ -76,11 +91,13 @@ export function ImportFields({
         value={text}
         change={(value) => edit(value, isFile)}
         placeholder={isFile ? columns.join(',') : (placeholder ?? '')}
-        maxLength={importSize}
+        maxLength={maxBytes}
         required
       />
       <div className="sub">{hint}</div>
-      {failed && <Notice title={t('kwInvalid')} tone="red" alert />}
+      {failed && (
+        <Notice title={t('kwFileProblem', { size: Math.floor(maxBytes / 1000) })} tone="red" alert />
+      )}
     </div>
   )
 }

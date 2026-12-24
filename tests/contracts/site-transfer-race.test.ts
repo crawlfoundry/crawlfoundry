@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { setTimeout as delay } from 'node:timers/promises'
 import { OrganizationResult, TeamView } from '@crawlfoundry/contracts/organization'
 import { local } from '../../tools/local.ts'
 import { expectProblem } from '../client.ts'
@@ -17,29 +16,21 @@ await test('an in-flight site write and transfer cannot cross the inventory chec
     destination = await account(t, 'other')
   const ticket = await destination.issue()
   const original = confirmed(await source.preview(ticket.code), ticket.code)
-  const update = { revision: 0, market: 'DE', language: 'de', name: 'Wiese', pageLimit: 20 }
-  const pin = async (mode: 'ShareLock' | 'ExclusiveLock', granted: boolean) => {
-    const deadline = Date.now() + 6500
-    while (Date.now() < deadline) {
-      const lock = await pg.query(
-        `SELECT FROM pg_locks WHERE locktype='advisory'
-        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
-        AND ((classid::bigint << 32) | objid::bigint)=hashtextextended('site-transfer:'||$1::text,0)
-        AND objsubid=1 AND mode=$2 AND granted=$3`,
-        [a, mode, granted],
-      )
-      if (lock.rowCount) return
-      await delay(20)
-    }
-    assert.fail('Timed out waiting for ' + mode + ' granted=' + String(granted))
+  const update = {
+    revision: 0,
+    market: 'DE',
+    language: 'de',
+    name: 'Wiese',
+    pageLimit: 20,
+    crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
   }
   await pg.query('BEGIN')
   try {
     await pg.query('SELECT FROM app.workspace WHERE id=$1 FOR UPDATE', [a])
     const pending = owner.call('settings', update)
-    await pin('ShareLock', true)
+    await probe.pin(a, 'ShareLock', true)
     const stale = source.request(original)
-    await pin('ExclusiveLock', false)
+    await probe.pin(a, 'ExclusiveLock', false)
     await pg.query('COMMIT')
     await ok(await pending)
     await expectProblem(await stale, 409)
@@ -53,9 +44,9 @@ await test('an in-flight site write and transfer cannot cross the inventory chec
   try {
     await pg.query('SELECT FROM billing.wallet WHERE organization_id=$1 FOR UPDATE', [foreignOrg])
     const offered = source.request(confirmed(snapshot, ticket.code))
-    await pin('ExclusiveLock', true)
+    await probe.pin(a, 'ExclusiveLock', true)
     const late = owner.call('settings', { ...update, revision: 1, pageLimit: 10 })
-    await pin('ShareLock', false)
+    await probe.pin(a, 'ShareLock', false)
     await ok(await owner.call('settings', update, b))
     await pg.query('COMMIT')
     await ok(await offered)

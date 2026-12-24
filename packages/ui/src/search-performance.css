@@ -23,7 +23,6 @@
 }
 .gp-filters .field input,
 .gp-filters .select select {
-  min-height: 34px;
   font-size: 13px;
 }
 .gp-filters > .sub {

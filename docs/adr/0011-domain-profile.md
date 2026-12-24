@@ -40,4 +40,4 @@ Marktabrufe einer Domain waren getrennte Dokumente je Website. Zwei Websites ein
 
 - Die Migrationen `domain_profile.sql`, `domain_work.sql` und `domain_months.sql` ergänzen Tabellen, Leser, zusammengesetzte Verläufe und die kundenweiten Prüfungen additiv.
 - Ein kurzes Verlaufsdokument ist für jeden Leser über `data.domain_documents` vollständig, weil die Reihe dort zusammengesetzt wird.
-- Die Aufbewahrung hält Werte und Beobachtungen 36 Monate und Rohdokumente wie in [Domain-Profil](../de/domain-profil.md) beschrieben.
+- Die Aufbewahrung hält Werte und Beobachtungen 36 Monate und Rohdokumente wie in [Domain-Profil](../domain-profile.md) beschrieben.

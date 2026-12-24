@@ -37,6 +37,7 @@ const settingsAliases = new Map([
   ['zugriff', 'access'],
   ['verbindungen', 'connections'],
   ['allgemein', 'general'],
+  ['exporte', 'exports'],
 ])
 export const searchSchema = z.object({
   marketDoc: z.uuid().optional().catch('invalid'),
@@ -170,6 +171,15 @@ export const searchSchema = z.object({
         'operator',
         'modules',
         'connections',
+        'exports',
+        'github',
+        'security',
+        'providers',
+        'payments',
+        'system',
+        'users',
+        'organizations',
+        'connect',
       ])
       .optional()
       .catch(undefined),
@@ -183,6 +193,9 @@ export const searchSchema = z.object({
   kind: UrlKind.optional().catch(undefined),
   page: z.coerce.number().int().min(1).max(10000).optional().catch(undefined),
   org: z.string().max(64).optional().catch(undefined),
+  // The page of one client, and all websites of the dashboard without clients.
+  kunde: z.uuid().optional().catch(undefined),
+  liste: z.literal('all').optional().catch(undefined),
   filter: z.string().max(64).optional().catch(undefined),
   markup: StructuredType.optional().catch(undefined),
   status: z.string().max(30).optional().catch(undefined),
@@ -198,6 +211,8 @@ export const searchSchema = z.object({
     .union([z.uuid(), z.literal('cancelled'), z.literal('failed')])
     .optional()
     .catch(undefined),
+  // The return from GitHub (repository-connect.tsx).
+  github: z.enum(['choose', 'ready', 'failed', 'taken']).optional().catch(undefined),
   entry: z.string().max(64).optional().catch('invalid'),
   term: z.string().optional().catch('invalid'),
   rivals: z.string().max(1280).optional().catch(undefined),
@@ -349,8 +364,17 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kbView: SavedViewName.optional().catch(undefined),
+  // A check of any domain by its number inside the paying organization (path).
+  check: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check', 'checker']).optional().catch(undefined),
   from: z.enum(['jobs', 'history', 'organization', 'action', 'activity']).optional().catch(undefined),
+  // Coming back from the page of a payment provider: the purchase, or that it was left.
+  payment: z
+    .union([z.uuid(), z.literal('cancelled')])
+    .optional()
+    .catch(undefined),
+  // Coming from a connected installation to top up. It names the link that leads back.
+  connect: z.uuid().optional().catch(undefined),
 })
 export type Search = z.infer<typeof searchSchema>
 // The dashboard address holds two areas: "All jobs" (jobs, planned) and the
@@ -369,7 +393,10 @@ export const routes = [
   '/org/berichte',
   '/betreiber',
   '/einladung',
+  '/passwort',
+  '/adresse',
   '/oauth/authorize',
+  '/verbinden',
   '/konto',
   '/org/einstellungen',
   '/uebersicht',
@@ -406,11 +433,14 @@ export const pageTitles = {
   '/org/team': 'orgTeam',
   '/org/guthaben': 'orgFunds',
   '/org/berichte': 'orgCustomerReports',
-  '/betreiber': 'operator',
+  '/betreiber': 'adArea',
   '/einladung': 'orgInvitation',
+  '/passwort': 'rsTitle',
+  '/adresse': 'emTitle',
   '/oauth/authorize': 'oauthTitle',
-  '/konto': 'account',
-  '/org/einstellungen': 'gcOrganization',
+  '/verbinden': 'cnAsk',
+  '/konto': 'settings',
+  '/org/einstellungen': 'settings',
   '/uebersicht': 'overview',
   '/audit': 'audit',
   '/action': 'acTitle',
@@ -453,6 +483,8 @@ export const optionalPages: Partial<Record<Route, Feature>> = {
 export type Go = (path: Route, search?: Search, replace?: boolean) => void
 export type Shell = {
   t: Translate
+  // SEO data is paid from the balance at Crawl Foundry, prices show in euros.
+  linked: boolean
   locale: Locale
   dark: boolean
   toggleTheme: () => void
@@ -472,6 +504,10 @@ export type Page = Shell & {
   connected: boolean
   // A demo instance: sign-in picks a demo role instead of a password.
   demo: boolean
+  // This service sells to self-hosted installations of its customers.
+  sellsConnect: boolean
+  // This installation buys through a former pairing, which has no Connect page.
+  formerConnect: boolean
   openSite: (site: WorkspaceOverview, path?: Route, query?: Search) => void
   // The readable address of a view for real links (paths.ts). Use it for href,
   // copy and new-tab targets. go and openSite remain the way to navigate.

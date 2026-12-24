@@ -8,7 +8,7 @@ import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
 await test('backlink review keeps distinct pairs, source context and conflicting HTTP results through filtering and CSV', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { page, site, visible, dialog, click } = p
   const user = await featureClient(site, 'owner')
   const now = Date.now()
@@ -82,7 +82,6 @@ await test('backlink review keeps distinct pairs, source context and conflicting
   const imported =
     route + '&ansicht=links&term=shop.example&kwMarket=DE&kwLanguage=de&kwDevice=desktop&linkDoc='
   await page.goto(imported + complete)
-  await page.reload()
   await click('Nur im neueren Stand · 1')
   const change = page.locator('.bl-changes')
   await change.getByText(/2 Belege gehören zu einem URL-Paar/).waitFor()

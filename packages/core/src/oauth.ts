@@ -156,6 +156,7 @@ export async function registerClient(
   const clientSecret = authMethod === 'none' ? undefined : randomBytes(32).toString('hex')
   const secretHash = clientSecret ? digest(clientSecret) : null
   const metadata: Record<string, unknown> = {}
+  if (data.application_type !== undefined) metadata.application_type = data.application_type
   if (data.client_uri !== undefined) metadata.client_uri = data.client_uri
   if (data.logo_uri !== undefined) metadata.logo_uri = data.logo_uri
   if (data.tos_uri !== undefined) metadata.tos_uri = data.tos_uri
@@ -182,6 +183,7 @@ export async function registerClient(
     ok: true,
     client: OAuthClientRegistrationResponse.parse({
       client_id: created.client_id,
+      ...(data.application_type ? { application_type: data.application_type } : {}),
       client_id_issued_at: created.client_id_issued_at,
       client_name: clientName,
       redirect_uris: data.redirect_uris,

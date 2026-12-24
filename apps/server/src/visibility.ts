@@ -14,15 +14,24 @@ export function visibilityJobs(
 ) {
   const service = visibilityService(db, config, supplier, sourceKey)
   const halt = new AbortController()
-  let running: Promise<void> | undefined
+  // Each task waits only for itself. A slow single plan never delays the runs of other websites.
+  function repeated(task: (signal: AbortSignal) => Promise<void>) {
+    let running: Promise<void> | undefined
+    return {
+      start() {
+        running ??= task(halt.signal)
+          .catch((error: unknown) => logError('visibility.scheduled_failed', error))
+          .finally(() => {
+            running = undefined
+          })
+      },
+      done: () => running,
+    }
+  }
   // Unsent reservations must expire even after the last provider was removed.
+  const tasks = [repeated(service.runDue), repeated(service.runBatches)]
   const timer = setInterval(() => {
-    running ??= service
-      .runDue(halt.signal)
-      .catch((error: unknown) => logError('visibility.scheduled_failed', error))
-      .finally(() => {
-        running = undefined
-      })
+    for (const task of tasks) task.start()
   }, 5000)
 
   return {
@@ -30,7 +39,8 @@ export function visibilityJobs(
     async close() {
       halt.abort()
       clearInterval(timer)
-      await running
+      for (const task of tasks) await task.done()
+      await service.batchesIdle()
     },
   }
 }

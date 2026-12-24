@@ -22,6 +22,12 @@ export function supplierSecret(id: string, origin: string, epoch: string) {
   })
 }
 
+export function supplierJson(raw: string) {
+  const parsed = receiptJson(raw, (_, value) => value)
+  if (!parsed) throw new Error('Ambiguous supplier configuration')
+  return parsed
+}
+
 export async function readSupplierSecret(path: string): Promise<unknown> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
   try {
@@ -29,9 +35,7 @@ export async function readSupplierSecret(path: string): Promise<unknown> {
     if (!info.isFile() || info.size > 24576 || (process.platform !== 'win32' && info.mode & 0o022))
       throw new Error('Unsafe supplier secret file')
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(await file.readFile())
-    const parsed = receiptJson(raw, (_, value) => value)
-    if (!parsed) throw new Error('Ambiguous supplier configuration')
-    return parsed
+    return supplierJson(raw)
   } finally {
     await file.close()
   }

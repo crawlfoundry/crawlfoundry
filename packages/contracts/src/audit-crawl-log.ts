@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { AuditId, OperationId, UrlId, WorkspaceId } from './access.ts'
-import { auditPageLimit, AuditSummary } from './audit.ts'
+import { ownedPageLimit, AuditSummary } from './audit.ts'
 import { crawlConnections, CrawlPath, externalLinkLimit } from './fetch.ts'
 
 const amount = z.int().nonnegative()
@@ -57,8 +57,8 @@ export const CrawlLogRow = z.strictObject({
 })
 export type CrawlLogRow = z.infer<typeof CrawlLogRow>
 export const CrawlLogPage = z.strictObject({
-  total: amount.max(auditPageLimit),
-  logged: amount.max(auditPageLimit),
+  total: amount.max(ownedPageLimit),
+  logged: amount.max(ownedPageLimit),
   rows: z.array(CrawlLogRow).max(crawlLogPageSize),
   next: LogCursor.nullable(),
 })
@@ -107,7 +107,7 @@ export const CrawlPoint = z.strictObject({
 export type CrawlPoint = z.infer<typeof CrawlPoint>
 export const CrawlTimeline = z.strictObject({
   crawl: CrawlSummary.nullable(),
-  logged: amount.max(auditPageLimit),
+  logged: amount.max(ownedPageLimit),
   startedAt: millis.nullable(),
   endedAt: millis.nullable(),
   bucket: z.int().positive().multipleOf(60_000),
@@ -131,18 +131,18 @@ export const CrawlConcurrency = z.strictObject({
 // redirect, redirected below 400 after at least one redirect, errors with
 // HTTP 4xx or 5xx, failed without an answer.
 export const CrawlOutcomes = z.strictObject({
-  ok: amount.max(auditPageLimit),
-  redirected: amount.max(auditPageLimit),
-  errors: amount.max(auditPageLimit),
-  failed: amount.max(auditPageLimit),
+  ok: amount.max(ownedPageLimit),
+  redirected: amount.max(ownedPageLimit),
+  errors: amount.max(ownedPageLimit),
+  failed: amount.max(ownedPageLimit),
 })
 // One point of the run since its start: planned pages, answers below 400 and
 // HTTP errors plus requests without an answer. Thinned to crawlSeriesPoints.
 export const CrawlSeriesPoint = z.strictObject({
   at: millis,
-  planned: amount.max(auditPageLimit),
-  ok: amount.max(auditPageLimit),
-  failed: amount.max(auditPageLimit),
+  planned: amount.max(ownedPageLimit),
+  ok: amount.max(ownedPageLimit),
+  failed: amount.max(ownedPageLimit),
 })
 export type CrawlSeriesPoint = z.infer<typeof CrawlSeriesPoint>
 // The external link check (rule set 10) after the page crawl: distinct targets
@@ -173,12 +173,12 @@ export type CrawlPulse = z.infer<typeof CrawlPulse>
 // was written: `active` with `ms` running until the read, `updatedAt` when the
 // state was written.
 export const CrawlLive = z.strictObject({
-  pageLimit: z.int().min(1).max(auditPageLimit),
-  checked: amount.max(auditPageLimit),
-  planned: amount.max(auditPageLimit),
-  queued: amount.max(auditPageLimit),
-  errors: amount.max(auditPageLimit),
-  failed: amount.max(auditPageLimit),
+  pageLimit: z.int().min(1).max(ownedPageLimit),
+  checked: amount.max(ownedPageLimit),
+  planned: amount.max(ownedPageLimit),
+  queued: amount.max(ownedPageLimit),
+  errors: amount.max(ownedPageLimit),
+  failed: amount.max(ownedPageLimit),
   startedAt: millis.nullable(),
   lastAt: millis.nullable(),
   perSecond: z.number().nonnegative().max(10_000),

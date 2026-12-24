@@ -5,7 +5,7 @@ import { trackingFiles } from './tracking.ts'
 
 export type OptionalServices = Pick<
   Installation,
-  'providers' | 'tracking' | 'agentKeyMode' | 'mapProfile' | 'renderer'
+  'providers' | 'tracking' | 'agentKeyMode' | 'mapProfile' | 'renderer' | 'github'
 >
 export function optionalFiles(i: OptionalServices) {
   return [
@@ -14,6 +14,7 @@ export function optionalFiles(i: OptionalServices) {
     ...(i.mapProfile ? ['maps.yaml'] : []),
     ...(i.tracking?.state === 'enabled' ? trackingFiles : []),
     ...(i.renderer ? rendererFiles : []),
+    ...(i.github ? ['github.yaml'] : []),
   ]
 }
 
@@ -25,13 +26,15 @@ export function withoutService(i: Profiles, name: 'umami' | 'suggestions' | 'mar
   const p = i.providers
   // A failed file profile falls back to the installation account. Its overlay
   // stays in the runtime, but nothing waits for it and it is not started again.
+  if (name === 'market' && p?.cloudMetrics)
+    return { ...i, providers: p.suggestions ? { ...p, cloudMetrics: undefined } : undefined }
   if (name === 'market')
     return p?.marketSupplier ? { ...i, providers: { ...p, marketSupplier: undefined } } : i
   if (!p?.suggestions) return i
   return {
     ...i,
     providers:
-      p.external || p.marketLibrary || p.connect
+      p.external || p.marketLibrary || p.connect || p.cloudMetrics
         ? { ...p, suggestions: false, direct: undefined }
         : undefined,
   }

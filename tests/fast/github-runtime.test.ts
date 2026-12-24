@@ -13,11 +13,13 @@ import { PackageId } from '@crawlfoundry/contracts/access'
 import { ProposalId } from '@crawlfoundry/contracts/agents'
 import { RepositoryConnection } from '@crawlfoundry/contracts/repository'
 import { digest } from '@crawlfoundry/core'
+import { Refused } from '@crawlfoundry/core/github-forge'
 import { frame } from '@crawlfoundry/core/socket-frame'
 import { Profile, Prompt } from '../../apps/server/src/github-protocol.ts'
 import {
   githubClient,
   githubRuntime as applicationRuntime,
+  githubStoreClient,
 } from '../../apps/server/src/github-runtime.ts'
 import { githubServer } from '../../apps/server/src/github-broker.ts'
 import {
@@ -211,6 +213,20 @@ await test('broker asks separately for each effect, never retries a lost reply a
   assert.equal(writes, 3)
 })
 
+await test('a page view that asks for the profile again never breaks a command next to it', async (t) => {
+  const server = githubServer({
+    profile: { origin: context.origin, epoch: context.epoch, app: null },
+    perform: () => Promise.resolve(head),
+  })
+  const client = githubStoreClient(context, await listen(t, server))
+  const read = () => client.integration.forge.readVersion(connection)
+  // Several callers right after the start, then beside a running page view.
+  assert.deepEqual(await Promise.all([read(), read(), read()]), [head, head, head])
+  const view = client.connect?.service()
+  assert.equal(await read(), head)
+  await view
+})
+
 await test('unexpected inputs, wrong profile, unrequested replies, disconnects and stale authorizations fail before effects', async (t) => {
   let dispatched = 0,
     writes = 0
@@ -353,6 +369,12 @@ await test('HTTPS pins a public address, rejects mixed DNS, preserves TLS identi
   await assert.rejects(pinnedHttps(request(), 1), unavailable)
   statusCode = 302
   await assert.rejects(pinnedHttps(request(), 128), unavailable)
+  // Only a clear no of the other side says that nothing happened there.
+  for (statusCode of [302, 408, 422, 502])
+    await assert.rejects(pinnedHttps(request(), 128), (error) => {
+      assert.equal(error instanceof Refused, statusCode === 422)
+      return true
+    })
   statusCode = 200
   encoding = 'gzip'
   await assert.rejects(pinnedHttps(request(), 128), unavailable)
@@ -426,6 +448,7 @@ await test('the broker verifies the installation before issuing a one-shot recei
   const runtime = await githubRuntime(t, context, await mounted(t), send)
   assert.ok(runtime)
   const { grants, integration, reader } = runtime
+  assert.ok(grants)
   assert.equal('readFiles' in integration.forge, false)
   for (const change of [
     { workspaceId: randomUUID() },

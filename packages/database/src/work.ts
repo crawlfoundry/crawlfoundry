@@ -37,6 +37,10 @@ export async function cleanup(db: Database) {
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT data.domain_maintain()`)
   })
+  // Undecided requests, used codes and retired keys of connected installations.
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT billing.connect_links_sweep()`)
+  })
   // Release workspace locks before taking a payer and its beneficiary locks.
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT billing.expire_due_gifts()`)
@@ -228,7 +232,16 @@ export async function saveCrawlPulse(db: Database, lease: Lease, effectId: strin
     return saved.rows[0]?.saved === true
   })
 }
+// Only the fetch service of a site crawl is missing, for example right after a
+// restart. Every other reason to refuse the job answers false.
+export async function crawlWaiting(tx: Tx, lease: Lease) {
+  const result = await tx.execute(
+    sql`SELECT jobs.crawl_waiting(${lease.id},${lease.generation}) AS waiting`,
+  )
+  return result.rows[0]?.waiting === true
+}
 // Returns a reclaimed confirmed public HTML audit to running for the same open effect.
+// Without a stored page it starts again, a bounded number of times.
 export async function resumeCrawl(tx: Tx, lease: Lease, effectId: string) {
   if (!z.uuid().safeParse(effectId).success) return false
   const result = await tx.execute(

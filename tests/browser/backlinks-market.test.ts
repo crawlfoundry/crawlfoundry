@@ -83,7 +83,6 @@ await test('domain link imports stay separate, preserve provenance and return to
   })
   const path = site.origin + '/#/backlinks?site=' + site.fixture.a + '&ansicht=bestand'
   await page.goto(path)
-  await page.reload()
   await visible('Eigener Bestand')
   const entry = page.getByRole('searchbox', { name: 'Domain oder URL' })
   await entry.fill(domain)

@@ -1,37 +1,44 @@
 import { useState } from 'react'
 import { Feature, type Modules, type Toggle } from '@crawlfoundry/contracts/modules'
-import { Button, Badge, Dialog, Panel } from '@crawlfoundry/ui'
+import { Button, Badge, Dialog, Notice, Panel } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery, ResultPanel } from './feature-state.tsx'
 
-function Selection({ data, level }: { data: Modules; level: Toggle['level'] }) {
+// `content` names the skip link of the page, so the module uses the title of its area.
+const moduleName = (feature: Feature) => (feature === 'content' ? 'ctTitle' : feature)
+
+function Selection({ data }: { data: Modules }) {
   const { t, client, site } = usePage(),
     { run, pending, problem } = useCommand()
   const [request, select] = useState<Toggle | null>(null)
-  const global = level === 'installation'
-  const version = global ? data.installationVersion : data.organizationVersion
-  const title = t(global ? 'moduleGlobalName' : 'moduleLocal')
   const { installation } = data
   return (
-    <Panel title={title}>
+    <Panel title={t('moduleLocal')}>
       <div className="feature-pad stack">
-        <p>{t(global ? 'moduleGlobal' : 'moduleSettings')}</p>
+        <p>{t('moduleSettings')}</p>
         {(
           data.available ??
           Feature.options.filter(
             (f) => data.installation.includes(f) || data.organization.includes(f) || f === 'keywords',
           )
         ).map((feature) => {
-          const active = data[level].includes(feature)
+          const active = data.organization.includes(feature)
           return (
             <div key={feature} className="feature-row split">
-              <strong>{t(feature)}</strong>
-              {!global && !installation.includes(feature) ? (
+              <strong>{t(moduleName(feature))}</strong>
+              {!installation.includes(feature) ? (
                 <Badge tone="amber">{t('moduleBlocked')}</Badge>
               ) : (
                 <Button
                   disabled={pending}
-                  onClick={() => select({ feature, enabled: !active, level, version })}
+                  onClick={() =>
+                    select({
+                      feature,
+                      enabled: !active,
+                      level: 'organization',
+                      version: data.organizationVersion,
+                    })
+                  }
                 >
                   {t(active ? 'disableModule' : 'enableModule')}
                 </Button>
@@ -40,11 +47,13 @@ function Selection({ data, level }: { data: Modules; level: Toggle['level'] }) {
           )
         })}
         {request && (
-          <Dialog close={() => select(null)} closeLabel={t('close')} title={t(request.feature)}>
+          <Dialog
+            close={() => select(null)}
+            closeLabel={t('close')}
+            title={t(moduleName(request.feature))}
+          >
             <div className="stack">
-              <p>
-                {t('moduleConfirm', { scope: global ? t('moduleConfirmGlobal') : site.organization })}
-              </p>
+              <p>{t('moduleConfirm', { scope: site.organization })}</p>
               {problem}
               <div className="actions end">
                 <Button disabled={pending} onClick={() => select(null)}>
@@ -70,17 +79,13 @@ function Selection({ data, level }: { data: Modules; level: Toggle['level'] }) {
     </Panel>
   )
 }
+// The modules of the whole installation are set in the admin area.
 export function ModuleSettings() {
-  const { client } = usePage()
+  const { client, t } = usePage()
   const query = useSiteQuery(['modules'], client.modules)
   return (
     <ResultPanel query={query}>
-      {(data) => (
-        <>
-          {data.owner && <Selection data={data} level="organization" />}
-          {data.operator && <Selection data={data} level="installation" />}
-        </>
-      )}
+      {(data) => (data.owner ? <Selection data={data} /> : <Notice title={t('notAvailable')} />)}
     </ResultPanel>
   )
 }

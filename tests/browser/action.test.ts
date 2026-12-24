@@ -18,22 +18,12 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   const tab = (name: string) => page.getByRole('link', { name, exact: true }).first().click()
   await page.goto(root)
   // An empty website shows the faded board, never example data.
-  await visible('Noch keine Arbeitspakete')
+  await visible('Richte zuerst dein Agententeam ein')
   assert.doesNotMatch(await page.getByRole('main').innerText(), /alpenrad|Beispieldaten/)
   await screens('action-empty')
   await tab('Agenten')
-  await visible('Noch keine Agenten')
-  await click('Agenten einrichten')
-  await visible('Wo deine Agenten arbeiten')
-  await click('Weiter')
-  // Self-hosted: own plans connect like any plan, no cloud labels.
-  await visible('Noch nicht eingerichtet')
-  assert.equal(await page.getByText(/Nur bei Self-Hosting|Kommt bald/).count(), 0)
-  await click('Weiter')
-  await visible('Stratege')
-  await screens('action-setup')
-  await page.getByRole('main').getByRole('button', { name: 'Agenten', exact: true }).click()
-  await visible('Noch keine Agenten')
+  // The setup itself: tests/browser/agents-setup.test.ts.
+  await visible('Noch kein Agententeam')
   await tab('Wirkung')
   // Without a single measurement the whole tab is one empty state.
   await visible('Noch keine Wirkung messbar')
@@ -116,9 +106,11 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   await visible('Arbeit der Agenten')
   await page.goto(site.origin + '/#/org/aktivitaet?org=' + site.fixture.org)
   const log = page.locator('.org-history')
-  await log.getByText('Arbeitspaket als umgesetzt markiert', { exact: true }).waitFor()
-  await log.getByRole('combobox', { name: 'Ereignisart' }).selectOption('work')
-  await log.getByRole('link', { name: 'Arbeitspaket angelegt' }).click()
+  const done = log.locator('li').filter({ hasText: 'Aufgabe umgesetzt' })
+  await done.waitFor()
+  await log.getByRole('combobox', { name: 'Art' }).selectOption('tasks')
+  await log.locator('li.jobs').first().waitFor({ state: 'detached' })
+  await done.getByRole('link', { name: /^Seitentitel fehlt/ }).click()
   await visible('Pflanzen im Sommer')
   // The card menu removes a task with a reason.
   await page.goto(findings + 'description_missing')
@@ -165,7 +157,6 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
   })
   assert.equal(reader.status(), 200)
   await page.goto(root)
-  await page.reload()
   // The reader on this device must not inherit the owner's language.
   await card.waitFor()
   assert.equal(await page.locator('.ac-more').count(), 0)
@@ -188,14 +179,13 @@ await test('Action Center plans, opens, rechecks and removes the work of the sel
 })
 
 await test('run history keeps the site, cursor and status across navigation', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click } = p
   const { a, b, owner } = site.fixture
   const first = await startAudit(site.db, owner, a, crypto.randomUUID(), standard)
   for (let i = 0; i < 20; i++) await startAudit(site.db, owner, a, crypto.randomUUID(), standard)
   await startAudit(site.db, owner, b, crypto.randomUUID(), standard)
   await page.goto(site.origin + '/#/action?site=' + a + '&action=laeufe')
-  await page.reload()
   await click('Wartet 21')
   const rows = page.locator('.ac-runs tbody tr')
   await rows.nth(19).waitFor()

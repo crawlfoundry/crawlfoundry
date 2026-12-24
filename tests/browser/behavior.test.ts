@@ -70,7 +70,7 @@ await test('missing actions and extra scroll events stay explicit on the whole s
     assert.equal(await detail.getByRole('progressbar').count(), 0)
   }
   await add('/ratgeber', depth(2))
-  await page.reload()
+  await page.goto(page.url())
   await visible('Lückenhafte Daten')
   for (const path of ['', '/ratgeber']) {
     if (path) await select.selectOption(path)
@@ -87,11 +87,11 @@ await test('missing actions and extra scroll events stay explicit on the whole s
   } finally {
     await db.end()
   }
-  await page.reload()
+  await page.goto(page.url())
   await visible('Bislang wurden keine Interaktionen gemessen.')
   assert.equal(await page.locator('.bh-pages').count(), 0)
   await add('/ratgeber', depth(1))
-  await page.reload()
+  await page.goto(page.url())
   await detail.getByText('1 Meldung', { exact: true }).waitFor()
   assert.deepEqual(await values.allInnerTexts(), ['–', '–', '–', '–'])
   assert.equal(await select.locator('option').count(), 1)
@@ -111,7 +111,7 @@ await test('missing actions and extra scroll events stay explicit on the whole s
       },
     })
   })
-  await page.reload()
+  await page.goto(page.url())
   await select.selectOption('/hilfe')
   await detail.getByText('Noch keine Scrolltiefe gemessen.').waitFor()
   assert.equal(await page.locator('.bh-pages').count(), 0)
@@ -280,7 +280,7 @@ await test('observed interactions rank pages in one request, open the relevant c
   assert.equal(await detail.count(), 0)
   const fresh = await connect(site)
   await fresh.views('/neustart')
-  await page.reload()
+  await page.goto(page.url())
   await visible('Interactions by page')
   assert.equal(await rows.count(), 1)
   assert.equal(await summary.getByText(target).count(), 0)

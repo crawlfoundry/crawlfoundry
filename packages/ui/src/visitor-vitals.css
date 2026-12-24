@@ -146,7 +146,4 @@
   .vv-extra > .sub {
     flex-basis: 100%;
   }
-  .vv-detail .segment .btn.ghost {
-    min-height: 38px;
-  }
 }

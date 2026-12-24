@@ -5,7 +5,7 @@ import { MarketOffers } from '@crawlfoundry/contracts/market-library'
 import { MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { product } from './product.ts'
 
-await test('direct market prices keep exact USD, reserve a separate EUR budget and show billed failures', async () => {
+await test('direct market prices show whole cents, exact unit prices, reserve a separate EUR budget and show billed failures', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, click, accept, dialog } = p
   const base = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/documents/'
@@ -82,12 +82,13 @@ await test('direct market prices keep exact USD, reserve a separate EUR budget a
   await click('Domain-Daten abrufen')
   await accept('Preis prüfen')
   await dialog.getByText('100 × 0,000005 USD').waitFor()
+  await dialog.getByText(/Summen in USD sind auf volle Cent aufgerundet/).waitFor()
   await dialog.getByText('1 USD = 0,9 EUR').waitFor()
   await dialog.getByText('Reservierung im Tagesbudget').waitFor()
   assert.doesNotMatch(await dialog.innerText(), /private\.example/)
   assert.equal(purchases, 0)
-  await accept('Abruf für ca. 0,0105 USD bestätigen')
-  await dialog.getByText('0,0101 USD', { exact: true }).waitFor()
+  await accept('Abruf für ca. 0,02 USD bestätigen')
+  await dialog.getByText('0,01 USD', { exact: true }).waitFor()
   await dialog.getByText(/Der Anbieter hat den Abruf berechnet/).waitFor()
   await dialog.getByText('1 USD = 0,9 EUR').waitFor()
   await dialog.getByText('Für den Auftrag reserviert', { exact: true }).waitFor()

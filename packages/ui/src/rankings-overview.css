@@ -389,9 +389,13 @@ svg .heat-none {
   width: 6rem;
 }
 
-/* A tight head keeps one row: measuring and adding show their icons, the
-   device switch shows the chosen device and switches to the other. */
-@media (max-width: 1400px) {
+/* A tight head keeps one row: measuring, exporting and adding show their icons,
+   the device switch shows the chosen device and switches to the other. The head
+   itself decides, so an open or folded side bar makes no difference. */
+.rk .page-head {
+  container: rankings-head / inline-size;
+}
+@container rankings-head (max-width: 1150px) {
   .rk .page-actions .btn {
     position: relative;
   }

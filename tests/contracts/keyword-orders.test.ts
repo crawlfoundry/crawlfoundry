@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { startAudit } from '@crawlfoundry/core'
 import { Timeline } from '@crawlfoundry/contracts/activity'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { KeywordOrders, KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { featureClient, ok } from '../features.ts'
 import { expectProblem } from '../client.ts'
 import { orderFixture, confirmation } from '../keyword-orders.ts'
+import { standard } from '../setup.ts'
 
 await test('only authorized, confirmed, current keyword quotes reserve a shared wallet and enqueue once', async () => {
   await using t = await orderFixture()
@@ -16,13 +18,13 @@ await test('only authorized, confirmed, current keyword quotes reserve a shared 
     buy = 'keywords/orders'
   const targets = [...(await add(['Rosen', 'Tulpen'])), ...(await add(['rosen'], 'desktop'))]
   const request = { kind: 'metrics', depth: null, fresh: false, targets }
+  // Whoever may edit buys within the own allowance, a reader never does.
   for (const name of ['reader', 'editor']) {
-    const denied = await featureClient(site, name)
-    const status = KeywordOrders.parse(await ok(await denied.call(buy)))
-    assert.equal(status.canOrder, false)
+    const status = KeywordOrders.parse(await ok(await (await featureClient(site, name)).call(buy)))
+    assert.equal(status.canOrder, name === 'editor')
     assert.deepEqual(status.orders, [])
-    await expectProblem(await denied.call(ask, request), 403)
   }
+  await expectProblem(await (await featureClient(site, 'reader')).call(ask, request), 403)
   await expectProblem(await user.call(ask, request, c), 404)
   await expectProblem(await user.call(ask, request, b), 404)
   await expectProblem(await user.call(ask, { ...request, depth: 10 }), 400)
@@ -117,6 +119,23 @@ await test('only authorized, confirmed, current keyword quotes reserve a shared 
     (await db.query('SELECT balance,reserved FROM billing.wallet WHERE organization_id=$1', [org])).rows,
     [{ balance: 1000, reserved: 0 }],
   )
+})
+
+await test('a running crawl does not hold back a keyword purchase', async () => {
+  await using t = await orderFixture()
+  const { owner, a } = t.site.fixture
+  // Every real website has one place for a running job.
+  await t.db.query(
+    `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum)
+     VALUES(gen_random_uuid(),'workspace',$1,'jobs','parallel',1)`,
+    [a],
+  )
+  const { operationId } = await startAudit(t.site.db, owner, a, randomUUID(), standard)
+  const q = await t.offer(await t.add(['Rosen']))
+  const response = await t.order(q)
+  assert.equal(response.status, 202)
+  const crawl = await t.db.query('SELECT status FROM jobs.operation WHERE id=$1', [operationId])
+  assert.deepEqual(crawl.rows, [{ status: 'queued' }])
 })
 
 await test('concurrent quotes deduplicate a metric across devices without blocking device-specific ranks', async () => {

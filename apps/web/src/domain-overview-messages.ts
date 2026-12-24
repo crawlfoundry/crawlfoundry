@@ -290,4 +290,4 @@ export const domainOverviewMessages = {
     'Beobachtete Positionen und Änderungen beziehen sich auf Messtage im gewählten Zeitraum (UTC). Backlinks und Audit zeigen jeweils den letzten gespeicherten Stand.',
     'Tracked positions and changes use measured days (UTC) in the selected period. Backlinks and audits show the latest saved snapshot for each source.',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

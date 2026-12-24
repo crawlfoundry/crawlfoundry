@@ -1,5 +1,6 @@
 import { useState } from 'react'
-import type { ImpactView } from '@crawlfoundry/contracts/agents'
+import type { ImpactMeasurement, ImpactView } from '@crawlfoundry/contracts/agents'
+import { impactDays, impactOnce } from '@crawlfoundry/contracts/agents'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
 import { shiftDay, windowDays } from '@crawlfoundry/contracts/monitoring'
 import {
@@ -8,6 +9,7 @@ import {
   EmptyState,
   GhostChart,
   GhostKpis,
+  Notice,
   Panel,
   Segments,
   Share,
@@ -93,22 +95,121 @@ function percent(locale: Locale, ratio: number | null) {
   )
 }
 
+type Finished = ImpactMeasurement & Record<'before' | 'after', NonNullable<ImpactMeasurement['after']>>
+// Interim values are not a result.
+const results = (view: ImpactView | null) =>
+  (view?.measurements ?? []).filter(
+    (m): m is Finished => m.state === 'done' && m.before !== null && m.after !== null,
+  )
+
+function clickSums(done: Finished[]) {
+  const counted = impactOnce(done)
+  return {
+    before: counted.reduce((sum, m) => sum + m.before.clicks, 0),
+    after: counted.reduce((sum, m) => sum + m.after.clicks, 0),
+  }
+}
+
+// One task: what was measured so far and what else may explain it.
+function reading(t: Translate, locale: Locale, view: ImpactView, m: ImpactMeasurement) {
+  const running = m.state === 'measuring'
+  const { before, after, days, context } = m
+  const compared = before && after && (running || m.state === 'done') ? { before, after } : null
+  const perDay = (clicks: number, count: number) => clicks / Math.max(1, count)
+  // Windows of different length only compare per day.
+  const ratio = compared?.before.clicks
+    ? perDay(compared.after.clicks, days.after) / perDay(compared.before.clicks, days.before) - 1
+    : null
+  const average = (clicks: number, count: number) =>
+    new Intl.NumberFormat(locale, { maximumFractionDigits: 1 }).format(perDay(clicks, count))
+  const both = (metric: Metric) =>
+    compared &&
+    format(locale, metric, compared.before[metric]) +
+      ' → ' +
+      format(locale, metric, compared.after[metric])
+  const change = (pair: ImpactMeasurement['context']['site']) =>
+    pair && percent(locale, pair.after / pair.before - 1)
+  const site = change(context.site)
+  const lastYear = change(context.lastYear)
+  const others = context.others.length
+  const state = () => {
+    if (m.state === 'ended') return t('acImpactEnded')
+    if (m.state === 'not_measurable')
+      return t(m.reason === 'no_pages' ? 'acImpactNoPages' : 'acImpactMissingDays')
+    if (!running) return t('acMeasured', { total: days.after })
+    if (!days.after && (view.connection !== 'ready' || m.failure)) return t('acImpactWaits')
+    return t('acMeasuringDay', { day: days.after, total: impactDays })
+  }
+  return {
+    running,
+    ratio,
+    state: state(),
+    share: running ? days.after / impactDays : m.state === 'done' ? 1 : 0,
+    values:
+      compared &&
+      (running
+        ? t('acPerDay', {
+            before: average(compared.before.clicks, days.before),
+            after: average(compared.after.clicks, days.after),
+          })
+        : both('clicks')),
+    // Another task on the same pages limits what the number says, so it stays in sight.
+    notes: [
+      site && t('acImpactSite', { change: site }),
+      compared && others > 0 && t('acImpactOthers', { count: others }),
+    ].filter((note) => !!note),
+    facts: [
+      { label: t('msImpressions'), value: running ? null : both('impressions') },
+      { label: t('msPosition'), value: running ? null : both('position') },
+      { label: t('acImpactLastYear'), value: lastYear },
+      {
+        label: t('acImpactBefore'),
+        // Search Console delivers the last day before the change within three days.
+        value:
+          m.beforeReadAt !== null && m.beforeReadAt - m.liveAt > 3 * 86_400_000
+            ? t('acImpactFilled')
+            : null,
+      },
+    ],
+  }
+}
+
+// Why the search development of the website is empty, and whether connecting helps.
+// Finished results outlive a disconnected Search Console and must not be denied.
+function searchGap(t: Translate, view: ImpactView | null) {
+  const kept = view?.measurements.some((m) => m.state === 'done') ?? false
+  const running = view?.measurements.some((m) => m.state === 'measuring') ?? false
+  if (view?.connection === 'ready')
+    return { title: t('acSearchPending'), note: t('acSearchPendingHint'), connect: false }
+  return {
+    title: t(
+      view?.connection === 'failed' ? 'acImpactReconnect' : kept ? 'acSearchGone' : 'acNoSearchYet',
+    ),
+    note: [kept && t('acSearchGoneHint'), t(running ? 'acImpactConnectHint' : 'acImpactEmptyHint')]
+      .filter((text) => !!text)
+      .join(' '),
+    connect: true,
+  }
+}
+
 function Kpi({
   label,
   value,
   note,
   tone = 'quiet',
+  noteTone = tone,
 }: {
   label: string
   value: string
   note?: string | null
   tone?: Tone
+  noteTone?: Tone
 }) {
   return (
     <div className="ac-kpi">
       <span className="sub">{label}</span>
       <strong data-tone={tone}>{value}</strong>
-      <span className="ac-kpi-note" data-tone={tone}>
+      <span className="ac-kpi-note" data-tone={noteTone}>
         {note ?? ''}
       </span>
     </div>
@@ -121,6 +222,14 @@ function monthName(locale: Locale, month: string, style: 'long' | 'short' = 'lon
   )
 }
 
+// Without a connection nothing is being measured, so the tile must not claim it.
+function measuring(t: Translate, view: ImpactView | null, done: number) {
+  if (done) return t('acPagesMeasured', { count: done })
+  if (!view) return null
+  if (view.connection !== 'ready') return t('acNeedsSearch')
+  return view.measurements.some((m) => m.state === 'measuring') ? t('acStillMeasuringShort') : null
+}
+
 function Kpis({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView | null; now: number }) {
   const { t, locale } = usePage()
   const months = view?.months.length
@@ -129,11 +238,10 @@ function Kpis({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
   const current = months.at(-1)
   const previous = months.at(-2)
   const delta = current && previous ? current.fixed - previous.fixed : null
-  const done = view?.measurements.filter((m) => m.state === 'done' && m.after) ?? []
-  const before = done.reduce((sum, m) => sum + m.before.clicks, 0)
-  const after = done.reduce((sum, m) => sum + (m.after?.clicks ?? 0), 0)
+  const done = results(view)
+  const { before, after } = clickSums(done)
   const clicks = before ? percent(locale, after / before - 1) : null
-  const waiting = view?.fixes.measuring ?? tasks.filter((task) => task.state === 'waiting').length
+  const waiting = tasks.filter((task) => task.state === 'waiting').length
   const signed = (value: number) =>
     new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }).format(value)
   return (
@@ -142,6 +250,8 @@ function Kpis({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
         label={t('acFixedIn', { month: current ? monthName(locale, current.month) : '' })}
         value={String(current?.fixed ?? 0)}
         tone={current?.fixed ? 'good' : 'quiet'}
+        // Fewer than last month is no failure, but no success either.
+        noteTone={delta !== null && delta > 0 ? 'good' : 'quiet'}
         note={
           delta !== null && previous
             ? t('acVsMonth', { change: signed(delta), month: monthName(locale, previous.month) })
@@ -153,9 +263,7 @@ function Kpis({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
         label={t('acClicksChanged')}
         value={clicks ?? '—'}
         tone={clicks === null ? 'quiet' : after >= before ? 'good' : 'bad'}
-        note={
-          clicks === null ? t('acStillMeasuringShort') : t('acPagesMeasured', { count: done.length })
-        }
+        note={measuring(t, view, done.length)}
       />
       <Kpi
         label={t('acCostPerFix')}
@@ -257,18 +365,17 @@ function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks:
   const [mode, setMode] = useState<'one' | 'four'>('one')
   const [metric, pick] = useState<Metric>('clicks')
   const search = view?.search
+  const gap = searchGap(t, view)
   if (!search)
     return (
       <EmptyState
         state={state === 'pending' ? 'running' : state === 'error' ? 'failed' : 'empty'}
-        height={560}
-        className="ac-brought"
-        title={state === 'error' ? failure.title : t(state === 'pending' ? 'loading' : 'acNoSearchYet')}
-        note={state === 'success' ? t('acImpactEmptyHint') : undefined}
+        title={state === 'error' ? failure.title : state === 'pending' ? t('loading') : gap.title}
+        note={state === 'success' ? gap.note : undefined}
         {...(state === 'error'
           ? { action: failure.action, fine: failure.fine, reference: failure.reference }
           : {
-              action: state === 'success' && site.canStart && (
+              action: state === 'success' && gap.connect && site.canStart && (
                 <Button
                   variant="primary"
                   icon="link"
@@ -352,6 +459,9 @@ function Brought({ query, tasks }: { query: ReturnType<typeof useImpact>; tasks:
   )
 }
 
+// Google announces its ranking updates here. Crawl Foundry stores none of them.
+const googleUpdates = 'https://status.search.google.com/products/rGHU1u87FJnkP6W2GwMi/history'
+
 type Part = 'months' | 'search' | 'before' | 'agents' | 'terms' | 'cost'
 const parts = {
   months: 'acMonths',
@@ -413,12 +523,11 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
         )
       }
       case 'search': {
-        const done = view?.measurements.filter((m) => m.state === 'done' && m.after) ?? []
+        const done = results(view)
         if (!done.length) return nothing(view ? 'acNothingMeasured' : 'acNoAgentData')
-        const after = done.reduce((sum, m) => sum + (m.after?.clicks ?? 0), 0)
-        const before = done.reduce((sum, m) => sum + m.before.clicks, 0)
-        const more = done.filter((m) => (m.after?.clicks ?? 0) > m.before.clicks).length
-        const fewer = done.filter((m) => (m.after?.clicks ?? 0) < m.before.clicks).length
+        const { before, after } = clickSums(done)
+        const more = done.filter((m) => m.after.clicks > m.before.clicks).length
+        const fewer = done.filter((m) => m.after.clicks < m.before.clicks).length
         return (
           <div className="ac-search-stats">
             <Kpi
@@ -434,43 +543,89 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
       }
       case 'before': {
         const measured = view?.measurements ?? []
-        const rechecked = tasks.filter(
-          (task) => task.kind !== 'search' && task.after?.state === 'retained',
-        )
+        const checks = tasks.filter((task) => task.kind !== 'search' && task.after?.state === 'retained')
+        // One line per task. The recheck of a measured task stands in its line.
+        const rechecked = checks.filter((task) => !measured.some((m) => m.packageId === task.packageId))
+        const day = (time: number) =>
+          new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(time)
+        const checked = (packageId: string) => {
+          const task = checks.find((row) => row.packageId === packageId)
+          return { label: t('acRecheck'), value: task ? t(task.state) : null }
+        }
         if (!measured.length && !rechecked.length) return nothing('acNothingMeasured')
         return (
           <>
-            <p className="sub">{t('acWindowHint')}</p>
+            {/* Without a chart the area above already says so and offers the way. */}
+            {view?.search &&
+              view.connection !== 'ready' &&
+              measured.some((m) => m.state === 'measuring') && (
+                <Notice
+                  tone="amber"
+                  title={t(view.connection === 'missing' ? 'acImpactConnect' : 'acImpactReconnect')}
+                  description={t('acImpactConnectHint')}
+                  action={
+                    site.canStart && (
+                      <Button
+                        icon="link"
+                        onClick={() => openSite(site, '/uebersicht', { tab: 'google' })}
+                      >
+                        {t('msSearchSetup')}
+                      </Button>
+                    )
+                  }
+                />
+              )}
+            <p className="sub">
+              {t('acWindowHint')}{' '}
+              <a className="btn link" href={googleUpdates} target="_blank" rel="noreferrer">
+                {t('acGoogleUpdates')}
+              </a>
+            </p>
             <ul className="feature-plain ac-measures">
               {measured.map((m) => {
-                const total = Math.max(1, Math.round((m.dueAt - m.liveAt) / 86_400_000))
-                const days = Math.min(total, Math.max(1, Math.ceil((now - m.liveAt) / 86_400_000)))
-                const running = m.state === 'measuring'
-                const ratio = m.after && m.before.clicks ? m.after.clicks / m.before.clicks - 1 : null
+                if (!view) return null
+                const { running, ratio, state, share, values, notes, facts } = reading(
+                  t,
+                  locale,
+                  view,
+                  m,
+                )
+                const live = { label: t('acLiveAt'), value: displayDate(m.liveAt, locale) }
+                const more = [live, ...facts, checked(m.packageId)].filter((fact) => fact.value !== null)
                 return (
                   <li key={m.packageId}>
-                    <Button variant="row" className="ac-measure-title" onClick={() => open(m.packageId)}>
-                      <strong>{title(m.packageId, m.pages[0] ?? '')}</strong>
-                      <span className="sub">
-                        {t('acLiveSince', { date: displayDate(m.liveAt, locale) })}
-                      </span>
-                    </Button>
+                    <div className="ac-measure-task">
+                      <Button
+                        variant="row"
+                        className="ac-measure-title"
+                        onClick={() => open(m.packageId)}
+                      >
+                        <strong>{title(m.packageId, m.pages[0] ?? t('acTask'))}</strong>
+                        <span className="sub">
+                          {[t('acLiveSince', { date: day(m.liveAt) }), ...notes].join(' · ')}
+                        </span>
+                      </Button>
+                      {more.length > 0 && (
+                        <details>
+                          <summary>{t('mvOpenDetail')}</summary>
+                          <dl>
+                            {more.map((fact) => (
+                              <div key={fact.label}>
+                                <dt>{fact.label}</dt>
+                                <dd>{fact.value}</dd>
+                              </div>
+                            ))}
+                          </dl>
+                        </details>
+                      )}
+                    </div>
                     <span className="ac-measure-bar">
-                      <Bar share={running ? days / total : 1} tone={running ? 'warn' : 'good'} />
+                      <Bar share={share} tone={running ? 'warn' : 'good'} />
                       <span className="sub" data-tone={running ? 'warn' : 'quiet'}>
-                        {m.state === 'not_measurable'
-                          ? t('acNotMeasurable')
-                          : running
-                            ? t('acMeasuringDay', { day: days, total })
-                            : t('acMeasured', { total })}
+                        {state}
                       </span>
                     </span>
-                    <span className="ac-measure-values">
-                      {format(locale, 'clicks', m.before.clicks)} →{' '}
-                      <strong>
-                        {running || !m.after ? '…' : format(locale, 'clicks', m.after.clicks)}
-                      </strong>
-                    </span>
+                    <span className="ac-measure-values">{values}</span>
                     <span
                       className="ac-measure-change"
                       data-tone={running || ratio === null ? 'quiet' : ratio >= 0 ? 'good' : 'bad'}
@@ -534,11 +689,9 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
                   />
                   <span className="sub">
                     {row.clicksChange === null
-                      ? t('acStillMeasuringShort')
+                      ? row.live > 0 && t('acNoClicksBefore')
                       : t('acClicksDelta', {
-                          change: new Intl.NumberFormat(locale, { signDisplay: 'exceptZero' }).format(
-                            row.clicksChange,
-                          ),
+                          change: percent(locale, row.clicksChange / 100) ?? '',
                         })}
                   </span>
                 </span>
@@ -592,7 +745,10 @@ function Work({ tasks, view, now }: { tasks: ActionPackage[]; view: ImpactView |
         )
       }
       case 'cost': {
-        if (view?.costPerFixCents == null) return nothing(view ? 'acNoCosts' : 'acNoAgentData')
+        if (view?.costPerFixCents == null) {
+          const hidden = agents.length > 0 && agents.every((row) => row.monthUsedCents === null)
+          return nothing(view && hidden ? 'acNoCosts' : 'acNoAgentData')
+        }
         const rows = view.byAgent.filter((row) => row.cents !== null && row.live > 0)
         const top = Math.max(1, ...rows.map((r) => (r.cents ?? 0) / r.live))
         return (
@@ -637,6 +793,7 @@ export function Impact({ tasks }: { tasks: ActionPackage[] }) {
   const query = useImpact()
   const view = query.data?.view ?? null
   const failure = useReadFailure(query.error, () => query.refetch().catch(() => undefined))
+  const gap = searchGap(t, view)
   // Until a single measurement exists, the whole tab is one empty state. A
   // recheck of a changed page counts as a measurement as well.
   const measured =
@@ -649,13 +806,12 @@ export function Impact({ tasks }: { tasks: ActionPackage[] }) {
     return (
       <EmptyState
         state={query.isPending ? 'running' : query.isError ? 'failed' : 'connect'}
-        height={720}
-        title={query.isError ? failure.title : t(query.isPending ? 'loading' : 'acNoSearchYet')}
-        note={query.isSuccess && !view?.search ? t('acImpactEmptyHint') : undefined}
+        title={query.isError ? failure.title : query.isPending ? t('loading') : gap.title}
+        note={query.isSuccess ? gap.note : undefined}
         {...(query.isError
           ? { action: failure.action, fine: failure.fine, reference: failure.reference }
           : {
-              action: query.isSuccess && !view?.search && site.canStart && (
+              action: query.isSuccess && gap.connect && site.canStart && (
                 <Button
                   variant="primary"
                   icon="link"

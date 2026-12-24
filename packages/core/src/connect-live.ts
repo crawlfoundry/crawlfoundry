@@ -13,6 +13,7 @@ import { readSupplierSecret } from './market-supplier-secret.ts'
 import { connectMetricsAccount } from './providers/dataforseo-client.ts'
 import { products } from './providers/dataforseo-products.ts'
 import { providerHttp, type Transport } from './providers/provider-http.ts'
+import { purchasing, type Purchase } from './purchase-stop.ts'
 
 function tariff(config: ConnectProfile) {
   return RateCard.parse({
@@ -61,20 +62,33 @@ function cloudHandler(
   send?: Transport,
 ) {
   const { account, approvedLoginHash, payer } = config
+  // The relay verifies the signature over these terms before calling handle.
+  // Neither a client field nor an invoice can supply the historical tariff.
+  const tariff = {
+    payer,
+    reference: config.agreement.reference,
+    validUntil: config.agreement.validUntil,
+    accountHash: approvedLoginHash,
+    priceVersion: rates.priceVersion,
+    eurPerUsd: rates.eurPerUsd,
+    metricsBase: rates.metricsBase,
+    metricsEach: rates.metricsEach,
+  }
   const supplier = connectMetricsAccount(account, send)
   const review = async (db: Database) => {
     if (rates.validUntil <= Date.now()) return
-    const pending = await db.entry((tx) =>
-      connect.review(tx, payer, config.agreement.reference, approvedLoginHash, rates.priceVersion),
-    )
+    const scope = [payer, config.agreement.reference, approvedLoginHash, rates.priceVersion] as const
+    const pending = await db.entry((tx) => connect.review(tx, ...scope))
     if (!pending) return
-    const invoice = await reviewInvoice(supplier, rates, pending)
+    const invoice = await reviewInvoice(supplier, rates, pending, () =>
+      db.entry((tx) => connect.reviewAllowed(tx, pending.sale, ...scope)),
+    )
     if (invoice) await db.entry((tx) => connect.finish(tx, pending.sale, invoice))
   }
-  const handle = async (db: Database, request: RelayRequest, keyHash: string) => {
+  const run = async (db: Database, request: RelayRequest, keyHash: string, purchase: Purchase) => {
     const call = request.call
     const control = (command: RelayRequest['call']) =>
-      db.entry((tx) => connect.control(tx, { ...request, call: command }, keyHash))
+      db.entry((tx) => connect.control(tx, { ...request, call: command }, keyHash, tariff))
     if (call.action === 'balance-status' || call.action === 'balance') {
       const current = ConnectReply.parse(
         await db.entry((tx) => connect.balanceStatus(tx, request, keyHash, config)),
@@ -85,6 +99,8 @@ function cloudHandler(
       if (current.availableCents === null) throw new Fault('unavailable')
       return { kind: 'balance', availableCents: current.availableCents }
     }
+    // Selling model access is not released (plan 5.4). There is no switch for it.
+    if (call.action.startsWith('agent-')) throw new Fault('forbidden')
     if (call.action !== 'metrics') return control(call)
     const price = basis(rates, 'metrics', null, call.phrases.length)
     if (
@@ -93,6 +109,8 @@ function cloudHandler(
       call.priceVersion !== rates.priceVersion
     )
       throw new Fault('conflict')
+    // The service waits for every sale it opened. One that is still being checked ends at once.
+    if (!purchase.leave()) throw new Fault('unavailable')
     const sale = await db.entry((tx) =>
       connect.start(
         tx,
@@ -118,11 +136,14 @@ function cloudHandler(
         authorized,
         (tag, metadata, charges) =>
           db.entry((tx) => connect.mark(tx, sale, request.grant, tag, metadata, charges)),
+        purchase.stop,
       ).catch(() => null)
       await db.entry((tx) => connect.finish(tx, sale, invoice))
     }
     return control({ action: 'status', operation: call.operation })
   }
+  const handle = (db: Database, request: RelayRequest, keyHash: string) =>
+    purchasing(db, (purchase) => run(db, request, keyHash, purchase))
   return { handle, review }
 }
 

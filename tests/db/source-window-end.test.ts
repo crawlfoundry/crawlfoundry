@@ -5,50 +5,35 @@
 import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
-import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
-import { seed } from '@crawlfoundry/database/testing'
+import { validateHistory } from '@crawlfoundry/database/migrate'
 import { files, schemaLevel } from '../../packages/database/src/history.ts'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { beforeMigration } from './before-migration.ts'
 
 await test('the window-end upgrade keeps saved reports and checks evidence against the UTC day', async () => {
-  await using pg = await disposablePostgres()
-  const { epoch, urls } = await pg.create()
-  await migrate(urls.migrate, epoch, policy, { baseline: true })
-  const f = await seed(urls.migrate, epoch)
-  const db = new Client({ connectionString: urls.migrate })
-  await db.connect()
-  const source = randomUUID()
-  const binding = createHash('sha256').update('window-end').digest('hex')
-  // A report of the former kind: it ends on the running day of its measurement.
-  const former = {
-    kind: 'traffic',
-    measuredThrough: Date.parse('2026-12-15T12:00:00Z'),
-    current: {
-      period: { from: '2026-11-16', to: '2026-12-15' },
-      values: { visitors: 9, visits: 12, views: 90, bounce: 40, duration: 30 },
-      days: [],
-    },
-    previous: null,
-  }
-  const check = async () =>
-    (
-      await db.query<{ body: string }>(
-        `SELECT pg_get_functiondef('data.save_search_work(uuid,uuid,jsonb,integer)'::regprocedure) AS body`,
-      )
-    ).rows[0]?.body ?? ''
-  const day = /end_day>=\(to_timestamp\(measured\/1000\.0\) AT TIME ZONE '([A-Za-z_/]+)'\)::date/
+  const resources = new AsyncDisposableStack()
   try {
-    const { pending } = await validateHistory(db)
-    const cut = pending.findIndex(({ id }) => files[id - 1] === 'source_window_end.sql')
-    assert.ok(cut > 0)
-    assert.equal(schemaLevel, files.length)
-    await db.query('BEGIN')
-    for (const { id, source: text, digest } of pending.slice(0, cut)) {
-      await db.query(text)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
+    const { db, f, epoch, upgrade } = await beforeMigration(resources, 'source_window_end.sql')
+    const source = randomUUID()
+    const binding = createHash('sha256').update('window-end').digest('hex')
+    // A report of the former kind: it ends on the running day of its measurement.
+    const former = {
+      kind: 'traffic',
+      measuredThrough: Date.parse('2026-12-15T12:00:00Z'),
+      current: {
+        period: { from: '2026-11-16', to: '2026-12-15' },
+        values: { visitors: 9, visits: 12, views: 90, bounce: 40, duration: 30 },
+        days: [],
+      },
+      previous: null,
     }
+    const check = async () =>
+      (
+        await db.query<{ body: string }>(
+          `SELECT pg_get_functiondef('data.save_search_work(uuid,uuid,jsonb,integer)'::regprocedure) AS body`,
+        )
+      ).rows[0]?.body ?? ''
+    const day = /end_day>=\(to_timestamp\(measured\/1000\.0\) AT TIME ZONE '([A-Za-z_/]+)'\)::date/
+    assert.equal(schemaLevel, files.length)
     await db.query(
       `INSERT INTO data.measurement_source(workspace_id,organization_id,customer_id,feature,id,epoch,
          provider,target,label,fingerprint,created_at,fetched_at,snapshot)
@@ -65,12 +50,7 @@ await test('the window-end upgrade keeps saved reports and checks evidence again
     assert.equal(day.exec(await check())?.[1], 'America/Los_Angeles')
 
     // The upgrade and every later migration run on the stored report.
-    await db.query('BEGIN')
-    for (const { id, source: text, digest } of pending.slice(cut)) {
-      await db.query(text)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
-    }
-    await db.query('COMMIT')
+    await upgrade('all')
 
     assert.equal(day.exec(await check())?.[1], 'UTC')
     // Nothing stored is rewritten or deleted: the former report and its period stay
@@ -89,7 +69,6 @@ await test('the window-end upgrade keeps saved reports and checks evidence again
     assert.deepEqual(snapshot.rows[0]?.snapshot, former)
     assert.equal((await validateHistory(db)).pending.length, 0)
   } finally {
-    await db.query('ROLLBACK').catch(() => undefined)
-    await db.end()
+    await resources.disposeAsync()
   }
 })

@@ -1,5 +1,5 @@
 import { agentLimits } from '@crawlfoundry/contracts/agents'
-import { meteredCall } from './agent-call.ts'
+import { meteredCall, type RunCall } from './agent-call.ts'
 import { canonicalProgram, SandboxStopped } from './agent-sandbox.ts'
 import type { ToolContext } from './agent-tools.ts'
 import type { ChatOutcome, ChatRequest } from './providers/agent-models.ts'
@@ -25,10 +25,7 @@ function canonicalExplanation(model: string, verdict: 'pass' | 'fail'): ChatRequ
 export async function assessCanonical(
   sandbox: ToolContext['sandbox'],
   modelName: string,
-  call: Pick<
-    Parameters<typeof meteredCall>[0],
-    'lease' | 'budget' | 'price' | 'meter' | 'model' | 'renew'
-  >,
+  call: RunCall,
   record: (outcome: ChatOutcome, cost: number) => Promise<void>,
 ) {
   const result = await sandbox?.(canonicalProgram)

@@ -38,6 +38,11 @@ export type ProviderOutcome =
       receipt?: VisibilityReceipt
     }
 
+// A rejected response can still be billable. Keep the original proof.
+export function invalidAnswer(receipt: VisibilityReceipt, confirmedUnbilled = false): ProviderOutcome {
+  return { kind: 'failed', issue: 'invalid', confirmedUnbilled, receipt }
+}
+
 const DEFAULT_TIMEOUT_MS = 60_000
 const MAX_PAYLOAD_BYTES = 2 * 1024 * 1024
 
@@ -115,6 +120,31 @@ export function cleanResponseText(raw: string): string {
   const parsed = Answer.shape.response.safeParse(truncated)
   if (!parsed.success) throw new ProviderError('invalid')
   return parsed.data
+}
+
+// Providers decide which links were cited and which searches were observed.
+// Apply the same public URL, follow-up and brand rules to every delivered answer.
+export function normalizeAnswer(
+  brand: string,
+  output: {
+    joined: string
+    rawCitations: readonly unknown[]
+    rawSources?: readonly unknown[]
+    rawQueries?: readonly unknown[]
+  },
+) {
+  let response: string
+  try {
+    response = cleanResponseText(output.joined)
+  } catch {
+    return null
+  }
+  return {
+    response,
+    ...partitionLinks(output.rawCitations, output.rawSources ?? []),
+    followUps: cleanFollowUps(output.rawQueries ?? []),
+    brands: extractBrands(response, brand),
+  }
 }
 
 export function cleanFollowUps(items: readonly unknown[]): string[] {

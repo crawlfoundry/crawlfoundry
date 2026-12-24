@@ -2,13 +2,6 @@ export const keywordLibraryMessages = {
   klExpand: ['Details zu {phrase}', 'Details for {phrase}'],
   klExport: ['Exportieren', 'Export'],
   klExportSelected: ['Auswahl exportieren', 'Export selection'],
-  klExportPage: ['Aktuelle Seite · {count}', 'Current page · {count}'],
-  klExportAll: ['Alle Treffer · {count}', 'All results · {count}'],
-  klExportProgress: ['{done} von {total} Keywords vorbereitet', 'Prepared {done} of {total} keywords'],
-  klExportHint: [
-    'Die CSV-Datei enthält die gefilterten Keywords mit ihren gespeicherten Messwerten, Quellen und Zeitpunkten.',
-    'The CSV file includes filtered keywords with their saved metrics, sources and timestamps.',
-  ],
   klChange: ['Veränderung', 'Change'],
   klLanguage: ['Alle Sprachen', 'All languages'],
   klInputHelp: [
@@ -222,7 +215,6 @@ export const keywordLibraryMessages = {
   ],
   klAppliesTo: ['Gilt für {count} Keywords', 'Applies to {count} keywords'],
   klBulkDelete: ['Keywords löschen', 'Delete keywords'],
-  klBulkList: ['Zu Liste hinzufügen', 'Add to list'],
   klBulkStage: ['Status setzen', 'Set status'],
   klBulkTag: ['Tags ändern', 'Change tags'],
   klDelete: ['Löschen', 'Delete'],
@@ -232,7 +224,6 @@ export const keywordLibraryMessages = {
   ],
   klDeleted: ['{count} Keywords gelöscht', '{count} keywords deleted'],
   klEmptyClears: ['Leer lassen entfernt das Thema.', 'Leave empty to remove the topic.'],
-  klListNewHint: ['Ein neuer Name legt eine manuelle Liste an.', 'A new name creates a manual list.'],
   klRemove: ['Entfernen', 'Remove'],
   klSelectAll: ['Alle {count} Treffer wählen', 'Select all {count} matches'],
   klSelectedCount: ['{count} ausgewählt', '{count} selected'],
@@ -337,8 +328,8 @@ export const keywordLibraryMessages = {
   klAutoSize: ['Auto', 'Auto'],
   klContains: ['enthält', 'contains'],
   klEmptyHint: [
-    'Füge Keywords hinzu oder übernimm sie aus der Keyword-Recherche. Listen, Tags und Status ordnen sie danach.',
-    'Add keywords or take them from keyword research. Lists, tags and status organise them afterwards.',
+    'Füge Keywords hinzu oder übernimm sie aus der Keyword-Recherche.',
+    'Add keywords or take them from keyword research.',
   ],
   klEmptyTitle: ['Noch keine Keywords gespeichert', 'No keywords saved yet'],
   klEnrichHint: [
@@ -507,4 +498,4 @@ export const keywordLibraryMessages = {
   kpRivalTop: ['Top 10', 'Top 10'],
   kpRivalMove: ['Bewegung', 'Movement'],
   kpMeasuredShort: ['Top {depth} · {date}', 'Top {depth} · {date}'],
-} as const
+} satisfies Record<string, readonly [string, string]>

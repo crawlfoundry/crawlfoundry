@@ -11,6 +11,7 @@ import type { PackageId } from '@crawlfoundry/contracts/access'
 import { Badge, Button, Dialog, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
 import { useSiteOptions } from './site-options.ts'
 import { errorLabel, RequestError } from './api.ts'
+import { OwnLimit } from './team-spending-request.tsx'
 import { jobCount, statusTone, underway, usePage } from './context.ts'
 import { crawlPriceChanged, useCrawlPrice } from './empty-state-owner.tsx'
 // Owned by the page so refetching a work package cannot reset the pending request key.
@@ -66,11 +67,13 @@ export function useStartDialog(state: ReturnType<typeof useStartState>) {
   }
   const changed = crawlPriceChanged(error)
   const notice = error !== undefined && (
-    <Notice
-      tone={changed ? 'amber' : 'red'}
-      alert
-      title={t(changed ? 'crPriceChanged' : errorLabel(error))}
-    />
+    <OwnLimit error={error}>
+      <Notice
+        tone={changed ? 'amber' : 'red'}
+        alert
+        title={t(changed ? 'crPriceChanged' : errorLabel(error))}
+      />
+    </OwnLimit>
   )
   return { files, changeFiles, close, start, notice, retry: !!error && !changed }
 }
@@ -115,7 +118,9 @@ export function Start({
   const { key, setKey, busy } = state
   const { files, changeFiles, close, start, notice, retry } = useStartDialog(state)
   // Starts without an owner check stay within the unverified page limit.
-  const [chosenLimit, setLimit] = useState(Math.min(site.pageLimit ?? 25, unverifiedPageLimit))
+  const [chosenLimit, setLimit] = useState(
+    Math.min(site.pageLimit ?? defaultPageLimit, unverifiedPageLimit),
+  )
   const packageId = recheck?.packageId
   const pageLimit = recheck?.baseline.pageLimit ?? chosenLimit
   const problem = site.offline && files && recheck ? recheckProblem(files, recheck.baseline) : undefined
@@ -265,7 +270,9 @@ export function Start({
         disabled={Boolean(current) || disabled || busy}
         variant={key || publicOpen ? 'plain' : 'primary'}
         onClick={() => {
-          setLimit(Math.min(site.pageLimit ?? prefs.data?.pageLimit ?? 25, unverifiedPageLimit))
+          setLimit(
+            Math.min(site.pageLimit ?? prefs.data?.pageLimit ?? defaultPageLimit, unverifiedPageLimit),
+          )
           setKey(crypto.randomUUID())
         }}
       >

@@ -133,24 +133,24 @@ label.check-control input[type='checkbox'] {
 .segment {
   display: inline-flex;
   flex-wrap: wrap;
-  gap: 3px;
-  padding: 3px;
+  gap: 2px;
+  padding: 2px;
   border: 1px solid var(--line);
-  border-radius: 9px;
-  background: var(--inset);
+  border-radius: var(--control);
+  background: var(--surface);
+  box-shadow: var(--shadow);
 }
 .segment .btn.ghost {
-  min-height: 30px;
-  padding: 5px 10px;
+  /* With the frame around it a segment is exactly as high as a button. */
+  min-height: calc(var(--control-height) - 6px);
+  padding: 3px 10px;
+  border-radius: 6px;
   font-size: 0.88rem;
   color: var(--sub);
-  border: 1px solid transparent;
 }
 .segment .btn.ghost.active {
-  background: var(--surface);
+  background: var(--hover);
   color: var(--fg);
-  border-color: var(--line);
-  box-shadow: var(--shadow);
 }
 .feature-list > :not(:first-child) {
   border-top: 1px solid var(--line);

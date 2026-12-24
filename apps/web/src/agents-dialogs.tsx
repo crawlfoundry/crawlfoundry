@@ -3,8 +3,6 @@ import {
   agentCatalog,
   agentLimits,
   AgentType,
-  Environment,
-  type AgentId,
   type AgentRow,
   type AgentsView,
   type ConfigureAgent,
@@ -12,22 +10,24 @@ import {
 } from '@crawlfoundry/contracts/agents'
 import { Button, ChoiceCard, Dialog, Field, Notice, TextArea } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
-import { usePage } from './context.ts'
+import { OwnLimit } from './team-spending-request.tsx'
+import { usePage, useSessionPage } from './context.ts'
 import { useCommand } from './evidence.tsx'
-import { suggestedBudgetCents } from './action-data.ts'
 import { Missing, useAgentCommands } from './action-api.ts'
+import { newAgent, type NewAgent } from './agents-draft.ts'
 import { agentName, agentRole, euro, providerLabel, rightLabel, rights } from './agents-labels.ts'
-import type { Label } from './messages.ts'
 
 export function AgentProblem({ error }: { error: unknown }) {
-  const { t } = usePage()
+  const { t } = useSessionPage()
   if (error === undefined) return null
   return (
-    <Notice
-      tone={error instanceof Missing ? 'amber' : 'red'}
-      alert
-      title={t(error instanceof Missing ? 'acNotReady' : errorLabel(error))}
-    />
+    <OwnLimit error={error}>
+      <Notice
+        tone={error instanceof Missing ? 'amber' : 'red'}
+        alert
+        title={t(error instanceof Missing ? 'acNotReady' : errorLabel(error))}
+      />
+    </OwnLimit>
   )
 }
 
@@ -72,9 +72,6 @@ export function budgetCents(value: string) {
     ? cents
     : null
 }
-export function useBudgetInput(cents = suggestedBudgetCents) {
-  return useState(cents === null ? '' : String(cents / 100))
-}
 export function BudgetField({ value, change }: { value: string; change: (value: string) => void }) {
   const { t, locale } = usePage()
   return (
@@ -89,27 +86,38 @@ export function BudgetField({ value, change }: { value: string; change: (value: 
   )
 }
 
-export function AddAgent({ view, close }: { view: AgentsView; close: () => void }) {
+export function AddAgent({
+  view,
+  close,
+  taken: team,
+  add,
+}: {
+  view: AgentsView
+  close: () => void
+  // The setup collects the agent and saves it later with the whole team.
+  taken?: Set<AgentType>
+  add?: (agent: NewAgent) => void
+}) {
   const { t } = usePage()
-  const [budget, setBudget] = useBudgetInput()
+  const [budget, setBudget] = useState('')
   const cents = budgetCents(budget)
   const commands = useAgentCommands()
   const command = useCommand('add-agent')
   const [type, choose] = useState<AgentType>()
   const [name, setName] = useState('')
   const [instructions, write] = useState('')
-  const taken = new Set(
-    view.agents.filter((a) => a.state !== 'removed' && a.type !== 'custom').map((a) => a.type),
-  )
-  const standard = AgentType.options.filter((option) => agentCatalog[option].standard)
-  const specialists = AgentType.options.filter(
-    (option) => !agentCatalog[option].standard && option !== 'custom',
-  )
+  const taken =
+    team ??
+    new Set(view.agents.filter((a) => a.state !== 'removed' && a.type !== 'custom').map((a) => a.type))
+  // The setup lists its members itself, so it only offers the others.
+  const offered = AgentType.options.filter((option) => !add || !taken.has(option))
+  const standard = offered.filter((option) => agentCatalog[option].standard)
+  const specialists = offered.filter((option) => !agentCatalog[option].standard && option !== 'custom')
   const custom = type === 'custom'
   const named = name.trim()
   const valid =
     !!type &&
-    cents !== null &&
+    (!!add || cents !== null) &&
     (!custom || (named.length >= agentLimits.nameMin && named.length <= agentLimits.nameMax))
   const fixed = view.models.find((model) => model.available)
   // The strategist needs one fixed model. It takes the first available one.
@@ -140,17 +148,24 @@ export function AddAgent({ view, close }: { view: AgentsView; close: () => void 
         className="stack"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!type || !valid || !model || cents === null) return
+          if (!type || !valid) return
+          const agent = {
+            ...newAgent(type),
+            name: custom ? named : null,
+            instructions: instructions.trim(),
+          }
+          if (add) {
+            add(agent)
+            close()
+            return
+          }
+          if (!model || cents === null) return
           command.run(
             () =>
               commands.configure({
-                agentId: crypto.randomUUID() as AgentId,
-                type,
+                ...agent,
                 workspaceId: null,
-                name: custom ? named : null,
-                instructions: instructions.trim(),
                 workTypes: [],
-                pace: type === 'strategist' || type === 'reviewer' ? 'weekly' : 'daily',
                 state: 'active',
                 budgetCents: cents,
                 model,
@@ -160,10 +175,12 @@ export function AddAgent({ view, close }: { view: AgentsView; close: () => void 
         }}
       >
         <p className="sub">{t('agAddHint')}</p>
-        <fieldset className="ac-catalog">
-          <legend>{t('agStandard')}</legend>
-          {standard.map(option)}
-        </fieldset>
+        {standard.length > 0 && (
+          <fieldset className="ac-catalog">
+            <legend>{t('agStandard')}</legend>
+            {standard.map(option)}
+          </fieldset>
+        )}
         <fieldset className="ac-catalog">
           <legend>{t('agSpecialists')}</legend>
           {specialists.map(option)}
@@ -193,15 +210,15 @@ export function AddAgent({ view, close }: { view: AgentsView; close: () => void 
             placeholder={t('agInstructionsHint')}
           />
         )}
-        {type && <BudgetField value={budget} change={setBudget} />}
-        {type === 'strategist' && !fixed && <Notice tone="amber" title={t('agNeedsModel')} />}
+        {type && !add && <BudgetField value={budget} change={setBudget} />}
+        {type === 'strategist' && !add && !fixed && <Notice tone="amber" title={t('agNeedsModel')} />}
         <AgentProblem error={command.error} />
         <Actions busy={command.busy} close={close}>
           <Button
             type="submit"
             variant="primary"
             icon="plus"
-            disabled={!valid || !model || command.busy}
+            disabled={!valid || (!add && !model) || command.busy}
           >
             {t('agAdd')}
           </Button>
@@ -377,68 +394,6 @@ export function RemoveAgentDialog({ agent, close }: { agent: AgentRow; close: ()
             }
           >
             {t('agRemove')}
-          </Button>
-        </Actions>
-      </div>
-    </Dialog>
-  )
-}
-
-export const environmentLabel = {
-  crawlfoundry: ['agEnvCloud', 'agEnvCloudHint', 'shield'],
-  own_computer: ['agEnvComputer', 'agEnvComputerHint', 'user'],
-  own_server: ['agEnvServer', 'agEnvServerHint', 'plug'],
-} as const satisfies Record<Environment, [Label, Label, 'shield' | 'user' | 'plug']>
-
-export function EnvironmentChoice({
-  value,
-  change,
-}: {
-  value: Environment
-  change: (value: Environment) => void
-}) {
-  const { t } = usePage()
-  return (
-    <fieldset className="ac-catalog">
-      <legend className="sr">{t('agWhere')}</legend>
-      {Environment.options.map((option) => (
-        <ChoiceCard
-          key={option}
-          name="environment"
-          icon={environmentLabel[option][2]}
-          title={t(environmentLabel[option][0])}
-          description={t(environmentLabel[option][1])}
-          checked={value === option}
-          change={() => change(option)}
-        />
-      ))}
-    </fieldset>
-  )
-}
-
-export function EnvironmentDialog({ view, close }: { view: AgentsView; close: () => void }) {
-  const { t } = usePage()
-  const commands = useAgentCommands()
-  const command = useCommand('environment')
-  const [kind, choose] = useState(view.environment.kind)
-  return (
-    <Dialog title={t('agWhere')} closeLabel={t('close')} close={() => !command.busy && close()}>
-      <div className="stack">
-        <EnvironmentChoice value={kind} change={choose} />
-        <AgentProblem error={command.error} />
-        <Actions busy={command.busy} close={close}>
-          <Button
-            variant="primary"
-            icon="check"
-            disabled={kind === view.environment.kind || command.busy}
-            onClick={() =>
-              command.run(
-                () => commands.environment({ kind, revision: view.environment.revision }),
-                close,
-              )
-            }
-          >
-            {t('save')}
           </Button>
         </Actions>
       </div>

@@ -7,8 +7,11 @@ import type {
   VisibilityWallet,
 } from '@crawlfoundry/contracts/visibility'
 import type { Scope } from '@crawlfoundry/database'
+import { answerRounding, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
 import { Fault } from './fault.ts'
 import { sumDecimalAmounts } from './providers/visibility-models.ts'
+import { answerPrice, sellable } from './visibility-terms.ts'
+import type { PurchaseChannel } from './wallet-purchase.ts'
 
 type Preview = VisibilityTarget | Extract<VisibilityAction, { action: 'explorer-quote' }>
 type Purchase = Extract<VisibilityAction, { confirmed: true }>
@@ -33,7 +36,7 @@ function target(input: Purchase): Preview {
   }
 }
 
-function selection(order: Preview, offers: readonly VisibilityOffer[]) {
+function selection(order: Preview, offers: readonly VisibilityOffer[], channel: PurchaseChannel) {
   const providers = 'providers' in order ? order.providers : [order.provider]
   if (new Set(providers).size !== providers.length) throw new Fault('invalid_request')
   if ('prompts' in order && new Set(order.prompts.map((p) => p.prompt)).size !== order.prompts.length)
@@ -44,6 +47,22 @@ function selection(order: Preview, offers: readonly VisibilityOffer[]) {
     return offer
   })
   const quantity = 'prompts' in order ? order.prompts.length : 'runs' in order ? order.runs : 1
+  // Many questions are one purchase with one limit. It is rounded once, not per answer.
+  if ('prompts' in order) {
+    const { payer, offers: open } = sellable(lines)
+    if (open.length !== lines.length) throw new Fault('conflict')
+    const cents =
+      visibilityRunCents(
+        lines.map((o) => answerPrice(o, channel)),
+        quantity,
+      ).advised + answerRounding(lines)
+    return {
+      quantity,
+      lines,
+      totalMaximumCents: payer === 'wallet' ? cents : 0,
+      externalMaximumCents: payer === 'operator' ? cents : 0,
+    }
+  }
   return {
     quantity,
     lines,
@@ -55,7 +74,7 @@ function selection(order: Preview, offers: readonly VisibilityOffer[]) {
 // Authority, prices, scope and exact selection are immutable. Balance and
 // remaining limits are live checks, repeated at reservation and never trusted
 // from the browser. The request id also fences retries in the database.
-export function visibilityQuotes(key: Buffer) {
+export function visibilityQuotes(key: Buffer, channel: PurchaseChannel = 'selfhost') {
   function sign(
     s: Scope,
     order: Preview,
@@ -76,7 +95,7 @@ export function visibilityQuotes(key: Buffer) {
     wallet: VisibilityWallet,
     available: (lines: VisibilityOffer[], quantity: number) => Promise<boolean>,
   ): Promise<VisibilityQuote> {
-    const cost = selection(order, offers)
+    const cost = selection(order, offers, channel)
     const { lines, quantity, totalMaximumCents, externalMaximumCents } = cost
     const paid = lines.filter((o) => o.paid)
     const request = randomUUID()
@@ -88,7 +107,7 @@ export function visibilityQuotes(key: Buffer) {
       paid.length
         ? sumDecimalAmounts(paid.flatMap((o) => Array.from({ length: quantity }, () => o[field]!)))
         : null
-    const { availableCents, dailyRemainingCents } = wallet
+    const { availableCents, limitRemainingCents } = wallet
     return {
       approval: { request, expiresAt, externalMaximumCents, signature },
       lines,
@@ -99,17 +118,17 @@ export function visibilityQuotes(key: Buffer) {
       eurPerUsd: new Set(paid.map((o) => o.eurPerUsd)).size === 1 ? paid[0]!.eurPerUsd : null,
       priceVersion: paid.length ? wallet.priceVersion : null,
       availableCents,
-      dailyRemainingCents,
+      limitRemainingCents,
       affordable:
         availableCents >= totalMaximumCents &&
-        (dailyRemainingCents === null || dailyRemainingCents >= totalMaximumCents) &&
+        (limitRemainingCents === null || limitRemainingCents >= totalMaximumCents) &&
         (await available(lines, quantity)),
     }
   }
 
   function confirm(s: Scope, input: Purchase, offers: readonly VisibilityOffer[]) {
     const order = target(input)
-    const cost = selection(order, offers)
+    const cost = selection(order, offers, channel)
     const { lines, totalMaximumCents, externalMaximumCents } = cost
     const profiles = 'profiles' in input ? input.profiles : [input.profile]
     const quantity = input.action === 'schedule' ? input.runs : 1

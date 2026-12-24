@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from 'drizzle-orm'
+import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { Change, UrlRow, type UrlQuery } from '@crawlfoundry/contracts/reader'
 import { PackageId, Revision, UrlId, type AuditId } from '@crawlfoundry/contracts/access'
@@ -99,7 +99,7 @@ export async function detail(
   const window = tx
     .select({
       urlId: pages.urlId,
-      path: urls.path,
+      hasIssues: sql<boolean>`cardinality(${pages.issues}) > 0`,
       status: sql<
         number | null
       >`case when ${results.source}='export' then null else ${pages.status} end`,
@@ -110,7 +110,6 @@ export async function detail(
       normalization: results.normalization,
     })
     .from(pages)
-    .innerJoin(urls, and(eq(pages.workspaceId, urls.workspaceId), eq(pages.urlId, urls.id)))
     .innerJoin(results, and(eq(results.workspaceId, pages.workspaceId), eq(results.id, pages.auditId)))
     .where(
       and(
@@ -125,15 +124,18 @@ export async function detail(
   const first = collected[0]
   if (!first || !first.normalization || !first.ruleVersion) return undefined
   const findings = new Map<string, Finding[]>()
-  const observed = await tx.execute(
-    selectedUrl
-      ? sql`SELECT item FROM data.url_findings(${s.site},${id},${selectedUrl})`
-      : sql`SELECT f.item FROM unnest(ARRAY[${sql.join(
-          collected.map((row) => sql`${row.urlId}`),
-          sql`,`,
-        )}]::uuid[]) WITH ORDINALITY AS u(id,n)
+  const affected = collected.filter((row) => row.hasIssues)
+  const observed = !affected.length
+    ? { rows: [] }
+    : await tx.execute(
+        selectedUrl
+          ? sql`SELECT item FROM data.url_findings(${s.site},${id},${selectedUrl})`
+          : sql`SELECT f.item FROM unnest(ARRAY[${sql.join(
+              affected.map((row) => sql`${row.urlId}`),
+              sql`,`,
+            )}]::uuid[]) WITH ORDINALITY AS u(id,n)
         CROSS JOIN LATERAL data.url_findings(${s.site},${id},u.id) f ORDER BY u.n,f.item->>'rule'`,
-  )
+      )
   for (const row of observed.rows) {
     const {
       urlId,
@@ -166,18 +168,26 @@ export async function detail(
     )
     findings.set(urlId, list)
   }
+  // A verified finding already includes the path for its URL. Only look up
+  // paths for the remaining pages, in the same read snapshot and workspace.
+  const missing = collected.filter((p) => !findings.has(p.urlId)).map((p) => p.urlId)
+  const addresses = missing.length
+    ? await tx
+        .select({ id: urls.id, path: urls.path })
+        .from(urls)
+        .where(and(eq(urls.workspaceId, s.site), inArray(urls.id, missing)))
+    : []
+  const paths = new Map(addresses.map(({ id, path }) => [id, path]))
   return {
     expiresAt: first.expiresAt,
     ruleVersion: first.ruleVersion,
     normalization: first.normalization,
-    pages: collected.map(({ urlId, path, status, incoming, outgoing }) => ({
-      urlId: UrlId.parse(urlId),
-      path,
-      status,
-      incoming,
-      outgoing,
-      findings: findings.get(urlId) ?? [],
-    })),
+    pages: collected.map(({ urlId, status, incoming, outgoing }) => {
+      const list = findings.get(urlId) ?? []
+      const path = list[0]?.path ?? paths.get(urlId)
+      if (path === undefined) throw new Error('Missing audit page address')
+      return { urlId: UrlId.parse(urlId), path, status, incoming, outgoing, findings: list }
+    }),
   }
 }
 

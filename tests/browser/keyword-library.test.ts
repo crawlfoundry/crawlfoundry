@@ -118,13 +118,12 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   const main = page.getByRole('main')
   const rows = main.locator('.kt tbody tr')
 
-  // 1. Nothing saved: the rail is never empty and the page offers the next step.
+  // 1. Nothing saved: the state stands alone, lists and counters follow with the first keyword.
   await page.goto(root)
   await visible('Noch keine Keywords gespeichert')
   await main.getByRole('button', { name: 'Keywords hinzufügen', exact: true }).first().waitFor()
   const rail = page.getByRole('navigation', { name: 'Listen, Tags und Status' })
-  await rail.getByText('Alle Keywords', { exact: true }).waitFor()
-  await rail.getByText('Schnelle Chancen', { exact: true }).waitFor()
+  assert.equal(await rail.count(), 0)
   await shoot(page, '01-empty')
 
   // 2. Twelve keywords without lists or figures: "–" instead of zeroes, the
@@ -181,7 +180,6 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await bar.getByRole('button', { name: 'Status', exact: true }).click()
   await dialog.getByRole('combobox', { name: 'Status' }).selectOption({ label: 'In Arbeit' })
   await dialog.getByRole('button', { name: 'Übernehmen', exact: true }).click()
-  await visible('12 Keywords geändert').catch(() => undefined)
   await rail.getByRole('button', { name: /In Arbeit\s*12/ }).waitFor()
 
   // A list with color and symbol from the rail, then a suggested smart list.
@@ -191,7 +189,6 @@ await test('keyword database: empty, without lists and figures, 12 keywords and 
   await dialog.getByRole('button', { name: 'Liste erstellen', exact: true }).click()
   await rail.getByRole('button', { name: /^Frühjahr \d/ }).waitFor()
   assert.match(page.url(), /keywordlist=Fr/)
-  await visible('Noch keine Keywords gespeichert').catch(() => undefined)
   await rail.getByRole('button', { name: /Alle Keywords/ }).click()
 
   // 3. Figures for eight of twelve: sparkline, delta chip, difficulty bar, matrix.

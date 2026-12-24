@@ -200,6 +200,40 @@ await test('automation checks the live slot, caller and remaining authorization'
       assert.equal((await p.orders()).length, 1)
     },
   )
+  await suite.test('a used up organization limit declines the run instead of failing it', async () => {
+    const p = await plan(3)
+    const { rows } = await t.admin.query<{ id: string; maximum: number }>(
+      "SELECT id,maximum FROM billing.budget WHERE kind='organization' AND subject=$1 AND unit='cents'",
+      [org],
+    )
+    assert.ok(rows.length)
+    const limit = (cents: number | null) =>
+      Promise.all(
+        rows.map((b) =>
+          t.admin.query('UPDATE billing.budget SET maximum=$2 WHERE id=$1', [b.id, cents ?? b.maximum]),
+        ),
+      )
+    await limit(0)
+    await p.deliver().finally(() => limit(null))
+    assert.deepEqual(await p.orders(), [])
+    assert.partialDeepStrictEqual((await p.read()).recentRuns, [
+      { status: 'blocked_budget', reason: 'denied', costCents: 0 },
+    ])
+  })
+  await suite.test('a schedule stops buying when its creator may not spend any more', async () => {
+    const p = await plan(3)
+    const limit = (cents: number) =>
+      t.admin.query("UPDATE billing.budget SET maximum=$2 WHERE kind='member' AND subject=$1", [
+        org + ':' + owner.subject,
+        cents,
+      ])
+    await limit(0)
+    const run = await svc.runNow(buyer, a, p.schedule.id).finally(() => limit(2147483647))
+    assert.deepEqual([run.status, run.reason], ['blocked_budget', 'denied'])
+    assert.deepEqual(await p.orders(), [])
+    assert.equal((await svc.runNow(buyer, a, p.schedule.id)).status, 'started')
+    assert.equal((await p.orders()).length, 1)
+  })
   await suite.test('a historical calendar shows the actual charge in the selected window', async () => {
     const p = await plan(7)
     const slot = Date.now() - 90 * day

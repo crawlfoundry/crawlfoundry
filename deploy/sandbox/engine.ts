@@ -1,6 +1,5 @@
 // Only the trusted host controller imports this file. No child process, shell,
 // image pull, build, exec or caller-supplied Docker options.
-import { request } from 'node:http'
 import { z } from 'zod'
 
 export const runtime = '/run/cf-sandboxd'
@@ -46,7 +45,8 @@ export function container(profile: Profile, run: string, job: string) {
 function api(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown) {
   const payload = body ? Buffer.from(JSON.stringify(body)) : undefined
   return new Promise<unknown>((resolve, reject) => {
-    const req = request(
+    // Most commands never reach the sandbox and start faster without the network stack.
+    const req = process.getBuiltinModule('node:http').request(
       {
         socketPath: '/var/run/docker.sock',
         agent: false,

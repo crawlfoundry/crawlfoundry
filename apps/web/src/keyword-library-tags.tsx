@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { Button, Dialog, Field } from '@crawlfoundry/ui'
 import { LookColor, TagName, type KeywordTag } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
+import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { colorKey } from './keyword-lists-dialogs.tsx'
@@ -58,7 +59,8 @@ export function TagsDialog({
   close: () => void
   done: (message: string) => void
 }) {
-  const { t, client, locale } = usePage()
+  const { t, client, locale, data, site } = usePage()
+  const canDelete = managesSite(data, site)
   const command = useCommand('kw-tags')
   const [name, setName] = useState('')
   const [color, setColor] = useState<LookColor>('blue')
@@ -130,18 +132,20 @@ export function TagsDialog({
                     aria-label={t('klTagRename', { tag: tag.name })}
                     onClick={() => edit({ id: tag.id, name: tag.name })}
                   />
-                  <Button
-                    variant="ghost"
-                    icon="trash"
-                    className="icon-only"
-                    aria-label={t('klTagDelete', { tag: tag.name })}
-                    onClick={() =>
-                      command.run(
-                        () => client.deleteKeywordTag(tag.id),
-                        () => done(t('klTagDeleted', { name: tag.name })),
-                      )
-                    }
-                  />
+                  {canDelete && (
+                    <Button
+                      variant="ghost"
+                      icon="trash"
+                      className="icon-only"
+                      aria-label={t('klTagDelete', { tag: tag.name })}
+                      onClick={() =>
+                        command.run(
+                          () => client.deleteKeywordTag(tag.id),
+                          () => done(t('klTagDeleted', { name: tag.name })),
+                        )
+                      }
+                    />
+                  )}
                 </span>
               )}
             </li>

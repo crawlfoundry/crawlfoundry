@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
+import { addClient } from './clients.ts'
 import { product } from './product.ts'
 
 await test('moving a website revokes a pending edit and an open report without changing a sibling site', async () => {
@@ -12,22 +13,23 @@ await test('moving a website revokes a pending edit and an open report without c
   const customers = site.origin + '/#/org/kunden?org=' + org
   const settings = site.origin + '/#/einstellungen?site='
   const card = (name: string) =>
-    page.locator('.cu-customer').filter({ has: page.getByText(name, { exact: true }) })
-  const row = (domain: string) => page.locator('.cu-item').filter({ hasText: domain })
+    page.locator('.db-client').filter({ has: page.getByText(name, { exact: true }) })
+  for (const name of ['Gartenbau', 'Pflanzenmarkt']) await addClient(page, site.origin, org, name, [])
   await page.goto(customers)
-  for (const name of ['Gartenbau', 'Pflanzenmarkt']) {
-    await click('Kunde anlegen')
-    await dialog.getByLabel('Kundenname').fill(name)
-    await accept('Kunde anlegen')
-    await card(name).waitFor()
-  }
-  const destination = dialog.getByRole('combobox', { name: 'Neue Zuordnung' })
+  await card('Pflanzenmarkt').waitFor()
+  const destination = dialog.getByRole('combobox', { name: 'Kunde', exact: true })
+  let assigned = 0
   const assign = async (domain: string) => {
-    await row(domain).getByRole('button', { name: 'Website zuordnen' }).click()
+    await page.getByRole('main').getByRole('button', { name: 'Kunden zuordnen' }).click()
+    // With one website left the dialog has chosen it already.
+    await dialog.getByRole('combobox', { name: 'Website', exact: true }).selectOption({ label: domain })
     const [id] = await destination.selectOption({ label: 'Gartenbau' })
     assert.ok(id)
-    await accept('Website zuordnen')
-    await card('Gartenbau').getByText(domain, { exact: true }).waitFor()
+    await accept('Kunden zuordnen')
+    assigned += 1
+    await card('Gartenbau')
+      .getByText(assigned === 1 ? '1 Website' : assigned + ' Websites', { exact: true })
+      .waitFor()
     return id
   }
   const source = await assign('garten.example')
@@ -87,7 +89,7 @@ await test('moving a website revokes a pending edit and an open report without c
     assert.equal(login.status(), 200)
     const tab = await context.newPage()
     tab.on('pageerror', (error) => errors.push(error.message))
-    tab.setDefaultTimeout(10000)
+    tab.setDefaultTimeout(20_000)
     return tab
   }
   const customer = await session('reader')
@@ -97,14 +99,22 @@ await test('moving a website revokes a pending edit and an open report without c
   const share = customer.url()
   const manager = await session('editor')
   await manager.goto(settings + a)
-  const form = manager.getByRole('form', { name: 'Website', exact: true })
+  const form = manager.getByRole('dialog')
   const field = form.getByLabel('Name der Website')
+  const edit = manager.getByRole('button', { name: 'Angaben ändern' })
+  await edit.click()
   await field.fill('Ausstehende Änderung')
-  assert.equal(await manager.getByRole('form', { name: 'Kunde' }).count(), 0)
+  assert.equal(await manager.getByRole('region', { name: 'Kunde', exact: true }).count(), 0)
 
-  await page.goto(customers)
-  await row('garten.example').getByRole('button', { name: 'Zuordnung ändern' }).click()
-  await destination.selectOption({ label: 'Pflanzenmarkt' })
+  const move = async () => {
+    await page.goto(customers)
+    await card('Gartenbau').getByRole('link').first().click()
+    await click('Details für garten.example')
+    await click('Zuordnung ändern')
+  }
+  await move()
+  const next = dialog.getByRole('combobox', { name: 'Neuer Kunde' })
+  await next.selectOption({ label: 'Pflanzenmarkt' })
   const preview = dialog.getByRole('region', { name: 'Zugriff nach der Änderung' })
   await dialog.getByText(/Die Website bleibt bei Studio Nord/).waitFor()
   await dialog.getByText(/Messwerte aus der Search Console in Arbeitspaketen/).waitFor()
@@ -180,7 +190,9 @@ await test('moving a website revokes a pending edit and an open report without c
       form.getByRole('button', { name: 'Speichern' }).click(),
     ])
     await accept('Zuordnung ändern')
-    await card('Pflanzenmarkt').getByText('garten.example', { exact: true }).waitFor()
+    await dialog.waitFor({ state: 'hidden' })
+    await page.goto(customers)
+    await card('Pflanzenmarkt').getByText('1 Website', { exact: true }).waitFor()
   } finally {
     resume.resolve()
   }
@@ -200,6 +212,7 @@ await test('moving a website revokes a pending edit and an open report without c
   await manager.reload()
   await manager.getByText('Dieses Ziel ist nicht verfügbar', { exact: true }).waitFor()
   await manager.goto(settings + b)
+  await edit.click()
   assert.equal(await field.inputValue(), 'radhaus.example')
   assert.deepEqual(writes, [endpoint])
 
@@ -207,9 +220,9 @@ await test('moving a website revokes a pending edit and an open report without c
   await page.goto(settings + a)
   await click('Dunkle Darstellung')
   await click('Sprache wechseln · EN')
-  const client = page.getByRole('form', { name: 'Customer' })
-  await client.getByRole('combobox').selectOption(source)
-  await client.getByRole('button', { name: 'Save' }).click()
+  const client = page.getByRole('region', { name: 'Client', exact: true })
+  await client.getByRole('button', { name: 'Change assignment' }).click()
+  await dialog.getByRole('combobox', { name: 'New client' }).selectOption(source)
   await dialog.getByText('Gain access (1)').waitFor()
   await dialog.getByText(/Search Console measurements in work packages/).waitFor()
   await dialog.getByText('Can view reports shared after the change (1)').click()
@@ -218,14 +231,14 @@ await test('moving a website revokes a pending edit and an open report without c
   await accept('Change assignment')
   await dialog.waitFor({ state: 'hidden' })
   await customer.goto(share)
-  await customer.reload()
   await unavailable.waitFor()
   assert.equal(await customer.getByRole('article').count(), 0)
   await manager.goto(settings + a)
+  await edit.click()
   assert.equal(await field.inputValue(), 'garten.example')
   assert.deepEqual(writes, [endpoint])
   await page.goto(internal)
-  await page.getByRole('button', { name: 'Share with customers' }).waitFor()
+  await page.getByRole('button', { name: 'Share with clients' }).waitFor()
   assert.deepEqual(errors, [])
   app.clean()
 })

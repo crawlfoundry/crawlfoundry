@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { ownedPageLimit } from './fetch.ts'
 
 // Rule set 13. Mobile and desktop per crawl. Every page is fetched once with a mobile
 // user agent, as Google indexes it. The desktop version is fetched only where it can
@@ -25,8 +26,8 @@ export const DeviceReason = z.enum([
 ])
 export type DeviceReason = z.infer<typeof DeviceReason>
 export const deviceGroupLimit = 40
-export const pageCount = z.int().min(0).max(5000)
-const pageDelta = z.int().min(-5000).max(5000)
+export const pageCount = z.int().min(0).max(ownedPageLimit)
+const pageDelta = z.int().min(-ownedPageLimit).max(ownedPageLimit)
 // One template. 'desktop': its pages are fetched as desktop too, 'same': its samples
 // matched, 'failed': its samples gave no desktop page, 'open': no decision in time.
 export const DeviceGroup = z.strictObject({

@@ -4,12 +4,18 @@ import { test } from 'node:test'
 import { MarketQuote, type ConfirmMarket, type MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { RequestError } from '../../apps/web/src/api-response.ts'
 import {
-  buyReviewed,
+  buyReviewed as buyBundled,
   checkedOffer,
   domainRequest,
+  newBundle,
   reviewOffers,
   type Offer,
 } from '../../apps/web/src/domain-view-purchase.ts'
+
+const bundle = newBundle('domain')
+type Buy = Parameters<typeof buyBundled>
+const buyReviewed = (review: Buy[0], active: Buy[1], buy: Buy[2]) =>
+  buyBundled(review, active, buy, bundle)
 
 const target = {
   domain: 'shop.example',
@@ -126,6 +132,7 @@ await test('only the confirmed IDs are sent, with exact USD totals and no new ch
       priceVersion: quote.priceVersion,
       externalUsd: quote.pricing?.externalUsd,
       confirmed: true,
+      bundle,
     })),
   )
 })

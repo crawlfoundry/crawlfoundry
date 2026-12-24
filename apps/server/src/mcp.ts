@@ -10,6 +10,7 @@ import { z } from 'zod'
 import { Fault, readerAccess } from '@crawlfoundry/core'
 import { proposerAccess } from '@crawlfoundry/core/tasks'
 import { readerTools } from './reader-tools.ts'
+import { repositoryTools } from './repository-tools.ts'
 import { writerTools } from './writer-tools.ts'
 import type { Principal } from '@crawlfoundry/database'
 import type { McpTool } from './mcp-tool.ts'
@@ -35,7 +36,9 @@ async function toolsFor(services: Services, actor: Principal): Promise<McpTool[]
   const access = await readerAccess(services.db, actor)
   const reader = readerTools(access)
   if (!(await proposerAccess(services.db, actor, access.workspaceId))) return reader
-  return [...reader, ...writerTools(access.workspaceId)]
+  const { repository } = services
+  const source = repository ? repositoryTools(access.workspaceId, repository) : []
+  return [...reader, ...writerTools(access.workspaceId), ...source]
 }
 
 // Only the legacy handshake can supply the version in place of its header.

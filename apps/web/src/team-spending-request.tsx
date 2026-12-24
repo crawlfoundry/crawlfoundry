@@ -1,0 +1,280 @@
+import { useContext, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import type { AccessReceipt } from '@crawlfoundry/contracts/access-requests'
+import type { Organization } from '@crawlfoundry/contracts/organization'
+import { Button, Dialog, Loading, Notice, TextArea } from '@crawlfoundry/ui'
+import { spendingApi } from './team-spending-api.ts'
+import { errorLabel, RequestError } from './api.ts'
+import { PageContext, displayDate, useSessionPage } from './context.ts'
+import type { Label } from './messages.ts'
+import { euro } from './order-money.tsx'
+import { allowance, spendingOf, SpendingField } from './team-spending.tsx'
+
+function useMySpending(organization: Organization | undefined, enabled: boolean) {
+  const { data, generation } = useSessionPage()
+  return useQuery({
+    queryKey: [
+      'my-spending',
+      generation,
+      organization?.organizationId,
+      organization?.accessRevision,
+      organization?.revision,
+    ],
+    enabled: enabled && !!organization,
+    queryFn: ({ signal }) => spendingApi(data.identity.session, organization!).mine(signal),
+    retry: false,
+    gcTime: 0,
+  })
+}
+
+// The person says how much they need, the owner or an admin decides. A repeated
+// request updates the open one.
+type Request = {
+  organization: Organization
+  // Price of the refused purchase in cents. Prefills an amount that covers it.
+  needed?: number | undefined
+  close: () => void
+}
+function RequestForm({ organization, needed, close }: Request) {
+  const { t, locale, data } = useSessionPage()
+  const queries = useQueryClient()
+  const mine = useMySpending(organization, true)
+  const [draft, setDraft] = useState<ReturnType<typeof allowance>>()
+  const [reason, setReason] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [receipt, setReceipt] = useState<AccessReceipt>()
+  const [problem, setProblem] = useState<Label>()
+  if (receipt)
+    return (
+      <Dialog title={t('rqSent', { name: receipt.approver })} close={close} closeLabel={t('close')}>
+        <div className="stack">
+          <p>{t('rqSentHint', { name: receipt.approver })}</p>
+          <div className="actions end">
+            <Button variant="primary" onClick={close}>
+              {t('gotIt')}
+            </Button>
+          </div>
+        </div>
+      </Dialog>
+    )
+  const own = mine.data
+  const name = own?.approver?.name
+  const current = own?.spending.mode === 'limited' ? own.spending.maximumCents : 0
+  // Whole tens of euros, so that the first purchase does not use up all of it.
+  const enough = needed && own ? Math.ceil((own.usedCents + needed) / 1000) * 1000 : 0
+  const value =
+    draft ??
+    (enough
+      ? allowance({ mode: 'limited', maximumCents: enough }, locale)
+      : { mode: 'limited' as const, amount: '' })
+  const wanted = spendingOf(value)
+  const more =
+    wanted?.mode === 'unlimited' || (wanted?.mode === 'limited' && wanted.maximumCents > current)
+  async function send() {
+    if (busy || !wanted || wanted.mode === 'none' || !more) return
+    setBusy(true)
+    setProblem(undefined)
+    try {
+      const text = reason.trim()
+      const result = await spendingApi(data.identity.session, organization).ask({
+        maximumCents: wanted.mode === 'limited' ? wanted.maximumCents : null,
+        ...(text ? { reason: text } : {}),
+      })
+      setReceipt(result)
+      await queries.invalidateQueries({ queryKey: ['my-spending'] })
+    } catch (error) {
+      const code = error instanceof RequestError ? error.code : undefined
+      setProblem(
+        code === 'rate_limited'
+          ? 'rqTooOften'
+          : code === 'conflict'
+            ? 'spEnough'
+            : code === 'not_found'
+              ? 'spNobody'
+              : errorLabel(error),
+      )
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <Dialog
+      title={t('spAskTitle')}
+      close={() => {
+        if (!busy) close()
+      }}
+      closeLabel={t('close')}
+    >
+      {mine.isPending ? (
+        <Loading label={t('loading')} />
+      ) : !own || !name ? (
+        <p role="alert">{t(mine.isError ? errorLabel(mine.error) : 'spNobody')}</p>
+      ) : (
+        <form
+          className="tm-dialog stack"
+          onSubmit={(event) => {
+            event.preventDefault()
+            event.stopPropagation()
+            send().catch(() => undefined)
+          }}
+        >
+          <div className="tm-scroll">
+            <fieldset className="stack" disabled={busy}>
+              <SpendingField
+                value={value}
+                update={setDraft}
+                without
+                hint={
+                  current
+                    ? t('spCurrent', {
+                        limit: euro(current, locale),
+                        spent: euro(own.usedCents, locale),
+                      })
+                    : t('spCurrentNone')
+                }
+                t={t}
+                locale={locale}
+              />
+              {wanted && !more && <p role="alert">{t('spMore', { limit: euro(current, locale) })}</p>}
+              <TextArea
+                label={t('rqReason')}
+                value={reason}
+                change={setReason}
+                rows={2}
+                maxLength={280}
+                placeholder={t('spReasonHint')}
+              />
+              {own.request && <p className="sub">{t('spPending')}</p>}
+              <p className="sub">{t('rqWho', { name })}</p>
+            </fieldset>
+          </div>
+          {problem && (
+            <p className="tm-failure" role="alert">
+              {t(problem)}
+            </p>
+          )}
+          <div className="actions end">
+            <Button disabled={busy} onClick={close}>
+              {t('cancel')}
+            </Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy || !more}
+              icon={busy ? 'loading' : undefined}
+            >
+              {t('rqSend')}
+            </Button>
+          </div>
+        </form>
+      )}
+    </Dialog>
+  )
+}
+
+// Outside of the table or purchase form it opens from, so neither their styles
+// nor their submit apply.
+const RequestDialog = (props: Request) => createPortal(<RequestForm {...props} />, document.body)
+
+// The way to more from the own row of the team list.
+export function MoreSpending({ organization }: { organization: Organization }) {
+  const { t } = useSessionPage()
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <Button variant="link" onClick={() => setOpen(true)}>
+        {t('spAskMore')}
+      </Button>
+      {open && <RequestDialog organization={organization} close={() => setOpen(false)} />}
+    </>
+  )
+}
+
+const isRefused = (error: unknown) => error instanceof RequestError && error.code === 'spending_limit'
+
+// Next to a buy button: when the person's own allowance is the obstacle, says so,
+// names who can change it and offers the request. Any other obstacle keeps the
+// notice given as children. Pass the price that did not fit, the error, or both.
+// available is the smallest rest of every limit and the balance: when it is below
+// the own rest, a higher allowance would not help.
+export function OwnLimit({
+  organizationId,
+  needed,
+  available,
+  error,
+  refused = isRefused(error),
+  close,
+  children,
+}: {
+  // Only where the page lists orders of other organizations.
+  organizationId?: string | undefined
+  needed?: number | undefined
+  available?: number | null | undefined
+  error?: unknown
+  // The purchase already stopped at spending_limit and no longer has the error.
+  refused?: boolean | undefined
+  close?: () => void
+  children?: ReactNode
+}) {
+  const { t, locale, data } = useSessionPage()
+  const page = useContext(PageContext)
+  const [open, setOpen] = useState(false)
+  const organizations = data.directory?.organizations ?? []
+  const payer = organizationId ?? page?.site.organizationId
+  const organization = payer
+    ? organizations.find((o) => o.organizationId === payer)
+    : organizations.length === 1
+      ? organizations[0]
+      : undefined
+  const asked = refused || needed !== undefined
+  const mine = useMySpending(organization, asked && organization?.role !== 'owner')
+  const own = mine.data
+  const rest = own?.remainingCents
+  const short =
+    !!own &&
+    rest !== null &&
+    rest !== undefined &&
+    (refused || (rest < (needed ?? 0) && rest <= (available ?? rest)))
+  if (!own || !organization || !short) return children
+  const name = own.approver?.name
+  const limited = own.spending.mode === 'limited' ? own.spending.maximumCents : 0
+  const change = own.request
+    ? t('spAsked', { date: displayDate(own.request.createdAt, locale) })
+    : name
+      ? t(limited ? 'spWhoMore' : 'spWho', { name })
+      : t('spNobody')
+  return (
+    <>
+      <Notice
+        tone="amber"
+        icon="wallet"
+        title={t(limited ? 'spShort' : 'spNone')}
+        description={
+          limited
+            ? t('spRest', {
+                rest: euro(rest, locale),
+                limit: euro(limited, locale),
+                date: new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(own.windowEnd),
+              }) +
+              ' ' +
+              change
+            : change
+        }
+        action={
+          (close || (name && !own.request)) && (
+            <div className="actions">
+              {name && !own.request && (
+                <Button onClick={() => setOpen(true)}>{t('rqAsk', { name })}</Button>
+              )}
+              {close && <Button onClick={close}>{t('close')}</Button>}
+            </div>
+          )
+        }
+      />
+      {open && (
+        <RequestDialog organization={organization} needed={needed} close={() => setOpen(false)} />
+      )}
+    </>
+  )
+}

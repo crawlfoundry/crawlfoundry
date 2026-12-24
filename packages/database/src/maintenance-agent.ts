@@ -65,7 +65,7 @@ export async function reconcileAgent(
      WHERE r.id=$1 AND d.ref=$2 AND r.workspace_id=$3 AND r.organization_id=$4
        AND r.runner='platform' AND r.state='running' AND r.failure='acceptance_unknown'
        AND r.generation=d.generation+1 AND r.settled_at IS NULL AND u.kind='openrouter'
-       AND (u.receipt->>'hash' IS NULL OR u.receipt->>'hash'=encode(sha256(convert_to($5,'UTF8')),'hex'))
+       AND (u.receipt->>'hash' IS NULL OR u.receipt->>'hash'=billing.agent_receipt_hash($5))
        AND (u.receipt->>'usd' IS NULL OR (u.receipt->>'usd')::numeric=$6::numeric)
        AND NOT EXISTS (SELECT FROM billing.agent_dispatch e JOIN app.provider_usage v ON v.id=e.ref
          WHERE e.run_id=r.id AND e.ref<>d.ref AND (e.round>d.round OR v.cost_cents IS NULL))

@@ -5,7 +5,8 @@ import { SaveDocument, ownerOf, sameMarket, documentPage } from '@crawlfoundry/c
 import { z } from 'zod'
 import { marketEntry, type Entry, type MarketLibrary } from './market-publications.ts'
 import {
-  MarketSelection,
+  RequestedSelection,
+  type MarketSelection,
   MarketOffers,
   MarketReceipt,
   TakeMarket,
@@ -65,7 +66,7 @@ export function marketOffers(
   library?: MarketLibrary,
   supplier?: SupplierSource,
 ) {
-  const input = MarketSelection.parse(raw)
+  const input = RequestedSelection.parse(raw)
   return moduleQuery(ownerOf[input.kind], db, actor, workspace, MarketOffers, (tx, s) =>
     options(tx, s, input, library, supplier),
   )

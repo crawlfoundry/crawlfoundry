@@ -2,6 +2,7 @@ import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypt
 import { existsSync, lstatSync, readFileSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
+import { RecoveryReview } from '@crawlfoundry/contracts/recovery'
 import { atomicFile, localFile } from './files.ts'
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
@@ -23,7 +24,8 @@ const snapshot = z
   )
 export const RoleEvidence = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('source'), sourceEpoch: id, roles: snapshot }),
-  z.strictObject({ mode: z.literal('manual') }),
+  // Older controllers stored only the mode. Reading it cannot authorize a new release.
+  z.strictObject({ mode: z.literal('manual'), review: RecoveryReview.optional() }),
 ])
 export type RoleEvidence = z.infer<typeof RoleEvidence>
 type Target = { home: string; id: string; epoch: string }
@@ -31,11 +33,47 @@ const path = (i: Target) => join(i.home, 'recovery-roles.json')
 const keyPath = (i: Target) => join(i.home, 'secrets', 'recovery-roles')
 const maxBytes = 5 * 1024 * 1024
 
-function privateText(file: string, limit: number) {
+export function privateText(file: string, limit: number) {
   const info = lstatSync(file)
   if (!info.isFile() || info.size > limit || (process.platform !== 'win32' && (info.mode & 0o077) !== 0))
     throw new Error('Review the private recovery record')
   return readFileSync(file, 'utf8')
+}
+
+export function readRecoveryReview(
+  file: string | undefined,
+  info: { source: string; target: string; epoch: string; at: number; fingerprint?: string | undefined },
+  approved?: Extract<RoleEvidence, { mode: 'manual' }>,
+) {
+  if (!file) throw new Error('Supply the independent reconciliation with --recovery-review FILE')
+  // Only an already released legacy installation can lack an archive fingerprint.
+  if (!info.fingerprint && !approved)
+    throw new Error('Restore the original archive again to confirm its fingerprint')
+  const raw = privateText(file, maxBytes)
+  const review = RecoveryReview.parse(
+    JSON.parse(raw, (_key: string, value: unknown, context?: { source?: string }) => {
+      if (typeof value === 'number' && String(value) !== context?.source)
+        throw new Error('Use plain integer timestamps')
+      return value
+    }),
+  )
+  if (!review.erasureReceiptsSha256)
+    throw new Error('Supply erasureReceiptsSha256 even for an empty erasure list')
+  // The record is flat. Reject repeated names, including escaped duplicates.
+  if (
+    raw.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length !== Object.keys(review).length + 1 ||
+    review.source !== info.source ||
+    review.target !== info.target ||
+    review.epoch !== info.epoch ||
+    review.backupAt !== info.at ||
+    (info.fingerprint !== undefined && review.archiveSha256 !== info.fingerprint) ||
+    (approved?.review !== undefined && review.archiveSha256 !== approved.review.archiveSha256) ||
+    (approved?.review?.erasureReceiptsSha256 !== undefined &&
+      review.erasureReceiptsSha256 !== approved.review.erasureReceiptsSha256) ||
+    review.reviewedAt > Date.now()
+  )
+    throw new Error('Check the recovery review against the original archive and this destination')
+  return review
 }
 
 // Only the local controller reads this per-recovery key. In particular, a
@@ -55,6 +93,10 @@ export function saveRoles(i: Target, source: string, evidence: RoleEvidence) {
     const previous = readRoles(i, source)
     if (
       previous.mode !== checked.mode ||
+      (previous.mode === 'manual' &&
+        checked.mode === 'manual' &&
+        previous.review?.erasureReceiptsSha256 !== undefined &&
+        previous.review.erasureReceiptsSha256 !== checked.review?.erasureReceiptsSha256) ||
       (previous.mode === 'source' &&
         checked.mode === 'source' &&
         previous.sourceEpoch !== checked.sourceEpoch)
@@ -123,6 +165,7 @@ export function recoveryProofs(
       : { userId: account.parse(verifiedOperator), organization: null }
   return {
     operatorProof,
+    ...(state.mode === 'manual' && state.review ? { review: state.review } : {}),
     ...(state.mode === 'source' && state.roles.keywordJournal
       ? { keywordJournal: state.roles.keywordJournal }
       : {}),
@@ -137,6 +180,7 @@ export type RecoveryRequest = {
   organization?: string | undefined
   verifiedOperator?: string | undefined
   verifiedOwner?: string | undefined
+  reviewFile?: string | undefined
 }
 type Controller = (command: Record<string, unknown>) => unknown
 
@@ -152,6 +196,7 @@ function checkRecovery(run: Controller, cmd: Record<string, unknown>) {
 }
 
 export function preflightRoles(state: RoleEvidence, request: RecoveryRequest, run: Controller) {
+  if (state.mode === 'manual' && !state.review) throw new Error('Independent recovery review required')
   const { email, organization, verifiedOperator, verifiedOwner } = request
   const admission = { email, ...recoveryProofs(state, organization, verifiedOperator, verifiedOwner) }
   const result = checkRecovery(run, { action: 'preflight', ...admission })

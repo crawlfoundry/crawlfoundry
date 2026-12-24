@@ -203,6 +203,21 @@ export function adapters(options: ProviderOptions) {
     }
     throw new ProviderError('setup')
   }
+  const impact: NonNullable<SourceRuntime['impact']> = (
+    { identity, login, target, token },
+    input,
+    authorize,
+  ) => {
+    if (!external || !token || !options.google || login.provider !== 'gsc')
+      throw new ProviderError('setup')
+    const send = transportFor(authorize)(externalSend)
+    return searchConsole(token, send).impact(
+      target,
+      identity.domain,
+      input,
+      options.now?.() ?? Date.now(),
+    )
+  }
   const live: NonNullable<SourceRuntime['live']> = async (
     { identity, login, target },
     offset,
@@ -265,6 +280,7 @@ export function adapters(options: ProviderOptions) {
     vitals,
     period,
     live,
+    impact,
     check,
     linkedSite: (identity: { site: string; domain: string }) =>
       external ? link(identity)?.id : undefined,

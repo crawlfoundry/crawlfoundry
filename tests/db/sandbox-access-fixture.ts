@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises'
 import { Client } from 'pg'
 import { policy } from '@crawlfoundry/core'
 import { agents, openDatabase, type Database } from '@crawlfoundry/database'
+import { agentPassword, grantAgent } from '../../tools/shared-postgres.ts'
 import type { TestSystem } from '../setup.ts'
 import { admission, agent, org, site, task } from './action-agent-fixture.ts'
 
@@ -21,6 +22,7 @@ export function localIntegration() {
         verifyInstallation: unused,
         readVersion: unused,
         inspectResult: unused,
+        readPull: unused,
         readPreview: unused,
         readDeployment: unused,
         applyApproved: unused,
@@ -31,7 +33,7 @@ export function localIntegration() {
 }
 
 export async function isolatedAgent(
-  t: Pick<TestSystem, 'urls' | 'epoch' | 'pg'>,
+  t: Pick<TestSystem, 'urls' | 'epoch'> & { pg: { ownerPassword: string } },
   onError: (error: Error) => void,
   serviceMode: 'selfhost' | 'cloud' = 'selfhost',
 ) {
@@ -41,10 +43,15 @@ export async function isolatedAgent(
   const admin = new Client({ connectionString: url.href })
   await admin.connect()
   try {
-    await admin.query(await readFile('deploy/agent-role.sql', 'utf8'))
     url.username = 'cf_agent'
-    url.password = randomBytes(32).toString('hex')
-    await admin.query("ALTER ROLE cf_agent LOGIN PASSWORD '" + url.password + "'")
+    url.password = agentPassword(t.pg.ownerPassword)
+    // The shared test server has the role already. Only the rights belong to the database.
+    if ((await admin.query("SELECT FROM pg_roles WHERE rolname='cf_agent'")).rowCount)
+      await grantAgent(admin)
+    else {
+      await admin.query(await readFile('deploy/agent-role.sql', 'utf8'))
+      await admin.query("ALTER ROLE cf_agent LOGIN PASSWORD '" + url.password + "'")
+    }
   } finally {
     await admin.end()
   }

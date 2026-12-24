@@ -2,22 +2,23 @@ import { useState } from 'react'
 import { canAdminister, OrganizationChange } from '@crawlfoundry/contracts/organization'
 import { Button, Dialog, Field, Notice, Select } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
-import { DomainHint, revealAddedSite } from './first-audit.tsx'
+import { SiteDialog } from './new-site.tsx'
 import type { OrganizationPage } from './organization-context.ts'
 import { AssignmentPreview, PendingAssignmentJobs } from './customers-access.tsx'
 import { assignmentPaused, customerLabels, type Customer, type Website } from './customers-data.ts'
-import { currentAddress } from './paths.ts'
 
 type Edit =
-  | { action: 'addCustomer' | 'addSite' }
+  | { action: 'addCustomer' }
   | { action: 'renameCustomer'; customer: Customer }
+  // A website for a chosen client, a client for a chosen website, or both open.
   | { action: 'assign'; website: Website; customer?: never; targetId?: string }
-  | { action: 'assign'; customer: Customer; website?: never }
+  | { action: 'assign'; customer?: Customer; website?: never }
+type Opened = Edit | { action: 'addSite'; customer?: Customer }
 
 export function useEditor(page: OrganizationPage, rows: Website[], saved: () => void) {
   const org = page.view.organization
   const stamp = [page.generation, org.organizationId, org.accessRevision, org.revision].join('/')
-  const [picked, set] = useState<{ stamp: string; edit: Edit }>()
+  const [picked, set] = useState<{ stamp: string; edit: Opened }>()
   const allowed = canAdminister(org)
   const site = picked?.edit.action === 'assign' ? picked.edit.website?.site : null
   const current =
@@ -28,23 +29,34 @@ export function useEditor(page: OrganizationPage, rows: Website[], saved: () => 
         (row) =>
           row.site.workspaceId === site.workspaceId && row.site.accessRevision === site.accessRevision,
       ))
-  const open = (edit: Edit) => set({ stamp, edit })
-  return {
-    active: current,
-    allowed,
-    open,
-    dialog: current && (
+  const open = (edit: Opened) => set({ stamp, edit })
+  const dismiss = () => set((current) => (current === picked ? undefined : current))
+  function dialog() {
+    if (!current) return null
+    const { edit } = picked
+    if (edit.action === 'addSite')
+      return (
+        <SiteDialog
+          page={page}
+          organizationId={org.organizationId}
+          fixed
+          {...(edit.customer ? { client: edit.customer.id } : {})}
+          close={dismiss}
+        />
+      )
+    return (
       <Editor
         page={page}
         rows={rows}
-        edit={picked.edit}
+        edit={edit}
         close={(didSave) => {
-          set((current) => (current === picked ? undefined : current))
+          dismiss()
           if (didSave && page.feed.getSnapshot().generation === page.generation) saved()
         }}
       />
-    ),
+    )
   }
+  return { active: current, allowed, open, dialog: dialog() }
 }
 
 function Editor({
@@ -62,11 +74,19 @@ function Editor({
   const { customers, organization } = view
   const label = customerLabels(customers)
   const rename = edit.action === 'renameCustomer'
-  const addingSite = edit.action === 'addSite'
   const assigning = edit.action === 'assign'
   const targetId = assigning && edit.website ? edit.targetId : undefined
   const [text, write] = useState(rename ? edit.customer.name : '')
-  const [siteId, chooseSite] = useState<string>(assigning ? (edit.website?.site.workspaceId ?? '') : '')
+  // Without a chosen client the list offers the websites that have none.
+  const offered = rows.filter((row) =>
+    assigning && edit.customer ? row.customer?.id !== edit.customer.id : !row.customer,
+  )
+  const [siteId, chooseSite] = useState<string>(
+    assigning
+      ? (edit.website?.site.workspaceId ??
+          (offered.length === 1 ? (offered[0]?.site.workspaceId ?? '') : ''))
+      : '',
+  )
   const [customerId, chooseCustomer] = useState(
     assigning ? (targetId ?? edit.customer?.id ?? edit.website?.customer?.id ?? '') : '',
   )
@@ -79,41 +99,25 @@ function Editor({
   const command = OrganizationChange.safeParse(
     assigning
       ? { action: edit.action, workspaceId: selected?.site.workspaceId, customerId: customerId || null }
-      : addingSite
-        ? { action: edit.action, domain: text, confirmed: true }
-        : rename
-          ? { action: edit.action, customerId: edit.customer.id, name: text }
-          : { action: edit.action, name: text },
+      : rename
+        ? { action: edit.action, customerId: edit.customer.id, name: text }
+        : { action: edit.action, name: text },
   )
-  const domain = command.data?.action === 'addSite' ? command.data.domain : null
-  const exists = !!domain && view.sites.some((item) => item.domain === domain)
-  const existing = exists ? rows.find((row) => row.site.domain === domain)?.site : undefined
   const valid =
     command.success &&
     !paused &&
-    !exists &&
     (!rename || text.trim() !== edit.customer.name) &&
     (!assigning || (changed && (!customerId || !!target)))
   const title = editorTitle()
   function editorTitle() {
-    return t(
-      addingSite
-        ? 'addSite'
-        : rename
-          ? 'cuRenameTitle'
-          : !assigning
-            ? 'cuAdd'
-            : edit.website?.customer
-              ? 'cuChange'
-              : 'cuAssign',
-    )
+    if (!assigning) return t(rename ? 'cuRenameTitle' : 'cuAdd')
+    return t(edit.website?.customer ? 'cuChange' : edit.customer ? 'cuAssignSite' : 'cuAssign')
   }
   const cancel = () => {
     if (!busy) close(false)
   }
   function send() {
     if (!valid || !command.success || busy || !canAdminister(organization)) return
-    const previousHash = currentAddress()
     working(true)
     warn(undefined)
     page
@@ -124,19 +128,6 @@ function Editor({
           (command.data.action === 'assign' && result.workspaceId !== command.data.workspaceId)
         )
           throw new RequestError('proxy')
-        if (command.data.action === 'addSite') {
-          if (!result.workspaceId) throw new RequestError('proxy')
-          revealAddedSite(
-            page,
-            {
-              workspaceId: result.workspaceId,
-              organizationId: result.organizationId,
-              domain: command.data.domain,
-            },
-            previousHash,
-          )
-          return
-        }
         close(true)
       })
       .catch(warn)
@@ -178,28 +169,20 @@ function Editor({
   function customerFields() {
     return (
       <>
-        {!rename && <p>{addingSite ? t('addInfo') : t('cuNewHint', { name: organization.name })}</p>}
-        {addingSite && (
-          <span className="sub">
-            {t('organization')} · {organization.name}
-          </span>
-        )}
+        {!rename && <p>{t('cuNewHint', { name: organization.name })}</p>}
         <Field
           type="text"
-          label={t(addingSite ? 'siteDomain' : 'cuName')}
+          label={t('cuName')}
           value={text}
           change={(value) => {
             write(value)
             warn(undefined)
           }}
-          maxLength={addingSite ? 253 : 120}
+          maxLength={120}
           disabled={busy}
           autoComplete="off"
         />
-        {addingSite && (
-          <DomainHint page={page} value={text} domain={domain} exists={exists} existing={existing} />
-        )}
-        {!addingSite && text && !command.success && <p role="alert">{t('invalid')}</p>}
+        {text && !command.success && <p role="alert">{t('invalid')}</p>}
       </>
     )
   }
@@ -218,12 +201,10 @@ function Editor({
               disabled={busy}
               options={[
                 { value: '', label: t('firstStep') },
-                ...rows
-                  .filter((row) => row.customer?.id !== customerId)
-                  .map(({ site, customer }) => ({
-                    value: site.workspaceId,
-                    label: site.domain + ' · ' + (customer ? label(customer) : t('cuUnassigned')),
-                  })),
+                ...offered.map(({ site, customer }) => ({
+                  value: site.workspaceId,
+                  label: site.domain + (customer ? ' · ' + label(customer) : ''),
+                })),
               ]}
               change={(value) => {
                 chooseSite(value)
@@ -232,23 +213,23 @@ function Editor({
             />
           )}
         </div>
-        {selected && (
+        {selected?.customer && (
           <div className="field">
             {t('cuPrevious')}
-            <bdi>{selected.customer ? label(selected.customer) : t('cuUnassigned')}</bdi>
+            <bdi>{label(selected.customer)}</bdi>
           </div>
         )}
         <div className="field">
-          {t('cuNext')}
+          {t(selected?.customer ? 'cuNext' : 'ssCustomer')}
           {assignment.customer || targetId !== undefined ? (
             <bdi>{target ? label(target) : t('cuUnassigned')}</bdi>
           ) : (
             <Select
-              label={t('cuNext')}
+              label={t(selected?.customer ? 'cuNext' : 'ssCustomer')}
               value={customerId}
               disabled={busy}
               options={[
-                { value: '', label: t('cuUnassigned') },
+                { value: '', label: selected?.customer ? t('cuUnassigned') : t('cuChooseClient') },
                 ...customers.map((c) => ({ value: c.id, label: label(c) })),
               ]}
               change={(value) => {

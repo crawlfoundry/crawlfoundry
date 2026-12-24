@@ -1,0 +1,123 @@
+# Buy SEO data
+
+Rankings, search results, keyword metrics, domain analyses and backlinks come from DataForSEO. In a self-hosted installation you use your own account there. Most operators only [enter it under **Admin area** → **Providers**](providers.md). This page explains quotes and receipts, the account in a file and the connection of a gateway of your own.
+
+Before you start, make sure that you may store the results for the customer. Compare the [rates of your account](https://docs.dataforseo.com/v3/appendix/user_data/) with the first quote.
+
+## Quote and purchase
+
+Look at stored results and [licensed data](market-library.md) first, because every refresh costs the full amount, even if nothing has changed. A quote reserves no money. It shows base fee, unit price, quantity, estimate and payer and is valid for up to five minutes.
+
+- The amount in euros is the estimate in US dollars at your exchange rate, rounded up to a full cent. Your account pays the actual amount. The provider knows no price cap per request.
+- Row limits are upper bounds. Ranking keywords order 500 rows by default, other lists 100, a history twelve months. Nothing is ever loaded beyond that automatically.
+- Right before sending, Crawl Foundry checks rates and credit of the account. If something does not match, the order stops before it costs anything.
+- The daily limit follows the UTC day. Keyword orders also have a limit over the last 24 hours, so a new order can be blocked although the day still has budget.
+- A schedule runs weekly or monthly with 2 to 12 runs. It needs its own approval with a maximum per run and in total. You can pause or end it at any time. Requests already sent are still invoiced.
+
+Rankings are bought with a depth of 10 or 100 positions. Google sometimes shows fewer results. The page then shows the depth that was really measured.
+
+## After an interruption
+
+Open **All jobs** and look at the original order. Crawl Foundry never sends a paid request twice.
+
+| State                    | Costs                                                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
+| Stopped before sending   | None                                                                                                                      |
+| Receipt found, data lost | The amount stays and the delivery counts as failed.                                                                       |
+| No receipt               | Unknown. The budget stays reserved. After 24 hours the purchase is blocked until it has been [checked](invoice-check.md). |
+
+The service looks for late receipts for up to 30 days. Settle the original order before you buy a replacement or change the account. After a restore, enter the account again.
+
+## Account in a file
+
+Use a file if the account may serve only one website or only some kinds of data. An account saved under **Providers** takes precedence. Save the file as `DIR/market-supplier.json` with mode 0600 and up to 16 KiB and add `"external": true` and `"marketSupplier": true` to your [selection of sources](providers.md#choose-sources-with-a-private-file). All values below are examples.
+
+```json
+{
+  "provider": "dataforseo",
+  "organizationId": "adfb6cb7-e54b-4ff7-ab5c-c8d457b82bd2",
+  "workspaceId": "0cc954fd-1368-4507-8cb1-a218357bbb96",
+  "customerId": "f83fb15f-1516-4777-a2d5-83527c2556e6",
+  "grantId": "c0d0a246-5166-46ef-a3dc-502ad98dbf81",
+  "keepCopy": true,
+  "login": "operator@example.invalid",
+  "password": "replace-locally",
+  "priceVersion": 1,
+  "validUntil": 1798761600000,
+  "dailyBudgetCents": 500,
+  "eurPerUsd": "0.95",
+  "keywords": true,
+  "domainSnapshot": { "rows": 50 },
+  "marketLinks": { "rows": 50 }
+}
+```
+
+- `grantId` is a UUID of your own for the permission to store the data. Keep it and the login when you change the password.
+- `keywords` allows metrics, search results and scheduled rankings. `domainSnapshot` allows domain analyses, `marketLinks` backlinks, each with 1 to 1,000 rows per order. Leave out what is not permitted.
+- From `validUntil` on, in UTC milliseconds, there are no new orders. Check the rates before you extend it and raise `priceVersion` when they change.
+
+After a change, run the `providers` command again and check `services.market` in the status output. Settle open orders first.
+
+## Your own gateway
+
+A gateway of your own can deliver market data in the format of Crawl Foundry. The file then contains `origin` (HTTPS), `bearer` and `simulated` instead of `provider`, `login`, `password` and `eurPerUsd`. `domainSnapshot` and `marketLinks` also need `maximumCents`.
+
+```http
+POST /v1/market/orders HTTP/1.1
+Authorization: Bearer <secret>
+Idempotency-Key: <order UUID>
+Content-Type: application/json
+
+{
+  "id": "063994fc-a22f-4e31-b012-cbc41827cc77",
+  "kind": "domainSnapshot",
+  "domain": "shop.example",
+  "market": { "engine": "google", "market": "AT", "language": "de", "device": "mobile", "location": "Wien" },
+  "from": "2025-03-01",
+  "to": "2025-03-31",
+  "keepCopy": true,
+  "priceVersion": 4,
+  "maximumCents": 75,
+  "rows": 200
+}
+```
+
+The order UUID is also the `Idempotency-Key` and stays the same for every attempt. `GET /v1/market/orders/{id}` reads the state. Answer with exactly one JSON object.
+
+```json
+{ "id": "063994fc-a22f-4e31-b012-cbc41827cc77", "state": "pending" }
+```
+
+```json
+{ "id": "063994fc-a22f-4e31-b012-cbc41827cc77", "state": "failed", "chargedCents": 0 }
+```
+
+```json
+{
+  "id": "063994fc-a22f-4e31-b012-cbc41827cc77",
+  "state": "complete",
+  "chargedCents": 57,
+  "priceVersion": 4,
+  "keepCopy": true,
+  "body": {
+    "kind": "domainSnapshot",
+    "domain": "shop.example",
+    "market": {
+      "engine": "google",
+      "market": "AT",
+      "language": "de",
+      "device": "mobile",
+      "location": "Wien"
+    },
+    "date": "2025-03-31",
+    "origin": "snapshot",
+    "source": "Example",
+    "depth": 10,
+    "partial": true,
+    "total": 7,
+    "rows": [{ "phrase": "Rosen", "organic": [{ "position": 3, "url": "https://shop.example/rosen" }] }]
+  }
+}
+```
+
+Domain, market and period must match the order, the body may have up to 2 MiB and `partial` marks incomplete data. `chargedCents` is a whole amount within the approved maximum.

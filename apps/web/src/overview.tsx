@@ -18,9 +18,9 @@ import { useLocked } from './empty-state-owner.tsx'
 import { useSourceWindow } from './window-report.tsx'
 import { MonitorReport } from './monitor-report.tsx'
 import { VisibilityList } from './visibility.tsx'
-import { LoadProblem } from './evidence.tsx'
 import { useSource, useOverviewData } from './overview-sources.ts'
 import { OverviewCards } from './overview-cards.tsx'
+import { useOwnProfile } from './overview-profile.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import { GooglePicker } from './google-picker.tsx'
 import { SourcePicker } from './source-picker.tsx'
@@ -83,15 +83,18 @@ function Board({ tabs }: { tabs: OverviewTabs }) {
   const native = useOverviewData()
   const trafficWindow = useSourceWindow('monitoring', native.traffic, true, true)
   const searchWindow = useSourceWindow('googleSearch', native.search, true, true)
+  const profile = useOwnProfile()
   const data = { ...native, traffic: trafficWindow.source, search: searchWindow.source }
-  const problem = data.problem
   return (
     <div className="stack">
       <Header tabs={tabs} />
       {trafficWindow.controls}
       {searchWindow.controls}
-      {problem && <LoadProblem error={problem.error} retry={data.retry} />}
-      {data.loading ? <Loading label={t('loading')} /> : <OverviewCards data={data} />}
+      {data.loading || profile.loading ? (
+        <Loading label={t('loading')} />
+      ) : (
+        <OverviewCards data={data} profile={profile.figures} />
+      )}
     </div>
   )
 }
@@ -160,7 +163,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
       <ResultPanel query={query}>
         {(state) => {
           const { source } = state
-          if (!source) return <SourceEmpty google={google} setup={setup} />
+          if (!source) return <SourceEmpty google={google} setup={setup} manages={state.canManage} />
           const emptySearch = google && !source.snapshot && source.failure === 'empty'
           return (
             <>
@@ -235,16 +238,23 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
   )
 }
 // No source yet: the report's shape with the connection as the one step.
-function SourceEmpty({ google, setup }: { google: boolean; setup: ReactNode }) {
+function SourceEmpty({
+  google,
+  setup,
+  manages,
+}: {
+  google: boolean
+  setup: ReactNode
+  manages: boolean
+}) {
   const { t } = usePage()
-  const lock = useLocked(!setup, 'settings')
+  const lock = useLocked(!setup && !manages, 'settings')
   const values = google
     ? [t('msClicks'), t('msImpressions'), t('dbCTR'), t('msPosition')]
     : [t('msVisitors'), t('msViews'), t('dbBounce'), t('dbDuration')]
   return (
     <EmptyState
       state={setup ? 'connect' : 'locked'}
-      height={460}
       backdrop={
         <>
           <GhostKpis labels={values} />
@@ -264,7 +274,8 @@ function SourceEmpty({ google, setup }: { google: boolean; setup: ReactNode }) {
         </>
       }
       title={t(google ? 'ovEsSearch' : 'ovEsTraffic')}
-      ask={lock.ask}
+      // With the right to connect, only a source of the installation is missing.
+      ask={!setup && manages ? <p className="es-note">{t('esProviderOperator')}</p> : lock.ask}
       action={setup}
       fine={setup ? t('esFree') : undefined}
     />

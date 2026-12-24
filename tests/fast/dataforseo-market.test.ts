@@ -112,6 +112,29 @@ await test('a valid result cannot override a conflicting live task echo', async 
     assert.deepEqual(await live(change), { state: 'pending' })
 })
 
+await test('a purchase leaves only while its lease can still take the answer', async (t) => {
+  const now = Date.parse(new Date().toISOString().slice(0, 10) + 'T12:00:00Z')
+  t.mock.timers.enable({ apis: ['Date'], now })
+  const attempt = async (checkMs: number) => {
+    let bought = 0
+    const transport: Transport = ({ method }) => {
+      if (method === 'GET') {
+        t.mock.timers.tick(checkMs)
+        return Promise.resolve(priceReply())
+      }
+      bought++
+      return Promise.reject(new Error('lost response'))
+    }
+    const current = { ...config, validUntil: now + 3600000 }
+    const order = plan('domainSnapshot')
+    const outcome = await nativeMarket(current, tag, order, null, false, allow, transport)
+    return { bought, outcome }
+  }
+  // 50 seconds to send and 35 to wait stay below the lease of 90.
+  assert.deepEqual(await attempt(49000), { bought: 1, outcome: { state: 'pending' } })
+  assert.deepEqual(await attempt(51000), { bought: 0, outcome: { state: 'pending' } })
+})
+
 async function lookup(
   kind: Kind,
   status: string,

@@ -6,9 +6,8 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { policy } from '@crawlfoundry/core'
 import { openDatabase } from '@crawlfoundry/database'
-import { migrate } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { moduleQuery } from '../../packages/core/src/modules.ts'
 import { cloudBank } from '../cloud-funding.ts'
 
@@ -54,6 +53,8 @@ async function heldOrder(
       rates: { ...card, accountId, validUntil: at + 3600000 },
     },
   }
+  // The guard finds no stored order here. purchase-guard.test.ts covers it.
+  await db.query('ALTER TABLE billing.ledger_event DISABLE TRIGGER purchase_reservation')
   await db.query('BEGIN')
   await db.query(
     "SELECT billing.record_event($1,$2,'reserve',NULL,400,$3,person=>$4,version=>$5,origin=>'keyword',ref=>$6)",
@@ -65,6 +66,7 @@ async function heldOrder(
   )
   await db.query('SELECT billing.adjust_wallet($1,0,400)', [organization])
   await db.query('COMMIT')
+  await db.query('ALTER TABLE billing.ledger_event ENABLE TRIGGER purchase_reservation')
   const enabled = async (override: object = {}) =>
     (
       await db.query<{ ok: boolean }>(
@@ -96,10 +98,8 @@ function line({
 }
 
 await test('hosted Cloud credits only fresh approved bank payments, keeps one book, freezes disputes and reconciles returns', async () => {
-  await using pg = await disposablePostgres()
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  await migrate(urls.migrate, epoch, policy, { serviceMode: 'cloud' })
+  await using pg = await sharedPostgres()
+  const { urls, epoch } = await pg.live('cloud')
   const { owner, org, a, foreignOrg } = await seed(urls.migrate, epoch)
   const db = new Client({ connectionString: urls.migrate })
   await db.connect()
@@ -185,7 +185,7 @@ await test('hosted Cloud credits only fresh approved bank payments, keeps one bo
   await db.query('UPDATE app.installation SET operator_id=NULL')
   assert.equal(await enabled(), false)
   await db.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  assert.deepEqual(await wallet(), { balance: 1000, reserved: 0, debt: 0, qualified: 0 })
+  assert.deepEqual(await wallet(), { balance: 1000, reserved: 0, debt: 0, qualified: 1000 })
   const change = () => ({
     ...payment,
     id: randomUUID(),
@@ -209,7 +209,7 @@ await test('hosted Cloud credits only fresh approved bank payments, keeps one bo
   await assert.rejects(bank.record({ ...refund, linked: null }))
   await bank.record(refund)
   await bank.record(refund)
-  assert.deepEqual(await wallet(), { balance: 500, reserved: 0, debt: 0, qualified: 0 })
+  assert.deepEqual(await wallet(), { balance: 500, reserved: 0, debt: 0, qualified: 500 })
   assert.equal(await enabled(), true)
   const order = await heldOrder(db, epoch, org, a, owner.subject, payment.id)
   assert.equal(await order.enabled(), true)
@@ -242,7 +242,7 @@ await test('hosted Cloud credits only fresh approved bank payments, keeps one bo
   assert.equal(outstanding.matched, true)
   const restored = { ...change(), kind: 'reinstate', basis: 'dispute', linked: loss.id }
   await bank.record(restored)
-  assert.deepEqual(await wallet(), { balance: 200, reserved: 0, debt: 0, qualified: 0 })
+  assert.deepEqual(await wallet(), { balance: 200, reserved: 0, debt: 0, qualified: 500 })
   assert.equal(await enabled(), false)
   const report = await bank.statement({
     fromMs: stale.bookedAtMs,
@@ -260,10 +260,8 @@ await test('hosted Cloud credits only fresh approved bank payments, keeps one bo
 })
 
 await test('a self-hosted installation cannot activate Cloud funding even with the active operator', async () => {
-  await using pg = await disposablePostgres()
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  await migrate(urls.migrate, epoch, policy)
+  await using pg = await sharedPostgres()
+  const { urls, epoch } = await pg.live()
   const { owner, org, a } = await seed(urls.migrate, epoch)
   const db = new Client({ connectionString: urls.migrate })
   await db.connect()

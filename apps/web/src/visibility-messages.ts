@@ -191,6 +191,10 @@ export const visibilityMessages = {
   visLocalModel: ['Lokales Modell', 'Local model'],
   visEvidenceDay: ['Antworten nach Messtag (UTC)', 'Answers by measurement date (UTC)'],
   visAllDays: ['Alle Messtage', 'All measurement dates'],
+  visSaleClosed: [
+    'Der Verkauf für diesen Anbieter ist gerade gesperrt. Es wurde nichts berechnet.',
+    'Answers from this provider are not on sale right now. Nothing was charged.',
+  ],
   visLocalOff: [
     'Für KI-Abfragen muss der Betreiber mindestens einen Anbieter oder ein kostenloses lokales Modell einrichten.',
     'The operator needs to configure at least one provider or a free local model before you can request answers.',
@@ -201,7 +205,7 @@ export const visibilityMessages = {
   visWebSearchOff: ['Ohne Websuche', 'No web search'],
   visAvailableBalance: ['Verfügbares Guthaben', 'Available balance'],
   visOperatorPays: ['Betreiber zahlt direkt', 'Operator pays directly'],
-  visDailyCapRemaining: ['Tageslimit verbleibend', 'Daily limit remaining'],
+  visLimitRemaining: ['Im Ausgabenlimit übrig', 'Left within the spending limit'],
   visEstimateUsd: ['Geschätzte Anbieterkosten', 'Estimated provider cost'],
   visUnitFee: ['Gebühr pro Suche', 'Fee per search'],
   visQuoteExpired: [
@@ -210,7 +214,6 @@ export const visibilityMessages = {
   ],
   visFxRate: ['Umrechnungskurs', 'Exchange rate'],
   visMaxTotal: ['Verbindlicher Höchstbetrag', 'Binding maximum'],
-  visScheduleCeiling: ['Höchstbetrag Zeitplan', 'Schedule ceiling'],
   visChargedAmount: ['Abgerechnet', 'Charged'],
   visPendingAmount: ['Reserviert bis {amount}', 'Reserved up to {amount}'],
   visReconcile: ['Beleg prüfen', 'Check receipt'],
@@ -228,14 +231,6 @@ export const visibilityMessages = {
   visRunPlanned: ['Geplante Modellabfrage', 'Scheduled model request'],
   visRunConfirm: ['Einmal abfragen · 0,00 €', 'Ask once · €0.00'],
   visRunConfirmPaid: ['Verbindlich abfragen · max. {amount}', 'Confirm & run · max {amount}'],
-  visPlanConfirm: ['Zeitplan aktivieren · 0,00 €', 'Enable schedule · €0.00'],
-  visPlanConfirmPaid: ['Zeitplan aktivieren · max. {amount}', 'Enable schedule · max {amount}'],
-  visRunInterval: ['Intervall', 'Interval'],
-  visRunCount: ['Anzahl der Abfragen', 'Number of requests'],
-  visRequestCount: [
-    '{count, plural, one {Eine Abfrage} other {# Abfragen}}',
-    '{count, plural, one {One request} other {# requests}}',
-  ],
   visEveryDay: ['Täglich', 'Daily'],
   visEveryWeek: ['Wöchentlich', 'Weekly'],
   visPlanLeft: [
@@ -243,10 +238,6 @@ export const visibilityMessages = {
     '{count, plural, one {one request left} other {# requests left}}',
   ],
   visNextRun: ['Nächste Abfrage am {date}', 'Next request on {date}'],
-  visFirstRun: [
-    'Die erste Abfrage startet in {days, plural, one {einem Tag} other {# Tagen}}. Du kannst den Zeitplan jederzeit pausieren.',
-    'The first request starts in {days, plural, one {one day} other {# days}}. You can pause the schedule at any time.',
-  ],
   visQuotaSummary: [
     '{used, number} von {limit, number} Prompts im Tracking · max. {answers, number} Antworten je Lauf',
     '{used, number} of {limit, number} tracked prompts · max {answers, number} answers per run',
@@ -255,14 +246,10 @@ export const visibilityMessages = {
     'Nimm den Prompt ins Tracking auf, um regelmäßige Abfragen zu planen.',
     'Track the prompt to schedule recurring requests.',
   ],
-  visPausePlan: ['Zeitplan pausieren', 'Pause schedule'],
+  visPausePlan: ['Einzelnen Zeitplan beenden', 'End single schedule'],
   visConsentExpired: [
     'Der Zeitplan für {model} braucht eine neue Freigabe.',
     'The schedule for {model} needs fresh approval.',
-  ],
-  visStopped: [
-    'Für {model} sind keine weiteren Abfragen geplant.',
-    'No more requests are scheduled for {model}.',
   ],
   visRunConsent: [
     'Der Anbieter erhält die Frage, den Markt und die Sprache (bis {tokens, number} Ausgabetokens). Die Website speichert Antwort, Quellen und genannte Marken.',
@@ -415,4 +402,4 @@ export const visibilityMessages = {
     'Suggestions from your saved keywords will appear here.',
   ],
   visStoredMatches: ['In deinen Prompts', 'In your prompts'],
-} as const
+} satisfies Record<string, readonly [string, string]>

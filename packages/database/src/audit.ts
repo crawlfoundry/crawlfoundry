@@ -7,13 +7,13 @@ import {
   type AuditSummary,
   type Operation,
 } from '@crawlfoundry/contracts/audit'
-import type { RunRetention } from '@crawlfoundry/contracts/audit'
+import { defaultPageLimit, type RunRetention } from '@crawlfoundry/contracts/audit'
 import { results as a, operations as j, pages, workspaces } from './schema.ts'
 import type { Tx } from './connection.ts'
 import { site, type Scope } from './access.ts'
-import { Modules } from '@crawlfoundry/contracts/modules'
+import { Modules, OverviewAreas } from '@crawlfoundry/contracts/modules'
 import { StorageError } from './connection.ts'
-import { computeRates } from './admission.ts'
+import { ComputeRates } from './admission.ts'
 
 // Project only counts and depth from manual selection rules. Never return the
 // operator's excluded paths or raw job inputs on a dashboard or in a report.
@@ -145,27 +145,17 @@ const jobColumns = {
   chargedCents: sql<
     number | null
   >`case when ${j.status} in ('completed','blocked','unresolved','failed','cancelled')
-    then coalesce(${j.computeCharged},case when ${j.price}=0 and ${j.computeVersion} is null then 0 end) end`,
+    then case when ${j.computeLabUrls} is not null then billing.audit_capture(${j.id})
+    else coalesce(${j.computeCharged},case when ${j.price}=0 and ${j.computeVersion} is null then 0 end) end end`,
   retryCents: sql<number | null>`case when ${j.status} in ('blocked','unresolved','failed','cancelled')
     then ${j.price}+coalesce(${j.computeMaximum},0) end`,
-  crawlCharge: sql<{
-    priceVersion: number
-    maximumCents: number
-    chargedCents: number | null
-    pages: number | null
-    renderedPages: number | null
-    lighthouse: {
-      maximumCents: number
-      chargedCents: number | null
-      urls: number | null
-      reserved: boolean
-      skipped?: boolean
-    } | null
-  } | null>`case when ${j.computeVersion} is not null then json_build_object('priceVersion',${j.computeVersion},
+  crawlCharge: sql<Operation['crawlCharge']>`case when ${j.computeVersion} is not null then
+    (case when ${j.computeLabUrls} is not null then '{"combined":true}'::jsonb else '{}'::jsonb end)
+    || jsonb_build_object('priceVersion',${j.computeVersion},
     'maximumCents',${j.computeMaximum},'chargedCents',${j.computeCharged},'pages',${j.computePages},
     'renderedPages',${j.computeRendered},'lighthouse',case when ${j.computeLab}>0
       then coalesce(billing.lab_charge_of(${j.id}),json_build_object('maximumCents',${j.computeLab},
-        'chargedCents',null,'urls',null,'reserved',false,
+        'chargedCents',null,'urls',null,'reserved',${j.computeLabUrls} is not null and ${j.status} in ('queued','running','acceptance_unknown'),
         'skipped',billing.lab_skipped(${j.id}))::jsonb) end) end`,
   createdAt: j.createdAt,
   // Counts of a running confirmed public crawl. Null for every other job.
@@ -215,9 +205,11 @@ const overviewQuery = sql`(WITH recent AS MATERIALIZED (
     ORDER BY ${a.checkedAt} DESC NULLS LAST,${a.revision} DESC NULLS LAST LIMIT 1
   )
   SELECT ${workspaces.origin},${workspaces.offline},${workspaces.displayName} AS "displayName",
-    ${workspaces.pageLimit} AS "pageLimit",
+    ${workspaces.pageLimit} AS "pageLimit",${workspaces}.overview_hidden AS "overviewHidden",
+    app.preferences(${siteId})->'canManage' AS "canManage",
     CASE WHEN ${workspaces.origin} IS NULL THEN false ELSE app.http_ready(${siteId}) END AS "httpReady",
     app.module_settings(${siteId}) AS features,data.site_indicators(${siteId}) AS indicators,
+    billing.compute_rates() AS rates, app.lab_pages(${siteId}) AS sample,
     NULLIF((SELECT ids FROM receipt),'{}'::uuid[]) AS "receivedAudits",
     -- Most new customers cannot see a single earlier audit. Skip the
     -- historical RLS scan unless a visible operation was published.
@@ -230,13 +222,14 @@ const overviewQuery = sql`(WITH recent AS MATERIALIZED (
   FROM ${workspaces} WHERE ${workspaces.id}=${siteId}) AS overview`
 
 // Crawl prices of the overview, all null without an active price version.
-async function crawlPrices(tx: Tx) {
-  const rates = await computeRates(tx)
+function crawlPrices(value: unknown, sample: unknown) {
+  const rates = ComputeRates.nullable().parse(value)
   return {
     crawlCentsPer1000Pages: rates?.pagesPer1000 ?? null,
     renderedCentsPer1000Pages: rates?.renderedPer1000 ?? null,
     lighthouseCentsPer100Urls: rates?.lighthousePer100 ?? null,
     crawlPriceVersion: rates?.version ?? null,
+    ...(rates && { lighthousePageLimit: sample }),
   }
 }
 export async function overview(tx: Tx, s: Scope) {
@@ -255,14 +248,18 @@ export async function overview(tx: Tx, s: Scope) {
     modules: features.installation.filter((f) => features.organization.includes(f)),
     ...(features.owner ? { canAddSite: true as const } : {}),
     ...(row.indicators ? { indicators: SiteIndicators.parse(row.indicators) } : {}),
+    ...(Array.isArray(row.overviewHidden) && row.overviewHidden.length
+      ? { overviewHidden: OverviewAreas.parse(row.overviewHidden) }
+      : {}),
+    ...(row.canManage === true && s.writable ? { canManage: true as const } : {}),
     ...(row.receivedAudits ? { receivedAudits: row.receivedAudits } : {}),
     origin: row.origin,
     httpReady: row.httpReady,
     ...(row.offline ? { offline: true as const } : {}),
     ...(row.displayName ? { displayName: row.displayName } : {}),
-    ...(row.pageLimit !== 25 ? { pageLimit: row.pageLimit } : {}),
+    ...(row.pageLimit !== defaultPageLimit ? { pageLimit: row.pageLimit } : {}),
     // The active price of our own computing. Null: crawls are free here (compute_price.sql).
-    ...(await crawlPrices(tx)),
+    ...crawlPrices(row.rates, row.sample),
     latest: row.latest,
     operations: row.operations,
     ...(row.counts ? { counts: row.counts } : {}),

@@ -75,7 +75,10 @@ export const marketLibraryMessages = {
   ],
   mlDesktop: ['Wähle Desktop als Gerät.', 'Select desktop as the device.'],
   mlNoArea: ['Entferne den Standortfilter.', 'Remove the location filter.'],
-  mlNoWww: ['Gib die Domain ohne www. ein.', 'Enter the domain without www.'],
+  mlNoWww: [
+    'Für diese Adresse gibt es keine Marktdaten. Wähle eine andere Domain.',
+    'There is no market data for this address. Choose another domain.',
+  ],
   mlTestBudget: [
     'Wir simulieren den Abruf bei {host}. Die Kosten zählen zum Tageslimit und werden vom Testguthaben abgezogen.',
     'We simulate the request to {host}. The charge counts towards the daily limit and comes out of your test balance.',

@@ -20,6 +20,7 @@
     "./competitors": "./src/routes/competitors.ts",
     "./domain-profile": "./src/routes/domain-profile.ts",
     "./backlinks": "./src/routes/backlinks.ts",
+    "./domain-checks": "./src/routes/domain-checks.ts",
     "./audit-insights": "./src/routes/audit-insights.ts",
     "./audit-stats": "./src/routes/audit-stats.ts",
     "./audit-crawl-log": "./src/routes/audit-crawl-log.ts",
@@ -30,12 +31,15 @@
     "./app": "./src/app.ts",
     "./auth": "./src/auth.ts",
     "./mail": "./src/routes/mail.ts",
+    "./payments": "./src/routes/payments.ts",
     "./support": "./src/routes/support.ts",
     "./providers": "./src/routes/providers.ts",
+    "./connect": "./src/routes/connect.ts",
     "./oauth": "./src/routes/oauth.ts",
     "./automation": "./src/routes/automation.ts",
     "./agents": "./src/routes/agents.ts",
-    "./tasks": "./src/routes/tasks.ts"
+    "./tasks": "./src/routes/tasks.ts",
+    "./operator-users": "./src/routes/operator-users.ts"
   },
   "dependencies": {
     "@crawlfoundry/contracts": "workspace:*",

@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { RepositorySettings } from '@crawlfoundry/contracts/repository'
+import { RepositoryView } from '@crawlfoundry/contracts/repository'
 import { digest } from '@crawlfoundry/core'
 import { createApp } from '@crawlfoundry/server/app'
 import { githubRuntime, mounted } from '../github-broker.ts'
@@ -213,7 +213,9 @@ await test('GitHub return binds one interactive manager, signed selection, live 
     'x-crawl-session': digest(owner.sessionId),
     'x-crawl-access': stamp,
   })
-  assert.deepEqual(RepositorySettings.parse(await result.json()), {
+  assert.deepEqual(RepositoryView.parse(await result.json()), {
+    service: 'ready',
+    canSetUp: false,
     workspaceId: a,
     revision: 1,
     connection: { ...settings, workspaceId: a, organizationId: org, revision: 1 },

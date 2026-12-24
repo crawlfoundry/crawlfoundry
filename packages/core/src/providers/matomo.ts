@@ -9,6 +9,14 @@ import type {
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { sameWebsite, type Destination, type Login } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
+import {
+  aiDays,
+  aiRowLimit,
+  aiSources,
+  aiVisits,
+  optionalAiVisits,
+  type AiReading,
+} from './ai-visits.ts'
 import { breakdown, label, periodDays, type Breakdown } from './external-analytics.ts'
 import { dayMs, dayName, dashboardWindows, ranking, zero, type Windows, lastDay } from './periods.ts'
 import { result, type Transport } from './provider-http.ts'
@@ -49,6 +57,10 @@ function scope(idSite: string, domain: string) {
   const host = WebsiteDomain.parse(domain)
   return { idSite, segment: 'pageUrl=^https://' + host + '/,pageUrl=^http://' + host + '/' }
 }
+
+// OR binds tighter than AND in a Matomo segment. The names cover the channel of
+// AI assistants as well as older versions that list them among websites.
+const aiSegment = aiSources.map((name) => 'referrerName==' + encodeURIComponent(name)).join(',')
 
 function failed(raw: unknown) {
   const issue = error.safeParse(raw)
@@ -232,7 +244,7 @@ export function matomo(login: Extract<Login, { provider: 'matomo' }>, send: Tran
     }
   }
 
-  async function history(target: string, domain: string, periods: Windows) {
+  async function totals(target: string, domain: string, periods: Windows) {
     if (!siteId.safeParse(target).success || !(await sites(domain)).some((s) => s.id === target))
       throw new ProviderError('mismatch')
     const request = (window: Window, period: 'day' | 'range') => ({
@@ -252,9 +264,63 @@ export function matomo(login: Extract<Login, { provider: 'matomo' }>, send: Tran
     return { kind: 'traffic' as const, current, previous }
   }
 
+  async function ai(target: string, domain: string, periods: Windows) {
+    const site = scope(target, domain)
+    const segment = site.segment + ';' + aiSegment
+    const request = (method: string, window: Window, period: 'day' | 'range' = 'range') => ({
+      ...site,
+      segment,
+      method,
+      period,
+      date: dates(window),
+    })
+    const list = { filter_limit: String(aiRowLimit) }
+    const read = (data: unknown) => {
+      if (failed(data)) throw new ProviderError('invalid')
+      return data
+    }
+    const rows = (data: unknown, name: string, field: string) =>
+      z
+        .array(row)
+        .max(500)
+        .parse(read(data))
+        .map((item): [unknown, number | null] => [item[name] ?? item.label, count(item[field])])
+    // No visit in a period arrives as an empty list instead of a record.
+    const visits = (data: unknown) =>
+      Array.isArray(data) && !data.length ? 0 : (count(row.parse(read(data)).nb_visits) ?? 0)
+    async function reading(window: Window): Promise<AiReading> {
+      const [total, sources, pages] = await bulk([
+        request('API.get', window),
+        { ...request('Referrers.getAll', window), ...list },
+        { ...request('Actions.getEntryPageUrls', window), ...list, flat: '1' },
+      ])
+      return {
+        total: visits(total),
+        sources: rows(sources, 'label', 'nb_visits'),
+        pages: rows(pages, 'url', 'entry_nb_visits'),
+      }
+    }
+    const [daily] = await bulk([request('API.get', periods.current, 'day')])
+    const days = Array.isArray(daily) && !daily.length ? {} : row.parse(read(daily))
+    return aiVisits(
+      'visits',
+      aiDays(
+        periods.current,
+        Object.entries(days).map(([day, data]) => [day, visits(data)]),
+      ),
+      await reading(periods.current),
+      await reading(periods.previous),
+      (raw) => label('entry', raw, domain, login.token),
+    )
+  }
+  async function history(target: string, domain: string, periods: Windows) {
+    const series = await totals(target, domain, periods)
+    return { ...series, ai: await optionalAiVisits(() => ai(target, domain, periods)) }
+  }
+
   async function report(target: string, domain: string, now: number): Promise<TrafficReport> {
     const periods = dashboardWindows(lastDay(now), 30)
-    const { current, previous } = await history(target, domain, periods)
+    const { current, previous } = await totals(target, domain, periods)
     const currentLists = await groups(target, domain, periods.current)
     const previousLists = previous.values.visits ? await groups(target, domain, periods.previous) : {}
     const rankings: Rankings = {}

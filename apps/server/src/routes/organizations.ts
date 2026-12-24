@@ -16,13 +16,26 @@ import {
   InvitationSignup,
   InvitationTicket,
 } from '@crawlfoundry/contracts/organization'
-import { Timeline, TimelineRequest } from '@crawlfoundry/contracts/activity'
+import {
+  ActivityDays,
+  ActivityDaysRequest,
+  ActivityOverview,
+  ActivityOverviewRequest,
+  Timeline,
+  TimelineRequest,
+} from '@crawlfoundry/contracts/activity'
+import {
+  SpendingJobs,
+  SpendingJobsRequest,
+  SpendingReport,
+  SpendingRequest,
+} from '@crawlfoundry/contracts/spending-report'
 import {
   SiteTransferCommand,
   SiteTransferResult,
   SiteTransfers,
 } from '@crawlfoundry/contracts/site-transfer'
-import { AvailableBalance, Funds } from '@crawlfoundry/contracts/funds'
+import { AvailableBalance, Funds, HeaderBalance } from '@crawlfoundry/contracts/funds'
 import { BillingReport, BillingRequest } from '@crawlfoundry/contracts/billing-report'
 import {
   BillingProfile,
@@ -30,7 +43,7 @@ import {
   CheckoutCommand,
   CheckoutResult,
 } from '@crawlfoundry/contracts/checkout'
-import { Fault, organizationService } from '@crawlfoundry/core'
+import { Fault, organizationService, type headerBalanceService } from '@crawlfoundry/core'
 import { hashPassword, type Sessions } from '../auth.ts'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
@@ -39,9 +52,11 @@ export function organizationRoutes(
   { db, actor }: Services,
   auth: Sessions,
   key: Buffer,
+  headerBalance: ReturnType<typeof headerBalanceService>,
   samplePayments?: Buffer,
+  origin?: string,
 ) {
-  const org = organizationService(db, key, samplePayments)
+  const org = organizationService(db, key, samplePayments, origin)
   function check(req: Request) {
     if (new URL(req.url).search) throw new Fault('invalid_request')
     if (req.headers.has('authorization')) throw new Fault('forbidden')
@@ -112,6 +127,14 @@ export function organizationRoutes(
         200,
       ),
     )
+    .get('/header-balance', async (c) =>
+      respond(
+        c,
+        HeaderBalance,
+        await headerBalance(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
     .get('/funds', async (c) =>
       respond(
         c,
@@ -136,6 +159,36 @@ export function organizationRoutes(
           c,
           BillingReport,
           await org.billingReport(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/spending',
+      validator('json', (raw) => input(SpendingRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          SpendingReport,
+          await org.spending(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/spending/jobs',
+      validator('json', (raw) => input(SpendingJobsRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          SpendingJobs,
+          await org.spendingJobs(
             await session(c.req.raw),
             id(c.req.param('organizationId')),
             c.req.valid('json'),
@@ -186,6 +239,36 @@ export function organizationRoutes(
           c,
           Timeline,
           await org.timeline(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/activity/overview',
+      validator('json', (raw) => input(ActivityOverviewRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          ActivityOverview,
+          await org.activityOverview(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/activity/days',
+      validator('json', (raw) => input(ActivityDaysRequest, raw)),
+      async (c) =>
+        respond(
+          c,
+          ActivityDays,
+          await org.activityDays(
             await session(c.req.raw),
             id(c.req.param('organizationId')),
             c.req.valid('json'),

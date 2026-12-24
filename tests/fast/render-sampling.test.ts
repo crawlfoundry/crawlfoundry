@@ -10,7 +10,7 @@ import {
   ruleLevel,
   ruleVersion,
 } from '@crawlfoundry/contracts/evidence'
-import { auditPageLimit } from '@crawlfoundry/contracts/audit'
+import { auditPageLimit, ownedPageLimit } from '@crawlfoundry/contracts/audit'
 import { ruleGuidance } from '@crawlfoundry/contracts/audit-export'
 import { analyze, check } from '../../packages/core/src/rules.ts'
 import {
@@ -379,11 +379,11 @@ await test('the interactive check keeps the automation branch and allows only al
   assert.match(latest, /jsonb_array_length\(doc->'list'\)>40/)
   for (const reason of RenderReason.options) assert.ok(latest.includes('"' + reason + '"'), reason)
   assert.equal(auditPageLimit, 5000)
-  assert.ok(
-    !RenderSummary.safeParse({
-      ...RenderSummary.parse(new RenderPlanner({ mode: 'auto', seed: 'x' }).summary(undefined, 0)),
-      pages: 5001,
-      skipped: 5001,
-    }).success,
-  )
+  assert.equal(ownedPageLimit, 10_000)
+  const base = new RenderPlanner({ mode: 'auto', seed: 'x' }).summary(undefined, 0)
+  const valid = (pages: number) => RenderSummary.safeParse({ ...base, pages, skipped: pages }).success
+  // Results include verified sites. Admission still enforces the lower limit for other sources.
+  assert.ok(valid(auditPageLimit + 1))
+  assert.ok(valid(ownedPageLimit))
+  assert.ok(!valid(ownedPageLimit + 1))
 })

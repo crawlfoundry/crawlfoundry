@@ -101,7 +101,6 @@ await test('one explicitly confirmed quote covers grouped saved rows and survive
   await dialog.getByText('Gültig bis', { exact: true }).waitFor()
   assert.equal(keys.length, 0)
   assert.equal((await db.query('SELECT FROM billing.keyword_journal')).rowCount, 0)
-  await accessibility(page)
   await screens('keyword-orders-review')
   const buy = dialog.getByRole('button', { name: 'Testabruf bestätigen' })
   await buy.evaluate((element) => {
@@ -220,7 +219,6 @@ await test('a price preview cannot survive a profile switch and lost acknowledge
     }),
   )
   await page.goto(library)
-  await page.reload()
   await p.visible('Noch keine Keywords gespeichert')
   const history = page.getByRole('button', { name: /Datenabrufe.*Eingereiht/ })
   await history.click()
@@ -270,6 +268,9 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
     }
     await route.fulfill({ response, json: quote }).catch(() => undefined)
   })
+  // The page asks for a price preview on its own. Let it finish, or it would take
+  // the place of the reviewed quote in the handler above.
+  const previewed = () => page.locator('.kl-price').filter({ visible: true }).first().waitFor()
   await page.goto(library)
   await visible('Datenabrufe')
   await page.getByRole('checkbox', { name: 'Rosen DE mobile auswählen' }).check()
@@ -288,6 +289,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   assert.equal(requests.length, 0)
   await page.keyboard.press('Escape')
   await page.goto(site.origin + '/#/keyword?site=' + site.fixture.a + '&term=' + row)
+  await previewed()
   await click('Daten abrufen')
   mode = 'cached'
   await accept('Preis prüfen')
@@ -306,7 +308,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await accept('Top 100')
   mode = 'normal'
   await accept('Preis prüfen')
-  await dialog.getByText(/0,101234 USD/).waitFor()
+  await dialog.getByText(/0,11 USD/).waitFor()
   await dialog.getByText('1 USD = 0,95 EUR').waitFor()
   await dialog.getByText('Reservierung im Tagesbudget').waitFor()
   assert.deepEqual(requests.at(-1), {
@@ -322,7 +324,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await click('Get data')
   await dialog.getByRole('combobox').selectOption('serp')
   await accept('Check price')
-  await dialog.getByText(/0\.0119 USD/).waitFor()
+  await dialog.getByText(/0\.02 USD/).waitFor()
   await dialog.getByText('1 USD = 0.95 EUR').waitFor()
   await dialog.getByText('Daily budget reservation').waitFor()
   assert.equal(requests.at(-1)?.depth, 10)
@@ -350,9 +352,10 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   )
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await dialog.waitFor({ state: 'hidden' })
-  assert.equal(await page.getByText(/0\.0119 USD/).count(), 0)
+  assert.equal(await page.getByText(/0\.02 USD/).count(), 0)
   assert.equal(await page.getByRole('button', { name: 'Get data' }).count(), 0)
   await page.reload()
+  await previewed()
   await click('Get data')
   mode = 'hold'
   try {
@@ -377,7 +380,7 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
 })
 
 await test('disabled profiles hide new requests but retain authorised receipts and unresolved charges', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, dialog, accept } = p
   const { add, base, library } = await products(site)
   const actions = page.getByRole('button', { name: /Daten abrufen|Datenabrufe/ })

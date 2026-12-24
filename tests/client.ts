@@ -1,7 +1,14 @@
 import assert from 'node:assert/strict'
-import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
+import {
+  Client,
+  StreamableHTTPClientTransport,
+  type JsonSchemaValidator,
+  type jsonSchemaValidator,
+} from '@modelcontextprotocol/client'
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/client/validators/ajv'
 import { Problem } from '@crawlfoundry/contracts/access'
 import type { Local } from '../tools/local.ts'
+import './scrypt-cache.ts'
 export const legacy = '2025-11-25'
 export const modern = '2026-07-28'
 type ReadGrant = { token: string; identity: { client: string } }
@@ -34,6 +41,19 @@ export async function login(t: Local, profile: string) {
   return cookie
 }
 
+// Every new client compiles the output schemas of all tools again, which takes longer than
+// its requests. The same schema keeps its compiled check.
+const compiler = new AjvJsonSchemaValidator()
+const checks = new Map<string, JsonSchemaValidator<unknown>>()
+const schemas: jsonSchemaValidator = {
+  getValidator<T>(schema: Parameters<typeof compiler.getValidator>[0]) {
+    const text = JSON.stringify(schema)
+    const check = checks.get(text) ?? compiler.getValidator(schema)
+    checks.set(text, check)
+    return check as JsonSchemaValidator<T>
+  },
+}
+
 export async function connect(
   t: Local,
   version: typeof legacy | typeof modern,
@@ -44,6 +64,7 @@ export async function connect(
     {
       versionNegotiation: { mode: version === modern ? { pin: modern } : 'legacy' },
       supportedProtocolVersions: [version],
+      jsonSchemaValidator: schemas,
     },
   )
   const transport = new StreamableHTTPClientTransport(new URL('/mcp', t.origin), {

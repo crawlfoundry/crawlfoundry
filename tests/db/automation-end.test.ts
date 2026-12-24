@@ -7,41 +7,26 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
-import { Client } from 'pg'
-import { policy } from '@crawlfoundry/core'
-import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
-import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { beforeMigration } from './before-migration.ts'
 
 const week = 7 * 86_400_000
 const utcDay = (ms: number) => new Date(ms).toISOString().slice(0, 10)
 
 await test('the end date upgrade turns live rank campaigns into tracking schedules once', async () => {
-  await using pg = await disposablePostgres()
-  const { epoch, urls } = await pg.create()
-  await migrate(urls.migrate, epoch, policy, { baseline: true })
-  const f = await seed(urls.migrate, epoch)
-  const now = Date.now()
-  const hex = (c: string) => c.repeat(64)
-  const ids = { active: randomUUID(), paused: randomUUID(), ended: randomUUID(), order: randomUUID() }
-  const keywords = [randomUUID(), randomUUID()]
-  const db = new Client({ connectionString: urls.migrate })
-  await db.connect()
-  const rows = async <T>(query: string, values: unknown[] = []) =>
-    (await db.query(query, values)).rows as T[]
-  const firstAt = now + 5000
-  let consent: string
+  const resources = new AsyncDisposableStack()
   try {
-    const { pending } = await validateHistory(db)
-    const cut = pending.findIndex(({ source }) =>
-      source.includes('Optional end date for every shared schedule'),
+    const { db, f, epoch, upgrade } = await beforeMigration(
+      resources,
+      'automation_end.sql',
+      'Optional end date for every shared schedule',
     )
-    assert.ok(cut > 0)
-    await db.query('BEGIN')
-    for (const { id, source, digest } of pending.slice(0, cut)) {
-      await db.query(source)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
-    }
+    const now = Date.now()
+    const hex = (c: string) => c.repeat(64)
+    const ids = { active: randomUUID(), paused: randomUUID(), ended: randomUUID(), order: randomUUID() }
+    const keywords = [randomUUID(), randomUUID()]
+    const rows = async <T>(query: string, values: unknown[] = []) =>
+      (await db.query(query, values)).rows as T[]
+    const firstAt = now + 5000
     // The rows are written as the earlier release stored them, so their guards are off.
     for (const table of ['jobs.rank_campaign', 'jobs.keyword_order'])
       await db.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`)
@@ -78,7 +63,7 @@ await test('the end date upgrade turns live rank campaigns into tracking schedul
     await campaign(ids.active, 'Rankings Mo', 'active', firstAt + week, 1)
     await campaign(ids.paused, 'Pausiert', 'paused', null, 2)
     await campaign(ids.ended, 'Vorbei', 'ended', null, 4)
-    consent = (
+    const consent = (
       await rows<{ consent: string }>('SELECT consent FROM jobs.rank_campaign WHERE id=$1', [ids.active])
     )[0]!.consent
     // The admitted, unsent check of the running campaign with its reserved price.
@@ -107,20 +92,8 @@ await test('the end date upgrade turns live rank campaigns into tracking schedul
     await db.query('COMMIT')
 
     // This step, as an update applies it to the stored data.
-    const { pending: rest } = await validateHistory(db)
-    const mine = rest[0]
-    assert.ok(mine && mine.source.includes('Optional end date for every shared schedule'))
-    await db.query('BEGIN')
-    await db.query(mine.source)
-    await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [mine.id, mine.digest])
-    await db.query('COMMIT')
-  } catch (error) {
-    await db.query('ROLLBACK').catch(() => undefined)
-    await db.end()
-    throw error
-  }
+    await upgrade('next')
 
-  try {
     type Moved = {
       id: string
       name: string
@@ -235,6 +208,6 @@ await test('the end date upgrade turns live rank campaigns into tracking schedul
       [{ off: 0 }],
     )
   } finally {
-    await db.end()
+    await resources.disposeAsync()
   }
 })

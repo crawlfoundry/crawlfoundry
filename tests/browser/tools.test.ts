@@ -11,14 +11,13 @@ await test('one-off checks work without an assigned website or access to the for
     data: { profile: 'editor' },
   })
   assert.equal(changed.status(), 200)
-  await page.reload()
   await page.goto(root + 'org/team?org=' + site.fixture.org)
   await click('Organisation verlassen')
   await dialog.getByRole('textbox').fill('Studio Nord')
   await accept('Organisation verlassen')
   await dialog.waitFor({ state: 'detached' })
   await visible('Keine Website verfügbar')
-  await visible('Organisation anlegen')
+  await visible('Eigene Organisation anlegen')
   const calls: string[] = []
   page.on('request', (req) => {
     if (new URL(req.url()).pathname.includes('/workspaces/')) calls.push(req.method())
@@ -27,33 +26,34 @@ await test('one-off checks work without an assigned website or access to the for
   await page.getByText(/Du bist derzeit keiner aktiven Organisation/).waitFor()
   assert.equal(await page.getByRole('main').getByLabel('Anzeigename').count(), 0)
   await page.goto(root + 'dashboard')
-  await click('Werkzeuge')
-  // No sample brand: without a website the check names its data source only.
-  await visible('Datenquelle')
+  await page.getByRole('link', { name: 'Werkzeuge', exact: true }).first().click()
+  // Somebody has to pay a check, so every tool names what is missing. Never sample data.
+  const missing = 'Du brauchst Zugriff auf eine Organisation, um hier zu prüfen.'
   const main = page.getByRole('main')
-  assert.doesNotMatch(await main.innerText(), /garten\.example|Studio Nord|radhaus\.example/)
+  await visible(missing)
   await screens('detached-tools')
-  await click('Prompt Explorer')
-  const input = main.getByRole('searchbox', { name: 'Frage eingeben' })
-  await input.fill('Spinnräder')
-  assert.equal(await main.getByRole('button', { name: 'Prompt hinzufügen' }).count(), 0)
-  assert.ok(!page.url().includes('Spinn'))
-  await screens('detached-prompts')
-  await click('Backlink-Check')
-  await visible('Domain oder URL')
-  // Without a website there is no sample data, only the check and what it opens.
-  assert.equal(await main.getByText(/Beispiel/).count(), 0)
-  await screens('detached-backlinks')
+  for (const [name, tool] of [
+    ['Markencheck', 'check'],
+    ['Prompt Explorer', 'prompts'],
+    ['Backlink-Check', 'links'],
+  ] as const) {
+    await click(name)
+    await page.waitForURL((url) => url.pathname === '/tools/' + tool)
+    await visible(missing)
+    assert.equal(await main.getByRole('combobox').count(), 0)
+    assert.doesNotMatch(await main.innerText(), /garten\.example|Studio Nord|radhaus\.example|Beispiel/)
+  }
   await page.reload()
-  await visible('Domain oder URL')
+  await visible(missing)
   assert.deepEqual(calls, [])
   await page.goto(root + 'dashboard')
-  await page.getByLabel('Name der Organisation').fill('Eigenständig')
-  await page.getByLabel('Domain der ersten Website').fill('eigene.example')
-  await click('Organisation anlegen')
-  // The new organization opens under its readable address.
-  await page.waitForURL(/\/o\/eigenstaendig$/)
-  await main.getByText('eigene.example', { exact: true }).first().waitFor()
+  await click('Eigene Organisation anlegen')
+  await dialog.getByLabel('Name der Organisation').fill('Eigenständig')
+  await dialog.getByLabel('Erste Website').fill('eigene.example')
+  await accept('Organisation anlegen')
+  // Its first website opens under the readable address, ready for the first crawl.
+  await page.waitForURL(/\/o\/eigenstaendig\/w\/eigene-example\/audit$/)
+  await main.getByRole('heading', { name: 'Site Audit', level: 1 }).waitFor()
   assert.doesNotMatch(await main.innerText(), /garten\.example|Studio Nord|radhaus\.example/)
   clean()
 })

@@ -1,10 +1,11 @@
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { familyOf } from '@crawlfoundry/contracts/reasons'
-import { nativeMarket } from '@crawlfoundry/core/dataforseo'
+import { nativeMarket, rereadMarket, type KeptAnswer } from '@crawlfoundry/core/dataforseo'
 import { logError, logEvent, withLogContext } from '@crawlfoundry/core/log'
-import { noticeOperator } from '@crawlfoundry/core/worker'
+import { noticeOperator, reportOutage } from '@crawlfoundry/core/worker'
 import { marketEntry, validateMarketPlan, unavailableMarket } from '@crawlfoundry/core/market-library'
 import { MarketSupplier, purchaseMarket, supplierScope } from '@crawlfoundry/core/market-supplier'
+import { purchasing, untilStop, type Purchase } from '@crawlfoundry/core/purchase-stop'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { marketOrders, marketQueue, type Database } from '@crawlfoundry/database'
 import { workJobs } from './job.ts'
@@ -21,7 +22,9 @@ const reasonOf = (result: object): MarketFailure => {
   const reason = MarketFailure.safeParse('reason' in result ? result.reason : undefined)
   return reason.success ? reason.data : 'rejected'
 }
+const keptOf = (result: object) => ('kept' in result ? (result.kept as KeptAnswer) : undefined)
 type Identity = { workspaceId: string; organizationId: string }
+type Claimed = NonNullable<Awaited<ReturnType<typeof marketOrders.claim | typeof marketOrders.review>>>
 
 export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSource | MarketAccount) {
   const fixed = 'config' in input ? MarketSupplier.parse(input.config) : undefined
@@ -30,9 +33,30 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
   const fixedScope = fixed && supplierScope(fixed)
   const current = () => fixedScope ?? (input as MarketAccount).scope()
 
-  async function deliver(id: string, late: boolean, expected?: Identity) {
+  // Permits an order to leave, and tells whether it already counts as sent.
+  function departure({ id, plan, generation, lookup }: Claimed, purchase: Purchase) {
+    // The claim of an order without a supplier price already recorded it as sent.
+    const sentByClaim = !lookup && !plan.pricing
+    let left = sentByClaim
+    const authorize = async () => {
+      if (lookup) return !stop.aborted
+      if (generation === null) return false
+      if (!sentByClaim) {
+        if (stop.aborted || !purchase.leave()) return false
+        left = true
+      }
+      return marketOrders.authorizeDispatch(db, id, generation)
+    }
+    return { authorize, left: () => left }
+  }
+
+  const deliver = (id: string, late: boolean, expected?: Identity) =>
+    purchasing(db, (purchase) => handle(id, late, purchase, expected))
+  async function handle(id: string, late: boolean, purchase: Purchase, expected?: Identity) {
     const scope = current()
     if (stop.aborted || !scope) return
+    // The claim itself may record the order as sent, so the service waits from here on.
+    if (!late && !purchase.leave()) return
     const claim = late
       ? await marketOrders.review(db, id, scope)
       : await marketOrders.claim(db, id, scope)
@@ -40,12 +64,12 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
     const { plan, sentAt, generation, lookup } = claim
     const fail = async (reason: MarketFailure) => {
       if (generation === null) return
-      if (await marketOrders.finish(db, id, generation, 'failed')) await recordFailure(reason)
+      if (await marketOrders.finish(db, id, generation, 'failed', undefined, reason))
+        await reportFailure(reason)
     }
-    // The reason is stored once. Its family decides who hears of it: the
-    // operator for supplier account, balance, rates and tariff.
-    const recordFailure = async (reason: MarketFailure) => {
-      if (!(await marketOrders.failure(db, id, reason))) return
+    // The reason is stored with the closed order. Its family decides who hears
+    // of it: the operator for supplier account, balance, rates and tariff.
+    const reportFailure = async (reason: MarketFailure) => {
       const family = familyOf('market', reason)
       logEvent(family === 'internal' ? 'error' : 'warn', 'market.failed', { code: reason, family })
       if (family === 'operator')
@@ -73,12 +97,31 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
       if (generation !== null) await fail('tariff')
       return
     }
-    const authorize = async () =>
-      !stop.aborted &&
-      (lookup || (generation !== null && (await marketOrders.authorizeDispatch(db, id, generation))))
-    const result = config.dataforseo
-      ? await nativeMarket(config, id, plan, sentAt, lookup, authorize, send)
-      : await purchaseMarket(config, id, plan, lookup, authorize, send)
+    const { authorize, left } = departure(claim, purchase)
+    const answer = config.dataforseo
+      ? nativeMarket(config, id, plan, sentAt, lookup, authorize, send, () =>
+          marketOrders.supplierUp(db),
+        )
+      : purchaseMarket(config, id, plan, lookup, authorize, send)
+    // Without a purchase on its way, a stopping service frees the order at once.
+    const free = { state: 'pending' } as const
+    const result = await untilStop<Awaited<typeof answer>, typeof free>(
+      answer,
+      purchase.stop,
+      free,
+      left,
+    )
+    // An outage of the supplier pauses all open orders. This one waits with them.
+    if (reasonOf(result) === 'busy' && generation !== null) {
+      await reportOutage(db, id)
+      await marketOrders.finish(db, id, generation, 'pending')
+      return
+    }
+    // Certainly not bought, so another try costs nothing twice.
+    if (result.state === 'unbilled') {
+      if (generation !== null) await marketOrders.retry(db, id, generation)
+      return
+    }
     if (result.state === 'pending') {
       if (generation !== null) await marketOrders.finish(db, id, generation, 'pending')
       return
@@ -93,27 +136,55 @@ export function marketProcessor(db: Database, stop: AbortSignal, input: MarketSo
             chargedCents: result.chargedCents,
             externalUsd: result.externalUsd,
             taskId: result.taskId,
+            backlinkRows: 'backlinkRows' in result ? result.backlinkRows : undefined,
           }
         : { chargedCents: 0 }
     const item =
       result.state === 'complete' ? marketEntry(grant, result.body, 'purchase').item : undefined
     const proof = item ? { ...cost, documentId: item.id, token: item.token, body: item.body } : cost
-    if (generation === null) await marketOrders.reconcile(db, id, scope, proof)
-    else await marketOrders.finish(db, id, generation, result.state, proof)
-    if (result.state === 'failed') await recordFailure(reasonOf(result))
+    const reason = result.state === 'failed' ? reasonOf(result) : undefined
+    const closed =
+      generation === null
+        ? await marketOrders.reconcile(db, id, scope, proof, reason)
+        : await marketOrders.finish(db, id, generation, result.state, proof, reason, keptOf(result))
+    if (closed && reason) await reportFailure(reason)
   }
 
   const processOrder = (id: string, expected?: Identity) =>
     withLogContext({ operationId: id }, () => deliver(id, false, expected))
   const reviewOrder = (id: string) => withLogContext({ operationId: id }, () => deliver(id, true))
+  // Every kept answer gets one try per start, since only an update changes how we read.
+  const started = Date.now()
+  async function reread(scope: string) {
+    const kept = await marketOrders.keptAnswer(db, scope, started)
+    if (!kept) return
+    const { id, plan, day, answer } = kept
+    const config = fixed ?? (await (input as MarketAccount).resolve(plan.grantId))
+    const result = config && rereadMarket(id, plan, day, answer)
+    if (!result) return
+    const { organizationId, workspaceId, customerId, grantId, keepCopy, validUntil } = config
+    const grant = { organizationId, workspaceId, customerId, grantId, keepCopy, expiresAt: validUntil }
+    const { item } = marketEntry(grant, result.body, 'purchase')
+    const { chargedCents, externalUsd, taskId, backlinkRows } = result
+    const cost = { chargedCents, externalUsd, taskId, backlinkRows }
+    const proof = { ...cost, documentId: item.id, token: item.token, body: item.body }
+    if (await marketOrders.deliverAnswer(db, id, scope, proof))
+      logEvent('info', 'market.reread', { operationId: id })
+  }
   let nextReview = 0
   async function tick() {
     if (stop.aborted) return
-    for (const { id } of await marketOrders.due(db)) await processOrder(id)
+    const profile = current()
+    for (const { id } of await marketOrders.due(db, profile)) {
+      if (stop.aborted) return
+      if (profile) await processOrder(id)
+      else await marketOrders.claim(db, id, null) // Expiry only, never dispatch or look up a receipt.
+    }
     const scope = current()
     if (scope && Date.now() >= nextReview && !stop.aborted) {
       nextReview = Date.now() + 60000
       for (const { id } of await marketOrders.reviews(db, scope)) await reviewOrder(id)
+      for (let i = 0; i < 4 && !stop.aborted; i++) await reread(scope)
     }
   }
   return { tick, processOrder, reviewOrder }

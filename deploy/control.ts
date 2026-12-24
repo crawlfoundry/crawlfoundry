@@ -1,30 +1,45 @@
 import { join } from 'node:path'
-import { readFileSync, statfsSync, existsSync, unlinkSync } from 'node:fs'
+import { readFileSync, rmSync, statfsSync, existsSync, unlinkSync } from 'node:fs'
 import { availableParallelism, totalmem } from 'node:os'
 import { z } from 'zod'
 import { backupHealth } from '@crawlfoundry/contracts/session'
+import { operatorInput } from './receipts.ts'
 import { withoutService, serviceState } from './optional-services.ts'
 import { requireConnectIdle } from './connect.ts'
+import {
+  beginProviderChange,
+  changingProviders,
+  finishProviderChange,
+  pendingProviderChange,
+  providerTarget,
+} from './provider-change.ts'
 import { stopAgent } from './agent.ts'
 import { repositoryStatus, requireRepositoryIdle } from './sandbox/prepare.ts'
 import { checkIsolation } from './preview.ts'
+import { proxyDefinition } from './proxy.ts'
+import { atomicFile } from './files.ts'
 import {
   checkProviderFiles,
   compose,
   configure,
   connectSide,
+  Instance,
+  open,
   serviceMode,
   rendererRuntime,
+  stopDatabase,
   type Installation,
 } from './config.ts'
 import { rendererFiles, checkRendererImage, removeRenderer } from './renderer.ts'
-import { execute, localTag, release, runningImage } from './docker.ts'
+import { execute, localTag, release, runningImage, templates } from './docker.ts'
+import type { SourceProbe } from './source-release.ts'
 import { checkTracking, verifyTracking } from './tracking-control.ts'
 import {
   prepareAutocomplete,
   prepareProviders,
   marketService,
   providerServices,
+  providerTemplates,
   removeProviderFiles,
   type ProviderSet,
   type ProviderSettings,
@@ -64,28 +79,48 @@ export function firstDatabase(i: Installation) {
     'GRANT CONNECT ON DATABASE crawl TO cf_auth,cf_app,cf_worker;',
     '\\endif',
     'COMMIT;',
+    // After a power loss PostgreSQL otherwise syncs every file on its own,
+    // which takes up to a minute on Docker Desktop.
+    'ALTER SYSTEM SET recovery_init_sync_method=syncfs;',
   )
+  // Nothing is worth keeping before the first schema is complete. Writing every
+  // new file to disk separately takes most of the setup time on slow disks.
+  psql(i, [...sql, 'ALTER SYSTEM SET fsync=off;', 'SELECT pg_reload_conf();'])
+}
+// Required after firstDatabase, before the installation accepts any data. One
+// sync of the file system covers everything written so far. The last checkpoint
+// already runs with the regular setting.
+export function secureDatabase(i: Installation) {
+  const query = 'psql -X -qAt -v ON_ERROR_STOP=1 -U postgres -d crawl -c '
+  const script = [
+    'set -e',
+    query + 'CHECKPOINT -c "ALTER SYSTEM RESET fsync" -c "SELECT pg_reload_conf()"',
+    'initdb --sync-only --sync-method=syncfs --pgdata "$PGDATA"',
+    query + 'CHECKPOINT -c "SHOW fsync"',
+  ]
+  const output = compose(i, [...inPostgres, 'sh', '-c', script.join('\n')])
+  if (output.split('\n').at(-1) !== 'on') throw new Error('Database writes are not durable')
+}
+// The optional agent login is created once by the operator. A new schema can
+// add functions it needs, so every update grants the rights of this release.
+export function refreshAgentRole(i: Installation) {
+  const file = readFileSync(join(templates, 'agent-role.sql'), 'utf8')
+  const grants = file.replace(/^CREATE ROLE cf_agent [A-Z ]+;$/m, '')
+  if (grants === file) throw new Error('Invalid agent role definition')
+  psql(i, [
+    "SELECT to_regrole('cf_agent') IS NOT NULL AS agent \\gset",
+    '\\if :agent',
+    grants,
+    '\\endif',
+  ])
+}
+const inPostgres = ['exec', '-T', '-u', 'postgres', 'postgres']
+const psql = (i: Installation, sql: string[]) =>
   compose(
     i,
-    [
-      'exec',
-      '-T',
-      '-u',
-      'postgres',
-      'postgres',
-      'psql',
-      '-X',
-      '-q',
-      '-v',
-      'ON_ERROR_STOP=1',
-      '-U',
-      'postgres',
-      '-d',
-      'crawl',
-    ],
+    [...inPostgres, 'psql', '-X', '-qAt', '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'crawl'],
     sql.join('\n') + '\n',
   )
-}
 
 // A killed Docker client can leave an operator between create and start.
 // The installation lock excludes other callers. Never remove by name, force a
@@ -138,7 +173,7 @@ export function control(i: Installation, cmd: Record<string, unknown>) {
       i.images.CF_APP_IMAGE,
       'src/operator.mjs',
     ],
-    { input: JSON.stringify(cmd), wait: 420000 },
+    { input: operatorInput(cmd), wait: 420000 },
   )
   return z.record(z.string(), z.unknown()).parse(JSON.parse(response))
 }
@@ -150,7 +185,7 @@ export function databaseOnly(i: Installation) {
 function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existing' = 'start') {
   let runtime = i
   const unavailable: string[] = []
-  function start(service: 'suggestions' | 'market' | 'umami') {
+  function start(service: 'suggestions' | 'market' | 'umami' | 'github') {
     try {
       if (service === 'umami') checkTracking(i)
       if (mode === 'existing') {
@@ -159,18 +194,28 @@ function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existin
       } else compose(i, ['up', '-d', '--wait', '--wait-timeout', '240', '--no-deps', service])
       if (service === 'umami') verifyTracking(i)
     } catch {
-      if (mode !== 'existing') compose(i, ['stop', '--timeout', '45', service])
+      if (mode !== 'existing') compose(i, ['stop', '--timeout', '75', service])
       if (service === 'market' && i.providers?.connect)
         throw new Error(
           'Connect requires a healthy local market worker. Check the profile and retry start.',
         )
       unavailable.push(service)
-      runtime = { ...runtime, ...withoutService(runtime, service) }
+      // The app keeps its connection to GitHub and only says that it is off.
+      if (service !== 'github') runtime = { ...runtime, ...withoutService(runtime, service) }
     }
   }
   if (i.tracking?.state === 'enabled') start('umami')
   if (i.providers?.suggestions) start('suggestions')
-  if (marketService(i.providers)) start('market')
+  // The installation account attaches nothing to the app, so both start together.
+  const alongside =
+    mode !== 'existing' && providerTemplates(i.providers).includes('market-installation.yaml')
+  if (alongside)
+    try {
+      compose(i, ['up', '-d', '--no-deps', 'market'])
+    } catch {
+      // The check after the app reports it.
+    }
+  else if (marketService(i.providers)) start('market')
   compose(runtime, [
     'up',
     '-d',
@@ -181,6 +226,8 @@ function startWithProfiles(i: Installation, mode: 'start' | 'restart' | 'existin
     ...(mode === 'restart' ? ['--force-recreate'] : []),
     'app',
   ])
+  if (alongside) start('market')
+  if (i.github && mode !== 'existing') start('github')
   if (unavailable.length)
     console.warn(
       'Optional services unavailable: ' + unavailable.join(', ') + '. Review status and repeat start.',
@@ -193,7 +240,12 @@ export function up(i: Installation) {
     checkProviderFiles(i)
     checkIsolation(i, false)
     const runtime = rendererRuntime(i, true)
-    if (i.renderer || i.tracking?.state === 'enabled' || providerServices(i.providers).length) {
+    if (
+      i.renderer ||
+      i.github ||
+      i.tracking?.state === 'enabled' ||
+      providerServices(i.providers).length
+    ) {
       compose(runtime, [
         'up',
         '-d',
@@ -238,7 +290,25 @@ export function stopPreview(i: Installation) {
 }
 export function down(i: Installation) {
   stopAgent(i)
-  compose(i, ['stop', '--timeout', '45'])
+  const services = compose(i, ['ps', '-a', '--services'])
+    .split(/\s+/)
+    .filter((name) => name && name !== 'postgres')
+  if (services.length) compose(i, ['stop', '--timeout', '75', ...services])
+  stopDatabase(i)
+}
+// Deletes the database and all services. The recovery key stays in place.
+export function remove(i: Installation) {
+  const { home } = i
+  // Address the project by name, so that a damaged service definition cannot block removal.
+  execute(
+    ['compose', '--project-name', i.id, 'down', '--volumes', '--remove-orphans', '--timeout', '45'],
+    {
+      wait: 600000,
+    },
+  )
+  if (execute(['ps', '-aq', '--filter', 'label=com.docker.compose.project=' + i.id]))
+    throw new Error('Some services are still present. Repeat the command.')
+  rmSync(home, { recursive: true, maxRetries: 3 })
 }
 export function setMapProfile(i: Installation, mapProfile: NonNullable<Installation['mapProfile']>) {
   if (i.version !== release.version) throw new Error('Use the matching installer to configure maps')
@@ -256,6 +326,106 @@ export function setMapProfile(i: Installation, mapProfile: NonNullable<Installat
   } catch (error) {
     configure(home, previous)
     if (running) compose(i, restart)
+    throw error
+  }
+}
+
+// Nginx runs outside and would log the one-time codes of a GitHub sign-in. Only its
+// operator can load the rule against that, so GitHub stays off until the second call.
+// Nobody else's change to the file is ever replaced.
+function githubProxy(i: Installation) {
+  if (i.mode !== 'nginx') return
+  const proxy = proxyDefinition(i.mode, i.origin, i.port)
+  const earlier = proxyDefinition(i.mode, i.origin, i.port, false)
+  const file = join(i.home, proxy.name)
+  const current = existsSync(file) ? readFileSync(file, 'utf8') : earlier.content
+  if (current === proxy.content) return
+  if (current !== earlier.content)
+    throw new Error(
+      'GitHub stays off. ' +
+        proxy.name +
+        ' was edited. Move it out of the installation folder and repeat this command to get a new one.',
+    )
+  atomicFile(file, proxy.content, proxy.mode)
+  throw new Error(
+    'GitHub stays off, because Nginx would still log the codes of GitHub sign-ins. ' +
+      proxy.name +
+      ' now contains the rule against that. Update it in your HTTPS server, run nginx -t, ' +
+      'reload Nginx and then repeat this command.',
+  )
+}
+
+// Needs no input. The operator registers the app in the browser, so its keys never
+// pass this process. Switching off keeps the volume with the keys and connections.
+export function setGithub(i: Installation, enabled: boolean) {
+  if (i.version !== release.version) throw new Error('Use the matching installer to configure GitHub')
+  const file = join(i.home, 'github.yaml')
+  // An interrupted switch leaves the file behind and is finished here.
+  if (!enabled && !i.github && !existsSync(file)) return
+  checkProviderFiles(i)
+  if (enabled) githubProxy(i)
+  const { home, ...previous } = i
+  const config = Instance.parse({ ...previous, github: enabled || undefined })
+  const next = { home, ...config }
+  const service = { ...i, github: true as const }
+  const running = !!compose(i, ['ps', '-q', '--status', 'running', 'app'])
+  const restart = (current: Installation) => {
+    if (running) startWithProfiles(rendererRuntime(current), 'existing')
+  }
+  const discard = () => {
+    compose(service, ['rm', '--stop', '--force', 'github'])
+    unlinkSync(file)
+  }
+  try {
+    if (enabled) checkProviderFiles(next, true)
+    configure(home, config)
+    compose(next, ['config', '--quiet'])
+    // The app keeps running until the service answers.
+    if (enabled && running)
+      compose(next, ['up', '-d', '--wait', '--wait-timeout', '120', '--no-deps', 'github'])
+    restart(next)
+  } catch (error) {
+    configure(home, previous)
+    restart(i)
+    if (enabled && !i.github && existsSync(file)) discard()
+    throw error
+  }
+  if (!enabled) discard()
+  return running
+}
+
+// One fetch service for the websites of all workspaces (ADR 0008).
+export function setCrawler(i: Installation, contact?: string) {
+  if (!contact && !i.siteCrawl) return
+  if (i.version !== release.version) throw new Error('Use the matching installer to configure crawls')
+  if (i.preview) throw new Error('The isolated HTTP preview already uses the fetch service')
+  checkProviderFiles(i)
+  const { home, ...previous } = i
+  const config = Instance.parse({ ...previous, siteCrawl: contact ? { contact } : undefined })
+  const next = { home, ...config }
+  const file = readFileSync(join(templates, 'site-crawl.yaml'))
+  if (contact && !file.equals(readFileSync(join(home, 'site-crawl.yaml'))))
+    throw new Error('Review changed service definitions before enabling website crawls')
+  const running = !!compose(i, ['ps', '-q', '--status', 'running', 'browser'])
+  const restart = (current: Installation) => {
+    if (running)
+      compose(rendererRuntime(current), [
+        'up',
+        '-d',
+        '--wait',
+        '--wait-timeout',
+        '120',
+        '--no-deps',
+        'browser',
+      ])
+  }
+  try {
+    configure(home, config)
+    compose(next, ['config', '--quiet'])
+    restart(next)
+  } catch (error) {
+    configure(home, previous)
+    restart(i)
     throw error
   }
 }
@@ -293,6 +463,10 @@ export function setRenderer(i: Installation, renderer?: string) {
 }
 export function setProviders(i: Installation, input: ProviderSettings | undefined, confirmed = false) {
   if (!input && !i.providers) return
+  if (input?.cloudMetrics && (!confirmed || !i.cloud))
+    throw new Error('Enable Cloud metrics only on a dedicated Cloud installation with --confirm')
+  if (i.cloud && (input?.external || input?.connect || input?.marketLibrary))
+    throw new Error('Use the separate Cloud profile for this installation')
   const side = connectSide(i)
   if (!side && input?.connect && !confirmed)
     throw new Error('Review the permanent Connect side and repeat with --confirm')
@@ -301,60 +475,118 @@ export function setProviders(i: Installation, input: ProviderSettings | undefine
   replaceProviders(i, () => (input ? prepareProviders(i, input) : undefined))
 }
 
+// Leaves the former Connect profile for good. The installation becomes a normal
+// self-host, which connects again in the admin area. Repeat after an interruption.
+export function releaseConnect(i: Installation, confirmed = false) {
+  if (i.version !== release.version) throw new Error('Use the matching installer to configure providers')
+  if (i.disconnected !== 'local' || i.providers)
+    throw new Error(
+      'Revoke the former Connect pairing and run providers --disable on the buying installation first',
+    )
+  if (!confirmed)
+    throw new Error(
+      'There is no way back to the former Connect profile. Metrics bought with it are no longer shown and ' +
+        'schedules need a new confirmation. Receipts stay. Repeat with --confirm to continue',
+    )
+  const idle = () => {
+    const status = control(i, { action: 'status' })
+    if (status.marketPending || status.keywordPending)
+      throw new Error('Resolve open market and keyword orders before changing providers')
+    requireConnectIdle(status)
+  }
+  if (i.agentKeyMode && compose(i, ['--profile', 'agent', 'ps', '-q', '--status', 'running', 'agent']))
+    throw new Error('Stop the agent before leaving Connect')
+  idle()
+  const running = !!compose(i, ['ps', '-q', '--status', 'running', 'app'])
+  compose(i, ['stop', '--timeout', '45', 'app'])
+  try {
+    idle()
+    if (control(i, { action: 'release-connect', confirmed: true }).ok !== true)
+      throw new Error('Connect release failed')
+  } catch (error) {
+    if (running) startWithProfiles(rendererRuntime(i))
+    throw error
+  }
+  const { home, ...previous } = i
+  const config = Instance.parse({ ...previous, disconnected: undefined })
+  configure(home, config)
+  // Like a new installation, it can use an account from the admin area at once.
+  setProviders({ home, ...config }, { external: true })
+  if (running) up(open(home))
+}
+
 export function setAutocomplete(i: Installation, enabled: boolean) {
   replaceProviders(i, () => prepareAutocomplete(i, enabled))
+}
+
+function ensureSettled(i: Installation, selected: ProviderSet | undefined, runtime = i) {
+  const previous = i.providers
+  const connect = previous?.connect || selected?.connect
+  if (!marketService(previous) && !connect) return
+  const status = control(i, { action: 'status' })
+  if (status.marketPending || status.keywordPending || status.checkPending)
+    throw new Error('Resolve open market, keyword and domain check orders before changing providers')
+  if (connect) requireConnectIdle(status, previous?.connect, selected?.connect)
+  if (
+    !connectSide(i) &&
+    selected?.connect &&
+    i.agentKeyMode &&
+    compose(runtime, ['--profile', 'agent', 'ps', '-q', '--status', 'running', 'agent'])
+  )
+    throw new Error('Stop the agent before enabling Connect')
+}
+
+function commitProviders(before: Installation, next: Installation) {
+  // The permanent binding is idempotent for this exact side and epoch.
+  if (
+    !connectSide(before) &&
+    next.providers?.connect &&
+    control(before, { action: 'bind-connect', mode: serviceMode(next), confirmed: true }).ok !== true
+  )
+    throw new Error('Connect binding failed')
+  finishProviderChange(before, next)
+}
+
+export function resumeProviders(i: Installation) {
+  if (!changingProviders(i.home)) return i
+  if (i.version !== release.version) throw new Error('Use the matching installer to configure providers')
+  const { before, next, runtime } = pendingProviderChange(i)
+  databaseOnly(runtime)
+  compose(runtime, ['stop', '--timeout', '60', 'app'])
+  ensureSettled(before, next.providers, runtime)
+  commitProviders(before, next)
+  return next
 }
 
 function replaceProviders(i: Installation, prepare: () => ProviderSet | undefined) {
   if (i.version !== release.version) throw new Error('Use the matching installer to configure providers')
   checkProviderFiles(i, 'replace')
-  const { home, providers: previous, ...base } = i
+  const { home, providers: previous } = i
   const running = !!compose(i, ['ps', '-q', '--status', 'running', 'app'])
   const selected = prepare()
   if (selected === previous) return
   const side = connectSide(i)
   const binding = !side && !!selected?.connect
-  const config = { ...base, providers: selected, disconnected: selected?.connect ? undefined : side }
-  const next = { home, ...config }
+  const next = providerTarget(i, selected)
   try {
     checkProviderFiles(next, true)
     // Avoid downtime when orders are open, then recheck with admission closed.
-    const ensureSettled = () => {
-      const connect = previous?.connect || selected?.connect
-      if (!marketService(previous) && !connect) return
-      const status = control(i, { action: 'status' })
-      if (status.marketPending || status.keywordPending)
-        throw new Error('Resolve open market and keyword orders before changing providers')
-      if (connect) requireConnectIdle(status, previous?.connect, selected?.connect)
-    }
-    ensureSettled()
-    if (
-      binding &&
-      i.agentKeyMode &&
-      compose(i, ['--profile', 'agent', 'ps', '-q', '--status', 'running', 'agent'])
-    )
-      throw new Error('Stop the agent before enabling Connect')
+    ensureSettled(i, selected)
     const services = providerServices(previous)
-    compose(i, ['stop', '--timeout', '45', 'app', ...services])
+    compose(i, ['stop', '--timeout', '75', 'app', ...services])
     try {
-      ensureSettled()
-      if (
-        binding &&
-        control(i, { action: 'bind-connect', mode: serviceMode(next), confirmed: true }).ok !== true
-      )
-        throw new Error('Connect binding failed')
+      ensureSettled(i, selected)
+      if (services.length) compose(i, ['rm', '-f', ...services])
+      beginProviderChange(i, selected)
     } catch (error) {
-      if (running) startWithProfiles(rendererRuntime(i))
+      if (running && !changingProviders(home)) startWithProfiles(rendererRuntime(i))
       throw error
     }
-    if (services.length) compose(i, ['rm', '-f', ...services])
-    configure(home, config)
   } catch (error) {
-    removeProviderFiles(home, selected)
+    if (!changingProviders(home)) removeProviderFiles(home, selected)
     throw error
   }
-  removeProviderFiles(home, previous)
-  checkProviderFiles(next)
+  commitProviders(i, next)
   compose(next, ['config', '--quiet'])
   if (running) {
     const runtime = rendererRuntime(next)
@@ -366,6 +598,36 @@ function replaceProviders(i: Installation, prepare: () => ProviderSet | undefine
       )
   }
 }
+export function inspectSource(i: Installation, restartDatabase = false): SourceProbe {
+  const inspect = (ref: string, field: string) => execute(['image', 'inspect', '--format', field, ref])
+  return {
+    image: (ref) => inspect(ref, '{{.Id}}'),
+    source: (ref) => inspect(ref, '{{index .Config.Labels "org.crawlfoundry.source"}}'),
+    history: () => {
+      // A host restart can leave PostgreSQL stopped after the durable update marker.
+      // Only a manual resume may start it here, after the signed image checks.
+      if (restartDatabase) databaseOnly(i)
+      return compose(i, [
+        'exec',
+        '-T',
+        '-u',
+        'postgres',
+        'postgres',
+        'psql',
+        '-X',
+        '--no-password',
+        '-qtA',
+        '-v',
+        'ON_ERROR_STOP=1',
+        '-d',
+        'crawl',
+        '-c',
+        'SELECT id,digest FROM cf_schema.change ORDER BY id',
+      ])
+    },
+  }
+}
+
 export function capacity(i: Installation) {
   const fs = statfsSync(i.home)
   return {
@@ -401,6 +663,7 @@ export function automaticUpdateReady(i: Installation) {
     expected['preview-dns'] = images.CF_BROWSER_IMAGE
   }
   if (i.renderer) expected.renderer = i.renderer
+  if (i.github) expected.github = images.CF_APP_IMAGE
   if (i.tracking?.state === 'preparing') return false
   if (i.tracking?.state === 'enabled') expected.umami = localTag('umami')
   for (const name of providerServices(i.providers)) expected[name] = images.CF_WORKER_IMAGE
@@ -413,6 +676,37 @@ export function automaticUpdateReady(i: Installation) {
     ) && diagnose(i).healthy
   )
 }
+function databaseHealth(i: Installation, results: Record<string, unknown>) {
+  try {
+    checkIsolation(i, true)
+    const db = control(i, { action: 'status' })
+    results.database = db
+    const backup = backupHealth(
+      {
+        backupAt: db.backupAt ? Number(db.backupAt) : null,
+        verifiedAt: db.verifiedAt ? Number(db.verifiedAt) : null,
+        failedAt: db.failedAt ? Number(db.failedAt) : null,
+      },
+      Date.now(),
+    )
+    results.backupAgeHours = backup.ageHours
+    results.backup = backup.status
+    results.pendingMigrations = Math.max(0, release.schema - Number(db.schema))
+    return !(
+      db.paused ||
+      !db.installed ||
+      results.backup !== 'verified' ||
+      db.schema !== release.schema ||
+      i.version !== release.version ||
+      !db.worker ||
+      !db.browser
+    )
+  } catch {
+    results.database = 'unavailable'
+    return false
+  }
+}
+
 export function diagnose(i: Installation) {
   const names =
     i.mode === 'caddy'
@@ -421,6 +715,7 @@ export function diagnose(i: Installation) {
   if (i.preview) names.push('preview-dns', 'preview-site')
   if (i.tracking?.state === 'enabled') names.push('umami')
   if (i.renderer) names.push('renderer')
+  if (i.github) names.push('github')
   names.push(...providerServices(i.providers))
   const output = compose(i, [
     ...(i.agentKeyMode ? ['--profile', 'agent'] : []),
@@ -446,6 +741,7 @@ export function diagnose(i: Installation) {
     }),
   )
   const results: Record<string, unknown> = { ...capacity(i), services }
+  if (i.cloud) results.serviceMode = 'cloud'
   if (i.agentKeyMode)
     results.agent = {
       keyMode: i.agentKeyMode,
@@ -461,14 +757,28 @@ export function diagnose(i: Installation) {
       external: i.providers.external,
       google: i.providers.google,
       suggestions: i.providers.suggestions,
+      ...(i.providers.cloudMetrics && { cloudMetrics: true }),
       ...(i.providers.marketLibrary && { marketLibrary: true }),
       ...(i.providers.marketSupplier && { marketSupplier: true }),
     }
-  const providersHealthy = providerServices(i.providers).every((name) => services[name] === 'healthy')
+  let providersHealthy = providerServices(i.providers).every((name) => services[name] === 'healthy')
+  if (i.providers?.cloudMetrics || i.providers?.connect) {
+    const field = i.providers.connect ? 'connectProfileValid' : 'cloudTermsValid'
+    try {
+      checkProviderFiles(i, 'inspect')
+      results[field] = true
+    } catch {
+      results[field] = false
+      providersHealthy = false
+    }
+  }
   let healthy = Object.entries(services).every(
     ([name, s]) =>
-      ['suggestions', 'market', 'renderer'].includes(name) || s === 'healthy' || s === 'running',
+      ['suggestions', 'market', 'renderer', 'github'].includes(name) ||
+      s === 'healthy' ||
+      s === 'running',
   )
+  const githubHealthy = !i.github || services.github === 'healthy'
   const repository = repositoryStatus(i)
   if (repository) {
     results.repository = repository
@@ -491,34 +801,11 @@ export function diagnose(i: Installation) {
       }
     }
   }
-  try {
-    checkIsolation(i, true)
-    const db = control(i, { action: 'status' })
-    results.database = db
-    const backup = backupHealth(
-      {
-        backupAt: db.backupAt ? Number(db.backupAt) : null,
-        verifiedAt: db.verifiedAt ? Number(db.verifiedAt) : null,
-        failedAt: db.failedAt ? Number(db.failedAt) : null,
-      },
-      Date.now(),
-    )
-    results.backupAgeHours = backup.ageHours
-    results.backup = backup.status
-    results.pendingMigrations = Math.max(0, release.schema - Number(db.schema))
-    if (
-      db.paused ||
-      !db.installed ||
-      results.backup !== 'verified' ||
-      db.schema !== release.schema ||
-      i.version !== release.version ||
-      !db.worker ||
-      !db.browser
-    )
-      healthy = false
-  } catch {
-    results.database = 'unavailable'
-    healthy = false
+  // Report the database and backup status even if another service is down.
+  if (!databaseHealth(i, results)) healthy = false
+  return {
+    healthy: healthy && providersHealthy && rendererHealthy && githubHealthy,
+    readyForUpdate: healthy && (!i.cloud || providersHealthy),
+    results,
   }
-  return { healthy: healthy && providersHealthy && rendererHealthy, readyForUpdate: healthy, results }
 }

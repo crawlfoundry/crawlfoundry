@@ -23,7 +23,6 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
   const { connect, approve, pulse, worker } = await publicSite(handles, site, google)
   const api = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/sources/public-https/'
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   await click('HTTPS einrichten')
   await dialog.getByText('approve-public-https').waitFor()
   await dialog.getByText(google.origin, { exact: true }).waitFor()
@@ -89,14 +88,13 @@ await test('Public HTTPS stays opt-in alongside HTML and shows its original sour
 })
 
 await test('The operator can verify the exact file and audit a site without a Google account', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   await using handles = new AsyncDisposableStack()
   const { site, page, dialog, click, accept, screens } = p
   const domain = 'garten.auditfixture'
   const { fileGrant, worker } = await publicSite(handles, site, { domain, origin: 'https://' + domain })
   const grant = await fileGrant()
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   await click('Website über HTTPS prüfen')
   await dialog.getByText(verificationPath, { exact: true }).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /Google|Search Console/)

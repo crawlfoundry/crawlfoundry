@@ -117,7 +117,7 @@ export function authentic(key: KeyObject, payload: string, signature: string | n
   return bytes.toString('base64url') === signature && verify(null, Buffer.from(payload), key, bytes)
 }
 
-function fingerprint(text?: string) {
+export function fingerprint(text?: string) {
   const value = text?.normalize('NFC').trim().replace(/\s+/gu, ' ')
   return value && digest(value)
 }
@@ -131,7 +131,7 @@ export function siteCheck(
     try {
       const row = lookup(connection)
       const { productionOrigin } = row
-      if (!relay || productionOrigin !== 'https://' + domain) return false
+      if (!relay || !deployment || productionOrigin !== 'https://' + domain) return false
       const { pages } = Instruction.parse(instruction)
       const paths = pages.map(({ url }) => {
         const path = localLink(url, productionOrigin, '/')

@@ -4,7 +4,7 @@
 
 The first Connect profile permanently binds this installation to one side. Stop any running agent. Confirm once with `node cf.mjs providers --home DIR --confirm < PRIVATE_FILE`. Disabling the profile removes its credentials. The installation stays on its original Connect side and cannot use a direct market account.
 
-Use the matching installer with an active installation and a separate, operator-reviewed HTTPS profile for each side. Store the profile at `DIR/connect.json` with mode 0600. The private selection on standard input is `{"connect":{"side":"local","id":"PROFILE_UUID","organizationId":"ORGANIZATION_UUID"}}` for the local app and worker. Use `cloud` and the Cloud payer organization on the dedicated relay. Replace both UUIDs. The profile format and prerequisites are in `docs/connect.md` and `docs/connect-deployment.md` in the source distribution.
+Use the matching installer with an active installation and a separate, operator-reviewed HTTPS profile for each side. Store the profile at `DIR/connect.json` with mode 0600. The private selection on standard input is `{"connect":{"side":"local","id":"PROFILE_UUID","organizationId":"ORGANIZATION_UUID"}}` for the local app and worker. Use `cloud` and the Cloud payer organization on the dedicated relay. Replace both UUIDs. The profile format and prerequisites are in `docs/connect.md` in the source distribution.
 
 Remove any saved market account before activation. Omit `external`, `google` and `marketSupplier`. Reconcile open purchases and revoke the grants before switching or disabling. The installer stores a private copy under `DIR/secrets`. Protect the original separately. The command replaces all optional sources.
 
@@ -26,7 +26,7 @@ node cf.mjs providers --home DIR --disable
 | `"google"`         | Requires `external`. Supply an object with the OAuth web client’s `clientId`, `clientSecret` and boolean `testing` flag. This enables Search Console and Google Analytics 4.                                                                    |
 | `"autocomplete"`   | Choose `{"direct":"google-web"}` for direct HTTPS web suggestions or an object with `address` (public HTTPS origin without a path or trailing slash) and `token` (32–4096 printable non-space ASCII characters) for a gateway at `/v1/suggest`. |
 
-For purchased SEO data enable `"external":true` and `"marketSupplier":true` in the complete selection. Put the [DataForSEO profile](../../docs/market-supplier.md) in `DIR/market-supplier.json` (UTF-8, mode 0600, up to 16 KiB). Confirm storage rights and verify rates before use.
+For purchased SEO data enable `"external":true` and `"marketSupplier":true` in the complete selection. Put the DataForSEO profile (guide `market-supplier.md` in the supplied `docs` folder) in `DIR/market-supplier.json` (UTF-8, mode 0600, up to 16 KiB). Confirm storage rights and verify rates before use.
 
 - Set `provider` to `dataforseo`. The direct profile takes the API login and password. It uses fixed API endpoints. The legacy bearer setup only applies to existing gateways.
 - Bind the account to a customer, organization, workspace and grant. Choose `domainSnapshot`, `marketLinks` or `keywords` and set tariff validity, exchange rate and daily budget.
@@ -60,7 +60,7 @@ Für die reine Analyse genügt `{"external":true}`. Lass ungenutzte Felder weg. 
 
 Registriere bei Google genau die ausgegebene Rückleitungsadresse mit dem Port der Installation und `/api/v1/google/callback`. Bei Nginx muss die erzeugte Konfiguration im passenden Server aktiv sein. Host, Origin und Cookies müssen unverändert ankommen. Schließe die Rückleitungsadresse aus Zugriffs- und Fehlerprotokollen aus, auch bei vorgeschalteten Diensten. Prüfe den tatsächlichen Zustimmungsbildschirm und Teststatus im Google-Projekt. Zugriffe im Testbetrieb können früh ablaufen. Das Feld `testing` beschreibt nur deine Einstellung.
 
-Für eingekaufte SEO-Daten aktiviere `"external":true` und `"marketSupplier":true` in der vollständigen Auswahl. Lege das [DataForSEO-Profil](../../docs/market-supplier.md#deutsch) in `DIR/market-supplier.json` ab (UTF-8, Modus 0600, höchstens 16 KiB). Prüfe vorab Speicherrechte und Preise.
+Für eingekaufte SEO-Daten aktiviere `"external":true` und `"marketSupplier":true` in der vollständigen Auswahl. Lege das DataForSEO-Profil (Anleitung `market-supplier.md` im mitgelieferten Ordner `docs`) in `DIR/market-supplier.json` ab (UTF-8, Modus 0600, höchstens 16 KiB). Prüfe vorab Speicherrechte und Preise.
 
 - Setze `provider` auf `dataforseo`. Die direkte Anbindung nutzt den API-Login und das API-Passwort an festen Endpunkten. Ein Bearer-Token gehört ausschließlich zur bisherigen Gateway-Anbindung.
 - Binde das Konto an Kunde, Organisation, Workspace und Freigabe. Aktiviere `domainSnapshot`, `marketLinks` oder `keywords` und lege Tarifgültigkeit, Wechselkurs und Tagesbudget fest.

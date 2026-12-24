@@ -36,6 +36,8 @@ The app uses hash addresses such as `#/audit?site=<uuid>&report=<uuid>&ansicht=l
 - `/tools/<tool>` stays a personal page. Workspace schedules open as `/o/<org>/schedules?site=<workspace>`.
 - `GET /api/v1/resolve` also accepts `operation=<uuid>` so that a job opened from a list gets its number without a list contract change.
 - A public link freezes the report body when it is created. It does not require a customer release.
+- The dashboard lists websites and clients. `/o/<org>` therefore redirects to `/` and stays reserved. One client opens as `/o/<org>/clients?client=<uuid>` until clients have a number.
+- `/connect/<request>` is the only path that shows a UUID as an object. The request of a self-hosted installation belongs to no organization until somebody approves it, so no scope can number it. A short number could be guessed and would show the requests of others. The address is valid for 15 minutes, nobody bookmarks it, and the guard test exempts only this path.
 
 ## Deutsch
 
@@ -71,3 +73,5 @@ Die App nutzt Hash-Adressen wie `#/audit?site=<uuid>&report=<uuid>&ansicht=links
 - `/tools/<werkzeug>` bleibt eine persönliche Seite. Zeitpläne eines Workspace öffnen als `/o/<org>/schedules?site=<workspace>`.
 - `GET /api/v1/resolve` nimmt zusätzlich `operation=<uuid>`, damit ein aus einer Liste geöffneter Auftrag seine Nummer ohne Änderung des Listenvertrags erhält.
 - Ein öffentlicher Link friert den Berichtsinhalt beim Erzeugen ein. Eine Kundenfreigabe ist nicht nötig.
+- Das Dashboard listet Websites und Kunden. `/o/<org>` leitet deshalb nach `/` und bleibt reserviert. Ein Kunde öffnet als `/o/<org>/clients?client=<uuid>`, bis Kunden eine Nummer haben.
+- `/connect/<anfrage>` ist der einzige Pfad, der eine UUID als Objekt zeigt. Die Anfrage einer selbst gehosteten Installation gehört bis zur Zustimmung zu keiner Organisation, deshalb kann kein Besitzbereich sie nummerieren. Eine kurze Nummer ließe sich erraten und würde Anfragen anderer zeigen. Die Adresse gilt 15 Minuten, niemand speichert sie als Lesezeichen, und der Wächtertest nimmt nur diesen Pfad aus.

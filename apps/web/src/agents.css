@@ -1,0 +1,275 @@
+/* Agent setup: place, team and costs, confirmation (agents-setup.tsx). */
+.as-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.as-step {
+  display: flex;
+  flex-direction: column;
+}
+.as-step > .feature-pad {
+  flex: 1;
+  align-content: start;
+}
+.as-problem {
+  padding: var(--pad);
+}
+.as-problem .notice {
+  min-height: 0;
+  padding: 0;
+  align-items: center;
+}
+.as-both,
+.as-sources {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 16px;
+}
+.as-sources .btn {
+  min-height: 0;
+  padding: 0;
+}
+.as-title {
+  margin: 0;
+  font-size: 0.95rem;
+  font-weight: 620;
+}
+
+/* Team list */
+.as-team {
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.as-team > ul {
+  border-bottom: 1px solid var(--line);
+}
+.as-team > ul > li {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(200px, 0.9fr) minmax(90px, auto) 34px;
+  align-items: center;
+  gap: 0 14px;
+  padding: 7px 14px;
+}
+.as-team > ul > li + li {
+  border-top: 1px solid var(--line);
+}
+.as-team > ul > li > .sub {
+  grid-column: 1;
+  grid-row: 2;
+  padding-inline-start: 27px;
+  overflow-wrap: anywhere;
+}
+.as-team > ul > li > :not(.sub, label) {
+  grid-row: 1 / span 2;
+}
+.as-team > ul > li[data-off='true'] .ac-dots {
+  opacity: 0.45;
+}
+.as-team > .btn {
+  margin: 6px 14px;
+}
+.as-share {
+  color: var(--sub);
+  font-size: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  text-align: end;
+}
+
+.as-step .ac-rows,
+dialog .ac-rows {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+/* Agents tab: the rights need the room, the small columns do not. */
+.ac-agents-table td.col-rights {
+  overflow-wrap: normal;
+}
+@container action (width >= 800px) {
+  .ac-agents-table th.col-agent {
+    width: 21%;
+  }
+  .ac-agents-table th.col-model {
+    width: 14%;
+  }
+  .ac-agents-table th.col-rights {
+    width: 22%;
+  }
+  .ac-agents-table th.col-pace {
+    width: 13%;
+  }
+  .ac-agents-table th.col-budget {
+    width: 12%;
+  }
+  .ac-agents-table th.col-actions {
+    width: 9%;
+  }
+}
+
+/* With a model per agent */
+.as-all {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 14px;
+  padding: 9px 14px;
+  border-bottom: 1px solid var(--line);
+  font-weight: 540;
+}
+.as-all .select {
+  width: 210px;
+}
+.as-team.models > ul > li {
+  grid-template-columns: minmax(0, 1.4fr) minmax(190px, 0.8fr) 190px minmax(80px, auto) 34px;
+}
+.as-model {
+  min-width: 0;
+}
+.as-model .select {
+  width: 100%;
+}
+
+/* Costs */
+.as-costs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px 16px;
+}
+.as-amount {
+  display: grid;
+  gap: 6px;
+}
+.as-amount .field {
+  max-width: 220px;
+}
+
+/* Documents */
+.as-files {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.as-files li {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 40px;
+  padding: 0 6px 0 12px;
+}
+.as-files li + li {
+  border-top: 1px solid var(--line);
+}
+.as-files li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ab-brief p {
+  margin: 0;
+}
+.ab-load {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  min-height: 120px;
+}
+.ab-load strong,
+.ab-load .sub {
+  display: block;
+}
+.ab-source {
+  display: grid;
+  gap: 10px;
+}
+.ab-get,
+.ab-address {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+.as-upload .ab-get {
+  flex-basis: 100%;
+}
+.ab-address {
+  align-items: end;
+}
+.ab-address .field {
+  flex: 1 1 260px;
+  min-width: 0;
+}
+.ab-address > .sub {
+  flex-basis: 100%;
+}
+.as-upload {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+}
+
+@container action (width < 800px) {
+  .as-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .as-team > ul > li,
+  .as-team.models > ul > li {
+    grid-template-columns: minmax(0, 1fr) auto 34px;
+    gap: 3px 8px;
+  }
+  .as-team > ul > li > .as-model {
+    grid-column: 1 / -1;
+    grid-row: 4;
+  }
+  .as-team > ul > li > .sub {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    padding: 0;
+  }
+  .as-team > ul > li > .ac-right {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+  .as-team > ul > li > .as-share {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .as-team > ul > li > .btn {
+    grid-column: 3;
+    grid-row: 1;
+  }
+  .as-costs .segment {
+    width: 100%;
+  }
+  .ac-agents-table .ac-mark {
+    display: none;
+  }
+  .ac-agents-table th.col-pace {
+    width: 40%;
+  }
+  .ac-agents-table th.col-next {
+    width: 24%;
+  }
+}
+
+.as-next {
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  display: grid;
+  gap: 0.25rem;
+}
+.as-needed:empty {
+  display: none;
+}
+.as-needed,
+.as-team > .am-note {
+  padding: 0.75rem 0.875rem;
+}

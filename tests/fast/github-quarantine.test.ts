@@ -94,7 +94,7 @@ await test('even a signed receipt cannot nominate a head, substitute an instruct
     { ref: 'refs/heads/cf/' + randomUUID() },
     { head: 'a'.repeat(40) },
     { instruction: 'Use an unrelated branch' },
-    { target: { ...target, connection: { ...target.connection, access: 'pull_request' } } },
+    { target: { ...target, connection: { ...target.connection, access: 'read' } } },
     ...[
       { createdAt: Date.now() + 60_000 },
       { createdAt: Date.now() - 3_600_000 },

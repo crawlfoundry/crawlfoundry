@@ -36,16 +36,15 @@ await test('text-only visibility requires explicit opt-in and does not change ag
   assert.ok(agents.some((m) => m.available) && discovery.length)
   const registry = createVisibilityRegistry()
   registry.configure(installationVisibility(profile))
-  const direct = () => registry.offersForScope().filter((o) => o.provider !== 'openrouter')
+  const direct = () =>
+    registry.offersForScope().filter((o) => o.provider !== 'openrouter' && o.via !== 'openrouter')
   assert.deepEqual(direct(), [])
   for (const provider of Object.values(profile.ai)) provider.settings.webSearch = false
   registry.configure(installationVisibility(profile))
   assert.deepEqual(
     direct().map((o) => [o.provider, o.webSearch, o.unitFeeUsd]),
-    [
-      ['gemini', false, null],
-      ['perplexity', false, null],
-    ],
+    // Perplexity and Claude answer through OpenRouter only.
+    [['gemini', false, null]],
   )
   assert.deepEqual(platformAvailability(profile.ai.openrouter), agents)
   assert.deepEqual(fanoutModels(profile), discovery)

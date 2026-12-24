@@ -3,13 +3,24 @@ import {
   StaleLease,
   type AgentMeter,
   type Channel,
+  type ConnectRunStore,
   type MaintenanceStore,
   type RunPrice,
   type RunStore,
   type SchedulerStore,
 } from '@crawlfoundry/core/agent-loop'
+import { decideStart, type StartStore } from '@crawlfoundry/core/agent-starts'
 import { installationMeter } from '@crawlfoundry/core/provider-settings'
-import { agents, enqueueAgentRun, StorageError, type Database } from '@crawlfoundry/database'
+import {
+  agentModels,
+  agents,
+  company,
+  computers,
+  type Database,
+  enqueueAgentRun,
+  StorageError,
+} from '@crawlfoundry/database'
+import type { ComputerStore } from '@crawlfoundry/core/agent-computer'
 
 // The database side of the Crawl Foundry agent in the worker. Every lease
 // write runs in its own transaction. A refused generation (42501) becomes
@@ -36,10 +47,14 @@ export function runStore(db: Database): RunStore {
   return {
     claim: (runId, at) => db.process((tx) => agents.claimRun(tx, runId, at)),
     hold: (lease) => leased(() => db.process((tx) => agents.holdRun(tx, lease))),
+    openRemote: (lease) => leased(() => db.process((tx) => agents.openConnectRun(tx, lease))),
+    receipt: (lease, receipt) =>
+      leased(() => db.process((tx) => agents.recordConnectReceipt(tx, lease, receipt))),
     renew: (lease, at) => leased(() => db.process((tx) => agents.renewRun(tx, lease, at))),
     event: (lease, kind, detail, at) =>
       leased(() => db.process((tx) => agents.runEvent(tx, lease, kind, detail, at))),
     agenda: (lease) => leased(() => db.process((tx) => agents.agenda(tx, lease))),
+    models: (workspaceId) => db.process((tx) => agentModels.runDesk(tx, workspaceId, null)),
     evidence: (lease, kind, query) =>
       leased(() =>
         db.process((tx) =>
@@ -50,6 +65,13 @@ export function runStore(db: Database): RunStore {
           }),
         ),
       ),
+    company: async (lease) => ({
+      state: await leased(() => db.process((tx) => company.run(tx, lease))),
+      note: (id, part) => leased(() => db.process((tx) => company.note(tx, lease, id, part))),
+      pages: (query, limit) => leased(() => db.process((tx) => company.pages(tx, lease, query, limit))),
+      propose: (id, body) =>
+        leased(() => db.process((tx) => company.propose(tx, lease, id, body, Date.now()))),
+    }),
     createTask: (lease, input, at) =>
       leased(() => db.process((tx) => agents.createTask(tx, lease, input, at))),
     brief: (lease, task, reason, body, expected, at) =>
@@ -67,25 +89,44 @@ export function runStore(db: Database): RunStore {
   }
 }
 
+// The mailbox between the agent service and the own computers.
+export function computerStore(db: Database): ComputerStore {
+  return {
+    admit: (versions, at) => db.process((tx) => computers.admit(tx, versions, at)),
+    offer: (lease, order) => leased(() => db.process((tx) => computers.offer(tx, lease, order))),
+    poll: (lease, at) => leased(() => db.process((tx) => computers.poll(tx, lease, at))),
+    answer: (lease, callId, reply) =>
+      leased(() => db.process((tx) => computers.answer(tx, lease, callId, reply))),
+    sweep: (at) => db.process((tx) => computers.sweep(tx, at)),
+  }
+}
+
 // The worker must have opened the right account. Missing is never a payer.
 export type ChannelOf = (scope: { org: string; site: string; customer: string }) => Channel | undefined
 export type Pricing = {
   price: (workspaceId: WorkspaceId) => Promise<RunPrice | null>
   channel: (workspaceId: WorkspaceId) => Promise<Channel | undefined>
 }
-export function pricing(db: Database, channelOf: ChannelOf): Pricing {
+export function pricing(db: Database, channelOf: ChannelOf, connect = false): Pricing {
   const read = async (workspaceId: WorkspaceId) => {
-    if (db.serviceMode !== 'selfhost' && db.serviceMode !== 'cloud') return null
+    if (db.serviceMode === 'connect-cloud') return null
     const price = await db.process((tx) => agents.agentPrice(tx, workspaceId))
     if (!price?.priceVersion || price.workspaceId !== workspaceId) return null
+    // Never fall back to a key when the operator chose Connect.
+    if (price.connect)
+      return connect
+        ? { billed: true as const, priceVersion: price.priceVersion, channel: 'connect' as const }
+        : null
+    const expected = db.serviceMode === 'cloud' ? 'cloud' : 'selfhost'
     const channel = channelOf({
       org: price.organizationId,
       site: workspaceId,
       customer: price.customerId,
     })
     if (
-      channel !== db.serviceMode ||
+      channel !== expected ||
       (channel === 'cloud') !== !!price.cloud ||
+      (db.serviceMode === 'connect-local') !== !!price.connectMode ||
       (price.direct && price.cloud)
     )
       return null
@@ -103,28 +144,49 @@ export function pricing(db: Database, channelOf: ChannelOf): Pricing {
   }
 }
 
+class PriceChanged extends Error {}
 export function schedulerStore(db: Database, price: Pricing['price']): SchedulerStore {
   return {
     openWakes: (limit) => db.process((tx) => agents.openWakes(tx, limit)),
     schedule: () => db.process((tx) => agents.schedule(tx)),
     price,
-    admit: (admission) =>
-      db.process(async (tx) => {
-        const outcome = await agents.admitRun(tx, admission)
-        if (outcome === 'admitted') await enqueueAgentRun(tx, db.queue, admission.runId)
-        return outcome
-      }),
+    models: (workspaceId, wakeId) => db.process((tx) => agentModels.runDesk(tx, workspaceId, wakeId)),
+    admit: (admission, proof) =>
+      db
+        .process(async (tx) => {
+          const outcome = await agents.admitRun(tx, admission)
+          if (outcome !== 'admitted') return outcome
+          // Blocked, repriced or deselected since the choice. The next pass picks again.
+          if (proof && !(await agentModels.keepPrice(tx, admission.runId, proof)))
+            throw new PriceChanged()
+          await enqueueAgentRun(tx, db.queue, admission.runId)
+          return outcome
+        })
+        .catch((error: unknown) => {
+          if (error instanceof PriceChanged) return 'conflict'
+          throw error
+        }),
+    refuse: (wake, outcome, at) => db.process((tx) => agents.refuseStart(tx, wake, outcome, at)),
+  }
+}
+
+export function startStore(db: Database): StartStore {
+  return {
+    planned: (own) => db.process((tx) => agents.plannedAgents(tx, own)),
+    start: (due, at, choose) => db.process((tx) => decideStart(tx, due, at, choose)),
+  }
+}
+
+export function connectStore(db: Database): ConnectRunStore {
+  return {
+    held: (limit) => db.process((tx) => agents.heldConnectRuns(tx, limit)),
+    recover: (runId, receipt) => db.process((tx) => agents.recoverConnectRun(tx, runId, receipt)),
   }
 }
 
 export function maintenanceStore(db: Database): MaintenanceStore {
   return {
     restoreDeferred: (at) => db.process((tx) => agents.restoreDeferred(tx, at)),
-    measureDue: (at, limit) => db.process((tx) => agents.measureDue(tx, at, limit)),
-    measureSearch: (workspaceId, pages, from, to) =>
-      db.process((tx) => agents.measureSearch(tx, workspaceId, pages, from, to)),
-    completeMeasurement: (workspaceId, task, outcome, at) =>
-      db.process((tx) => agents.completeMeasurement(tx, workspaceId, task, outcome, at)),
     maintain: (at) => db.process((tx) => agents.maintain(tx, at)),
   }
 }

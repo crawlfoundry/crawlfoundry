@@ -118,6 +118,31 @@ await test('injected text changes neither goal nor tools', async () => {
   assert.ok(!state.writes.some((w) => w.op === 'brief' || w.op === 'propose' || w.op === 'wake'))
 })
 
+await test('only admitted calls enter the next prompt and an excess finish cannot end the run', async () => {
+  const maker = agentCard('maker', 'content_maker')
+  const item = task(brief(maker))
+  const { store, state, runId } = fakeStore({ agent: maker, team: [maker], tasks: [item] })
+  const read = call('read_task', { packageId: item.packageId })
+  const excess = call('finish', { summary: 'Too early' }, 2)
+  const { deps, requests } = fakeModels((_request, round) =>
+    round === 1 ? reply([read, excess]) : { ...reply([]), text: 'Ready for review' },
+  )
+  const result = await runAgent(runId, { ...deps, store, limits: { toolCalls: 1 } })
+  assert.ok(result.status === 'settled' && result.state === 'completed' && result.rounds === 2)
+  const next = requests[1]!.messages
+  assert.deepEqual(next.find((m) => m.role === 'assistant')?.toolCalls, [read])
+  assert.deepEqual(
+    next.filter((m) => m.role === 'tool').map((m) => m.toolCallId),
+    [read.id],
+  )
+  const events = state.writes.filter((w) => w.op === 'event').map((w) => w.args)
+  assert.deepEqual(
+    events.map(([kind]) => kind),
+    ['model', 'tool', 'policy', 'model'],
+  )
+  assert.deepEqual(events[2]![1], { reason: 'too_many_tool_calls', count: 2 })
+})
+
 await test('no tool has an effect outside the platform', () => {
   const forbidden =
     /publish|pull|merge|push|deploy|send|mail|fetch|http|buy|pay|order|commit|repo|delete/i
@@ -557,7 +582,14 @@ await test('evidence comes from the lease-bound store reader', async () => {
   )
   await runAgent(fake.runId, { store: fake.store, ...deps })
   const offered = requests[0]!.tools.map((t) => t.name)
-  for (const kind of ['site_audit', 'rankings', 'search_console', 'competitors', 'domain_profile'])
+  for (const kind of [
+    'site_audit',
+    'rankings',
+    'search_console',
+    'competitors',
+    'domain_profile',
+    'impact',
+  ])
     assert.ok(offered.includes(kind), kind)
   assert.deepEqual(asked, [['search_console', { url: 'https://example.com/', limit: 5 }]])
   assert.match(requests[1]!.messages.at(-1)!.content, /^<untrusted source="search_console">/)

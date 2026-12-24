@@ -1,19 +1,37 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { existsSync, linkSync, readFileSync, readdirSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  linkSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  symlinkSync,
+  unlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { test, type TestContext } from 'node:test'
 import { sourceDigest } from '../../deploy/hash.ts'
+import { Release } from '../../deploy/manifest.ts'
 import { updateEvidence } from '../../deploy/update-index.ts'
 import { readUpdateSource } from '../../deploy/update-source.ts'
+import { verifiedPublication, writePublication } from '../../tools/release-notes.ts'
+import { verifyPackage } from '../../tools/release-package.ts'
+import { operatorPackage } from '../../tools/release-operator.ts'
 import { prepareUpdate, verifyChannel, writeUpdate } from '../../tools/release-update.ts'
-import { signedBundle } from './signed-bundle.ts'
+import { signedBundle, signedSuccessor } from './signed-bundle.ts'
 
-function candidate(t: TestContext, notes: object = { automation: 'manual' }, version = '1.0.10') {
+function candidate(
+  t: TestContext,
+  notes: object = { automation: 'manual' },
+  version = '1.0.10',
+  setup?: (bundle: string) => void,
+) {
   const keys = generateKeyPairSync('ed25519')
   const old = signedBundle(t, '1.0.9', '1.0.8', keys)
-  const release = signedBundle(t, version, old.manifest.version, keys, notes)
+  const release = signedSuccessor(t, version, old.manifest.version, keys, notes, setup)
   const input = {
     publicKey: release.key,
     evidence: release.root,
@@ -61,6 +79,28 @@ await test('two offline passes hand exactly the approved release to the installe
   assert.equal(result.index.sequence, input.sequence)
   assert.equal(result.index.automation, 'manual')
   assert.equal(sourceDigest(result.bundle), sourceDigest(bundle))
+  const manual = join(root, 'manual')
+  const archive = await operatorPackage(source, manual, key)
+  assert.equal(archive, join(manual, 'crawlfoundry-1.0.10-operator.tar.gz'))
+  const extract = join(root, 'extracted')
+  mkdirSync(extract)
+  execFileSync('tar', ['-xzf', archive, '-C', extract], { windowsHide: true })
+  assert.deepEqual(readdirSync(extract).sort(), ['dist', 'evidence'])
+  assert.equal(sourceDigest(join(extract, 'dist')), sourceDigest(bundle))
+  assert.equal(sourceDigest(join(extract, 'evidence')), sourceDigest(result.evidence))
+  await assert.rejects(operatorPackage(draft, join(root, 'rejected'), key))
+  await assert.rejects(operatorPackage(source, manual, key))
+  assert.equal(existsSync(join(input.predecessor.bundle, 'external-agent')), false)
+  const agent = join(result.bundle, 'external-agent')
+  assert.deepEqual(readdirSync(agent).sort(), ['Dockerfile', 'LICENSE', 'main.mjs'])
+  for (const name of readdirSync(agent)) {
+    const file = join(agent, name)
+    const approved = readFileSync(join(bundle, 'external-agent', name))
+    assert.deepEqual(readFileSync(file), approved)
+    writeFileSync(file, 'changed')
+    await assert.rejects(readUpdateSource(offline), /changed local release directory/)
+    writeFileSync(file, approved)
+  }
   assert.deepEqual(readdirSync(result.evidence).sort(), [...updateEvidence].sort())
   for (const file of updateEvidence)
     assert.deepEqual(readFileSync(join(result.evidence, file)), readFileSync(join(root, file)))
@@ -108,6 +148,137 @@ await test('reject altered images, linked files and unexpected distribution entr
   const extra = candidate(t)
   writeFileSync(join(extra.bundle, 'unrelated'), 'private')
   assert.throws(() => prepareUpdate(extra.input), /Unexpected release entry/)
+})
+
+await test('a signed release still needs the exact standalone client built from this checkout', (t) => {
+  for (const name of ['Dockerfile', 'LICENSE', 'main.mjs']) {
+    const { input } = candidate(t, undefined, undefined, (bundle) =>
+      writeFileSync(join(bundle, 'external-agent', name), 'changed before signing'),
+    )
+    assert.throws(() => prepareUpdate(input), /external agent content/)
+  }
+  const outdated = candidate(t, undefined, undefined, (bundle) =>
+    writeFileSync(join(bundle, 'docs/installation.md'), 'changed before signing'),
+  )
+  assert.throws(() => prepareUpdate(outdated.input), /Unexpected packaged guides/)
+  const { input, key } = candidate(t)
+  const agent = join(input.bundle, 'external-agent')
+  const license = join(agent, 'LICENSE')
+  unlinkSync(license)
+  assert.throws(() => prepareUpdate(input), /Incomplete external agent/)
+  linkSync(key, license)
+  assert.throws(() => prepareUpdate(input), /external agent entry/)
+  unlinkSync(license)
+  mkdirSync(join(agent, 'extra'))
+  assert.throws(() => prepareUpdate(input), /external agent entry/)
+})
+
+const empty = { features: [], fixes: [], security: [], breaking: [], steps: [] }
+const manual = {
+  automation: 'manual',
+  downtimeMinutes: 0,
+  de: { ...empty, fixes: ['Bericht <A> & <B>'] },
+  en: { ...empty, fixes: ['Report A & B'] },
+}
+
+await test('the installation gate refuses empty signed notes before inspecting any image', (t) => {
+  const pkg = signedBundle(t, '1.0.0', '0.0.0', undefined, { ...manual, de: empty, en: empty })
+  const cwd = process.cwd()
+  try {
+    process.chdir(pkg.root)
+    assert.throws(() => verifyPackage(pkg.root, pkg.key, () => assert.fail()), /release notes/)
+  } finally {
+    process.chdir(cwd)
+  }
+})
+
+await test('even the first signed package needs real release notes before publication', (t) => {
+  function prepare(notes: object | null) {
+    const pkg = signedBundle(t, '1.0.0', '0.0.0', undefined, notes)
+    const result = verifiedPublication(pkg.root, pkg.key, pkg.bundle, Release.parse(pkg.manifest))
+    return { ...result, root: pkg.root }
+  }
+  for (const changes of [
+    { de: empty },
+    { en: empty },
+    { de: { ...empty, steps: ['TODO'] } },
+    { en: { ...empty, steps: ['...'] } },
+    { published: 'YYYY-MM-DD' },
+    { version: '1.0.1' },
+    { published: '2999-01-01' },
+    { downtimeMinutes: undefined },
+  ])
+    assert.throws(() => prepare({ ...manual, ...changes }), /release notes/)
+  assert.throws(() => prepare(null), /release notes/)
+  assert.throws(() => prepareUpdate(candidate(t, { ...manual, de: empty }).input), /release notes/)
+  const output = prepare(manual)
+  assert.equal(output.record.previousVersion, '0.0.0')
+  assert.deepEqual(output.publication.advisories, [])
+  const folder = join(output.root, 'plain')
+  writePublication(folder, output.publication)
+  const feed = readFileSync(join(folder, 'releases.atom'), 'utf8')
+  assert.equal(feed.match(/<entry>/g)?.length, 1)
+  assert.doesNotMatch(feed, /urn:crawlfoundry:notice:/)
+})
+
+await test('only verified, bilingual release text reaches the local publication and Atom feed', (t) => {
+  const advisory = {
+    id: 'TEST-ONLY-1',
+    affectedFrom: '1.0.9',
+    fixedIn: '1.0.10',
+    published: '2026-04-25',
+    urgency: 'high',
+    de: 'Beispiel A & B',
+    en: 'Sample </entry>',
+  }
+  function prepare(notices: object[]) {
+    const pkg = signedBundle(t, '1.0.10', '1.0.9', undefined, manual, (bundle) => {
+      writeFileSync(join(bundle, 'templates/security-notices.json'), JSON.stringify(notices))
+    })
+    const verify = () => verifiedPublication(pkg.root, pkg.key, pkg.bundle, Release.parse(pkg.manifest))
+    return { ...pkg, verify }
+  }
+  for (const change of [
+    { affectedFrom: '1.0.10' },
+    { fixedIn: '1.0.11' },
+    { published: '2026-04-26' },
+    { urgency: 'maybe' },
+    { en: 'TBD' },
+    { de: undefined },
+    { target: 'extra' },
+  ])
+    assert.throws(prepare([{ ...advisory, ...change }]).verify)
+  assert.throws(prepare([advisory, advisory]).verify, /identifiers/)
+  const pkg = prepare([advisory])
+  const folder = join(pkg.root, 'publication')
+  const { publication } = pkg.verify()
+  writePublication(folder, publication)
+  assert.deepEqual(readdirSync(folder).sort(), ['release.de.txt', 'release.en.txt', 'releases.atom'])
+  assert.match(readFileSync(join(folder, 'release.de.txt'), 'utf8'), /Bericht <A> & <B>/)
+  assert.match(
+    readFileSync(join(folder, 'release.en.txt'), 'utf8'),
+    /Affected from 1\.0\.9 up to but excluding 1\.0\.10/,
+  )
+  const feed = readFileSync(join(folder, 'releases.atom'), 'utf8')
+  assert.match(feed, /Bericht &lt;A&gt; &amp; &lt;B&gt;/)
+  assert.match(feed, /Sample &lt;\/entry&gt;/)
+  assert.equal(feed.match(/<entry>/g)?.length, 2)
+  assert.ok(!feed.includes(pkg.root) && !feed.includes(pkg.key))
+  assert.throws(() => writePublication(folder, publication), { code: 'EEXIST' })
+  writeFileSync(join(pkg.bundle, 'templates/security-notices.json'), '[]')
+  assert.throws(pkg.verify, /identity mismatch/)
+})
+
+await test('manual stable releases require explicit downtime and all five lists in both languages', (t) => {
+  const language = { features: [], fixes: [], security: [], breaking: ['API'], steps: ['Review'] }
+  const manual = { automation: 'manual', downtimeMinutes: 0, en: language, de: language }
+  assert.equal(prepareUpdate(candidate(t, manual).input).index.automation, 'manual')
+  const missing = (notes: object) =>
+    assert.throws(() => prepareUpdate(candidate(t, notes).input), /release notes/)
+  missing({ ...manual, downtimeMinutes: undefined })
+  for (const locale of ['de', 'en'])
+    for (const list of Object.keys(language))
+      missing({ ...manual, [locale]: { ...language, [list]: undefined } })
 })
 
 await test('stable notes must match the signed release and authorize the stated automation', (t) => {

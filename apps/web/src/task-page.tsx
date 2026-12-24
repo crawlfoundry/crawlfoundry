@@ -11,6 +11,7 @@ import {
   Select,
   type SymbolName,
 } from '@crawlfoundry/ui'
+import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { canApply } from './work-assignment.tsx'
@@ -29,7 +30,9 @@ import {
   when,
 } from './agents-labels.ts'
 import { WorkEvidence } from './packages.tsx'
-import { RequesterLine, taskTitle } from './task-card.tsx'
+import { RequesterLine, StateLine, taskTitle } from './task-card.tsx'
+import { LiveDialog, liveState } from './action-live.tsx'
+import { usePublications, type Publication } from './repository-api.ts'
 import { InstructionForm, TaskDialogs, type TaskDialog } from './task-dialogs.tsx'
 import type { Label, Translate } from './messages.ts'
 
@@ -259,6 +262,7 @@ function stage(task: ActionPackage, info: Info): { at: number; note?: Label } {
   // Agent stages apply once an agent works on the task.
   if (info?.worker) {
     if (info.lane === 'done') return { at: 5 }
+    if (info.lane === 'live') return { at: 4 }
     if (info.lane === 'working') return { at: 2 }
     if (info.lane === 'planned') return { at: 1 }
     return info.proposal?.state === 'ready'
@@ -272,10 +276,18 @@ function stage(task: ActionPackage, info: Info): { at: number; note?: Label } {
   return { at: 1, note: 'acYourTurn' }
 }
 
-function Status({ task, info }: { task: ActionPackage; info: Info }) {
+function Status({
+  task,
+  info,
+  change,
+}: {
+  task: ActionPackage
+  info: Info
+  change: Publication | undefined
+}) {
   const { t } = usePage()
-  const { at, note } =
-    task.state === 'declined' || task.state === 'expired' ? { at: -1 } : stage(task, info)
+  const ended = task.state === 'declined' || (task.state === 'expired' && info?.lane !== 'live')
+  const { at, note } = ended ? { at: -1 } : stage(task, info)
   return (
     <Panel title={t('status')} className="ac-status">
       {at < 0 ? (
@@ -290,6 +302,7 @@ function Status({ task, info }: { task: ActionPackage; info: Info }) {
               <span>
                 <strong>{t(label)}</strong>
                 {i === at && note && <span className="ac-state warn">{t(note)}</span>}
+                {i === at && info?.lane === 'live' && <StateLine state={liveState(t, change)} />}
               </span>
             </li>
           ))}
@@ -447,10 +460,13 @@ function Steps({ task, info }: { task: ActionPackage; info: Info }) {
 }
 
 export function TaskPage() {
-  const { t, site, openSite, search, go } = usePage()
+  const { t, data, site, openSite, search, go } = usePage()
   const { target, query } = useWorkPackage()
   const detail = useTaskDetail(target.success ? target.data : undefined)
   const [dialog, show] = useState<TaskDialog>()
+  // A change for the website has its own approval. Both never show together.
+  const change = usePublications().data?.get(target.data ?? '')
+  const [reviewing, review] = useState(false)
   const task = query.data
   const info: Info = detail.isError ? null : detail.data?.detail
   const open =
@@ -485,12 +501,23 @@ export function TaskPage() {
         }
         title={t('acTask')}
         actions={
-          open &&
-          info?.lane === 'review' &&
-          (info.worker || info.proposal?.state === 'ready') && (
-            <Button variant="primary" icon="check" onClick={() => show('approve')}>
-              {t('acApproveNow')}
+          change && task ? (
+            <Button
+              variant={change.canApprove ? 'primary' : 'plain'}
+              icon="eye"
+              onClick={() => review(true)}
+            >
+              {t(change.canApprove ? 'acReviewChange' : 'acViewChange')}
             </Button>
+          ) : (
+            open &&
+            managesSite(data, site) &&
+            info?.lane === 'review' &&
+            (info.worker || info.proposal?.state === 'ready') && (
+              <Button variant="primary" icon="check" onClick={() => show('approve')}>
+                {t('acApproveNow')}
+              </Button>
+            )
           )
         }
       />
@@ -510,10 +537,11 @@ export function TaskPage() {
                     evidence balance both columns. */}
                 <div className="stack ac-split-side">
                   <Who task={task} info={info} />
-                  <Status task={task} info={info} />
+                  <Status task={task} info={info} change={change} />
                   {info && <Instructions task={task} info={info} />}
                 </div>
               </div>
+              {reviewing && <LiveDialog task={task} title={title} close={() => review(false)} />}
               <TaskDialogs
                 open={dialog}
                 task={task}

@@ -21,11 +21,16 @@ export function useLocked(locked: boolean, action: LockedAction = 'start', scope
 }
 
 function LockedAsk({ scope, action }: { scope: AccessScope; action: LockedAction }) {
-  const { t } = usePage()
+  const { t, site } = usePage()
   const minimum = actionLevel[action]
   const request = useAccessRequest(scope, minimum)
   const [open, setOpen] = useState(false)
   const name = request.contact?.name
+  if (request.role === 'owner' || request.role === 'admin') {
+    // A transfer pauses the website for everybody.
+    if (!site.canStart) return <p className="es-note">{t('stPaused')}</p>
+    return request.role === 'admin' ? <p className="es-note">{t('esAskOwner')}</p> : null
+  }
   return (
     <>
       <p className="es-note">{name ? t('esAskName', { name }) : t('esAskAdmin')}</p>

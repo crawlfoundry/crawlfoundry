@@ -5,6 +5,7 @@ import { Button } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { read } from './api-response.ts'
 import { viewport } from './area-projection.ts'
+import { usdCeiling } from './order-money.tsx'
 import './area-basemap.css'
 export { positionOnMap } from './area-projection.ts'
 
@@ -126,7 +127,7 @@ function CloudImage({
     <div className="ar-consent">
       {failed && <strong role="status">{c.failed}</strong>}
       <span>
-        {c.price} {profile.maximumUsd} USD. {c.free}
+        {c.price} {usdCeiling(profile.maximumUsd, locale)}. {c.free}
       </span>
       <Button
         onClick={() => {

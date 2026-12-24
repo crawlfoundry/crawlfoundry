@@ -1,0 +1,84 @@
+# Restore a backup
+
+Use this page after a lost server, before a move or to undo a failed update. [Create and check backups](installation.md#back-up-and-update) first. To return to a point between two backups, see [Recover to a named database point](wal.md).
+
+## Restore into a new directory
+
+Open orders, wallet reservations and paid agent runs can block a restore. Run `check-recovery` on the active source and reconcile what it names, for example with the [supplier receipts](invoice-check.md). Then take a new snapshot.
+
+Stop the original instance and restore into a new directory. Prior sessions, grants and memberships remain disabled. Check `candidates` for the archived account ID, operator status and prior owner roles. Confirm later role changes, deletions, revocations and outstanding effects before using `--reconciled`. Include one `--receipt HASH` per later package erasure. Supply a fresh password from a private file.
+
+In the usual single-person installation the operator also owns the selected organization. The controller checks both roles against the stopped source before retiring it.
+
+```sh
+node dist/cf.mjs restore --home "$HOME/crawl/recovered" --archive "$ARCHIVE" --key "$RECOVERY_KEY" --origin http://127.0.0.1:3100 --mode caddy
+node dist/cf.mjs candidates --home "$HOME/crawl/recovered" --email "$OPERATOR_EMAIL"
+node dist/cf.mjs resume --home "$HOME/crawl/recovered" --from "$HOME/crawl/instance" --email "$OPERATOR_EMAIL" --organization "$ORG_ID" --reconciled < "$NEW_PASSWORD_FILE"
+```
+
+A new epoch and a new password protect the recovered instance. Restore does not count as a fresh backup. Create and verify a new snapshot immediately. Reauthorize only the people and clients that still require access.
+
+After `resume`, configure mail again and select recipients for scheduled reports, even for passwordless SMTP. Recovery removes the old connection and scheduled recipient lists and marks pending messages as failed. Check the original delivery records before resending anything. Some messages may already have reached recipients after the snapshot.
+
+A backup never contains the keys of the GitHub app. If the source used GitHub, [set it up again](repository-read.md#set-up-github-on-your-installation) on the recovered instance, connect the websites again and delete the old app on GitHub.
+
+All shared schedules, for example audits, rankings, backlinks and reports, are paused after a restore. Nothing is bought on its own. Anyone who may edit a schedule switches it on again and becomes its author. Paid schedules also need permission to spend.
+
+## Different owners or multiple organizations
+
+Before retiring the source, `--from` checks that every archived organization has a current owner whose local account is in the archive. If an owner registered later, restart the original installation and take a new backup. A definite refusal due to changed roles also allows the source to restart. If the handoff was interrupted, repeat `resume` with the same source and destination. Keep the retirement marker in place.
+
+If someone else owns the organization, omit `--organization` from `resume`. This restores only the installation operator. Authorize each remaining organization separately, using its current owner’s email address. A password `reset` works only for an account already approved for sign-in. Retain the private record `recovery-roles.json` and its verification key `secrets/recovery-roles` in the recovered installation. The controller checks both files before approving another organization.
+
+```sh
+node dist/cf.mjs recover-organization --home "$HOME/crawl/recovered" --email "$OWNER_EMAIL" --organization "$ORG_ID" --reconciled --new-password < "$OWNER_PASSWORD_FILE"
+```
+
+Use `--new-password` and private input only for the first approval of an account whose password is still disabled. For someone already approved, omit the flag and input. The password stays the same and the owner signs in again. Missing accounts, disputed ownership and organizations with active members cannot be assigned this way.
+
+## Release old Docker resources after a handoff
+
+Wait for `resume --from` to succeed and verify the recovered installation. The source writes `retired` before the handoff completes. Compare both `instance.json` files with the target's `restored.json`. Its `source` and `target` must match the two distinct IDs. The source's `retired` must contain the target ID and the target's `approved` must contain its current `epoch`.
+
+On the original Docker host, set `OLD_ID` to the source ID. Check that every listed container belongs to the source and has exited. Stop here if anything is active or unclear.
+
+```sh
+docker container ls --all --no-trunc --filter "label=com.docker.compose.project=$OLD_ID" --format '{{.ID}} {{.Names}} {{.State}}'
+docker network ls --no-trunc --filter "label=com.docker.compose.project=$OLD_ID"
+```
+
+Keep the old containers if you need their logs. To release an empty network, use its full ID as `NET_ID`. Check `docker network inspect "$NET_ID"` for no endpoints, the source project label and a name matching `OLD_ID` plus `_` and the `com.docker.compose.network` label. Run `docker network rm "$NET_ID"` for that network only. To discard a stopped container and its logs, use `docker container rm "$CONTAINER_ID"` with its verified full ID. Leave the volumes, installation directories and markers in place. Never force removal or prune the host.
+
+## Complete source loss
+
+Keep the installation quarantined until the old source is retired and independent records account for external effects. An empty order list says nothing about activity since the backup. Cover the interval before the first known order as well. Never retry an uncertain dispatch.
+
+For `resume`, replace `--from DIR` with `--source-lost --verified-operator ACCOUNT_ID`. For each organization selected during `resume` or `recover-organization`, add `--verified-owner ORGANIZATION_ID:ACCOUNT_ID`. Supply a separate `--recovery-review FILE` and `--reconciled` for each release.
+
+Match the verified IDs with the archived accounts. Keep unconfirmed accounts and organizations locked. Retain each private UTF-8 JSON file (mode 0600) and its supporting records outside the installation.
+
+If a pending restore lacks `fingerprint` in `restored.json`, restore the archive into a new directory with a compatible current controller. For an already approved legacy installation, verify the original archive independently before releasing additional organizations.
+
+- Use a new UUID for `id` on each release. Copy `source`, `target`, `epoch` and `at` as `backupAt` from `restored.json`. Check the original archive's SHA-256 digest and enter it as `archiveSha256`. Current controllers compare it to `fingerprint`.
+- `from`, `through` and `reviewedAt` are integer UTC Unix milliseconds. Start before the backup and cover at least the start of this quarantine. For subsequent organizations cover the period through resume. Confirm only after completing the review.
+- `operator` is the independently verified account ID. For a selected organization set `organization` and `owner` to its ID and current owner's account ID. Without an organization release set both to `null`.
+- `rolesAndRevocations`, `callsAndReceipts`, `paymentsAndReservations`, `approvalsAndPublications` and `erasures` each hold a SHA-256 digest of the reviewed evidence in 64 lowercase hexadecimal characters. Document verified periods without activity too.
+- Every new review also needs `erasureReceiptsSha256`, the SHA-256 digest of the complete erasure receipt list for this recovery. Keep the independent evidence digest in `erasures`.
+- Set `sourceRetired` and `reconciled` to `true` only after review. The controller checks scope and timing. The operator is responsible for verifying the origin and completeness of the records.
+
+### Erasure receipts for a lost source
+
+Review all erasures to replay across the installation from the backup point through permanent source retirement. Keep the full list independently of the destination. Each line contains exactly one 64-character lowercase hexadecimal receipt followed by LF, including the final line. Omit whitespace, blank lines, BOM and CR. Sort in ASCII order and remove duplicates. The limit is 16,384 distinct receipts (1,064,960 bytes). Above this limit keep the destination quarantined. Never split the list across approvals.
+
+On Linux, build a private file from the verified receipt lines and copy the first 64 hexadecimal characters of the output into `erasureReceiptsSha256`.
+
+```sh
+umask 077
+LC_ALL=C sort -u receipts.txt > receipts.lf && sha256sum receipts.lf
+```
+
+For a verified empty list use a zero-byte file and explicitly enter `e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855`. Keep the destination quarantined if evidence is missing.
+
+On `resume`, pass one `--receipt-file receipts.lf` (mode 0600) or repeat `--receipt HASH` for each receipt. Never mix the options. You may omit the file for an empty list. On retry, individual receipts supplement this epoch's entries in `erasure-replay.json`. A file must always be complete. When the local copy is complete, no further receipt arguments are needed. Reuse the same list digest on retries and subsequent organization releases. The database processes all batches and the approval in one transaction. Recorded receipts count even if there is nothing left to erase.
+
+Previously released legacy installations retain their approval. For additional organizations, independently verify the original list again and include its digest in the new review. `recover-organization` only reads the database receipts. Missing entries keep that organization locked. Reconcile any discrepancy before restoring again.

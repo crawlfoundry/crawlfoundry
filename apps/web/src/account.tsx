@@ -1,13 +1,16 @@
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AccountChange, type AccountState } from '@crawlfoundry/contracts/account'
-import { Button, Check, Dialog, Field, PageHeader, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Field, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { SessionList, sessionsKey } from './account-sessions.tsx'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { accountKey } from './purchase-preference.ts'
+import { SettingDialog } from './site-settings-form.tsx'
+import { SettingsFrame } from './site-settings-frame.tsx'
 
 type Action = AccountChange['action']
 type Feedback = { action: Action; error: boolean; message: Label }
@@ -17,6 +20,10 @@ const saved = {
   password: 'acChanged',
   appearance: 'acDefaultSaved',
   purchases: 'acSaved',
+  endSession: 'acSessionEnded',
+  email: 'acEmailSent',
+  cancelEmail: 'acEmailCancelled',
+  headerBalance: 'acBalanceSaved',
 } as const
 const failed = { current: 'acWrong', same: 'acSame', conflict: 'acConflict' } as const
 
@@ -33,7 +40,7 @@ function useChanges(reload: () => void) {
       )
     )
   }
-  function save(change: AccountChange) {
+  function save(change: AccountChange, done?: () => void) {
     if (busy) return
     const { action } = change
     setPending(action)
@@ -49,7 +56,9 @@ function useChanges(reload: () => void) {
             message:
               action === 'appearance' || action === 'purchases'
                 ? 'acChoiceConflict'
-                : failed[result.issue],
+                : action === 'email' && result.issue === 'same'
+                  ? 'acEmailSame'
+                  : failed[result.issue],
           })
           if (action === 'appearance') feed.refresh()
           if (result.issue === 'conflict') reload()
@@ -60,7 +69,10 @@ function useChanges(reload: () => void) {
         if (feed.getSnapshot().generation !== generation) return
         // A newly reopened page may still be waiting for its first read.
         if (queries.getQueryState(queryKey)) queries.setQueryData(queryKey, result.account)
-        if (action === 'profile' || action === 'appearance') feed.refresh()
+        if (action === 'profile' || action === 'appearance' || action === 'headerBalance') feed.refresh()
+        // The list of sessions reads its own answer.
+        if (action === 'endSession' || action === 'revoke' || action === 'password')
+          await queries.invalidateQueries({ queryKey: sessionsKey(data.identity.session, generation) })
         setFeedback({
           action,
           error: false,
@@ -69,6 +81,7 @@ function useChanges(reload: () => void) {
               ? 'acDefaultRemoved'
               : saved[action],
         })
+        done?.()
       })
       .catch((error: unknown) => {
         if (feed.getSnapshot().generation !== generation) return
@@ -91,14 +104,14 @@ function QuietPurchases({ state, changes }: SectionProps) {
   const { t, locale } = useSessionPage()
   const { purchases } = state
   return (
-    <div className="setting-item">
-      <span>
+    <div className="setting-item account-choice">
+      <div>
         {t('kdQuietPurchases')}
-        <span className="sub">
+        <div className="sub">
           {t('kdQuietPurchasesHint', { limit: euro(purchases.limitCents, locale) })}
-        </span>
+        </div>
         {changes.notice('purchases')}
-      </span>
+      </div>
       <Check
         label={t('kdQuietPurchases')}
         hiddenLabel
@@ -107,6 +120,27 @@ function QuietPurchases({ state, changes }: SectionProps) {
         change={(quiet) =>
           changes.save({ action: 'purchases', purchases: { ...purchases, quiet }, expected: purchases })
         }
+      />
+    </div>
+  )
+}
+
+// The choice belongs to the person, so every device shows the header the same way.
+function BalanceVisibility({ state, changes }: SectionProps) {
+  const { t } = useSessionPage()
+  return (
+    <div className="setting-item account-choice">
+      <div>
+        {t('acBalance')}
+        <div className="sub">{t('acBalanceHint')}</div>
+        {changes.notice('headerBalance')}
+      </div>
+      <Check
+        label={t('acBalance')}
+        hiddenLabel
+        checked={!state.balanceHidden}
+        disabled={changes.busy}
+        change={(visible) => changes.save({ action: 'headerBalance', visible })}
       />
     </div>
   )
@@ -147,6 +181,7 @@ function AppearanceSettings({ state, changes }: SectionProps) {
           {t(dark ? 'light' : 'dark')}
         </Button>
       </div>
+      <BalanceVisibility state={state} changes={changes} />
       <QuietPurchases state={state} changes={changes} />
       <div className="settings-fields stack compact">
         <strong>{t('acDefaults')}</strong>
@@ -182,65 +217,142 @@ function AppearanceSettings({ state, changes }: SectionProps) {
   )
 }
 
+function EmailAddress({ state, changes }: SectionProps) {
+  const { t, locale, data, go } = useSessionPage()
+  const { busy, notice, save, setFeedback } = changes
+  const [draft, setDraft] = useState<{ email: string; current: string }>()
+  const waiting = state.pendingEmail
+  const change = AccountChange.safeParse({ action: 'email', ...draft })
+  const edit = (value?: typeof draft) => {
+    setDraft(value)
+    setFeedback(undefined)
+  }
+  return (
+    <div className="setting-item account-email">
+      <div>
+        {t('email')}
+        <div className="sub" aria-live="polite">
+          {!state.mail
+            ? t('acEmailNoMail')
+            : waiting
+              ? t('acEmailPending', {
+                  email: waiting.email,
+                  time: displayDate(waiting.expiresAt, locale),
+                })
+              : t('acEmailHint')}
+        </div>
+        {!draft && (notice('email') || notice('cancelEmail'))}
+      </div>
+      {!state.mail ? (
+        data.directory?.operator && (
+          <Button onClick={() => go('/betreiber', { s: 'providers' })}>{t('acEmailSetup')}</Button>
+        )
+      ) : waiting ? (
+        <Button disabled={busy} onClick={() => save({ action: 'cancelEmail' })}>
+          {t('acEmailWithdraw')}
+        </Button>
+      ) : (
+        <Button icon="edit" disabled={busy} onClick={() => edit({ email: '', current: '' })}>
+          {t('acEmailChange')}
+        </Button>
+      )}
+      {draft && (
+        <SettingDialog
+          title={t('acEmailChange')}
+          label={t('acEmailSend')}
+          close={() => edit()}
+          save={() => {
+            if (change.success) save(change.data, () => setDraft(undefined))
+          }}
+          busy={busy}
+          blocked={!change.success}
+          notice={notice('email')}
+        >
+          <p>{t('acEmailHelp')}</p>
+          <Field
+            label={t('acEmailNew')}
+            type="email"
+            name="email"
+            autoComplete="email"
+            maxLength={254}
+            value={draft.email}
+            change={(email) => edit({ ...draft, email })}
+          />
+          <Field
+            label={t('acCurrent')}
+            type="password"
+            autoComplete="current-password"
+            maxLength={128}
+            value={draft.current}
+            change={(current) => edit({ ...draft, current })}
+          />
+        </SettingDialog>
+      )}
+    </div>
+  )
+}
+
 function Profile({ state, changes }: SectionProps) {
   const { t } = useSessionPage()
-  const { pending, busy, notice, save, setFeedback } = changes
+  const { busy, notice, save, setFeedback } = changes
   const [name, setName] = useState<string>()
+  const editing = name !== undefined
   const profile = AccountChange.safeParse({ action: 'profile', name })
-  const dirty = name !== undefined && name.trim() !== state.name
+  const edit = (value?: string) => {
+    setName(value)
+    setFeedback(undefined)
+  }
   return (
     <>
       <Panel title={t('acProfile')}>
-        <form
-          onSubmit={(event) => {
-            event.preventDefault()
-            if (dirty && profile.success) save(profile.data)
-          }}
-        >
-          <fieldset className="settings-fields" disabled={busy}>
-            <div className="account-identity">
-              <Icon name="user" />
-              <div>
-                <span className="sub">{t('signedInAs')}</span>
-                <strong>{state.email}</strong>
-              </div>
+        <div className="setting-item">
+          <div className="account-identity">
+            <Icon name="user" />
+            <div>
+              <strong>{state.name}</strong>
+              <span className="sub">{state.email}</span>
+              {!editing && notice('profile')}
             </div>
-            <Field
-              label={t('acName')}
-              type="text"
-              name="name"
-              autoComplete="name"
-              maxLength={150}
-              value={name ?? state.name}
-              change={(value) => {
-                setName(value)
-                setFeedback(undefined)
-              }}
-            />
-            <div className="actions">
-              <Button
-                type="submit"
-                variant={dirty ? 'primary' : 'plain'}
-                disabled={!dirty || !profile.success}
-                icon={pending === 'profile' ? 'loading' : undefined}
-              >
-                {t('save')}
-              </Button>
-              {notice('profile')}
-            </div>
-          </fieldset>
-        </form>
+          </div>
+          <Button icon="edit" disabled={busy} onClick={() => edit(state.name)}>
+            {t('ssEditName')}
+          </Button>
+        </div>
+        {state.passwordEnabled && <EmailAddress state={state} changes={changes} />}
       </Panel>
       <AppearanceSettings state={state} changes={changes} />
+      {editing && (
+        <SettingDialog
+          title={t('ssEditName')}
+          close={() => edit()}
+          save={() => {
+            if (profile.success) save(profile.data, () => setName(undefined))
+          }}
+          busy={busy}
+          blocked={!profile.success || name.trim() === state.name}
+          notice={notice('profile')}
+        >
+          <Field
+            label={t('acName')}
+            type="text"
+            name="name"
+            autoComplete="name"
+            maxLength={150}
+            value={name}
+            change={edit}
+          />
+        </SettingDialog>
+      )}
     </>
   )
 }
 
-function PasswordForm({ changes }: { changes: Changes }) {
+function PasswordForm({ changes, close }: { changes: Changes; close: () => void }) {
   const { t } = useSessionPage()
   const { pending, busy, notice, save, setFeedback } = changes
   return (
     <form
+      className="stack"
       method="post"
       onSubmit={(event) => {
         event.preventDefault()
@@ -261,7 +373,7 @@ function PasswordForm({ changes }: { changes: Changes }) {
           return
         }
         form.reset()
-        save(result.data)
+        save(result.data, close)
       }}
     >
       <fieldset className="settings-fields" disabled={busy} onInput={() => setFeedback(undefined)}>
@@ -281,11 +393,12 @@ function PasswordForm({ changes }: { changes: Changes }) {
           label={t('acRepeat')}
           minLength={12}
         />
-        <div className="actions">
+        {notice('password')}
+        <div className="actions end">
+          <Button onClick={close}>{t('cancel')}</Button>
           <Button type="submit" variant="primary" icon={pending === 'password' ? 'loading' : undefined}>
             {t('acPassword')}
           </Button>
-          {notice('password')}
         </div>
       </fieldset>
     </form>
@@ -298,9 +411,16 @@ function Security({
   checking,
   reload,
 }: SectionProps & { checking: boolean; reload: () => void }) {
-  const { t, locale } = useSessionPage()
-  const { busy, notice, save } = changes
+  const { t } = useSessionPage()
+  const { busy, pending, notice, save, setFeedback } = changes
+  const [ending, setEnding] = useState<string>()
   const [confirm, setConfirm] = useState(false)
+  const [password, setPassword] = useState(false)
+  const togglePassword = (open: boolean) => {
+    if (busy) return
+    setFeedback(undefined)
+    setPassword(open)
+  }
   return (
     <>
       <Panel
@@ -316,31 +436,43 @@ function Security({
           </Button>
         }
       >
-        <dl className="facts">
-          <dt>{t('acSince')}</dt>
-          <dd>{displayDate(state.createdAt, locale)}</dd>
-          <dt>{t('acUntil')}</dt>
-          <dd>{displayDate(state.expiresAt, locale)}</dd>
-          <dt>{t('acOthers')}</dt>
-          <dd>{state.otherSessions}</dd>
-        </dl>
+        <SessionList
+          busy={busy}
+          pending={pending === 'endSession' ? ending : undefined}
+          end={(id) => {
+            setEnding(id)
+            save({ action: 'endSession', id })
+          }}
+        />
         <div className="settings-fields">
-          <p>{t('sessionInfo')}</p>
+          <p>{t('acSessionInfo')}</p>
           <div className="actions">
             <Button disabled={busy || !state.otherSessions} onClick={() => setConfirm(true)}>
               {t('acRevoke')}
             </Button>
             {notice('revoke')}
+            {notice('endSession')}
           </div>
         </div>
       </Panel>
-      <Panel title={t('acPassword')}>
-        {state.passwordEnabled ? (
-          <PasswordForm changes={changes} />
-        ) : (
-          <p className="settings-fields">{t('acDisabled')}</p>
-        )}
+      <Panel title={t('ssPassword')}>
+        <div className="setting-item">
+          <div className="sub">
+            {t(state.passwordEnabled ? 'ssPasswordHint' : 'acDisabled')}
+            {!password && notice('password')}
+          </div>
+          {state.passwordEnabled && (
+            <Button icon="edit" disabled={busy} onClick={() => togglePassword(true)}>
+              {t('acPassword')}
+            </Button>
+          )}
+        </div>
       </Panel>
+      {password && (
+        <Dialog title={t('acPassword')} close={() => togglePassword(false)} closeLabel={t('close')}>
+          <PasswordForm changes={changes} close={() => setPassword(false)} />
+        </Dialog>
+      )}
       {confirm && (
         <Dialog title={t('acRevoke')} close={() => setConfirm(false)} closeLabel={t('close')}>
           <div className="stack">
@@ -365,97 +497,77 @@ function Security({
 
 function PersonalSettings({
   state,
+  security,
   reload,
   checking,
 }: {
   state: AccountState
+  security: boolean
   reload: () => void
   checking: boolean
 }) {
-  const { t } = useSessionPage()
   const changes = useChanges(reload)
-  const { busy, setFeedback } = changes
-  const [security, setSecurity] = useState(false)
-  function section(next: boolean) {
-    if (next === security) return
-    setFeedback(undefined)
-    setSecurity(next)
-  }
   return (
-    <div className="settings-layout">
-      <nav className="settings-nav" aria-label={t('personalSettings')}>
-        <Button
-          variant="row"
-          icon="user"
-          disabled={busy}
-          active={!security}
-          aria-current={!security ? 'page' : undefined}
-          onClick={() => section(false)}
-        >
-          {t('acProfile')}
-        </Button>
-        <Button
-          variant="row"
-          icon="shield"
-          disabled={busy}
-          active={security}
-          aria-current={security ? 'page' : undefined}
-          onClick={() => section(true)}
-        >
-          {t('acSecurity')}
-        </Button>
-      </nav>
-      <div className="stack account-panel">
-        {!security ? (
-          <Profile key={state.name} state={state} changes={changes} />
-        ) : (
-          <Security state={state} changes={changes} reload={reload} checking={checking} />
-        )}
-      </div>
+    <div className="stack account-panel">
+      {security ? (
+        <Security state={state} changes={changes} reload={reload} checking={checking} />
+      ) : (
+        <Profile state={state} changes={changes} />
+      )}
     </div>
   )
 }
 
 export function Account() {
-  const { t, data, feed, generation } = useSessionPage()
+  const { t, data, feed, generation, search } = useSessionPage()
   const { session } = data.identity
+  const security = search.s === 'security'
   const status = useQuery({
     queryKey: accountKey(session, generation),
     queryFn: ({ signal }) => api.account(session, signal),
     retry: false,
     gcTime: 0,
+    // The link is often confirmed in another tab.
+    refetchOnWindowFocus: (query) => !!query.state.data?.pendingEmail,
   })
   const inactive =
     !data.directory?.organizations.length &&
     status.error instanceof RequestError &&
     status.error.code === 'forbidden'
+  const queries = useQueryClient()
   const reload = () => {
     status.refetch().catch(() => undefined)
+    queries.invalidateQueries({ queryKey: sessionsKey(session, generation) }).catch(() => undefined)
   }
   return (
-    <div className="stack">
-      <PageHeader
-        title={t('account')}
-        actions={
-          <Button
-            icon="logout"
-            onClick={() => {
-              api.logout(session).then(feed.restart).catch(feed.fail)
-            }}
-          >
-            {t('signOut')}
-          </Button>
-        }
-      />
+    <SettingsFrame
+      point={{ path: '/konto', section: security ? 'security' : 'account' }}
+      actions={
+        <Button
+          icon="logout"
+          onClick={() => {
+            api.logout(session).then(feed.restart).catch(feed.fail)
+          }}
+        >
+          {t('signOut')}
+        </Button>
+      }
+    >
       {inactive ? (
         <Notice icon="user" title={t('acInactive')} />
       ) : status.isError ? (
         <LoadProblem error={status.error} retry={reload} />
       ) : status.data ? (
-        <PersonalSettings state={status.data} reload={reload} checking={status.isFetching} />
+        <PersonalSettings
+          key={String(security)}
+          state={status.data}
+          security={security}
+          reload={reload}
+          checking={status.isFetching}
+        />
       ) : (
         <Loading label={t('loading')} />
       )}
-    </div>
+    </SettingsFrame>
   )
 }

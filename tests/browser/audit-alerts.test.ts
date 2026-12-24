@@ -29,8 +29,17 @@ await test('Audit profiles require fresh consent and preserve the site and sched
     assert.ok(result.settings)
     return result.settings
   }
+  // A saved profile raises the site revision. The dialog locks its fields until it
+  // has read the approval again, and a click in that moment is lost.
+  const saveProfile = async (label: string) => {
+    const reread = page.waitForResponse(
+      (r) => r.url() === base + '/sources/public-https' && r.request().method() === 'GET',
+    )
+    const settings = await save(label)
+    await reread
+    return settings
+  }
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   const crawlerSettings = async () => {
     await page.getByRole('link', { name: 'Einstellungen', exact: true }).click()
     await page.getByRole('link', { name: 'Crawler', exact: true }).click()
@@ -66,7 +75,7 @@ await test('Audit profiles require fresh consent and preserve the site and sched
   const name = dialog.getByLabel('Name für ein neues Profil')
   await name.fill('Artikel')
   assert.ok(!(await consent.isChecked()))
-  const created = await save('Als neues Profil speichern')
+  const created = await saveProfile('Als neues Profil speichern')
   assert.deepEqual(created.profiles, [{ name: 'Artikel', pageLimit: 50, scope: { maxDepth: 1 } }])
   const pick = dialog.getByLabel('Prüfprofil auswählen')
   await pick.selectOption('Artikel')
@@ -75,7 +84,7 @@ await test('Audit profiles require fresh consent and preserve the site and sched
   await name.fill('')
   await limit.selectOption('25')
   await accept('Profil ändern')
-  const updated = await save('Profil überschreiben')
+  const updated = await saveProfile('Profil überschreiben')
   assert.equal(updated.profiles[0]?.pageLimit, 25)
   await limit.selectOption('100')
   await pick.selectOption('Artikel')
@@ -84,7 +93,7 @@ await test('Audit profiles require fresh consent and preserve the site and sched
   assert.ok(!(await consent.isChecked()))
   assert.equal(await limit.inputValue(), '25')
   await accept('Profil löschen')
-  const deleted = await save('Löschen bestätigen')
+  const deleted = await saveProfile('Löschen bestätigen')
   assert.deepEqual(deleted.profiles, [])
   assert.deepEqual(deleted.alerts, rules.alerts)
   assert.deepEqual(deleted.seriesAlerts, rules.seriesAlerts)

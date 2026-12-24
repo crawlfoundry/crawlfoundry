@@ -5,6 +5,7 @@ import { Market, Phrase, PublicPage, normalize } from '@crawlfoundry/contracts/k
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { decimal, units } from '../amount.ts'
 import type { KeywordSource } from '../keyword-worker.ts'
+import type { Order } from '../connect-relay/account.ts'
 import type { Refusal } from './dataforseo-client.ts'
 import { keywordAccount } from './dataforseo-keywords.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
@@ -12,7 +13,7 @@ import { apiRoot, products, resultRoot } from './dataforseo-products.ts'
 import { keywordTag, taskId } from './dataforseo-protocol.ts'
 import { areaData, areaResponse, encodePhrase, hasOperator } from './keyword-data-protocol.ts'
 import { publicUrl, utc } from './keyword-data-values.ts'
-import { asJson } from './provider-http.ts'
+import { asJson, type Transport } from './provider-http.ts'
 
 const point = z
   .strictObject({
@@ -113,8 +114,9 @@ export async function submitArea(
   maximumUsd: string,
   authorize: Authorized,
   canPreview = authorize,
+  order?: Order,
 ): Promise<Acceptance | { state: 'refused'; reason: Refusal | 'invalid' }> {
-  const account = keywordAccount(source)
+  const account = keywordAccount(source, order)
   const rows = batch.safeParse(targets).data
   if (
     !account ||
@@ -137,29 +139,36 @@ export async function submitArea(
   )
   if (typeof send === 'string') return { state: 'refused', reason: send }
   try {
-    const raw = await send({
-      method: 'POST',
-      url: apiRoot + products.tracking.path,
-      ...asJson(rows.map(request)),
-    })
-    const result = areaResponse(raw)
-    if (result.costUsd === null || result.tasks.size !== rows.length) return unknown
-    const tickets: AreaTicket[] = []
-    for (const row of rows) {
-      const task = result.tasks.get(row.tag)
-      if (
-        !task ||
-        task.status_code !== 20100 ||
-        task.result_count !== 0 ||
-        !matches(row, task.data, 'task_post')
-      )
-        return unknown
-      tickets.push({ tag: row.tag, taskId: task.id, costUsd: task.cost })
-    }
-    return accepted(source, rows, tickets)
+    return await post(source, rows, send)
   } catch {
     return permitted ? unknown : { state: 'refused', reason: 'busy' }
   }
+}
+async function post(
+  source: KeywordSource,
+  rows: readonly AreaTarget[],
+  send: Transport,
+): Promise<Acceptance> {
+  const raw = await send({
+    method: 'POST',
+    url: apiRoot + products.tracking.path,
+    ...asJson(rows.map(request)),
+  })
+  const result = areaResponse(raw)
+  if (result.costUsd === null || result.tasks.size !== rows.length) return unknown
+  const tickets: AreaTicket[] = []
+  for (const row of rows) {
+    const task = result.tasks.get(row.tag)
+    if (
+      !task ||
+      task.status_code !== 20100 ||
+      task.result_count !== 0 ||
+      !matches(row, task.data, 'task_post')
+    )
+      return unknown
+    tickets.push({ tag: row.tag, taskId: task.id, costUsd: task.cost })
+  }
+  return accepted(source, rows, tickets)
 }
 
 export async function recoverArea(
@@ -167,10 +176,13 @@ export async function recoverArea(
   targets: readonly AreaTarget[],
   sentAt: number,
   authorize: Authorized,
+  order?: Order,
 ): Promise<Acceptance> {
-  const account = keywordAccount(source)
+  const account = keywordAccount(source, order)
   const rows = batch.safeParse(targets).data
   if (!account || !rows) return unknown
+  if (account.repeats)
+    return post(source, rows, account.review('tracking', authorize)).catch(() => unknown)
   const receipts = await findReceipts(
     account.review('tracking', authorize),
     products.tracking.path,
@@ -277,8 +289,9 @@ export async function pollArea(
   saved: AreaTicket,
   authorize: Authorized,
   sentAt?: number,
+  order?: Order,
 ): Promise<Reading> {
-  const account = keywordAccount(source)
+  const account = keywordAccount(source, order)
   const row = point.safeParse(target).data
   const proof = ticket.safeParse(saved).data
   const pending = { state: 'pending' } as const

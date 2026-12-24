@@ -16,6 +16,7 @@
     "./sample": "./src/sample.ts",
     "./run": "./src/run.ts",
     "./mail": "./src/mail.ts",
+    "./payments": "./src/payments.ts",
     "./discovery": "./src/discovery.ts",
     "./limits": "./src/limits.ts",
     "./agent": "./src/agent/index.ts"

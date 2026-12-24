@@ -74,7 +74,7 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   })
   assert.equal(foreign.status(), 400)
 
-  await page.reload()
+  await page.goto(page.url())
   await visible('Frühere Prüfungen')
   await visible('Zusammengeführte Domains')
   await page.getByRole('button', { name: /^Search-Console-Datei importieren/ }).click()
@@ -127,7 +127,7 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   assert.equal(again.added, 0)
 
   // Entry with data: list filters live in the address, light and dark.
-  await page.reload()
+  await page.goto(page.url())
   await visible('Nur Search Console')
   const mergedList = page.locator('.bl3-merged')
   await mergedList.getByRole('button', { name: /^Mehrere Quellen/ }).click()
@@ -187,7 +187,7 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
     [ws, own.domain],
   )
   await db.end()
-  await page.reload()
+  await page.goto(page.url())
   await visible('Nur Monatswerte · Tagesverlauf und Neu/Verloren fehlen')
   await page.getByRole('button', { name: /^Tagesverlauf abrufen · \d/ }).waitFor()
   await visible('Fehlende Bausteine nachholen')

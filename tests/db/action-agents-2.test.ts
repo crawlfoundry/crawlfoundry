@@ -6,7 +6,7 @@ import { agents, type Database, type Principal, type Tx } from '@crawlfoundry/da
 import { PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import { type AgentId, AgentRunId, ProposalId } from '@crawlfoundry/contracts/agents'
 import { setup } from '../setup.ts'
-import { fixed, agent, org, site, task, admission } from './action-agent-fixture.ts'
+import { day, fixed, agent, org, site, task, admission } from './action-agent-fixture.ts'
 
 await test('action center agents, second step', async (suite) => {
   await using t = await setup()
@@ -161,7 +161,7 @@ await test('action center agents, second step', async (suite) => {
     )
   })
 
-  await suite.test('measurement uses a stored set after the go-live', async () => {
+  await suite.test('agents read stored search rows and the impact of their own website', async () => {
     const source = randomUUID()
     const site_ = await t.admin.query<{ organization_id: string; customer_id: string }>(
       'SELECT organization_id,customer_id FROM app.workspace WHERE id=$1',
@@ -187,36 +187,6 @@ await test('action center agents, second step', async (suite) => {
              ($1,$2,'queryPage','hochbeet',$4,10,500,12)`,
       [set, a, page + '/', page],
     )
-    const at = (d: string) => Date.parse(d + 'T00:00:00Z')
-    const measured = await work((tx) =>
-      agents.measureSearch(tx, a, [page], at('2026-11-09'), at('2026-12-10')),
-    )
-    assert.deepEqual(measured?.metrics, { clicks: 30, impressions: 1000, ctr: 0.03, position: 5.5 })
-    assert.deepEqual(
-      measured?.terms.map((x) => [x.term, x.pageOne]),
-      [
-        ['beete planen', true],
-        ['hochbeet', false],
-      ],
-    )
-    assert.equal(
-      await work((tx) => agents.measureSearch(tx, a, [page], at('2026-11-20'), at('2026-12-10'))),
-      null,
-    )
-    assert.equal(
-      await work((tx) => agents.measureSearch(tx, b, [page], at('2026-11-09'), at('2026-12-10'))),
-      null,
-    )
-    const sessionRead = await site(t, owner, a, 'read', (tx) =>
-      agents.measureSearch(tx, a, [page], at('2026-11-09'), at('2026-12-10')),
-    )
-    assert.equal(sessionRead?.metrics.clicks, 30)
-    await assert.rejects(
-      site(t, owner, b, 'read', (tx) =>
-        agents.measureSearch(tx, a, [page], at('2026-11-09'), at('2026-12-10')),
-      ),
-      { code: 'forbidden' },
-    )
     const lease = await claim(watcher, a)
     const rows = (await work((tx) => agents.evidence(tx, lease, 'search_console', { url: page }))) as {
       rows: { key: string; current: { clicks: number } }[]
@@ -228,6 +198,38 @@ await test('action center agents, second step', async (suite) => {
         ['hochbeet', 10],
       ],
     )
+    // The reviewing agent reads the records of data.impact_card, never another website.
+    const done = async (w: WorkspaceId, url: string) => {
+      const { id } = await task(t, w)
+      await t.admin.query(
+        `INSERT INTO data.data_evidence(workspace_id,package_id,source,baseline,checked_at,expires_at,outcome,snapshot)
+         VALUES($1,$2,'market',true,1,2,'baseline',$3)`,
+        [w, id, { source: 'market', url }],
+      )
+      await t.admin.query(
+        `UPDATE data.work_package SET decision='applied',decided_at=$2,decided_by=$3 WHERE id=$1`,
+        [id, Date.now() - day, owner.subject],
+      )
+      return id
+    }
+    const own = await done(a, page)
+    await done(b, 'https://radhaus.example/rad')
+    const impactRead = (query: { url?: string }) =>
+      work((tx) => agents.evidence(tx, lease, 'impact', query))
+    const found = (await impactRead({})) as {
+      kind: string
+      connected: boolean
+      rows: { packageId: string; state: string; pages: string[] }[]
+    }
+    assert.deepEqual([found.kind, found.connected], ['impact', false])
+    assert.deepEqual(
+      found.rows.map((x) => [x.packageId, x.state, x.pages]),
+      [[own, 'measuring', [page]]],
+    )
+    assert.deepEqual(await impactRead({ url: 'https://garten.example/andere' }), {
+      ...found,
+      rows: [],
+    })
   })
 
   await suite.test(

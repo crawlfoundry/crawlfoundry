@@ -43,6 +43,12 @@
   padding: 0;
   overflow: hidden;
 }
+/* Lists without a keyword: on a phone the empty state stands above them. */
+@media (max-width: 760px) {
+  .kl-main:has(> .empty-state) {
+    order: -1;
+  }
+}
 .kl-main > .kl-matrix-switch {
   padding: 10px 14px;
   border-bottom: 1px solid var(--line);

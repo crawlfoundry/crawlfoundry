@@ -14,14 +14,36 @@
 .site-settings .settings-nav {
   position: sticky;
   top: calc(var(--header) + 24px);
-  display: grid;
-  gap: 4px;
+  display: block;
 }
-.site-settings .settings-nav hr {
-  width: 100%;
-  border: 0;
+/* Entries of organization, website and person, each under its own name. */
+.settings-groups {
+  display: grid;
+  gap: 18px;
+}
+.settings-group {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.settings-group:not(:first-child) {
   border-top: 1px solid var(--line);
-  margin: 8px 0;
+  padding-top: 16px;
+}
+.settings-group-title {
+  display: grid;
+  min-width: 0;
+  padding: 0 12px 6px;
+  font-size: 12.5px;
+  color: var(--sub);
+}
+.settings-group-title strong {
+  font-size: 13px;
+  font-weight: 610;
+  color: var(--fg);
+}
+.site-settings .settings-nav .settings-nav-toggle {
+  display: none;
 }
 .site-settings .settings-nav .btn.row {
   font-size: 13.5px;
@@ -57,6 +79,33 @@
 .site-settings-main h2 {
   font-size: 14px;
   line-height: 1.45;
+}
+.site-setting-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px 20px;
+}
+.site-setting-head .btn {
+  flex: none;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.setting-value {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+}
+.setting-value strong {
+  font-size: 14px;
+  font-weight: 560;
+}
+.setting-value p {
+  margin-top: 2px;
+}
+.site-settings dialog .settings-fields {
+  max-width: none;
+  padding: 0;
 }
 .site-setting-head p,
 .site-setting-field p,
@@ -111,18 +160,47 @@
   background: color-mix(in srgb, var(--fg) 1.8%, transparent);
   border-radius: 0 0 14px 14px;
 }
-.site-setting-foot .btn,
-.site-setting .setting-item .btn {
-  min-height: 32px;
+.site-settings-main .setting-item > .btn {
   padding: 0 10px;
   font-size: 13px;
 }
-.site-setting-foot .btn.plain:enabled {
-  color: var(--primary);
-  border-color: var(--primary);
-}
 .site-setting .setting-item {
   padding-block: 16px;
+}
+.site-setting .setting-item > .stack {
+  flex: 1 1 200px;
+}
+/* A switch keeps its explanation on the left and its box on the right. */
+.site-settings-main .setting-item:has(> .check-control) {
+  flex-wrap: nowrap;
+}
+.site-settings-main .setting-item > span > .sub {
+  display: block;
+  margin-top: 2px;
+}
+/* The alert rules stand in a card like every other setting. */
+.site-settings-main > .as-alert-bar {
+  padding: 12px var(--pad);
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--surface);
+}
+.site-settings-main > .as-alert-bar > .sub {
+  font-size: 14px;
+  font-weight: 560;
+  color: var(--fg);
+}
+.site-settings-main > .as-alert-bar > .btn {
+  margin-left: auto;
+}
+/* The provider overview of the operator. */
+.site-settings-main > .panel:not(.operator-diagnostics) > p:not([class]) {
+  padding: 14px var(--pad);
+  font-size: 13px;
+  color: var(--sub);
+}
+.site-settings-main td > .badge {
+  white-space: nowrap;
 }
 .site-setting-head + .setting-item {
   border-top: none;
@@ -147,25 +225,26 @@
   }
   .site-settings .settings-nav {
     position: static;
+  }
+  /* One line names the open entry and unfolds the list. */
+  .site-settings .settings-nav .settings-nav-toggle {
     display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
+    justify-content: flex-start;
+    width: 100%;
+    min-height: 42px;
   }
-  .site-settings .settings-nav .btn.row {
-    border: 1px solid var(--line);
-    border-radius: 999px;
-    min-height: 36px;
-    font-size: 12px;
-    padding: 0 10px;
-    width: auto;
-  }
-  .site-settings .settings-nav :is(svg, hr) {
+  .settings-nav[data-open='false'] .settings-groups {
     display: none;
   }
-}
-@media (min-width: 701px) and (max-width: 800px) {
+  .settings-groups {
+    margin-top: 8px;
+    padding: 14px 8px;
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    background: var(--surface);
+  }
   .site-settings .settings-nav .btn.row {
-    padding-inline: 7px;
+    min-height: 42px;
   }
 }
 @media (max-width: 700px) {
@@ -179,12 +258,14 @@
     min-height: 40px;
     font-size: 16px;
   }
-  .site-setting-foot .btn,
-  .site-setting .setting-item .btn {
-    min-height: 40px;
+  .site-setting-head .btn,
+  .site-settings-main .setting-item > .btn {
   }
 }
 @media (max-width: 520px) {
+  .site-setting-head {
+    flex-wrap: wrap;
+  }
   .site-setting .setting-item {
     align-items: flex-start;
     flex-direction: column;
@@ -203,4 +284,94 @@
   border-radius: 6px;
   overflow-wrap: anywhere;
   font-size: 0.9rem;
+}
+
+/* The PDF styles: each card shows the first page at A4 size, scaled down. */
+.pdf-styles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  min-width: 0;
+  margin: 0;
+  padding: var(--pad);
+  border: 0;
+}
+.pdf-style {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.pdf-style:hover {
+  border-color: var(--strong);
+}
+.pdf-style:has(input:checked) {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.pdf-style:has(input:focus-visible) {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+/* The card carries frame and focus, the whole card is the click target. */
+.pdf-style .choice-card {
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+}
+.pdf-style .choice-card input {
+  flex: none;
+  width: 15px;
+  height: 15px;
+}
+.pdf-style .choice-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.pdf-sample {
+  --size: 0.26;
+  display: grid;
+  place-items: center;
+  flex: none;
+  padding: 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--inset);
+}
+.pdf-sample > div {
+  width: calc(794px * var(--size));
+  height: calc(1122px * var(--size));
+  overflow: hidden;
+  border-radius: 3px;
+  box-shadow: 0 1px 6px rgb(0 0 0 / 0.18);
+}
+.pdf-sample .ex-doc {
+  display: block;
+  width: 794px;
+  transform: scale(var(--size));
+  transform-origin: 0 0;
+}
+.pdf-sample .ex-page ~ .ex-page {
+  display: none;
+}
+@media (max-width: 760px) {
+  .pdf-styles {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .pdf-style {
+    flex-direction: row;
+  }
+  .pdf-sample {
+    --size: 0.12;
+    padding: 10px;
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+  }
+  .pdf-style .choice-card {
+    align-items: center;
+  }
 }

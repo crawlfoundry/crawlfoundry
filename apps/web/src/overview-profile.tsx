@@ -1,5 +1,6 @@
 import { Button, Icon } from '@crawlfoundry/ui'
 import type { ProfileFigure } from '@crawlfoundry/contracts/domain-profile'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { longDay } from './backlinks-state.ts'
@@ -12,7 +13,7 @@ import { useSiteQuery } from './feature-state.tsx'
 function useLatest(group: 'keywords' | 'backlinks') {
   const { site } = usePage()
   const api = useProfileApi()
-  const domain = site.domain.replace(/^www\./u, '')
+  const domain = marketDomain(site.domain)
   return useSiteQuery(
     ['domain-profile', 'latest', group, domain],
     async (signal) => {
@@ -27,7 +28,11 @@ function useLatest(group: 'keywords' | 'backlinks') {
 export function useOwnProfile() {
   const words = useLatest('keywords')
   const links = useLatest('backlinks')
-  return [...(words.data ?? []), ...(links.data ?? [])]
+  const figures = [...(words.data ?? []), ...(links.data ?? [])]
+  return {
+    loading: words.isLoading || links.isLoading,
+    figures: figures.length ? selected(figures) : null,
+  }
 }
 
 function pick(figures: ProfileFigure[], names: string[]) {
@@ -39,9 +44,7 @@ function pick(figures: ProfileFigure[], names: string[]) {
   return undefined
 }
 
-export function ProfileTile() {
-  const { t, locale, site, openSite } = usePage()
-  const figures = useOwnProfile()
+function selected(figures: ProfileFigure[]) {
   const keywords = pick(figures, ['organic.keywords', 'ranked.total'])
   // Search figures of one market: the market of the newest keyword count.
   const market = keywords
@@ -50,8 +53,14 @@ export function ProfileTile() {
   const traffic = pick(market, ['organic.traffic', 'ranked.traffic'])
   const domains = pick(market, ['links.domains'])
   const strength = pick(market, ['links.rank'])
-  const shown = [keywords, traffic, domains, strength].filter((f) => f !== undefined)
-  if (!shown.length) return null
+  const newest = keywords ?? traffic ?? domains ?? strength
+  return newest ? { keywords, traffic, domains, strength, newest } : null
+}
+export type OwnProfile = NonNullable<ReturnType<typeof selected>>
+
+export function ProfileTile({ profile }: { profile: OwnProfile }) {
+  const { t, locale, site, openSite } = usePage()
+  const { keywords, traffic, domains, strength, newest } = profile
   const day = (f: ProfileFigure) => longDay(f.day, locale)
   const value = (f: ProfileFigure | undefined) => (f ? Math.round(f.value).toLocaleString(locale) : '–')
   const rows = [
@@ -59,12 +68,11 @@ export function ProfileTile() {
     [t('ovProfileDomains'), domains],
     [t('ovProfileStrength'), strength],
   ] as const
-  const lead = keywords ?? shown[0]
   return (
     <section className="panel ov-tile" aria-label={t('ovProfile')}>
       <div className="ov-tile-heading">
         <h2>{t('ovProfile')}</h2>
-        {lead && <span>{t('ovProfileAsOf', { date: day(lead) })}</span>}
+        <span>{t('ovProfileAsOf', { date: day(newest) })}</span>
       </div>
       <div className="ov-stat">
         <strong>{value(keywords)}</strong>

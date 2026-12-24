@@ -2,9 +2,11 @@ import { useRef, useState } from 'react'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { DomainMetrics } from '@crawlfoundry/contracts/domain-report'
 import { rivalLimit, type Market } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { Button, Check, Field, Notice, Values, type Column } from '@crawlfoundry/ui'
 import { formatDay } from './analytics-labels.ts'
 import { usePage } from './context.ts'
+import { DomainAnswer } from './domain-field.tsx'
 import { candidate } from './domains-data.ts'
 import { comparisonGroup } from './domains-rival-data.ts'
 import { KeywordTransfer, PickCheck, usePicks } from './domain-overview-transfer.tsx'
@@ -22,7 +24,7 @@ import {
   stackValues,
   topTen,
 } from './market-report-data.ts'
-import type { Locale, Translate } from './messages.ts'
+import type { Label, Locale, Translate } from './messages.ts'
 import { type Target, type Only, Section, PaidSection } from './market-report-section.tsx'
 import { count, Address, Rows, MonthBars, monthColumn, value } from './market-report-table.tsx'
 
@@ -258,7 +260,7 @@ function RivalCompare({
               ...regionParams(target.market),
               kwLocation: target.market.location ?? undefined,
               zeit: search.zeit ?? '30',
-              term: target.domain === site.domain ? undefined : target.domain,
+              term: target.domain === marketDomain(site.domain) ? undefined : target.domain,
               marketDoc: saved(search.marketDoc),
               linkDoc: saved(search.linkDoc),
               rivals: group.join(','),
@@ -527,7 +529,7 @@ function GapSection({ target, initial }: { target: Target; initial: string | und
   const { t } = usePage()
   const [text, edit] = useState(initial ?? '')
   const [rival, choose] = useState(initial)
-  const [invalid, warn] = useState<'domainHint' | 'dmDuplicate'>()
+  const [invalid, warn] = useState<Label>()
   const tools = (
     <>
       <form
@@ -537,7 +539,7 @@ function GapSection({ target, initial }: { target: Target; initial: string | und
           const result = candidate(text, [target.domain])
           if ('error' in result) return warn(result.error)
           warn(undefined)
-          choose(result.domain)
+          choose(marketDomain(result.domain))
         }}
       >
         <Field
@@ -554,7 +556,8 @@ function GapSection({ target, initial }: { target: Target; initial: string | und
         />
         <Button type="submit">{t('mrShowGap')}</Button>
       </form>
-      {invalid && <Notice alert tone="amber" title={t(invalid)} />}
+      <DomainAnswer t={t} value={text} change={edit} row tried={!!invalid} />
+      {invalid === 'dmDuplicate' && <Notice alert tone="amber" title={t(invalid)} />}
       <p className="sub">{t('mrRivalHint', { domain: target.domain })}</p>
     </>
   )
@@ -586,7 +589,7 @@ export function DomainReports({
   more?: ((filter: string) => void) | undefined
   analyze: (domain: string) => void
 }) {
-  const target = { domain, market }
+  const target = { domain: marketDomain(domain), market }
   const [rival, compare] = useState<string>()
   const gap = useRef<HTMLDivElement>(null)
   const topPages = (

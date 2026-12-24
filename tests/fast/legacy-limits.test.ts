@@ -3,16 +3,18 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { z } from 'zod'
 import {
+  BulkKeywords,
   ComparisonQuery,
   ImportKeywords,
+  ModifyKeywords,
   MutationResult,
+  bulkLimit,
   importLimit,
   rivalLimit,
 } from '@crawlfoundry/contracts/keywords'
 import { Preferences } from '@crawlfoundry/contracts/settings'
 import { DataWorkList, WorkList, openWorkLimit, workListLimit } from '@crawlfoundry/contracts/evidence'
 import { locationCodes } from '@crawlfoundry/core/providers'
-import { readEntries } from '../../apps/web/src/keyword-input.ts'
 import { pickLimit } from '../../apps/web/src/domain-overview-picks.ts'
 import { trendLimit } from '../../apps/web/src/domains-trend-data.ts'
 
@@ -34,7 +36,8 @@ const importing = (n: number) => ({
   entries: entries(n),
 })
 
-await test('an import takes 200 keywords and rejects 201, without a charge', () => {
+// A larger import arrives in several requests, see keyword-import.test.ts.
+await test('an import request takes 200 keywords and rejects 201, without a charge', () => {
   assert.equal(importLimit, 200)
   assert.ok(ImportKeywords.safeParse(importing(200)).success)
   assert.equal(ImportKeywords.safeParse(importing(201)).success, false)
@@ -46,13 +49,21 @@ await test('an import takes 200 keywords and rejects 201, without a charge', () 
   assert.equal(pickLimit, 200)
 })
 
-await test('pasted and CSV imports follow the same limit', () => {
-  const lines = (n: number) => entries(n).map((e) => e.phrase)
-  assert.equal(readEntries(lines(200).join('\n'), false).length, 200)
-  assert.throws(() => readEntries(lines(201).join('\n'), false), { row: 201 })
-  const csv = (n: number) => ['keyword', ...lines(n)].join('\n')
-  assert.equal(readEntries(csv(200), true).length, 200)
-  assert.throws(() => readEntries(csv(201), true))
+await test('the 10,000 keywords of an import leave the limits of other actions alone', () => {
+  const ids = (n: number) => Array.from({ length: n }, () => randomUUID())
+  const change = { type: 'track', enabled: true } as const
+  const modify = (n: number) => ({ targets: ids(n).map((id) => ({ id, version: 0 })), change })
+  assert.ok(ModifyKeywords.safeParse(modify(200)).success)
+  assert.equal(ModifyKeywords.safeParse(modify(201)).success, false)
+  assert.equal(
+    MutationResult.safeParse({ workspaceId: randomUUID(), ids: ids(201), changed: 0, costCents: 0 })
+      .success,
+    false,
+  )
+  const bulk = (n: number) => ({ selection: { kind: 'ids', ids: ids(n) }, change })
+  assert.equal(bulkLimit, 10000)
+  assert.ok(BulkKeywords.safeParse(bulk(10000)).success)
+  assert.equal(BulkKeywords.safeParse(bulk(10001)).success, false)
 })
 
 await test('a comparison takes 20 competitors while the trend chart keeps five lines', () => {

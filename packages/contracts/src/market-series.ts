@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
-import { MarketSelection, MarketPlan } from './market-library.ts'
+import { MarketSelection, MarketPlan, RequestedSelection } from './market-library.ts'
 import { MarketOrder, MarketPricing } from './market-orders.ts'
 import { DecimalAmount } from './order-money.ts'
 
@@ -8,14 +8,15 @@ const instant = z.int().positive()
 const target = z.strictObject({ id: z.uuid(), version: Revision })
 const cadence = z.enum(['weekly', 'monthly'])
 const count = z.int().min(2).max(12)
-const selection = MarketSelection.refine((s) => s.kind === 'domainSnapshot')
+const domainOnly = (s: MarketSelection) => s.kind === 'domainSnapshot'
+const selection = MarketSelection.refine(domainOnly)
 const ceiling = {
   totalCents: z.int().positive().max(12000000),
   totalExternalUsd: DecimalAmount.nullable(),
 }
 
 export const QuoteMarketSeries = z.strictObject({
-  selection,
+  selection: RequestedSelection.refine(domainOnly),
   rows: MarketPlan.shape.rows.optional(),
   cadence,
   maximumRuns: count,

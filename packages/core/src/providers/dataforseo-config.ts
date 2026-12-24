@@ -5,6 +5,7 @@ import type { MarketReportType } from '@crawlfoundry/contracts/market-reports'
 import { apiOrigin, products } from './dataforseo-products.ts'
 import { digest } from '../digest.ts'
 import { purchaseCost, ceilingCents } from '../pricing.ts'
+import { channelCents, type WalletChannel } from '../wallet-purchase.ts'
 import type { MarketSupplier } from './market-supplier.ts'
 
 const login = z
@@ -29,6 +30,7 @@ export function marketPrice(
   rows: number,
   eurPerUsd: string,
   report?: MarketReportType,
+  wallet?: WalletChannel,
 ) {
   const { baseUsd, rowUsd } = products[report ?? kind]
   const cost = purchaseCost({
@@ -40,7 +42,8 @@ export function marketPrice(
     ],
   })
   return {
-    maximumCents: ceilingCents(cost.totalEur),
+    // `pricing` is always the supplier's own price, only the maximum follows the channel.
+    maximumCents: wallet ? channelCents(wallet, cost.total, eurPerUsd) : ceilingCents(cost.totalEur),
     pricing: { baseUsd, rowUsd, eurPerUsd, externalUsd: cost.total },
   }
 }
@@ -71,6 +74,9 @@ export const nativeConfig = z
     keywords: z.boolean().default(false),
     domainSnapshot: slice.optional(),
     marketLinks: slice.optional(),
+    wallet: z
+      .strictObject({ channel: z.enum(['cloud', 'connect']), scope: z.string().regex(/^[a-f0-9]{64}$/) })
+      .optional(),
   })
   .transform((input): MarketSupplier => {
     const {
@@ -88,9 +94,13 @@ export const nativeConfig = z
       validUntil,
       priceVersion,
       dailyBudgetCents,
+      wallet,
     } = input
     const tariff = (kind: 'domainSnapshot' | 'marketLinks', offer?: z.infer<typeof slice>) =>
-      offer && { rows: offer.rows, maximumCents: marketPrice(kind, offer.rows, eurPerUsd).maximumCents }
+      offer && {
+        rows: offer.rows,
+        maximumCents: marketPrice(kind, offer.rows, eurPerUsd, undefined, wallet?.channel).maximumCents,
+      }
     return {
       organizationId,
       workspaceId,
@@ -102,6 +112,7 @@ export const nativeConfig = z
       dailyBudgetCents,
       origin: apiOrigin,
       simulated: false,
+      ...(wallet && { wallet }),
       dataforseo: { login, password, keywords, eurPerUsd },
       domainSnapshot: tariff('domainSnapshot', domainSnapshot),
       marketLinks: tariff('marketLinks', marketLinks),
@@ -110,7 +121,10 @@ export const nativeConfig = z
 
 export function validNative(config: MarketSupplier) {
   const direct = config.dataforseo
-  if (!direct) return config.bearer !== undefined && config.origin !== apiOrigin && !config.account
+  if (!direct)
+    return (
+      config.bearer !== undefined && config.origin !== apiOrigin && !config.account && !config.wallet
+    )
   if (
     config.bearer !== undefined ||
     config.simulated ||
@@ -124,12 +138,15 @@ export function validNative(config: MarketSupplier) {
     return (
       !offer ||
       (offer.rows <= rowCap &&
-        marketPrice(kind, offer.rows, direct.eurPerUsd).maximumCents === offer.maximumCents)
+        marketPrice(kind, offer.rows, direct.eurPerUsd, undefined, config.wallet?.channel)
+          .maximumCents === offer.maximumCents)
     )
   })
 }
 
 export function accountScope(config: MarketSupplier) {
+  // The hosted account is known by the scope its written agreement names.
+  if (config.wallet) return config.wallet.scope
   if (config.account)
     return digest(
       JSON.stringify(['dataforseo/installation/v1', config.account, config.dataforseo?.login]),
@@ -173,6 +190,9 @@ export function keywordRates(config: MarketSupplier): RateCard | undefined {
     }).total,
   })
 }
+
+export const rateScope = (rates: RateCard) =>
+  digest(JSON.stringify(['keyword-data/v1', rates.accountId.toLowerCase(), rates.simulated]))
 
 export function tariffAccountId(hash: string) {
   // RateCard uses UUIDs. RFC 9562 v8 stores the truncated private profile hash.

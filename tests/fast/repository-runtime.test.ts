@@ -126,6 +126,49 @@ await test('start only after both sockets, stop on a specific epoch and never re
     assert.equal(lab.rows.size, 0)
   }
 })
+await test('only the regular GitHub service of this installation is no leftover of this profile', async () => {
+  const own = installation.id + '_github-socket'
+  const plain = (id: string, name: string, mounts: string, owner = '') =>
+    lab.rows.set(id.repeat(64), [
+      id.repeat(64),
+      installation.id,
+      installation.home,
+      name,
+      owner,
+      true,
+      'healthy',
+      mounts,
+    ])
+  plain('8', 'app', own)
+  plain('9', 'github', own)
+  lab.trace = []
+  assert.deepEqual(await stopRepository(installation), { status: 'idle' })
+  assert.deepEqual(lab.trace, [])
+  assert.equal(lab.rows.size, 2)
+  // The name alone proves nothing: host folders, no volume, one of another project,
+  // two at once, another service or a container marked by an earlier profile.
+  for (const [name, mounts, owner] of [
+    ['github', '+'],
+    ['github', ''],
+    ['github', 'other_github-socket'],
+    ['github', own + own],
+    ['agent', own],
+    ['github', own, randomUUID()],
+  ] as const) {
+    plain('9', name, mounts, owner)
+    await assert.rejects(stopRepository(installation), /repository service binding/, name + mounts)
+  }
+  // A leftover of the profile itself is still stopped and removed.
+  plain('9', 'github', '+', installation.epoch)
+  lab.trace = []
+  await stopRepository(installation, true)
+  assert.ok(lab.trace.includes('stop github') && lab.trace.includes('rm github'))
+  assert.deepEqual(
+    [...lab.rows.values()].map((row) => row[3]),
+    ['app'],
+  )
+  lab.rows.clear()
+})
 await test('credential service, app and agent failures roll back without starting any later service', async () => {
   for (const name of ['github', 'app', 'agent']) {
     lab.trace = []

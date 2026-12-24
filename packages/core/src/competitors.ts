@@ -3,6 +3,8 @@ import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import { reportKind, type MarketReport } from '@crawlfoundry/contracts/market-reports'
 import {
+  BrandQuery,
+  KnownBrand,
   AnalysisPrices,
   AnalysisModule,
   AnalysisQuery,
@@ -34,6 +36,7 @@ import {
 } from '@crawlfoundry/database'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { Fault } from './fault.ts'
+import { knownBrand } from './known-brand.ts'
 import { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 import { previewMarket, storedMonths } from './market-orders.ts'
 import type { StoredMonths } from './market-plan.ts'
@@ -90,6 +93,19 @@ export function competitorPoolService(db: Database) {
           canManage: s.writable,
         }
       })
+    },
+
+    // The name given in the pool, else the one titles of saved result pages agree on.
+    brand(actor: Principal, id: WorkspaceId, input: BrandQuery) {
+      const { domain } = BrandQuery.parse(input)
+      const host = poolHost(domain)
+      return moduleQuery('keywords', db, actor, WorkspaceId.parse(id), KnownBrand, async (tx, s) => ({
+        workspaceId: s.site,
+        domain,
+        name:
+          (await competitors.entry(tx, s, host))?.label?.trim() ||
+          knownBrand(await competitors.titles(tx, s, host), host),
+      }))
     },
 
     async change(actor: Principal, id: WorkspaceId, input: PoolChange) {
@@ -232,7 +248,7 @@ export function competitorAnalysisService(
     prices(actor: Principal, id: WorkspaceId, input: PriceQuery, includePreview = false) {
       const q = PriceQuery.parse(input)
       return read(actor, id, AnalysisPrices, async (tx, s) => {
-        const canBuy = (await settings.preferences(tx, s)).canManage
+        const canBuy = (await settings.preferences(tx, s)).canBuy
         const selectionOf = (domain: string, report: MarketReport) => ({
           kind: reportKind(report.type),
           domain,

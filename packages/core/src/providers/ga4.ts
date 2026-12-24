@@ -10,6 +10,14 @@ import type {
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type { Destination } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
+import {
+  aiDays,
+  aiRowLimit,
+  aiSources,
+  aiVisits,
+  optionalAiVisits,
+  type AiReading,
+} from './ai-visits.ts'
 import { asJson, ProviderResponse, result, type Transport } from './provider-http.ts'
 import {
   batch,
@@ -262,7 +270,10 @@ export function ga4(accessToken: string, send: Transport) {
           ? [{ id, name: publicLabel(label, accessToken) ?? domain + ' · ' + id, domain }]
           : []
       } catch (e) {
-        if (e instanceof ProviderResponse && (e.status === 403 || e.status === 404)) {
+        if (
+          e instanceof ProviderResponse &&
+          (e.status === 404 || (e.status === 403 && e.issue === 'access'))
+        ) {
           if (e.status === 403) denied++
           return []
         }
@@ -310,8 +321,11 @@ export function ga4(accessToken: string, send: Transport) {
       ? { andGroup: { expressions: [site, inList('streamId', ids)] } }
       : site
 
-    async function reports(requests: object[]) {
-      const body = asJson({ requests: requests.map((report) => ({ ...report, dimensionFilter })) })
+    async function reports(requests: object[], only?: object) {
+      const scope = only ? { andGroup: { expressions: [dimensionFilter, only] } } : dimensionFilter
+      const body = asJson({
+        requests: requests.map((report) => ({ ...report, dimensionFilter: scope })),
+      })
       const response = await result(
         request,
         { url: data + target + ':batchRunReports', method: 'POST', ...body },
@@ -332,8 +346,51 @@ export function ga4(accessToken: string, send: Transport) {
     return { current: a, previous: b, canReadLive, ids, reports }
   }
   async function history(target: string, website: string, windows: Windows) {
-    const { current, previous } = await summaries(target, website, windows)
-    return { kind: 'traffic' as const, current, previous }
+    const { current, previous, reports } = await summaries(target, website, windows)
+    const ai = await optionalAiVisits(async () => {
+      const metrics = [{ name: 'sessions' }]
+      const orderBys = [{ metric: { metricName: 'sessions' }, desc: true }]
+      const requests = (['sessionSource', 'landingPage'] as const).flatMap((name) =>
+        [windows.current, windows.previous].map((period) => ({
+          dateRanges: [dateRange(period)],
+          dimensions: [{ name }],
+          metrics,
+          orderBys,
+          limit: String(aiRowLimit),
+        })),
+      )
+      const daily = {
+        dateRanges: [dateRange(windows.current)],
+        dimensions: [{ name: 'date' }],
+        metrics,
+        limit: String(windowLength(windows.current)),
+      }
+      // Lists compare without regard to case unless asked otherwise.
+      const answer = await reports([daily, ...requests], inList('sessionSource', aiSources))
+      const read = (index: number, dimension: string): AiReading['sources'] =>
+        rows(answer[index], ['sessions'], [dimension]).map((row) => [
+          row.dimensionValues?.[0]?.value,
+          quantity(row, 0),
+        ])
+      const reading = (index: number) => ({
+        sources: read(index, 'sessionSource'),
+        pages: read(index + 2, 'landingPage'),
+      })
+      return aiVisits(
+        'visits',
+        aiDays(
+          windows.current,
+          read(0, 'date').map(([day, n]) => [
+            String(day).replace(/^(\d{4})(\d{2})(\d{2})$/, '$1-$2-$3'),
+            n ?? 0,
+          ]),
+        ),
+        reading(1),
+        reading(2),
+        (raw) => groupLabel('entry', raw, accessToken),
+      )
+    })
+    return { kind: 'traffic' as const, current, previous, ai }
   }
   async function report(target: string, website: string, now: number): Promise<TrafficReport> {
     const { current, previous } = dashboardWindows(lastDay(now), 30)

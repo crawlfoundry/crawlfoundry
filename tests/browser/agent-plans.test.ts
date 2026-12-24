@@ -17,7 +17,7 @@ import { sampleSource } from '@crawlfoundry/worker/sample'
 import { product } from './product.ts'
 
 await test('one approved agent recheck links the supplied export, run, task and private report', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, accept, dialog, visible, screens } = p
   const { org, a, owner } = site.fixture
   const domain = 'archiv.example'
@@ -28,8 +28,7 @@ await test('one approved agent recheck links the supplied export, run, task and 
   })
   const root = site.origin + '/#/action?site=' + workspaceId
   await page.goto(root)
-  await page.reload()
-  await visible('Noch keine Arbeitspakete')
+  await visible('Richte zuerst dein Agententeam ein')
   assert.doesNotMatch(await page.getByRole('main').innerText(), /alpenrad|Claude|ChatGPT/)
   const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
   await using cleanup = new AsyncDisposableStack()
@@ -181,7 +180,7 @@ await test('one approved agent recheck links the supplied export, run, task and 
   })
   assert.equal(login.status(), 200)
   const viewer = await context.newPage()
-  viewer.setDefaultTimeout(9000)
+  viewer.setDefaultTimeout(20_000)
   await viewer.goto(root)
   await viewer.locator('.task-card .ac-open').first().click()
   await viewer.getByText('Handwerk im Winter', { exact: true }).waitFor()

@@ -123,7 +123,7 @@ await test('incomplete or conflicting public settings cannot start or disclose a
     CF_PUBLIC_HTTPS_PROFILE: JSON.stringify(profile),
     CF_PUBLIC_HTTPS_NETWORK: JSON.stringify(network),
   }
-  for (const settings of [
+  const refused = [
     { CF_PUBLIC_HTTPS_PROFILE: options.CF_PUBLIC_HTTPS_PROFILE },
     { CF_PUBLIC_HTTPS_NETWORK: options.CF_PUBLIC_HTTPS_NETWORK },
     { ...options, CF_PUBLIC_HTTPS_NETWORK: '{' },
@@ -132,9 +132,8 @@ await test('incomplete or conflicting public settings cannot start or disclose a
     { ...options, CF_PREVIEW_ORIGIN: 'http://garden.example' },
     { ...options, HTTPS_PROXY: 'forbidden' },
     { ...options, NODE_TLS_REJECT_UNAUTHORIZED: '0' },
-  ]) {
-    assertGatewayRefused(route, settings)
-  }
+  ]
+  await Promise.all(refused.map((settings) => assertGatewayRefused(route, settings)))
 })
 
 await test('the Linux namespace has only reviewed host routes and cannot change its own controls', () => {
@@ -295,8 +294,8 @@ await test('an unsafe DNS set or redirect cannot reach another endpoint or relea
     ['/next', [ip, ...network.own]],
     ['/next', Array<string>(17).fill(ip)],
   ]
-  for (const [location, changed] of cases) {
-    // Each case is its own run with its own deadline. Its host pool paces requests.
+  // Each case is its own run with its own deadline. Its host pool paces requests.
+  const refuse = async ([location, changed]: [string, string[]]) => {
     const signal = AbortSignal.timeout(3000)
     let queries = 0
     const calls: string[] = []
@@ -315,20 +314,13 @@ await test('an unsafe DNS set or redirect cannot reach another endpoint or relea
     assert.equal(queries, location === '/next' ? 3 : 2)
     assert.deepEqual(calls, [ip + '/robots.txt', ip + '/'])
   }
+  await Promise.all(cases.map(refuse))
 })
 
 await test('withdrawal before DNS or GET stops contact and lost isolation discards in-flight evidence', async (t) => {
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
-  for (const stop of [
-    'beforeDNS',
-    'beforeGET',
-    'isolation',
-    'expired',
-    'cancel',
-    'robots',
-    'overload',
-  ]) {
+  const withdraw = async (stop: string) => {
     const controller = new AbortController()
     let online = true
     let queries = 0
@@ -376,6 +368,10 @@ await test('withdrawal before DNS or GET stops contact and lost isolation discar
       calls,
       stop.startsWith('before') ? [] : stop === 'robots' ? ['/robots.txt'] : ['/robots.txt', '/'],
     )
-    if (stop === 'expired') now = profile.expiresAt - 3_600_000
   }
+  await Promise.all(
+    ['beforeDNS', 'beforeGET', 'isolation', 'cancel', 'robots', 'overload'].map(withdraw),
+  )
+  // The approval ends for every gateway, so this case runs alone.
+  await withdraw('expired')
 })

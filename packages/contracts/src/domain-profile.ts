@@ -4,6 +4,7 @@ import { Day } from './analytics.ts'
 import { Market } from './keywords.ts'
 import { CandidateKey, DiscoveryRunId, runLimits } from './keyword-discovery.ts'
 import { WebsiteDomain } from './settings.ts'
+import { MarketDomain } from './market-domain.ts'
 import { marketFailureFamily } from './backlinks.ts'
 import { reasonEnum } from './errors.ts'
 import { PoolState } from './competitors.ts'
@@ -14,7 +15,7 @@ const revision = { id: z.uuid(), revision: z.int().nonnegative() }
 export const MarketExport = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('backlinks'),
-    domain: WebsiteDomain,
+    domain: MarketDomain,
     date: Day.nullable(),
     table: z.enum(['links', 'domains', 'anchors', 'pages', 'merged']),
   }),
@@ -25,6 +26,11 @@ export const MarketExport = z.discriminatedUnion('kind', [
     kind: z.literal('discovery'),
     run: DiscoveryRunId,
     keys: z.array(CandidateKey).min(1).max(runLimits.candidates),
+  }),
+  // The saved documents behind a keyword list of the domain overview.
+  z.strictObject({
+    kind: z.literal('domainKeywords'),
+    documents: z.array(z.uuid()).min(1).max(400),
   }),
   z.strictObject({
     kind: z.enum(['keywords', 'visibility']),
@@ -133,7 +139,7 @@ export type ProfileGroup = z.infer<typeof ProfileGroup>
 export function groupOf(module: ProfileModule): ProfileGroup {
   return isLinkModule(module) ? 'backlinks' : 'keywords'
 }
-export const ProfileQuery = z.strictObject({ domain: WebsiteDomain, group: ProfileGroup })
+export const ProfileQuery = z.strictObject({ domain: MarketDomain, group: ProfileGroup })
 export type ProfileQuery = z.infer<typeof ProfileQuery>
 export const ProfileFigure = z.strictObject({
   metric: metricName,
@@ -156,7 +162,7 @@ export const DomainProfileLatest = z.strictObject({
 export type DomainProfileLatest = z.infer<typeof DomainProfileLatest>
 
 export const TimelineQuery = z.strictObject({
-  domain: WebsiteDomain,
+  domain: MarketDomain,
   group: ProfileGroup,
   metrics: z.array(metricName).min(1).max(40),
   market: MarketKey.optional(),
@@ -251,10 +257,10 @@ export const entityPageSize = 20
 
 export const EntityQuery = z
   .strictObject({
-    domain: WebsiteDomain,
+    domain: MarketDomain,
     kind: EntityKind,
     market: MarketKey.optional(),
-    scope: WebsiteDomain.optional(),
+    scope: MarketDomain.optional(),
     page: z.int().min(1).max(1000).default(1),
     pageSize: z.int().min(1).max(500).default(entityPageSize),
     // Absent keeps the order current first, newest sighting first.
@@ -299,7 +305,7 @@ export const DomainEntities = z.strictObject({
 export type DomainEntities = z.infer<typeof DomainEntities>
 
 export const ObservationQuery = z.strictObject({
-  domain: WebsiteDomain.optional(),
+  domain: MarketDomain.optional(),
   group: ProfileGroup,
 })
 export type ObservationQuery = z.infer<typeof ObservationQuery>
@@ -333,7 +339,7 @@ export type DomainObservations = z.infer<typeof DomainObservations>
 // The newest saved document per module of each domain, from every website of
 // the customer. Bodies are parsed by the reader with the document contracts.
 export const ModulesQuery = z.strictObject({
-  domains: z.array(WebsiteDomain).min(1).max(20),
+  domains: z.array(MarketDomain).min(1).max(20),
   group: ProfileGroup,
   market: Market,
 })
@@ -368,11 +374,11 @@ export const OverviewModule = z.enum([
 ])
 export type OverviewModule = z.infer<typeof OverviewModule>
 export const ProfilePriceQuery = z.strictObject({
-  domain: WebsiteDomain,
+  domain: MarketDomain,
   group: ProfileGroup,
   market: Market,
   // Keyword gaps against these rivals, at most three.
-  rivals: z.array(WebsiteDomain).max(3).default([]),
+  rivals: z.array(MarketDomain).max(3).default([]),
 })
 export type ProfilePriceQuery = z.input<typeof ProfilePriceQuery>
 export const ProfilePrices = z.strictObject({
@@ -421,11 +427,11 @@ export const moduleReasonFamily = {
 export const ModuleReason = reasonEnum(moduleReasonFamily)
 export type ModuleReason = z.infer<typeof ModuleReason>
 export const StatusQuery = z.strictObject({
-  domain: WebsiteDomain,
+  domain: MarketDomain,
   group: ProfileGroup,
   market: Market,
   // Domains the person chose for comparison. Used when the pool has none confirmed.
-  rivals: z.array(WebsiteDomain).max(3).default([]),
+  rivals: z.array(MarketDomain).max(3).default([]),
 })
 export type StatusQuery = z.input<typeof StatusQuery>
 export const ModuleStatus = z.strictObject({
@@ -485,7 +491,7 @@ export const SurfacesOpened = z.strictObject({
 export type SurfacesOpened = z.infer<typeof SurfacesOpened>
 // Records the start of a surface's own fetch. Call it when the person starts the
 // fetch in that surface, before the quotes.
-export const OpenSurface = z.strictObject({ domain: WebsiteDomain, surface: Surface })
+export const OpenSurface = z.strictObject({ domain: MarketDomain, surface: Surface })
 export type OpenSurface = z.infer<typeof OpenSurface>
 export const SurfaceOpened = z.strictObject({
   workspaceId: WorkspaceId,
@@ -525,7 +531,7 @@ export type DomainStatus = z.infer<typeof DomainStatus>
 // The domains the overview compares with: the confirmed pool, else the strongest
 // organic competitors without hidden hosts, platforms and the own domain.
 export const ComparisonQuery = z.strictObject({
-  domain: WebsiteDomain,
+  domain: MarketDomain,
   market: Market,
   size: z.int().min(1).max(10).default(7),
 })
@@ -577,7 +583,7 @@ export const TrendGranularity = z.enum(['day', 'month', 'fetch'])
 export type TrendGranularity = z.infer<typeof TrendGranularity>
 export const TrendQuery = z
   .strictObject({
-    domain: WebsiteDomain,
+    domain: MarketDomain,
     figures: z.array(TrendFigure).min(1).max(14),
     // Search figures per market. Link figures are worldwide.
     market: Market.optional(),

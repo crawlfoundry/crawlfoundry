@@ -1,0 +1,229 @@
+/* One dialog for every export. Controls come from the UI library. */
+dialog:has(.ex-dialog) {
+  width: min(640px, calc(100vw - 28px));
+}
+.ex-dialog,
+.ex-choices {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-width: 0;
+}
+.ex-choices[inert] {
+  opacity: 0.55;
+}
+.ex-dialog p {
+  margin: 0;
+}
+.ex-cards {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.ex-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+}
+.ex-card:hover {
+  border-color: var(--strong);
+}
+.ex-card:has(input:checked) {
+  border-color: var(--primary);
+  box-shadow: 0 0 0 1px var(--primary);
+}
+.ex-card:has(input:focus-visible) {
+  outline: 3px solid var(--teal);
+  outline-offset: 2px;
+}
+/* The card carries frame and focus, the whole card is the click target. */
+.ex-card .choice-card {
+  flex: 1;
+  padding: 11px 13px 13px;
+  border: 0;
+  border-radius: 0;
+  outline: 0;
+  background: none;
+}
+.ex-card .choice-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.ex-card input {
+  position: absolute;
+  opacity: 0;
+}
+.ex-sketch {
+  display: block;
+  width: 100%;
+  height: 128px;
+  border-bottom: 1px solid var(--line);
+  background: var(--inset);
+}
+.ex-sketch path {
+  fill: none;
+  stroke-width: 2.4;
+  stroke-linecap: round;
+}
+.ex-sketch .paper {
+  fill: #fff;
+  stroke: #c9d2dc;
+  stroke-width: 0.6;
+}
+.ex-sketch .cover {
+  fill: var(--primary);
+}
+.ex-sketch .line {
+  stroke: #c3ccd6;
+}
+.ex-sketch .light {
+  stroke: #fff;
+}
+.ex-sketch .thin {
+  stroke: #ffffff80;
+  stroke-width: 0.6;
+}
+.ex-sketch .grid {
+  stroke: #dde3ea;
+  stroke-width: 0.6;
+}
+.ex-sketch .bar {
+  stroke: var(--primary);
+  stroke-width: 5;
+  stroke-linecap: butt;
+}
+.ex-group {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+}
+.ex-group > span {
+  font-size: 0.92rem;
+  font-weight: 560;
+}
+.ex-scope .btn b {
+  color: var(--sub);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+}
+.ex-scope .btn.active b {
+  color: inherit;
+}
+.ex-foot-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 18px;
+}
+.ex-foot-row .actions {
+  flex-wrap: nowrap;
+}
+.ex-status {
+  display: grid;
+  flex: 1;
+  gap: 6px;
+  min-width: 0;
+  color: var(--sub);
+  font-size: 0.91rem;
+  font-variant-numeric: tabular-nums;
+}
+.ex-status strong {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--viz-good-text);
+  font-weight: 560;
+}
+.ex-status i {
+  display: block;
+  height: 5px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--hover);
+}
+.ex-status i > span {
+  display: block;
+  height: 100%;
+  background: var(--primary);
+}
+.ex-side {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+/* The search gives way, so that the button stays in the line of the tools. */
+@media (min-width: 768px) {
+  .kw-tools:has(> * .ex-side) > .field {
+    flex: 1 1 10rem;
+    max-width: 17rem;
+  }
+}
+@media (max-width: 760px) {
+  .ex-cards {
+    grid-template-columns: 1fr;
+    gap: 8px;
+  }
+  .ex-card {
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .ex-sketch {
+    flex: none;
+    width: 92px;
+    height: auto;
+    min-height: 74px;
+    border-right: 1px solid var(--line);
+    border-bottom: 0;
+  }
+  .ex-card .choice-card {
+    align-items: center;
+  }
+  .ex-group {
+    justify-items: stretch;
+  }
+  .ex-group .segment .btn {
+    flex: 1;
+    padding-inline: 5px;
+  }
+  .ex-scope .btn {
+    flex-direction: column;
+    gap: 0;
+    padding-block: 6px;
+    line-height: 1.25;
+    white-space: nowrap;
+  }
+  .ex-foot-row {
+    position: sticky;
+    bottom: 0;
+    z-index: 2;
+    flex-wrap: wrap;
+    margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+    padding: 14px var(--pad);
+    border-top: 1px solid var(--line);
+    background: var(--surface);
+  }
+  /* Without a message the buttons take the whole row. The live region stays. */
+  .ex-status:empty {
+    flex: none;
+    margin-right: -18px;
+  }
+  .ex-status:not(:empty) {
+    flex-basis: 100%;
+  }
+  .ex-foot-row .actions {
+    flex: 1;
+  }
+  .ex-foot-row .actions .primary {
+    flex: 1;
+  }
+}

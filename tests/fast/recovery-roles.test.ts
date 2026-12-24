@@ -3,10 +3,13 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises'
 import { dirname, join, resolve } from 'node:path'
 import { test } from 'node:test'
+import { recoveryReview } from '../recovery-review.ts'
+import { recoveryReceipts, reviewedReceipts } from '../../deploy/receipts.ts'
 import {
   RoleEvidence,
   organizationProof,
   preflightRoles,
+  readRecoveryReview,
   readRoles,
   recoveryProofs,
   requireActiveSource,
@@ -72,25 +75,137 @@ await test('source-loss approval explicitly binds each verified identity and org
     verifiedOperator: actor,
     verifiedOwner: team + ':' + actor,
   }
-  assert.throws(() => preflightRoles(manual, request, () => ({ ready: false })))
+  await using copy = await recoveryFolder()
+  const target = { home: copy.home, id: 'cf0000000000000002', epoch: randomUUID() }
+  const record = recoveryReview(target.epoch, Date.now() - 1, actor, team)
+  const info = {
+    target: target.id,
+    source,
+    epoch: target.epoch,
+    at: record.backupAt,
+    fingerprint: record.archiveSha256,
+  }
+  const file = join(copy.home, 'review.json')
+  const write = (value: string) => writeFile(file, value, { mode: 0o600 })
+  const read = () => readRecoveryReview(file, info)
+  assert.throws(() => readRecoveryReview(undefined, info), /recovery-review/)
+  for (const stale of [
+    { source: 'cf0000000000000003' },
+    { target: source },
+    { epoch: randomUUID() },
+    { backupAt: record.backupAt - 1 },
+    { archiveSha256: key() },
+    { sourceRetired: false },
+    { reconciled: false },
+    { from: record.backupAt },
+    { through: record.backupAt - 1 },
+    { reviewedAt: Date.now() + 60000 },
+    { rolesAndRevocations: undefined },
+    { erasures: undefined },
+    { erasureReceiptsSha256: undefined },
+    { erasureReceiptsSha256: 'invalid' },
+    { paymentsAndReservations: undefined },
+    { approvalsAndPublications: undefined },
+    { callsAndReceipts: undefined },
+  ]) {
+    await write(JSON.stringify({ ...record, ...stale }))
+    assert.throws(read)
+  }
+  await write(JSON.stringify(record).replace('{', '{"reconciled":false,'))
+  assert.throws(read)
+  await write(JSON.stringify(record))
+  const reviewed = { ...manual, review: read() }
+  assert.deepEqual(reviewed.review, record)
+  const legacy = { ...info, fingerprint: undefined }
+  assert.throws(() => readRecoveryReview(file, legacy), /Restore the original archive/)
+  assert.deepEqual(readRecoveryReview(file, legacy, manual), record)
+  assert.throws(() =>
+    readRecoveryReview(file, info, { ...manual, review: { ...record, erasureReceiptsSha256: key() } }),
+  )
+  assert.throws(() =>
+    readRecoveryReview(file, legacy, { ...manual, review: { ...record, archiveSha256: key() } }),
+  )
+  assert.throws(() => preflightRoles(manual, request, () => ({ ready: true })), /review/)
+  assert.throws(() => preflightRoles(reviewed, request, () => ({ ready: false })))
   assert.deepEqual(
-    preflightRoles(manual, request, () => ({ ready: true })),
+    preflightRoles(reviewed, request, () => ({ ready: true })),
     {
       email: request.email,
       organization: team,
       operatorProof: { userId: actor, organization: null },
       ownerProof: { userId: actor, organization: team },
+      review: record,
     },
   )
-  await using copy = await recoveryFolder()
-  const target = { home: copy.home, id: 'cf0000000000000002', epoch: randomUUID() }
   saveRoles(target, source, manual)
+  assert.deepEqual(readRoles(target, source), manual)
+  const historical = structuredClone(record)
+  delete historical.erasureReceiptsSha256
+  const previous = { ...manual, review: historical }
+  saveRoles(target, source, previous)
+  assert.deepEqual(readRoles(target, source), previous)
+  assert.deepEqual(readRecoveryReview(file, legacy, previous), record)
+  saveRoles(target, source, reviewed)
+  assert.throws(() =>
+    saveRoles(target, source, { ...manual, review: { ...record, erasureReceiptsSha256: key() } }),
+  )
   const saved = readRoles(target, source)
+  assert.deepEqual(saved, reviewed)
   assert.throws(() => organizationProof(saved, other), /Verify/)
   assert.deepEqual(organizationProof(saved, other, other + ':' + actor), {
     userId: actor,
     organization: other,
   })
+})
+
+await test('source-loss retries compare the exact set before overwriting local replay evidence', async () => {
+  await using copy = await recoveryFolder()
+  const epoch = randomUUID()
+  const empty = recoveryReview(epoch, Date.now(), randomUUID())
+  const first = '1'.repeat(64)
+  const last = 'a'.repeat(64)
+  const review = {
+    ...empty,
+    erasureReceiptsSha256: createHash('sha256')
+      .update(first + '\n' + last + '\n')
+      .digest('hex'),
+  }
+  const read = (items: string[]) => reviewedReceipts(copy.home, epoch, { receipt: items }, review)
+  const file = join(copy.home, 'receipts.txt')
+  const input = { 'receipt-file': [file] }
+  const fromFile = () => reviewedReceipts(copy.home, epoch, input, review)
+  await writeFile(file, '', { mode: 0o600 })
+  assert.deepEqual(reviewedReceipts(copy.home, epoch, input, empty), [])
+  assert.throws(fromFile, /entire erasure list/)
+  assert.throws(
+    () => reviewedReceipts(copy.home, epoch, { ...input, receipt: [last] }, review),
+    /never both/,
+  )
+  assert.throws(
+    () => reviewedReceipts(copy.home, epoch, { 'receipt-file': [file, file] }, review),
+    /one complete/,
+  )
+  await writeFile(file, first + '\n' + last + '\n')
+  assert.deepEqual(fromFile(), [first, last])
+  assert.deepEqual(reviewedReceipts(copy.home, epoch, {}, empty), [])
+  assert.throws(() => reviewedReceipts(copy.home, epoch, { receipt: [first] }, empty))
+  assert.throws(() => read([]))
+  assert.throws(() => read([first, first]))
+  assert.throws(() => read([first, key()]))
+  const stored = recoveryReceipts(copy.home, epoch, read([last, first, last]))
+  assert.deepEqual(stored, [last, first])
+  assert.throws(() => read([key()]))
+  assert.throws(() => reviewedReceipts(copy.home, randomUUID(), {}, review))
+  assert.deepEqual(read([]), stored)
+  assert.deepEqual(read([first]), stored)
+  await writeFile(file, first + '\n')
+  assert.throws(fromFile, /entire erasure list/)
+  await writeFile(file, (first + '\n').repeat(16_385))
+  assert.throws(fromFile, /private recovery record/)
+  assert.deepEqual(read([]), stored)
+  await writeFile(join(copy.home, 'erasure-replay.json'), JSON.stringify({ epoch, receipts: [last] }))
+  assert.throws(() => read([]))
+  assert.deepEqual(read([first]), stored)
 })
 
 async function recoveryFolder() {

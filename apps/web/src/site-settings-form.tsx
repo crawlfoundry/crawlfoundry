@@ -1,85 +1,112 @@
 import { useId, type ReactNode } from 'react'
-import { Button, Notice, Panel } from '@crawlfoundry/ui'
-import { usePage } from './context.ts'
+import { Button, Dialog, Notice, Panel } from '@crawlfoundry/ui'
+import { useSessionPage } from './context.ts'
 
 export function SettingsSection({
   title,
   subtitle,
+  tools,
   children,
-  save,
 }: {
   title: string
-  subtitle: string
+  subtitle?: string | undefined
+  tools?: ReactNode
   children: ReactNode
-  save?: () => void
 }) {
   const id = useId()
   return (
     <Panel className="site-setting">
-      <header className="site-setting-head">
-        <h2 id={id}>{title}</h2>
-        <p>{subtitle}</p>
-      </header>
-      {save ? (
-        <form
-          aria-labelledby={id}
-          onSubmit={(event) => {
-            event.preventDefault()
-            save()
-          }}
-        >
-          {children}
-        </form>
-      ) : (
-        children
-      )}
+      <section aria-labelledby={id}>
+        <header className="site-setting-head">
+          <div>
+            <h2 id={id}>{title}</h2>
+            {subtitle && <p>{subtitle}</p>}
+          </div>
+          {tools}
+        </header>
+        {children}
+      </section>
     </Panel>
   )
 }
 
-export function SaveSettings({
-  dirty,
-  status,
-  blocked = false,
-  busy = false,
-  readOnly = false,
-  discard,
+// One value of a card with the button that opens its dialog.
+export function SettingRow({
+  label,
+  value,
+  hint,
+  action,
 }: {
-  dirty: boolean
-  status?: string | undefined
-  blocked?: boolean
-  busy?: boolean
-  readOnly?: boolean
-  discard: () => void
+  label: string
+  value: ReactNode
+  hint?: ReactNode
+  action?: ReactNode
 }) {
-  const { t } = usePage()
   return (
-    <footer className="site-setting-foot">
-      <span className="sub" role="status">
-        {readOnly
-          ? t('preferencesDenied')
-          : busy
-            ? t('ssSaving')
-            : (status ?? (dirty ? null : t('unchanged')))}
-      </span>
-      {!readOnly && (
-        <div className="actions">
-          {dirty && (
-            <Button variant="ghost" onClick={discard} disabled={busy}>
-              {t('ssDiscard')}
-            </Button>
-          )}
-          <Button type="submit" disabled={!dirty || blocked || busy}>
-            {t('save')}
+    <div className="setting-item">
+      <div className="setting-value">
+        <span className="sub">{label}</span>
+        <strong>{value}</strong>
+        {hint && <p className="sub">{hint}</p>}
+      </div>
+      {action}
+    </div>
+  )
+}
+
+// Every single change is edited and confirmed in its own dialog.
+export function SettingDialog({
+  title,
+  label,
+  close,
+  save,
+  busy,
+  blocked = false,
+  notice,
+  children,
+}: {
+  title: string
+  // The confirming button. Without it the dialog saves.
+  label?: string
+  close: () => void
+  save: () => void
+  busy: boolean
+  blocked?: boolean
+  notice?: ReactNode
+  children: ReactNode
+}) {
+  const { t } = useSessionPage()
+  const dismiss = () => {
+    if (!busy) close()
+  }
+  return (
+    <Dialog title={title} close={dismiss} closeLabel={t('close')}>
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!busy && !blocked) save()
+        }}
+      >
+        <fieldset className="settings-fields" disabled={busy}>
+          {children}
+        </fieldset>
+        {notice}
+        <div className="actions end">
+          <Button disabled={busy} onClick={dismiss}>
+            {t('cancel')}
+          </Button>
+          <Button type="submit" variant="primary" disabled={busy || blocked}>
+            {busy ? t('ssSaving') : (label ?? t('save'))}
           </Button>
         </div>
-      )}
-    </footer>
+      </form>
+    </Dialog>
   )
 }
 
 export function ChangedElsewhere({ reload }: { reload: () => void }) {
-  const { t } = usePage()
+  const { t } = useSessionPage()
   return (
     <Notice
       title={t('saveConflict')}

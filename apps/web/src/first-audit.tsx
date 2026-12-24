@@ -1,8 +1,7 @@
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
-import { Button, Notice } from '@crawlfoundry/ui'
 import type { Page } from './context.ts'
 import { auditSourceLabel } from './audit-source.ts'
-import { currentAddress } from './paths.ts'
+import { currentAddress, pendingView } from './paths.ts'
 
 export function auditSource(site: WorkspaceOverview) {
   return site.offline ? 'faExport' : site.origin ? auditSourceLabel('http', site.origin) : null
@@ -11,13 +10,15 @@ export function auditSource(site: WorkspaceOverview) {
 // The access list can change before the create response reaches the browser.
 // Only reveal the new site after the same account has been authorized again.
 export function revealAddedSite(
-  { data, feed, go, path, search }: Pick<Page, 'data' | 'feed' | 'go' | 'path' | 'search'>,
+  { data, feed }: Pick<Page, 'data' | 'feed'>,
   {
     organizationId,
     workspaceId,
     domain,
   }: Pick<WorkspaceOverview, 'organizationId' | 'workspaceId' | 'domain'>,
   previousHash: string,
+  // Its client is still open: the website settings show and change it.
+  unassigned = false,
 ) {
   const active = () => !document.hidden && currentAddress() === previousHash
   const snapshot = feed.getSnapshot()
@@ -41,51 +42,10 @@ export function revealAddedSite(
       )
     )
       return
-    if (path !== '/org') return go('/audit', { site: workspaceId })
-    // Keep view, reporting period and tab. A new site has no customer or jobs.
-    go(
-      path,
-      {
-        ...search,
-        org: organizationId,
-        site: workspaceId,
-        page: undefined,
-        filter: search.filter === 'none' ? search.filter : undefined,
-        status: undefined,
-      },
-      !search.status && !search.filter && !search.page,
-    )
+    // The address book of this render does not know the new site yet, so the view
+    // waits in the address module like a new organization does (paths.ts).
+    if (unassigned) return pendingView.set('/einstellungen', { site: workspaceId })
+    pendingView.set('/audit', { site: workspaceId })
   })
   feed.restart()
-}
-
-export function DomainHint({
-  page,
-  value,
-  domain,
-  exists,
-  existing,
-}: {
-  page: Pick<Page, 't' | 'openSite'>
-  value: string
-  domain: string | null | undefined
-  exists: boolean
-  existing: WorkspaceOverview | undefined
-}) {
-  const { t } = page
-  if (exists)
-    return (
-      <Notice
-        tone="amber"
-        title={t('alreadySite')}
-        action={
-          existing && <Button onClick={() => page.openSite(existing, '/audit')}>{t('goAudit')}</Button>
-        }
-      />
-    )
-  return (
-    <p className="sub">
-      {domain ? t('faDomain', { domain }) : t(/[:/?#@]/.test(value) ? 'faBareDomain' : 'domainHint')}
-    </p>
-  )
 }

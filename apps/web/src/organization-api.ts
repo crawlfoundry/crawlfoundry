@@ -10,20 +10,27 @@ import {
   type OrganizationChange,
   type Organization,
 } from '@crawlfoundry/contracts/organization'
-import { Timeline, type TimelineRequest } from '@crawlfoundry/contracts/activity'
-import { AvailableBalance, Funds } from '@crawlfoundry/contracts/funds'
+import {
+  ActivityDays,
+  ActivityOverview,
+  Timeline,
+  type ActivityDaysRequest,
+  type ActivityOverviewRequest,
+  type TimelineRequest,
+} from '@crawlfoundry/contracts/activity'
+import {
+  SpendingJobs,
+  SpendingReport,
+  type SpendingJobsRequest,
+  type SpendingRequest,
+} from '@crawlfoundry/contracts/spending-report'
+import { Funds, HeaderBalance } from '@crawlfoundry/contracts/funds'
 import {
   SiteTransferResult,
   SiteTransfers,
   type SiteTransferChange,
 } from '@crawlfoundry/contracts/site-transfer'
 import { BillingReport, type BillingRequest } from '@crawlfoundry/contracts/billing-report'
-import {
-  BillingProfile,
-  CheckoutBook,
-  CheckoutResult,
-  type CheckoutCommand,
-} from '@crawlfoundry/contracts/checkout'
 import { read } from './api.ts'
 
 const endpoint = hc<OrganizationApi>('/').api.v1
@@ -44,24 +51,23 @@ export function orgApi(session: string, org: Organization) {
       ),
     team: (signal: AbortSignal) => read(api.team.$get({ param }, options(signal)), TeamView),
     balance: (signal: AbortSignal) =>
-      read(api.balance.$get({ param }, options(signal)), AvailableBalance),
+      read(api['header-balance'].$get({ param }, options(signal)), HeaderBalance),
     funds: (signal: AbortSignal) => read(api.funds.$get({ param }, options(signal)), Funds),
     // Monthly money limit. Change it with change({ action: 'monthlyLimit', ... }).
     spendLimit: (signal: AbortSignal) =>
       read(api['spend-limit'].$get({ param }, options(signal)), SpendLimit),
     billingReport: (json: BillingRequest, signal: AbortSignal) =>
       read(api['billing-report'].$post({ param, json }, options(signal)), BillingReport),
-    billingProfile: (signal: AbortSignal) =>
-      read(api['billing-profile'].$get({ param }, options(signal)), BillingProfile),
-    checkoutBook: (page: number, signal: AbortSignal) =>
-      read(
-        api.checkouts[':page'].$get({ param: { ...param, page: String(page) } }, options(signal)),
-        CheckoutBook,
-      ),
-    checkoutAction: (json: CheckoutCommand) =>
-      read(api.checkouts.$post({ param, json }, { headers }), CheckoutResult),
+    spending: (json: SpendingRequest, signal: AbortSignal) =>
+      read(api.spending.$post({ param, json }, options(signal)), SpendingReport),
+    spendingJobs: (json: SpendingJobsRequest, signal: AbortSignal) =>
+      read(api.spending.jobs.$post({ param, json }, options(signal)), SpendingJobs),
     timeline: (json: TimelineRequest, signal: AbortSignal) =>
       read(api.timeline.$post({ param, json }, options(signal)), Timeline),
+    activityOverview: (json: ActivityOverviewRequest, signal: AbortSignal) =>
+      read(api.activity.overview.$post({ param, json }, options(signal)), ActivityOverview),
+    activityDays: (json: ActivityDaysRequest, signal: AbortSignal) =>
+      read(api.activity.days.$post({ param, json }, options(signal)), ActivityDays),
     change: (change: OrganizationChange) =>
       read(
         api.change.$post({ param, json: { revision: org.revision, change } }, { headers }),

@@ -21,6 +21,7 @@ import {
   type Stored,
 } from '@crawlfoundry/contracts/documents'
 import { Market } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage, useSessionPage } from './context.ts'
 import { MarketFields } from './keyword-dialogs.tsx'
@@ -133,16 +134,16 @@ function Command({
 
 // A tool lookup can open a site's own documents only after an explicit selection.
 // No title or result is written into the chosen workspace.
-function Sites({ target }: { target?: LinkTarget }) {
+function Sites({ target }: { target: LinkTarget }) {
   const { t, data, openSite } = useSessionPage()
   const [chosen, select] = useState('')
   const sites = data.sites.filter(
-    (s) => s.modules?.includes('backlinks') && (!target || belongsTo(target.host, s.domain)),
+    (s) => s.modules?.includes('backlinks') && belongsTo(target.host, s.domain),
   )
   const selected = sites.find((s) => s.workspaceId === chosen)
   if (!sites.length) return null
   return (
-    <Panel title={target ? t('blTarget', { target: targetName(target) }) : t('blRecorded')}>
+    <Panel title={t('blTarget', { target: targetName(target) })}>
       <div className="feature-pad stack compact">
         <div className="feature-row">
           <Select
@@ -159,18 +160,15 @@ function Sites({ target }: { target?: LinkTarget }) {
             disabled={!selected}
             onClick={() => {
               if (selected)
-                openSite(
-                  selected,
-                  '/backlinks',
-                  // Saved data opens the website's own link list, not the entry.
-                  target ? { url: targetName(target), linkScope: target.scope } : { ansicht: 'bestand' },
-                )
+                openSite(selected, '/backlinks', {
+                  url: targetName(target),
+                  linkScope: target.scope,
+                })
             }}
           >
             {t('blOpen')}
           </Button>
         </div>
-        {!target && <span className="sub">{t('blSavedOnly')}</span>}
       </div>
     </Panel>
   )
@@ -178,9 +176,9 @@ function Sites({ target }: { target?: LinkTarget }) {
 
 // No saved inventory: a lookup of saved snapshots and, for a website, the
 // empty inventory with the backlink check as its first step.
-function Preview({ global = false }: { global?: boolean }) {
+function Preview() {
   const { t, site, data, search, go, openSite } = useSessionPage()
-  const requested = !global && search.url ? linkTarget(search.url, search.linkScope) : undefined
+  const requested = search.url ? linkTarget(search.url, search.linkScope) : undefined
   const initial = requested && site && belongsTo(requested.host, site.domain) ? requested : undefined
   const [text, setText] = useState(initial ? targetName(initial) : '')
   const [other, show] = useState<LinkTarget | undefined>(initial)
@@ -190,7 +188,7 @@ function Preview({ global = false }: { global?: boolean }) {
       (s) =>
         s.modules?.includes('backlinks') &&
         belongsTo(other.host, s.domain) &&
-        (global || s.workspaceId !== site?.workspaceId),
+        s.workspaceId !== site?.workspaceId,
     )
   function fill(value: string) {
     setText(value)
@@ -199,7 +197,6 @@ function Preview({ global = false }: { global?: boolean }) {
   function open(target: LinkTarget) {
     setText(targetName(target))
     if (
-      !global &&
       site &&
       !belongsTo(target.host, site.domain) &&
       !data.sites.some((s) => s.modules?.includes('backlinks') && belongsTo(target.host, s.domain))
@@ -218,6 +215,29 @@ function Preview({ global = false }: { global?: boolean }) {
   }
   return (
     <div className="stack">
+      {!other && site && (
+        <EmptyState
+          state="start"
+          backdrop={
+            <>
+              <GhostKpis
+                labels={[t('esColLinks'), t('esColDomain'), t('esColAuthority'), t('esColAnchor')]}
+              />
+              <GhostTable
+                label={t('blSiteLinks')}
+                columns={[t('esColSource'), t('esColUrl'), t('esColAnchor'), t('esColAuthority')]}
+                rows={6}
+              />
+            </>
+          }
+          title={t('blEsTitle')}
+          action={
+            <Button variant="primary" icon="search" onClick={() => openSite(site, '/backlinks')}>
+              {t('blEsCheck')}
+            </Button>
+          }
+        />
+      )}
       <Command value={text} change={fill} submit={open} initial={initial?.scope} hint={t('blLookup')} />
       {other ? (
         matches ? (
@@ -229,34 +249,7 @@ function Preview({ global = false }: { global?: boolean }) {
             description={t('blNoSaved')}
           />
         )
-      ) : (
-        !global &&
-        site && (
-          <EmptyState
-            state="start"
-            height={420}
-            backdrop={
-              <>
-                <GhostKpis
-                  labels={[t('esColLinks'), t('esColDomain'), t('esColAuthority'), t('esColAnchor')]}
-                />
-                <GhostTable
-                  label={t('blSiteLinks')}
-                  columns={[t('esColSource'), t('esColUrl'), t('esColAnchor'), t('esColAuthority')]}
-                  rows={6}
-                />
-              </>
-            }
-            title={t('blEsTitle')}
-            action={
-              <Button variant="primary" icon="search" onClick={() => openSite(site, '/backlinks')}>
-                {t('blEsCheck')}
-              </Button>
-            }
-          />
-        )
-      )}
-      {global && !other && <Sites />}
+      ) : null}
     </div>
   )
 }
@@ -648,7 +641,8 @@ function MarketResults({
 
 function MarketWorkspace({ settings }: { settings: Settings }) {
   const { site, t, locale, search, openSite } = usePage()
-  const { domain } = candidate(search.term ?? site.domain, [])
+  const { domain: found } = candidate(search.term ?? site.domain, [])
+  const domain = found && marketDomain(found)
   const target = domain && linkTarget(search.url ?? domain, search.linkScope)
   const market: Market = {
     market: search.kwMarket ?? settings.market,
@@ -796,7 +790,8 @@ export function Backlinks() {
     search.entry !== undefined ||
     search.url !== undefined
   if (legacy) return <Inventories />
-  const own = !search.blDomain || search.blDomain.trim().toLowerCase() === site.domain
+  const own =
+    !search.blDomain || marketDomain(search.blDomain.trim().toLowerCase()) === marketDomain(site.domain)
   return !own || search.blTable || search.blAt ? <BacklinkSituation /> : <BacklinkEntry />
 }
 
@@ -838,9 +833,4 @@ function Inventories() {
       )}
     </div>
   )
-}
-
-export function BacklinkTool() {
-  const { search } = useSessionPage()
-  return <Preview key={[search.url, search.linkScope].join('/')} global />
 }

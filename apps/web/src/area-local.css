@@ -1,6 +1,10 @@
 .ar-tracking {
   --ar-height: clamp(350px, 30vw, 460px);
   gap: 14px;
+  /* The head keeps the shared space to the content below. */
+  > .page-head {
+    margin-bottom: calc(var(--head-space) - 14px);
+  }
   .ar-browser {
     display: grid;
     grid-template-columns: clamp(224px, 22%, 275px) minmax(0, 1fr);

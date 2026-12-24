@@ -1,29 +1,67 @@
 # Contributing
 
-[Deutsch](docs/de/mitwirken.md)
+Use the repository root, the Node version from `.node-version` and the pinned Corepack version of pnpm on x64 Windows or Linux. No existing database credentials are required. Agents also follow [AGENTS.md](AGENTS.md).
 
-Follow [the setup guide](README.md) first. Use the repository root and the pinned Corepack version of pnpm. No existing database credentials are required.
+```sh
+corepack pnpm install --frozen-lockfile
+corepack pnpm exec playwright install chromium firefox webkit
+```
 
-| Command              | Scope                                                                                                                                                  |
-| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `pnpm check`         | Formatting, strict TypeScript, type-aware lint, resolved imports, negative compiler, lint and bundler cases                                            |
-| `pnpm verify`        | Fast checks, production web bundle, HTTP and MCP contracts, database and browser suites                                                                |
-| `pnpm test:db`       | Snapshot drift, migrations, isolated PostgreSQL clusters, contention, termination, authorization and recovery                                          |
-| `pnpm test:restore`  | Rebuild and replay the integration suites on a copy of the previous schema. A separate populated backup checks revoked identities and removed records. |
-| `pnpm measure:types` | Cold build, label edit and contract edit in a temporary project copy                                                                                   |
-| `pnpm test:release`  | Additional release gates. Missing evidence blocks release.                                                                                             |
+On Linux the browsers also need their system libraries.
+
+## Run it locally
+
+`corepack pnpm dev` starts the disposable demo on port 3100, see [the overview](README.md#try-the-demo). `corepack pnpm dev:local` starts a persistent installation on port 3101 for one person. Its database, keys and settings live in `CrawlFoundry/developer` under the local application data directory. Keep that directory private and make your own backup of data you rely on.
+
+- Stop with Ctrl+C or `corepack pnpm dev:stop`.
+- After a schema change run `corepack pnpm dev:update` while stopped. It refuses outstanding jobs and copies the database inside the same cluster first. If it is interrupted, run it again.
+- `CF_AGENT_WORKER=1` also starts the agents of the Action Center. They call models through the account under **Admin area → Providers** and spend real money.
+
+Optional sources are private files in the same directory. Restart after a change.
+
+| File or command                             | Purpose                                                                                                                                                                                                           |
+| ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `google.json`                               | Google sign-in with `clientId`, `clientSecret` and a boolean `testing`. Register the callback `http://127.0.0.1:3101/api/v1/google/callback`.                                                                     |
+| `google-local.json`                         | Alternative for a client with an HTTPS localhost callback. Holds the paths `env`, `cert`, `key` and `testing`. The environment file supplies the three `GOOGLE_SEARCH_CONSOLE_` values.                           |
+| `autocomplete.json`                         | [Keyword suggestions](docs/public/providers.md#keyword-suggestions)                                                                                                                                               |
+| `corepack pnpm providers:import`            | Reads provider keys from standard input, see [`tools/provider-import.ts`](tools/provider-import.ts)                                                                                                               |
+| `corepack pnpm dev:tracking /path/to/umami` | Runs the tracker from a trusted Umami 3.5.1 source directory with a production build. Start it before the app. `--stop` ends it.                                                                                  |
+| `node tools/developer-link.ts`              | Links an existing Umami site. Takes `workspaceId`, `domain`, `id`, `address`, `scriptOrigin` and `token` as JSON on standard input. `--like WORKSPACE_ID` reuses a binding for another site of the same instance. |
+
+## Checks
+
+| Command                             | Scope                                                                                                                                                  |
+| ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `pnpm check`                        | Formatting, strict TypeScript, type-aware lint, documentation links, resolved imports, negative compiler, lint and bundler cases                       |
+| `pnpm verify`                       | Fast checks, production web bundle, HTTP and MCP contracts, database and browser suites                                                                |
+| `pnpm test:db`                      | Snapshot drift, migrations, isolated PostgreSQL clusters, contention, termination, authorization and recovery                                          |
+| `pnpm test:restore`                 | Rebuild and replay the integration suites on a copy of the previous schema. A separate populated backup checks revoked identities and removed records. |
+| `pnpm test:install:fresh`           | Clean Linux installation. `pnpm test:install:browser` adds an upgrade behind both proxies.                                                             |
+| `pnpm test:tracking /path/to/umami` | Consent, visits, reports and disconnection with a disposable Umami                                                                                     |
+| `pnpm measure:types`                | Cold build, label edit and contract edit in a temporary project copy                                                                                   |
+| `pnpm test:release`                 | Additional [release gates](docs/release.md). Missing evidence blocks release.                                                                          |
+
+`pnpm test` runs all suites. Name suites or files to run less, for example `pnpm test db tests/browser/team.test.ts`. All files share one database server and get their own prepared database on it. `--parallel=n` sets how many processors the run keeps busy. Without it the run uses all of them, but no more than about one for each free gigabyte of memory. A file that fails next to others runs again on its own, and the end of the output shows its first error. On Windows `pnpm test:linux` takes the same arguments and is several times faster. It needs Docker. The demo and the tests ignore external database URLs. Only synthetic fixtures belong in tests.
+
+`node --test tests/db/external-agent-local.ts` checks the agent client against a local model server. It needs `CF_TEST_AGENT_LAB=unmetered-loopback`, `CF_TEST_AGENT_PORT`, `CF_TEST_AGENT_MODEL` and `CF_TEST_AGENT_TOKEN`. Use a dedicated server without billing.
 
 ## Add a field to an audit
 
 1. Edit [the audit schema](packages/database/src/audit-schema.ts). Run `pnpm --filter @crawlfoundry/database generate --name describe_change`. Review the SQL and append each new file once to [the migration list](packages/database/src/history.ts). Keep numbered files in Drizzle journal order. Leave existing migrations and their positions unchanged.
 2. Follow `warningCount` in [the projection](packages/database/src/audit.ts) and [the contract](packages/contracts/src/audit.ts). Validate the use case, REST output and MCP tool schema. Prove that a private neighbor never crosses those boundaries.
 3. Render the field in [the web app](apps/web/src/audit.tsx). Update the English and German messages together. Test missing values, access denial and a delayed response.
-4. Run the commands above. Include the user impact, tests and remaining gaps with a change. Obtain explicit review for access, charging, migration or public contract changes. Do not send private logs or third-party data.
+4. Run the checks above. Include the user impact, tests and remaining gaps with a change. Obtain explicit review for access, charging, migration or public contract changes. Do not send private logs or third-party data.
 
-Only synthetic fixtures belong in tests. Report security issues privately as described in [SECURITY.md](SECURITY.md).
+## Migrations and new installations
 
-## Local builds and signed releases
+An empty database gets the first 441 steps as one [compact schema](packages/database/migrations/compact/441.sql). The [runner](packages/database/src/migrate.ts) verifies all original digests first and then applies later migrations in the same transaction. Existing installations run only their pending steps. The compact schema stays fixed, so every change is a new migration.
 
-For a personal installation see [the operator guide](docs/installation.md). `pnpm test:install:fresh` exercises a clean Linux installation. `pnpm test:install:browser` adds an upgrade behind both proxies. These checks use disposable data.
+If validation reports drift, compare the package with the signed release. Never edit digests or run the generated SQL by hand. `node tools/generate-compact.ts` compares the committed schema with the history. Only maintainers changing the generator or moving the cut use `--write`. `tests/db/migration-catalog-install.test.ts` proves that both ways lead to the same schema.
 
-`pnpm package` creates a local source distribution. For verification set `CF_RELEASE_PUBLIC_KEY` to an independently obtained Ed25519 public key file and `CF_RELEASE_EVIDENCE` to a separate directory with the exact bytes of `release.json`, its detached `release.sig`, `measurements.jsonl` and detached `app.sig`, `worker.sig`, `browser.sig`. See [the record and image payloads](deploy/attestation.ts) and [the checkout checks](tools/release.ts). The bundle hash covers the contents of `dist`. Keep proofs outside it. Run `pnpm test:release` against the clean commit and preloaded images. Verify the package independently before executing its CLI. Supply both variables at install, restore and update to select signed digests. Never set them on the running services. Missing inputs block release. A local build cannot establish release provenance.
+## Documentation
+
+- `docs/public` appears on the website, in English and with the same file names in German under `docs/public/de`. Write for people who use or operate Crawl Foundry. Link only within that folder or with a full address. Set only labels of the interface in bold.
+- `docs` holds what contributors cannot see in the code, in English. Architecture decisions go to `docs/adr`.
+- [`tests/fast/docs.test.ts`](tests/fast/docs.test.ts) checks links, anchors, commands and language pairs.
+
+Report security issues privately as described in [SECURITY.md](SECURITY.md).

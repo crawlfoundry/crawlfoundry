@@ -26,8 +26,6 @@ export function DashboardEmpty() {
     <>
       <EmptyState
         state={locked ? 'locked' : 'connect'}
-        height={300}
-        className="db-empty"
         backdrop={
           <GhostGrid columns="1fr 1fr 1fr">
             <div>
@@ -76,7 +74,6 @@ export function JobsEmpty({ jobs }: { jobs: boolean }) {
   return (
     <EmptyState
       state="empty"
-      height={380}
       backdrop={
         <GhostTable
           label={t('jobs')}

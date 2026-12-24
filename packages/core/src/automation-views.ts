@@ -13,7 +13,7 @@ import {
   automation,
   bind,
   listScopes,
-  readBalance,
+  purchaseCover,
   type Database,
   type Principal,
   type Scope,
@@ -30,7 +30,9 @@ import {
   upcomingRuns,
   zonedParts,
 } from './automation-schedule.ts'
+import type { MarketLookup } from './automation-links.ts'
 import { estimateScopeCost, type RateLookup } from './automation-runs.ts'
+import type { VisibilityLookup } from './automation-visibility.ts'
 import type { VisibilityService } from './visibility-runs.ts'
 
 export async function organizationScopes(tx: Tx, organizationId?: OrganizationId): Promise<Scope[]> {
@@ -94,9 +96,19 @@ export function automationViews(
   db: Database,
   getRates?: RateLookup,
   visibilityPrices?: VisibilityService['schedulePrices'],
+  getMarket?: MarketLookup,
+  getVisibility?: VisibilityLookup,
 ) {
   const schedulesFor = (tx: Tx, scope: Scope, startMs: number, endMs: number) =>
     automation.listUnifiedSchedules(tx, scope, startMs, endMs, visibilityPrices?.())
+
+  async function visibilityPaidByWallet(
+    tx: Tx,
+    scope: Scope,
+    config: Extract<CostPreviewRequest['scope'], { kind: 'visibility' }>,
+  ) {
+    return (await getVisibility?.(tx, scope, config.providers))?.payer === 'wallet'
+  }
 
   async function list(tx: Tx, scopes: Scope[], workspace = false): Promise<ScheduleListResponse> {
     const n = Date.now()
@@ -194,8 +206,16 @@ export function automationViews(
       }
 
       const rates = getRates?.(scope)
-      const est = await estimateScopeCost(tx, scope, req.toolKind, req.scope, rates)
-      const balance = await readBalance(tx, scope.org)
+      const est = await estimateScopeCost(
+        tx,
+        scope,
+        req.toolKind,
+        req.scope,
+        rates,
+        getMarket,
+        getVisibility,
+      )
+      const cover = await purchaseCover(tx, scope, est.estimatedRunCents)
 
       const { monthSpentCents, monthPlannedCents, scheduleSpent, thisScheduleMonthCents } = monthCosts(
         unified,
@@ -205,7 +225,6 @@ export function automationViews(
         runsInMonth,
         est.estimatedRunCents,
       )
-      const availableCents = balance.availableCents ?? (0 as Cents)
       const capPerRun = req.capPerRunCents ?? null
       const capPerMonth = req.capPerMonthCents ?? null
 
@@ -217,7 +236,8 @@ export function automationViews(
         capPerRunCents: capPerRun,
         capPerMonthCents: capPerMonth,
         payerName: snap.payerName,
-        availableCents,
+        // Only the billing sees the balance, everyone else whether it is enough.
+        availableCents: cover.opened ? cover.availableCents : 0,
         monthSpentCents,
         monthPlannedCents,
         thisScheduleMonthCents,
@@ -227,9 +247,12 @@ export function automationViews(
         nextDates,
         exceedsRunCap: capPerRun !== null && est.estimatedRunCents > capPerRun,
         exceedsMonthCap: capPerMonth !== null && scheduleSpent + thisScheduleMonthCents > capPerMonth,
+        // A direct supplier account is paid outside the wallet.
         exceedsBalance:
           !(req.toolKind === 'tracking' && rates?.channel === 'selfhost') &&
-          availableCents < est.estimatedRunCents,
+          !(req.toolKind === 'links' && getMarket?.(scope)?.simulated === false) &&
+          !(req.scope.kind === 'visibility' && !(await visibilityPaidByWallet(tx, scope, req.scope))) &&
+          cover.coveredCents < est.estimatedRunCents,
       }
     })
   }

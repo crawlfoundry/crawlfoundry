@@ -5,7 +5,6 @@ import {
   type EntityKind,
   type EntitySort,
   type EntityState,
-  type ModuleReason,
   type ProfileEntity,
 } from '@crawlfoundry/contracts/domain-profile'
 import { marketKey } from '@crawlfoundry/contracts/domain-profile'
@@ -21,17 +20,15 @@ import {
   type Column,
   type SelectionAction,
 } from '@crawlfoundry/ui'
-import type { Market } from '@crawlfoundry/contracts/keywords'
 import { usePage, type Search } from './context.ts'
 import type { Label } from './messages.ts'
-import { AddKeywords } from './keyword-dialogs.tsx'
-import { importedTarget, regionParams } from './keyword-region.ts'
 import { euro } from './order-money.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { pagerText } from './overview-pager.ts'
 import { coarse, type Block, type CardStatus, type Tone } from './domain-view-data.ts'
 import { useProfileApi } from './domain-profile-api.ts'
 import { LoadProblem } from './evidence.tsx'
+import { useFailureLabel } from './failure-reasons.ts'
 import type { Shared } from './domain-view-model.ts'
 import { Swatch, Ghost } from './domain-view-charts.tsx'
 
@@ -147,31 +144,15 @@ export function useMonthNote(shared: Shared) {
 // ---------------------------------------------------------------------------
 // States of a card without data: running with its time limit, failed with the
 // reason and a retry, missing with the price of a fetch.
-// A plain reason for each failure the profile reports.
-export const reasonLabel = {
-  unfunded: 'dvReasonUnfunded',
-  rejected: 'dvReasonRejected',
-  unreadable: 'dvReasonUnreadable',
-  oversized: 'dvReasonOversized',
-  late: 'dvReasonLate',
-  tariff: 'dvReasonTariff',
-  balance: 'dvReasonBalance',
-  rates: 'dvReasonRates',
-  account: 'dvReasonAccount',
-  busy: 'dvReasonBusy',
-  stalled: 'dvReasonStalled',
-  unconfirmed: 'dvReasonUnconfirmed',
-  unknown: 'dvReasonUnknown',
-  no_competitors: 'dvReasonNoCompetitors',
-} as const satisfies Record<ModuleReason, Label>
 export function useStateText() {
   const { t, locale } = usePage()
+  const failure = useFailureLabel()
   return (status: CardStatus) => {
     if (status.state === 'running')
       return t('dvRunningSince', {
         time: new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(status.since ?? Date.now()),
       })
-    if (status.state === 'failed') return t(reasonLabel[status.reason ?? 'unknown'])
+    if (status.state === 'failed') return t(failure(status.reason ?? 'unknown'))
     return ''
   }
 }
@@ -623,6 +604,7 @@ export function useChosen() {
       setChosen((list) =>
         on ? [...new Set([...list, ...keys])] : list.filter((k) => !keys.includes(k)),
       ),
+    replace: (keys: string[]) => setChosen(keys),
     clear: () => setChosen([]),
   }
 }
@@ -676,66 +658,6 @@ export function Bar({ chosen, actions }: { chosen: Chosen; actions: SelectionAct
       moreLabel={t('dvMore')}
     />
   )
-}
-
-// Keyword actions: into the rankings list, into the keyword database, compare.
-export function useKeywordActions(chosen: Chosen, market: Market) {
-  const { t, site, openSite, search } = usePage()
-  const [dialog, setDialog] = useState<'track' | 'save'>()
-  const allowed = !!site.modules?.includes('keywords') && site.canStart
-  const actions: SelectionAction[] = [
-    {
-      id: 'track',
-      label: t('dvToRankings'),
-      short: t('dvToRankingsShort'),
-      icon: 'trend',
-      priority: 1,
-      disabled: !allowed,
-      run: () => setDialog('track'),
-    },
-    {
-      id: 'save',
-      label: t('dvToLibrary'),
-      short: t('dvToLibraryShort'),
-      icon: 'bookmark',
-      priority: 2,
-      disabled: !allowed,
-      run: () => setDialog('save'),
-    },
-    {
-      id: 'compare',
-      label: t('dvCompareKeywords'),
-      short: t('dvCompare'),
-      icon: 'compare',
-      priority: 3,
-      run: () =>
-        openSite(site, '/domains', {
-          cpView: 'keywords',
-          kwText: chosen.chosen[0],
-          ...regionParams(market),
-          zeit: search.zeit,
-        }),
-    },
-  ]
-  const modal = dialog && (
-    <AddKeywords
-      initial={[...chosen.chosen]}
-      origin="domains"
-      preset={market}
-      tracked={dialog === 'track'}
-      close={() => setDialog(undefined)}
-      done={(website, _result, submitted) => {
-        setDialog(undefined)
-        chosen.clear()
-        openSite(
-          website,
-          submitted.tracked ? '/rankings' : '/datenbank',
-          importedTarget(submitted, search.zeit),
-        )
-      }}
-    />
-  )
-  return { actions, modal }
 }
 
 export function Table<T>({

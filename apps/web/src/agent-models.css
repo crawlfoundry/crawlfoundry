@@ -1,0 +1,109 @@
+/* Selection of models for the agents (agent-models.tsx). */
+.am-pool,
+.am-groups fieldset {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.am-pool {
+  display: grid;
+  gap: 12px;
+}
+.am-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+.am-box {
+  display: grid;
+  gap: 14px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.am-box > .field {
+  max-width: 340px;
+}
+.am-groups {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px 28px;
+}
+.am-groups fieldset {
+  display: grid;
+  align-content: start;
+}
+.am-groups legend {
+  float: left;
+  display: grid;
+  gap: 1px;
+  width: 100%;
+  padding: 0 0 7px;
+}
+.am-groups legend .sub,
+.am-row .sub,
+.am-note.sub {
+  font-size: 0.86rem;
+}
+.am-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  column-gap: 10px;
+  padding: 7px 0;
+  border-top: 1px solid var(--line);
+}
+.am-row .check-control {
+  min-height: 0;
+}
+.am-info {
+  grid-column: 1 / -1;
+  padding-inline-start: 24px;
+}
+.am-stores {
+  font-size: 0.86rem;
+}
+.am-price {
+  grid-area: 1 / 2;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.am-note {
+  margin: 0;
+  max-width: 90ch;
+}
+.am-news {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 20px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.am-news .notice {
+  flex: 1 1 340px;
+  min-height: 0;
+  padding: 0;
+  border: 0;
+}
+.am-news-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.am-gone select {
+  color: var(--viz-bad-text);
+}
+dialog .am-two,
+dialog .am-groups {
+  grid-template-columns: minmax(0, 1fr);
+}
+@container action (width < 800px) {
+  .am-two,
+  .am-groups {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

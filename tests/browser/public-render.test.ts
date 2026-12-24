@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { chromium } from 'playwright'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { renderPage } from '@crawlfoundry/renderer/browser'
 import { samples } from '@crawlfoundry/worker/sample'
@@ -30,7 +31,6 @@ await test('Public JavaScript rendering requires fresh consent and only limits t
   // Keep the dialog open after each attempt without sending an audit to the server.
   await page.route(api + '/start', (route) => route.abort())
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   await click('Website über HTTPS prüfen')
   const htmlLimit = 100
   assert.ok(htmlLimit > renderPageLimit)
@@ -99,8 +99,9 @@ await test('authorized interactive rendering reaches the stored audit and report
   const { worker, owner, approve, connect, pulse } = await publicSite(handles, site, fixture)
   await connect()
   await pulse(await approve())
-  const browser = page.context().browser()
-  assert.ok(browser)
+  // The service renders in a plain browser, not in the prepared one of the tests.
+  const browser = await chromium.launch()
+  handles.defer(() => browser.close())
   const root = site.origin + '/#/audit?site=' + site.fixture.a
   const path = '/api/v1/workspaces/' + site.fixture.a + '/sources/public-https/start'
   const detail = (name: string) =>
@@ -114,7 +115,6 @@ await test('authorized interactive rendering reaches the stored audit and report
     const online = mode !== 'fallback'
     const pair = mode === 'duplicate'
     await page.goto(root)
-    await page.reload()
     await click('Website über HTTPS prüfen')
     await dialog.getByRole('checkbox', { name: /JavaScript auf höchstens/ }).check()
     if (mode === 'rendered') {
@@ -204,7 +204,6 @@ await test('authorized interactive rendering reaches the stored audit and report
       assert.doesNotMatch(JSON.stringify(summary), /garten\/alt/)
     }
     await page.goto(root + '&report=' + auditId + '&ansicht=urls&auditLens=technical')
-    await page.reload()
     const criterion = page.getByLabel('Prüfmerkmal')
     if (mode === 'rendered') {
       await criterion.selectOption('same_title')

@@ -1,0 +1,212 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { promptLimit, questionsWithin, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
+import { AutomationSchedule, ScheduleRhythm } from '@crawlfoundry/contracts/automation'
+import { VisibilitySchedulePage, visibilityTotal } from '@crawlfoundry/contracts/visibility-schedule'
+import { computeNextRunAt } from '@crawlfoundry/core/automation-schedule'
+import {
+  inTwelveMonths,
+  price,
+  startDraft,
+  waitingQuestions,
+} from '../../apps/web/src/visibility-schedule-plan.ts'
+
+const lines = [
+  { provider: 'openai', label: 'ChatGPT', model: 'a', estimatedMicros: 12_000, maximumMicros: 30_000 },
+  { provider: 'gemini', label: 'Gemini', model: 'b', estimatedMicros: 36_000, maximumMicros: 141_000 },
+]
+const page = (count: number) =>
+  VisibilitySchedulePage.parse({
+    workspaceId: crypto.randomUUID(),
+    canManage: true,
+    canBuy: true,
+    payer: 'wallet',
+    availableCents: 500,
+    offers: lines,
+    questions: Array.from({ length: count }, (_, n) => ({
+      prompt: crypto.randomUUID(),
+      version: 1,
+      text: `Frage ${n}`,
+    })),
+    schedule: null,
+    plans: [],
+    runs: [],
+    missing: [],
+  })
+
+await test('the suggested limit always covers the questions it was made for', () => {
+  for (const count of [1, 2, 7, 40, promptLimit]) {
+    const cost = visibilityRunCents(lines, count)
+    assert.ok(questionsWithin(lines, cost.need) >= count)
+    assert.ok(questionsWithin(lines, cost.advised) >= count)
+    assert.ok(cost.estimated <= cost.need && cost.need <= cost.whole)
+  }
+  assert.equal(questionsWithin(lines as never, 14), 0)
+})
+
+await test('the window asks for one amount per run and per month and explains what is missing', () => {
+  const data = page(3)
+  const draft = startDraft(data)
+  const offer = price(draft, data)
+  assert.equal(offer.problem, null)
+  assert.equal(offer.answers, 6)
+  assert.equal(offer.runCents % 50, 0)
+  assert.equal(offer.monthCents, offer.runCents * 5)
+  assert.equal(price({ ...draft, frequency: 'daily' }, data).monthCents, offer.runCents * 31)
+  const label = (part: object) => price({ ...draft, ...part }, data).problem?.label
+  assert.equal(label({ providers: [] }), 'vsNeedProvider')
+  assert.equal(label({ all: false, chosen: [] }), 'vsNeedQuestion')
+  assert.equal(label({ runCap: 'viel' }), 'vsNeedAmount')
+  assert.equal(label({ runCap: '0,01' }), 'vsNeedMore')
+  assert.equal(label({ runCap: '5,00', monthCap: '1,00' }), 'vsNeedMonth')
+  assert.equal(waitingQuestions(data), null)
+  assert.equal(price({ ...draft, frequency: 'monthly', monthDay: 28 }, data).rhythm.monthDay, 28)
+})
+
+await test('opened from one question, the window starts with it and keeps what runs already', () => {
+  const data = page(4)
+  const [first, second, third] = data.questions.map((q) => q.prompt)
+  assert.ok(first && second && third)
+  const alone = startDraft(data, first)
+  assert.equal(alone.all, false)
+  assert.deepEqual(alone.chosen, [first])
+  assert.equal(price(alone, data).questions, 1)
+
+  // Agreeing ends every single plan of the website. Their questions must not drop out unseen.
+  const single = { provider: 'openai', text: 'Frage', days: 7, remaining: 2, nextAt: 1 } as const
+  const before = {
+    ...data,
+    plans: [
+      { ...single, prompt: first },
+      { ...single, prompt: second },
+    ],
+  }
+  assert.deepEqual(startDraft(before, first).chosen, [first, second])
+
+  const existing = (scope: object) => ({
+    ...data,
+    schedule: AutomationSchedule.parse({
+      id: crypto.randomUUID(),
+      workspaceId: data.workspaceId,
+      organizationId: crypto.randomUUID(),
+      domain: 'garten.example',
+      siteLabel: null,
+      toolKind: 'visibility',
+      name: 'KI-Sichtbarkeit',
+      scope: { kind: 'visibility', providers: ['openai'], ...scope },
+      rhythm: {
+        frequency: 'weekly',
+        weekdays: [1],
+        timeOfDay: '06:00',
+        timezone: 'Europe/Berlin',
+        startDate: '2026-12-01',
+      },
+      state: 'active',
+      endsAt: null,
+      nextRunAt: null,
+      lastRunAt: null,
+      lastResult: null,
+      capPerRunCents: 100,
+      capPerMonthCents: 500,
+      monthSpentCents: 0,
+      quotaRef: null,
+      estimatedRunCents: 0,
+      runCount: 0,
+      recentRuns: [],
+      rules: [],
+      createdBy: crypto.randomUUID(),
+      createdByName: null,
+      createdAt: 1,
+      updatedAt: 1,
+    }),
+  })
+  const selected = existing({ prompts: 'selected', promptIds: [first, second] })
+  assert.deepEqual(startDraft(selected, third).chosen, [first, second, third])
+  assert.deepEqual(startDraft(selected, first).chosen, [first, second])
+  assert.deepEqual(startDraft(selected, third).providers, ['openai'])
+  assert.equal(startDraft(existing({ prompts: 'tracked' }), third).all, true)
+})
+
+const berlin = 'Europe/Berlin'
+const plan = (part: object) =>
+  ScheduleRhythm.parse({
+    frequency: 'weekly',
+    weekdays: [1],
+    timeOfDay: '06:00',
+    timezone: berlin,
+    startDate: '2026-12-01',
+    endDate: '2027-11-30',
+    ...part,
+  })
+
+await test('the total counts exactly the dates the planner still starts', () => {
+  const now = Date.parse('2026-12-24T09:30:00Z')
+  const early = Date.parse('2026-12-24T02:00:00Z')
+  for (const part of [
+    {},
+    { weekdays: [1, 4, 7] },
+    { weekdays: undefined },
+    { weekdays: [4], endDate: '2026-12-24' },
+    { frequency: 'daily' },
+    { frequency: 'daily', timeOfDay: '23:30', endDate: '2027-03-31' },
+    { frequency: 'daily', timeOfDay: '02:30', timezone: 'America/New_York' },
+    { frequency: 'monthly', monthDay: 1 },
+    { frequency: 'monthly', monthDay: 31, endDate: '2028-02-29' },
+    { frequency: 'monthly', monthDay: 28, endDate: '2027-02-27' },
+    { frequency: 'monthly', monthDay: 24, endDate: '2026-12-31' },
+    { startDate: '2027-05-05' },
+    { endDate: '2026-12-25' },
+  ])
+    for (const at of [now, early]) {
+      const rhythm = plan(part)
+      const dates: number[] = []
+      for (let next = computeNextRunAt(rhythm, at, true); next; next = computeNextRunAt(rhythm, next))
+        dates.push(next)
+      const total = visibilityTotal(rhythm, 100, 1_000_000, at)
+      assert.equal(total?.runs, dates.length, JSON.stringify(part))
+      assert.equal(total?.cents, dates.length * 100)
+    }
+})
+
+await test('the total is the smaller of all runs and all calendar months', () => {
+  const now = Date.parse('2026-12-24T09:30:00Z')
+  const daily = plan({ frequency: 'daily', endDate: '2027-02-10' })
+  // 25 December to 10 February: 48 dates in three calendar months.
+  assert.deepEqual(visibilityTotal(daily, 50, 5000, now), { runs: 48, cents: 2400 })
+  assert.deepEqual(visibilityTotal(daily, 50, 200, now), { runs: 48, cents: 600 })
+  assert.deepEqual(visibilityTotal(plan({ endDate: '2026-12-26' }), 50, 200, now), { runs: 0, cents: 0 })
+  assert.equal(visibilityTotal(plan({ endDate: null }), 50, 200, now), null)
+})
+
+await test('a paid schedule suggests twelve months and always names its end and total', () => {
+  assert.equal(inTwelveMonths('2026-12-24'), '2027-12-23')
+  assert.equal(inTwelveMonths('2028-02-29'), '2029-02-28')
+  const now = Date.parse('2026-12-24T09:30:00Z')
+  const data = page(3)
+  const draft = startDraft(data)
+  const offer = price(draft, data, now)
+  assert.equal(offer.rhythm.endDate, inTwelveMonths(offer.rhythm.startDate))
+  assert.equal(
+    offer.totalCents,
+    visibilityTotal(offer.rhythm, offer.runCents, offer.monthCents, now)?.cents,
+  )
+  assert.equal(price({ ...draft, endDate: '' }, data, now).problem?.label, 'vsNeedEnd')
+  assert.equal(price({ ...draft, endDate: '20270-01-01' }, data, now).problem?.label, 'vsNeedEnd')
+  assert.equal(price({ ...draft, endDate: '2026-12-01' }, data, now).problem?.label, 'vsNeedLater')
+
+  // Free answers may go on without an end.
+  const free = {
+    ...data,
+    offers: data.offers.map((o) => ({ ...o, estimatedMicros: 0, maximumMicros: 0 })),
+  }
+  const open = price(draft, free, now)
+  assert.equal(open.problem, null)
+  assert.equal(open.rhythm.endDate, null)
+  assert.equal(open.totalCents, null)
+
+  // An own end date stays, an ended schedule suggests a new one.
+  const saved = (state: string) =>
+    ({ state, rhythm: plan({ endDate: '2027-03-01' }), scope: { kind: 'audit' } }) as AutomationSchedule
+  assert.equal(startDraft({ ...data, schedule: saved('active') }).endDate, '2027-03-01')
+  assert.equal(startDraft({ ...data, schedule: saved('ended') }).endDate, null)
+})

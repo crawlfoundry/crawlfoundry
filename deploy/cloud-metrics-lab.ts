@@ -2,7 +2,7 @@ import { lstat, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
-import { cloudCard, cloudSupplier, rateScope } from '@crawlfoundry/core/cloud-metrics'
+import { checkedCloudTerms, rateScope } from '@crawlfoundry/core/cloud-metrics'
 import { readSupplierSecret } from '@crawlfoundry/core/market-supplier-secret'
 import { assertMarketMode } from '@crawlfoundry/database/runtime'
 
@@ -36,10 +36,7 @@ export async function cloudPreflight(directory: string, env: NodeJS.ProcessEnv) 
     }
     const card = await readSupplierSecret(join(directory, 'cloud-card'))
     const supplier = await readSupplierSecret(join(directory, 'cloud-supplier'))
-    const rates = cloudCard(card, origin, epoch)
-    cloudSupplier(supplier, origin, epoch)
-    // Equal prices alone would miss a changed Connect fingerprint.
-    if (!isDeepStrictEqual(card, z.object({ card: z.unknown() }).parse(supplier).card)) throw new Error()
+    const rates = checkedCloudTerms(card, supplier, origin, epoch)
     return {
       accountId: rates.accountId,
       priceVersion: rates.priceVersion,

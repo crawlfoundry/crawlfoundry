@@ -37,6 +37,10 @@ export type ToolName =
   | 'search_console'
   | 'competitors'
   | 'domain_profile'
+  | 'company_profile'
+  | 'site_pages'
+  | 'propose_company_profile'
+  | 'impact'
   | 'seo_knowledge'
   | 'sandbox_python'
   | 'create_task'
@@ -55,6 +59,9 @@ const reading = [
   'search_console',
   'competitors',
   'domain_profile',
+  'company_profile',
+  'site_pages',
+  'impact',
   'seo_knowledge',
 ] as const satisfies readonly ToolName[]
 
@@ -68,7 +75,15 @@ export type RoleSpec = {
 }
 export const roleSpecs = {
   strategist: {
-    tools: [...reading, 'create_task', 'plan_task', 'ask_user', 'wake_agent', 'finish'],
+    tools: [
+      ...reading,
+      'propose_company_profile',
+      'create_task',
+      'plan_task',
+      'ask_user',
+      'wake_agent',
+      'finish',
+    ],
     closing: 'planned',
     runCents: 500,
   },

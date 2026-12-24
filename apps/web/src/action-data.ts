@@ -2,8 +2,9 @@ import type { Operation } from '@crawlfoundry/contracts/audit'
 import { pacificDay, type Window } from '@crawlfoundry/contracts/analytics'
 import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
 import type { AgentWork, Requester } from '@crawlfoundry/contracts/agents'
+import type { RepositoryPublications } from '@crawlfoundry/contracts/repository'
 
-export const lanes = ['review', 'planned', 'working', 'done'] as const
+export const lanes = ['review', 'planned', 'working', 'live', 'done'] as const
 export type Lane = (typeof lanes)[number]
 type Item = { task: ActionPackage; run?: Operation } | { run: Operation; task?: never }
 
@@ -28,8 +29,13 @@ export function finding(task: ActionPackage) {
     : task.before.snapshot
 }
 
+// Expired evidence never hides a change on its way to the live website.
+function ended(task: ActionPackage | DataWorkPackage) {
+  return task.state === 'declined' || (task.state === 'expired' && task.agentWork?.lane !== 'live')
+}
+
 function lane({ task, run }: Item): Lane {
-  if (task?.state === 'expired' || task?.state === 'declined') return 'done'
+  if (task && ended(task)) return 'done'
   // Agent work names its own column. A deferred task stays out of the plan.
   if (task?.agentWork) return task.agentWork.lane
   if (task?.kind === 'search' && task.state === 'improved') return 'done'
@@ -42,17 +48,19 @@ function lane({ task, run }: Item): Lane {
 }
 
 export function dataLane(task: DataWorkPackage): Lane {
-  if (task.agentWork && task.state !== 'expired' && task.state !== 'declined') return task.agentWork.lane
-  if (task.state === 'expired' || task.state === 'declined' || task.state === 'improved') return 'done'
+  if (ended(task)) return 'done'
+  if (task.agentWork) return task.agentWork.lane
+  if (task.state === 'improved') return 'done'
   return task.state === 'waiting' ? 'planned' : 'review'
 }
 
 // Dashboard operations arrive newest first. Show each task once, even after several rechecks.
 export function workPlan(tasks: ActionPackage[], operations: Operation[], now = Date.now()) {
-  const groups: Record<Lane, Item[]> = { review: [], planned: [], working: [], done: [] }
+  const groups: Record<Lane, Item[]> = { review: [], planned: [], working: [], live: [], done: [] }
   const packages = new Set(tasks.map((task) => task.packageId))
   for (const task of tasks) {
-    if ((task.agentWork?.deferredUntil ?? 0) > now) continue
+    const work = task.agentWork
+    if (work?.lane !== 'live' && (work?.deferredUntil ?? 0) > now) continue
     const run = operations.find(
       (job) => job.packageId === task.packageId && job.workspaceId === task.workspaceId,
     )
@@ -63,6 +71,11 @@ export function workPlan(tasks: ActionPackage[], operations: Operation[], now = 
     if (!run.packageId || !packages.has(run.packageId)) groups[lane({ run })].push({ run })
   }
   return groups
+}
+
+// What waits for this person comes first, then what waits for somebody else.
+export function liveRank(change: RepositoryPublications['publications'][number] | undefined) {
+  return change?.canApprove ? 0 : change?.waitsForPerson ? 1 : 2
 }
 
 // Who asked for the work. Agent work carries it, older packages name their source.
@@ -134,10 +147,6 @@ export function monthlyWork(tasks: ActionPackage[], now: number) {
     ).length,
   }))
 }
-
-// Suggested monthly budget of a new agent in EUR cents. Not decided yet, so the
-// person enters it when setting up or adding an agent and the field starts empty.
-export const suggestedBudgetCents: number | null = null
 
 // Joins the agent work of the board into the packages by package ID.
 export function withAgentWork<T extends ActionPackage | DataWorkPackage>(

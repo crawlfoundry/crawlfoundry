@@ -3,6 +3,7 @@ import type { Dashboard } from '@crawlfoundry/contracts/audit'
 import { Signal, type Version } from '@crawlfoundry/contracts/access'
 import { api, RequestError } from './api.ts'
 import { keepAuthorizedDrafts } from './draft.ts'
+import { chosenLocale, loadLanguage } from './language.ts'
 
 type LiveState =
   | { phase: 'loading' | 'login' | 'error'; error?: unknown; generation: number }
@@ -25,6 +26,7 @@ export function liveDashboard(queries: QueryClient) {
   let connected = false
   let authorization: string | undefined
   let requiredOrgRevision: string | undefined
+  let holds = 0
   // A rejected feature read first re-reads the session once; only the session
   // read itself or a repeated rejection shows the login.
   let recheckedAt = 0
@@ -86,23 +88,58 @@ export function liveDashboard(queries: QueryClient) {
     clear('error', error)
     if (!(error instanceof RequestError && error.code === 'update')) startFallback()
   }
+  const held = () => holds > 0 && state.phase === 'ready'
   // Spread ordinary data refreshes across tabs. Access changes, writes and
   // focus checks always bypass the timer. A second hint never resets it.
   function schedule() {
     if (scheduled === undefined)
-      scheduled = window.setTimeout(refresh, 25 + Math.floor(Math.random() * 225))
+      scheduled = window.setTimeout(refresh, held() ? 5000 : 25 + Math.floor(Math.random() * 225))
+  }
+  // A command of many requests changes the site with each of them. The page behind it
+  // would reload every time and slow the command down, so it follows at a calmer pace.
+  async function hold<T>(send: () => Promise<T>) {
+    holds++
+    try {
+      return await send()
+    } finally {
+      holds--
+      if (!holds && scheduled !== undefined) {
+        window.clearTimeout(scheduled)
+        scheduled = undefined
+        schedule()
+      }
+    }
+  }
+  // Stop delayed reads before refreshing the dashboard. A module may
+  // have been disabled without changing membership or session.
+  function cancelOutdated() {
+    queries
+      .cancelQueries({
+        predicate: ({ queryKey: key }) =>
+          key[0] === 'feature' &&
+          typeof key[2] === 'string' &&
+          typeof key[4] === 'number' &&
+          key[4] < (latest.get(key[2]) ?? -1),
+      })
+      .catch(() => undefined)
   }
   function refresh() {
     window.clearTimeout(scheduled)
     scheduled = undefined
     if (!active || document.hidden) return
+    cancelOutdated()
     reading = true
     const serial = ++sequence
     const expected = generation
     queries
       .fetchQuery({
         queryKey: ['dashboard', generation, serial],
-        queryFn: ({ signal }) => api.dashboard(signal),
+        queryFn: async ({ signal }) => {
+          const data = await api.dashboard(signal)
+          // Without its file the page stays in the language it already shows.
+          await loadLanguage(chosenLocale(data)).catch(() => undefined)
+          return data
+        },
         retry: false,
         gcTime: 0,
       })
@@ -179,19 +216,11 @@ export function liveDashboard(queries: QueryClient) {
         state.data.orgRevision !== notice.orgRevision ||
         recheckWorker
       ) {
-        // Stop delayed reads before refreshing the dashboard. A module may
-        // have been disabled without changing membership or session.
-        queries
-          .cancelQueries({
-            predicate: ({ queryKey: key }) =>
-              key[0] === 'feature' &&
-              notice.versions.some(
-                (v) => v.workspaceId === key[2] && typeof key[4] === 'number' && key[4] < v.revision,
-              ),
-          })
-          .catch(() => undefined)
         for (const v of notice.versions)
           latest.set(v.workspaceId, Math.max(v.revision, latest.get(v.workspaceId) ?? -1))
+        // On hold the next refresh is seconds away. A read stopped now would leave its
+        // part of the page empty until then, so the refresh stops it instead.
+        if (!held()) cancelOutdated()
         // An in-flight read may already include the new result. Validate
         // all advertised revisions before committing it to the screen.
         if (reading && recheckWorker) refresh()
@@ -220,7 +249,9 @@ export function liveDashboard(queries: QueryClient) {
   // Leaving the page drops everything. A hidden tab only pauses the stream
   // and keeps the screen, so a background tab never falls back to the start
   // screen and simply re-validates when it is shown again.
-  function hidden() {
+  function hidden(event: Event) {
+    // A page the browser discards needs no cleaning. One kept for the back button does.
+    if (event instanceof PageTransitionEvent && !event.persisted) return
     document.documentElement.dataset.hidden = 'true'
     clear('loading')
   }
@@ -265,6 +296,6 @@ export function liveDashboard(queries: QueryClient) {
       }
     }
   }
-  return { getSnapshot: () => state, subscribe, refresh, restart, fail }
+  return { getSnapshot: () => state, subscribe, refresh, hold, restart, fail }
 }
 export type Feed = ReturnType<typeof liveDashboard>

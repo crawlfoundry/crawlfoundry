@@ -35,10 +35,17 @@ export const pathTable = [
   '/new',
   '/account',
   '/account/$section',
+  '/admin',
+  '/admin/$section',
+  '/admin/users/$user',
+  // Former address of the admin area. It still opens and is rewritten to /admin.
   '/operator',
   '/operator/$section',
   '/invite',
+  '/reset',
+  '/email',
   '/oauth/consent',
+  '/connect/$request',
   '/tools',
   '/tools/$tool',
   '/o/$org',
@@ -52,6 +59,7 @@ export const pathTable = [
   '/o/$org/jobs',
   '/o/$org/jobs/$n',
   '/o/$org/schedules',
+  '/o/$org/checks/$n',
   '/o/$org/w/$ws',
   '/o/$org/w/$ws/overview/$tab',
   '/o/$org/w/$ws/audit',
@@ -98,7 +106,12 @@ export const pathTable = [
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const digits = /^[1-9]\d{0,9}$/
+// /o/<organization>/checks/17
+const isCheck = (parts: readonly string[]) =>
+  parts.length === 4 && parts[2] === 'checks' && digits.test(parts[3] ?? '')
 const word = /^[a-z][a-z0-9-]{0,39}$/
+// The opaque id of an account, as the sign-in creates it.
+const person = /^[A-Za-z0-9_-]{1,64}$/
 // A host of the competitor pool in a duel address.
 const host =
   /^(?=.{1,253}$)[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/
@@ -109,7 +122,10 @@ type Personal =
   | '/organisation/neu'
   | '/betreiber'
   | '/einladung'
+  | '/passwort'
+  | '/adresse'
   | '/oauth/authorize'
+  | '/verbinden'
   | '/konto'
   | '/tools'
 type OrgRoute =
@@ -188,6 +204,8 @@ const actionViews = words({
 // Query names in English. Values keep their internal form.
 const queryNames = words({
   zeit: 'period',
+  kunde: 'client',
+  liste: 'sites',
   quelle: 'source',
   ansicht: 'view',
   s: 'section',
@@ -378,13 +396,18 @@ export function toPath(
     if (section && word.test(section)) parts.push(section)
     else if (section) rest.s = section
   } else {
-    parts = personalParts(route, rest, take)
+    parts = personalParts(route, rest, take, book)
   }
   const query = encodeQuery(route, rest, book, scope, (kind, ws, id) => number(kind, ws, id))
   return { href: '/' + parts.join('/') + query, missing }
 }
 
-function personalParts(route: Personal, rest: Bag, take: (key: keyof Search) => string | undefined) {
+function personalParts(
+  route: Personal,
+  rest: Bag,
+  take: (key: keyof Search) => string | undefined,
+  book: AddressBook,
+) {
   switch (route) {
     case '/':
     case '/dashboard': {
@@ -399,17 +422,49 @@ function personalParts(route: Personal, rest: Bag, take: (key: keyof Search) => 
       return ['new']
     case '/einladung':
       return ['invite']
+    case '/passwort':
+      return ['reset']
+    case '/adresse':
+      return ['email']
     case '/oauth/authorize':
       return ['oauth', 'consent']
-    case '/konto':
+    case '/verbinden': {
+      const request = take('entry')
+      return request && uuid.test(request) ? ['connect', request] : []
+    }
     case '/betreiber': {
+      // Any other section belonged to the former settings and opens the overview.
       const section = take('s')
-      const base = route === '/konto' ? 'account' : 'operator'
-      if (section && word.test(section)) return [base, section]
+      if (section === 'users') {
+        const user = text(rest.entry)
+        if (!user || !person.test(user)) return ['admin', 'users']
+        delete rest.entry
+        return ['admin', 'users', '~' + user]
+      }
+      return section === 'providers' ||
+        section === 'connect' ||
+        section === 'payments' ||
+        section === 'system' ||
+        section === 'organizations'
+        ? ['admin', section]
+        : ['admin']
+    }
+    case '/konto': {
+      const section = take('s')
+      if (section && word.test(section)) return ['account', section]
       if (section) rest.s = section
-      return [base]
+      return ['account']
     }
     case '/tools': {
+      // A check belongs to the organization that paid it, so its address names it.
+      const team = text(rest.org)
+      const slug = team && book.orgSlug(team)
+      if (rest.check && slug) {
+        const check = take('check')
+        delete rest.org
+        delete rest.tool
+        return ['o', slug, 'checks', String(check)]
+      }
       const tool = take('tool')
       return tool ? ['tools', tool] : ['tools']
     }
@@ -593,6 +648,17 @@ function encodeQuery(
 export type Decoded = { route: Route; search: Search }
 export type Reading = { state?: Decoded; missing: Need[]; moved?: { org: string; ws?: string } }
 
+// The screen of an address by its form alone, before any slug or number is known.
+export function routeAt(pathname: string): Route | undefined {
+  const all = pathname.split('/').filter(Boolean)
+  const [owner, second, area, detail, ...parts] = all
+  if (owner !== 'o') return personalRoute(owner, second, {})
+  if (area === 'w') return workspaceRoute(parts, {}, '', () => 'any')
+  if (area === 'jobs' || area === 'schedules') return detail ? '/lauf' : '/dashboard'
+  if (isCheck(all)) return '/tools'
+  return '/org'
+}
+
 export function fromPath(pathname: string, params: URLSearchParams, book: AddressBook): Reading {
   const missing: Need[] = []
   let parts: string[]
@@ -650,6 +716,10 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
         search.site = job.workspaceId
         search.job = job.id
         scope = { site: job.workspaceId }
+      } else if (isCheck(parts)) {
+        route = '/tools'
+        search.org = org
+        search.check = parts[3]
       } else if (area === 'jobs' || area === 'schedules') {
         route = '/dashboard'
         search.ansicht = area === 'jobs' ? 'jobs' : 'planned'
@@ -680,7 +750,7 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
       }
     }
   } else {
-    const [first, second, ...more] = parts
+    const [first, second, ...more] = personIn(parts, search)
     if (more.length) return { missing }
     const personal = personalRoute(first, second, search)
     if (!personal) return { missing }
@@ -690,6 +760,13 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
   return { state: { route, search: searchSchema.parse(search) }, missing }
 }
 
+// /admin/users/~<id> is the list of users with one person opened.
+function personIn(parts: string[], search: Bag) {
+  const [area, section, id = '', ...more] = parts
+  if (area !== 'admin' || section !== 'users' || id[0] !== '~' || !person.test(id.slice(1))) return parts
+  search.entry = id.slice(1)
+  return [area, section, ...more]
+}
 function personalRoute(
   first: string | undefined,
   second: string | undefined,
@@ -713,9 +790,21 @@ function personalRoute(
   }
   if (first === 'new' && !second) return '/organisation/neu'
   if (first === 'invite' && !second) return '/einladung'
+  if (first === 'reset' && !second) return '/passwort'
+  if (first === 'email' && !second) return '/adresse'
   if (first === 'oauth' && second === 'consent') return '/oauth/authorize'
-  const owner = { account: '/konto', operator: '/betreiber', tools: '/tools' } as const
-  if (!(first in owner)) return undefined
+  if (first === 'connect') {
+    if (!second || !uuid.test(second)) return undefined
+    search.entry = second.toLowerCase()
+    return '/verbinden'
+  }
+  const owner = {
+    account: '/konto',
+    admin: '/betreiber',
+    operator: '/betreiber',
+    tools: '/tools',
+  } as const
+  if (!Object.hasOwn(owner, first)) return undefined
   if (second) search[first === 'tools' ? 'tool' : 's'] = second
   return owner[first as keyof typeof owner]
 }
@@ -946,6 +1035,16 @@ export function readLegacyHash(hash: string): Legacy | undefined {
   const route = routes.find((r) => r === path)
   if (!route) return { kind: 'view', route: '/dashboard', search: {} }
   return { kind: 'view', route, search: searchSchema.parse(defaultParseSearch('?' + query)) }
+}
+
+// The request of a self-hosted installation that waits for its payer. The page
+// stands alone, so it is read before the views of a session.
+export function connectRequest(pathname: string) {
+  const [, first, second, ...more] = pathname.split('/')
+  const search: Bag = {}
+  return !more.length && first === 'connect' && personalRoute(first, second, search)
+    ? text(search.entry)
+    : undefined
 }
 
 export const currentAddress = () => location.pathname + location.search

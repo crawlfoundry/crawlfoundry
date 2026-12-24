@@ -1,7 +1,7 @@
 # Only the worker can reach the renderer. Never share the fetch socket with it.
 # One browser renders CF_RENDER_TABS pages at once, each in its own context. Without
 # the variable the tab count follows the CPU quota and memory limit below. Keep about
-# 300 MB per tab plus 400 MB and 128 + 48 processes per tab (docs/renderer.md).
+# 300 MB per tab plus 400 MB and 128 + 48 processes per tab (docs/public/renderer.md).
 services:
   renderer:
     image: ${CF_RENDER_IMAGE:?}

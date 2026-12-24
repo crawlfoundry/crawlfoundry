@@ -134,10 +134,12 @@ await test('keyword catalog: looks, figures, smart fields, tags, matrix and move
   assert.equal((await keywordTags(t.app, owner, b)).tags.length, 0)
   await assert.rejects(keywordTags(t.app, other, a), /not_found/)
   await assert.rejects(updateKeywordTag(t.app, owner, b, ratgeber.id, { color: 'red' }), /not_found/)
-  await deleteKeywordTag(t.app, editor, a, saison.tag.id)
+  // The edit level changes tags. Deleting for good belongs to manage.
+  await assert.rejects(deleteKeywordTag(t.app, editor, a, saison.tag.id), /forbidden/)
+  await deleteKeywordTag(t.app, owner, a, saison.tag.id)
   const shop = (await keywordTags(t.app, reader, a)).tags.find((tag) => tag.name === 'shop')
   assert.ok(shop)
-  await deleteKeywordTag(t.app, editor, a, shop.id)
+  await deleteKeywordTag(t.app, owner, a, shop.id)
   assert.equal(
     (await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, tag: 'shop' })).total,
     0,
@@ -408,6 +410,9 @@ await test('keyword database reads research metrics and ranking positions it did
   // Research of another market does not count, the ranking position does.
   assert.equal(row(ranked)?.metrics ?? null, null)
   assert.equal(row(ranked)?.position?.organic, 4)
+  // An absent or single position is already the complete history.
+  assert.deepEqual(row(research)?.history, [])
+  assert.deepEqual(row(ranked)?.history, [row(ranked)?.position])
   // Filters and the "no data" quick filter see the same values.
   const measured = await library(t.app, reader, a, {
     page: 1,

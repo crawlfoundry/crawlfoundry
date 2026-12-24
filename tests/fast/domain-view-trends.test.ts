@@ -16,6 +16,7 @@ const market = {
 const today = '2026-12-21'
 const kind = 'domainReport'
 const document = (report: object) => ({
+  id: 'saved',
   kind,
   body: {
     kind,
@@ -134,6 +135,7 @@ await test('a failed delivery and a zero platform debit do not rule out an exter
 
 await test('daily link counts do not remove monthly authority when daily ranks are absent', () => {
   const link = (report: object) => ({
+    id: 'saved',
     kind: 'linkReport',
     body: { ...document(report).body, kind: 'linkReport' },
   })

@@ -12,7 +12,7 @@ import { keywordWork, openDatabase } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
 import { installationKeywordReview } from '@crawlfoundry/worker/run'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 
@@ -22,7 +22,7 @@ for (const timing of ['missing', 'before settlement', 'stale worker'] as const) 
 }
 
 async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale worker') {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const original = await testDatabase(pg)
   const { owner, org, a, b, customerA, customerB } = await seed(original.urls.migrate, original.epoch)
   const profile = {
@@ -77,19 +77,41 @@ async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale wor
       [a, id, phrases[index], Date.now()],
     )
   const service = keywordOrderService(app, source.rates)
-  const { id, maximumCents, externalUsd, priceVersion } = await service.quote(owner, a, {
+  const monthly = async (client: Client) =>
+    (
+      await client.query<{ reserved: number; consumed: number }>(
+        `SELECT reserved,consumed FROM billing.counter c JOIN billing.budget b ON c.budget=b.id
+         WHERE b.kind='organization' AND b.subject=$1 AND b.unit='cents' AND c."window"='monthly'`,
+        [org],
+      )
+    ).rows
+  const limit = (maximum: number) =>
+    db.query(
+      `UPDATE billing.budget SET maximum=$2 WHERE kind='organization' AND subject=$1
+       AND unit='cents' AND period='monthly'`,
+      [org, maximum],
+    )
+  await limit(1)
+  const { id, maximumCents, externalUsd, priceVersion, availability } = await service.quote(owner, a, {
     kind: 'metrics',
     depth: null,
     targets,
     fresh: true,
   })
-  await service.admit(owner, a, randomUUID(), {
-    id,
-    maximumCents,
-    externalUsd,
-    priceVersion,
-    confirmed: true,
-  })
+  assert.equal(availability?.availableCents, 1)
+  assert.equal(availability?.reason, 'limit')
+  const buy = () =>
+    service.admit(owner, a, randomUUID(), {
+      id,
+      maximumCents,
+      externalUsd,
+      priceVersion,
+      confirmed: true,
+    })
+  await assert.rejects(buy(), { code: 'limit_reached' })
+  await limit(2)
+  await buy()
+  assert.deepEqual(await monthly(db), [{ reserved: 2, consumed: 0 }])
   const job = { v: 1 as const, id, workspaceId: a, organizationId: org }
   assert.equal(await processKeywordOrder(worker, job, source), 'acceptance_unknown')
   await db.query('DELETE FROM auth.session WHERE id=$1', [owner.sessionId])
@@ -164,6 +186,7 @@ async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale wor
     debited: false,
   }
   assert.deepEqual(await summary(), [unknown])
+  assert.deepEqual(await monthly(admin), [{ reserved: 0, consumed: 2 }])
   for (const change of [{ grantId: randomUUID() }, { login: 'other@example.org' }, { workspaceId: b }]) {
     const wrong = sourceFor(change)
     assert.ok(wrong)
@@ -221,6 +244,7 @@ async function checkInvoice(timing: 'missing' | 'before settlement' | 'stale wor
   assert.equal(await reconcileKeywordReceipt(resumed, pricesChanged), false)
   assert.deepEqual(paths, ['/v3/appendix/user_data', request, lookup, lookup, lookup])
   assert.deepEqual(await summary(), [{ ...unknown, state: 'failed', usd: '0.01', consumed: 1 }])
+  assert.deepEqual(await monthly(admin), [{ reserved: 0, consumed: 1 }])
   const stored = await admin.query<{ proof: string }>(
     'SELECT receipt::text AS proof FROM jobs.keyword_order WHERE id=$1',
     [id],

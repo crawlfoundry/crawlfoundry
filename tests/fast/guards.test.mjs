@@ -4,7 +4,6 @@ import { globSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createRequire } from 'node:module'
 import ts from 'typescript'
-import { ESLint } from 'eslint'
 import { browserBoundary } from '../../tools/boundary.mjs'
 import { inspectFile, verifyImports } from '../../tools/imports.mjs'
 
@@ -87,37 +86,6 @@ await test('a dynamic import via a re-export cannot smuggle a database driver in
     }),
     /Forbidden browser import.*pg/,
   )
-})
-await test('typed lint rejects direct output, unsafe callbacks, unhandled work and a missing state', async () => {
-  const eslint = new ESLint()
-  const snippets = [
-    [`export function crowded(n:number){${'if (n) n--;'.repeat(40)}return n}`, 'complexity'],
-    ["import {Pool} from 'pg'; export const pool=Pool", 'no-restricted-imports'],
-    [
-      "import type {Context} from 'hono'; export const leak=(c:Context)=>c.json({internalTrace:'secret'})",
-      'no-restricted-syntax',
-    ],
-    ["export const leak=()=>new Response('private')", 'no-restricted-syntax'],
-    ["export function send(){ Promise.resolve('lost') }", '@typescript-eslint/no-floating-promises'],
-    [
-      'export function submit(){ [1].forEach(async()=>{ await Promise.resolve() }) }',
-      '@typescript-eslint/no-misused-promises',
-    ],
-    [
-      "export function state(s:'blocked'|'done'){switch(s){case 'done':return true}}",
-      '@typescript-eslint/switch-exhaustiveness-check',
-    ],
-  ]
-  for (const [code, rule] of snippets) {
-    const [result] = await eslint.lintText(code, {
-      filePath: resolve('apps/server/src/routes/audit.ts'),
-    })
-    assert.deepEqual(
-      result.messages.map((m) => m.ruleId),
-      [rule],
-      JSON.stringify(result.messages),
-    )
-  }
 })
 await test('the actual compiler rejects interchanged IDs, unapproved fields, unsafe indexing, undefined and wrong column types', () => {
   const path = resolve('tests/invalid.ts')

@@ -33,7 +33,13 @@ export async function buyAnalysis(
   client: Pick<Page['client'], 'quoteMarket' | 'buyMarket'>,
   active: () => boolean,
   quiet?: QuietPurchase,
-): Promise<{ ordered: Line[]; blocked?: PurchaseBlock; declined?: boolean }> {
+): Promise<{
+  ordered: Line[]
+  blocked?: PurchaseBlock
+  declined?: boolean
+  // The total that did not fit and the smallest rest of every limit.
+  short?: { needed: number; available: number }
+}> {
   const changed = { ordered: [], blocked: 'changed' as const }
   if (
     !prices.canBuy ||
@@ -67,6 +73,7 @@ export async function buyAnalysis(
       if (error instanceof RequestError) {
         if (error.code === 'quotes_open' || error.code === 'limit_reached')
           return { ordered: [], blocked: 'offers' }
+        if (error.code === 'spending_limit') return { ordered: [], blocked: 'spending' }
         if (error.code === 'conflict' || error.code === 'proxy') return changed
       }
       throw error
@@ -74,9 +81,20 @@ export async function buyAnalysis(
   }
   const review = reviewOffers(offers)
   if (review.invalid) return changed
-  const { outcome, running, declined } = await buyTracked(review, active, client.buyMarket, quiet)
+  const { outcome, running, declined } = await buyTracked(
+    review,
+    active,
+    client.buyMarket,
+    'competitors',
+    quiet,
+  )
   return {
     ordered: lines.filter((_, i) => offers[i]!.quote.documentId || running.has(offers[i]!.quote.id)),
+    ...(outcome === 'budget' &&
+      review.short &&
+      review.availableCents !== null && {
+        short: { needed: review.maximumCents, available: review.availableCents },
+      }),
     ...(declined ? { declined } : outcome !== 'done' && { blocked: outcome }),
   }
 }

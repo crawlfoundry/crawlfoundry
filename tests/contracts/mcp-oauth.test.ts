@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client'
 import { Client as PgClient } from 'pg'
 import { z } from 'zod'
-import { WebsiteContext } from '@crawlfoundry/contracts/reader'
+import { WebsiteContext, WorkspaceBinding } from '@crawlfoundry/contracts/reader'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import {
   AuthorizationServerMetadata,
@@ -388,9 +388,13 @@ await test('MCP OAuth 2.1 end-to-end flow, PKCE, refresh rotation, reuse revocat
       try {
         const listed = await mcpClient.listTools()
         assert.ok(listed.tools.some((tool) => tool.name === 'audit_summary'))
+        const binding = WorkspaceBinding.parse(
+          (await mcpClient.callTool({ name: 'workspace_binding' })).structuredContent,
+        )
+        assert.deepEqual(binding, { workspaceId: a, domain: 'garten.example' })
         const called = await mcpClient.callTool({
           name: 'website_context',
-          arguments: { workspaceId: a },
+          arguments: { workspaceId: binding.workspaceId },
         })
         assert.equal(WebsiteContext.parse(called.structuredContent).workspaceId, a)
         const crossSiteMcp = await mcpClient.callTool({

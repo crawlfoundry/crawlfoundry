@@ -6,6 +6,7 @@ import {
   AddInstruction,
   AssignTask,
   ApproveTask,
+  ChangeImpact,
   ImpactView,
   RemoveTask,
   ReviewTask,
@@ -14,12 +15,15 @@ import {
   SetSiteCap,
   SiteCap,
   StartTask,
+  StopResult,
   TaskAssigned,
+  TaskAssignmentOptions,
   TaskDetail,
+  TaskImpact,
 } from '@crawlfoundry/contracts/agents'
 import { Fault } from '@crawlfoundry/core'
 import { setSiteCap } from '@crawlfoundry/core/agents'
-import { agentImpact } from '@crawlfoundry/core/agent-impact'
+import { agentImpact, changeTaskImpact, taskImpact } from '@crawlfoundry/core/agent-impact'
 import {
   IssueProposer,
   InstructionRequest,
@@ -43,6 +47,8 @@ import {
   reviewTask,
   revokeProposer,
   startTask,
+  stopTask,
+  taskAssignmentOptions,
   taskBoard,
   taskDetail,
 } from '@crawlfoundry/core/tasks'
@@ -119,6 +125,20 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
           )
         },
       )
+      // Stops the agent before its next model call. Used work is paid.
+      .post('/tasks/:packageId/stop', async (c) =>
+        respond(
+          c,
+          StopResult,
+          await stopTask(
+            db,
+            await session(c.req.raw),
+            site(c.req.param('workspaceId')),
+            task(c.req.param('packageId')),
+          ),
+          200,
+        ),
+      )
       // {quote: true} returns the cap, {maximumCents, key} wakes the agent.
       .post(
         '/tasks/:packageId/start',
@@ -140,6 +160,19 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
             200,
           )
         },
+      )
+      .get('/tasks/:packageId/assignment', async (c) =>
+        respond(
+          c,
+          TaskAssignmentOptions,
+          await taskAssignmentOptions(
+            db,
+            await session(c.req.raw),
+            site(c.req.param('workspaceId')),
+            task(c.req.param('packageId')),
+          ),
+          200,
+        ),
       )
       .post(
         '/tasks/:packageId/assignment',
@@ -241,6 +274,38 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
           await agentImpact(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
           200,
         ),
+      )
+      // What one task brought. PUT confirms its pages, takes the change back or
+      // reports it live again. Repeating a request changes nothing.
+      .get('/tasks/:packageId/impact', async (c) =>
+        respond(
+          c,
+          TaskImpact,
+          await taskImpact(
+            db,
+            await session(c.req.raw),
+            site(c.req.param('workspaceId')),
+            task(c.req.param('packageId')),
+          ),
+          200,
+        ),
+      )
+      .put(
+        '/tasks/:packageId/impact',
+        validator('json', (raw) => input(ChangeImpact, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskImpact,
+            await changeTaskImpact(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
       )
       // Monthly agent cap of the website. Null removes it. Managers only.
       .put(

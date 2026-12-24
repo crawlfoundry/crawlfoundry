@@ -2,6 +2,15 @@ import { z } from 'zod'
 import { Market, Phrase, Statistics, normalize } from './keywords.ts'
 import { OrderId } from './keyword-orders.ts'
 import { DecimalAmount } from './order-money.ts'
+import {
+  AgentName,
+  AgentRole,
+  AgentType,
+  EvidenceKind,
+  ModelName,
+  WorkType,
+  agentLimits,
+} from './agents.ts'
 
 const id = z.uuid().toLowerCase()
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
@@ -52,6 +61,67 @@ export const MetricsRequest = Market.pick({ language: true, market: true }).exte
     .refine((xs) => new Set(xs.map(normalize)).size === xs.length),
 })
 export type MetricsRequest = z.infer<typeof MetricsRequest>
+
+// One agent run is one order. The relay owns the system prompt and the tool
+// list. A caller names a catalogue agent and sends the conversation, never a
+// provider, a tool definition or a system message. This is no model API.
+export const ConnectAgentProfile = z.strictObject({
+  model: ModelName,
+  // Names the price this run was ordered at. The relay never takes a price from
+  // here, it only checks that it sells at the same one.
+  priceHash: hash,
+  playbookVersion: z.string().min(1).max(100),
+  role: AgentRole,
+  type: AgentType,
+  name: AgentName.nullable(),
+  instructions: z.string().max(agentLimits.instructions),
+  workTypes: z.array(WorkType).max(agentLimits.workTypes),
+  evidence: z.array(EvidenceKind).max(EvidenceKind.options.length),
+  knowledge: z.boolean(),
+  // Company knowledge of the website. Only names tools the relay already has.
+  company: z.boolean(),
+})
+export type ConnectAgentProfile = z.infer<typeof ConnectAgentProfile>
+const toolCalls = z
+  .array(
+    z.strictObject({
+      id: z.string().min(1).max(200),
+      name: z.string().max(200),
+      arguments: z.string().max(200_000),
+    }),
+  )
+  .max(32)
+const content = z.string().max(200_000)
+export const connectAgentBytes = 2_097_152
+const AgentMessage = z.discriminatedUnion('role', [
+  z.strictObject({ role: z.literal('user'), content }),
+  z.strictObject({ role: z.literal('assistant'), content, toolCalls }),
+  z.strictObject({ role: z.literal('tool'), toolCallId: z.string().min(1).max(200), content }),
+])
+const agentRound = z.int().min(1).max(30)
+export const ConnectAgentCall = z.discriminatedUnion('action', [
+  z.strictObject({
+    action: z.literal('agent-open'),
+    operation: id,
+    maximumCents: cents,
+    priceVersion: version,
+    profile: ConnectAgentProfile,
+  }),
+  z.strictObject({
+    action: z.literal('agent-turn'),
+    operation: id,
+    round: agentRound,
+    profile: ConnectAgentProfile,
+    messages: z
+      .array(AgentMessage)
+      .min(1)
+      .max(400)
+      .refine((list) => list[0]?.role === 'user' && list.every((m, i) => i === 0 || m.role !== 'user')),
+  }),
+  z.strictObject({ action: z.literal('agent-status'), operation: id, round: agentRound }),
+  z.strictObject({ action: z.literal('agent-close'), operation: id }),
+])
+export type ConnectAgentCall = z.infer<typeof ConnectAgentCall>
 export const ConnectCall = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('redeem'), terms: Consent }),
   z.strictObject({ action: z.literal('rotate'), next: hash }),
@@ -61,6 +131,7 @@ export const ConnectCall = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('keyword-access') }),
   z.strictObject({ action: z.literal('status'), operation: OrderId }),
   MetricsRequest,
+  ...ConnectAgentCall.options,
 ])
 export type ConnectCall = z.infer<typeof ConnectCall>
 export const RelayRequest = z.strictObject({
@@ -85,6 +156,41 @@ export const ConnectProof = z.strictObject({
   supplierTask: z.guid().optional(),
 })
 export type ConnectProof = z.infer<typeof ConnectProof>
+// A run that ends without proven model cost is not charged.
+export const ConnectAgentReceipt = ConnectProof.extend({
+  rounds: z.int().min(0).max(30),
+  inputTokens: z.int().nonnegative(),
+  outputTokens: z.int().nonnegative(),
+})
+export type ConnectAgentReceipt = z.infer<typeof ConnectAgentReceipt>
+export const ConnectAgentReply = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('agent-unknown') }),
+  z.strictObject({ kind: z.literal('agent-closed'), receipt: ConnectAgentReceipt }),
+  z.strictObject({
+    kind: z.literal('agent-open'),
+    operation: id,
+    maximumCents: cents,
+    spentCents: z.int().min(0).max(500),
+    spentUsd: DecimalAmount,
+    closesAt: instant,
+    rounds: z.int().min(0).max(30),
+    turn: z
+      .strictObject({
+        round: agentRound,
+        state: z.enum(['sent', 'ready', 'failed', 'lost', 'budget']),
+        reply: z
+          .strictObject({
+            text: z.string(),
+            toolCalls,
+            inputTokens: z.int().nonnegative(),
+            outputTokens: z.int().nonnegative(),
+          })
+          .nullable(),
+      })
+      .nullable(),
+  }),
+])
+export type ConnectAgentReply = z.infer<typeof ConnectAgentReply>
 export const Values = z
   .array(Statistics.extend({ observedAt: instant.optional() }).nullable())
   .min(1)
@@ -107,6 +213,7 @@ export const ConnectReply = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('revoked') }),
   z.strictObject({ kind: z.literal('pending') }),
   z.strictObject({ kind: z.literal('settled'), receipt: ConnectProof, values: Values.nullable() }),
+  ...ConnectAgentReply.options,
 ])
 export type ConnectReply = z.infer<typeof ConnectReply>
 export const ConnectEnvelope = z.strictObject({

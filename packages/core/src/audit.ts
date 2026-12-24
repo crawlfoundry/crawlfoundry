@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { setTimeout as delay } from 'node:timers/promises'
 import { OperationId, Signal, WorkspaceId, Cents } from '@crawlfoundry/contracts/access'
+import { WorkspaceBinding } from '@crawlfoundry/contracts/reader'
 import { HttpsOrigin, PreviewOrigin, PublicHttpsOrigin } from '@crawlfoundry/contracts/fetch'
 import {
   Accepted,
@@ -21,6 +22,7 @@ import {
   SiteCrawl,
   SiteCrawlStatus,
   auditPageLimit,
+  ownedPageLimit,
   exportPageLimit,
   unverifiedPageLimit,
 } from '@crawlfoundry/contracts/audit'
@@ -37,11 +39,13 @@ import {
   type Database,
   type Principal,
   type Scope,
+  type Tx,
 } from '@crawlfoundry/database'
 import { analyzeExport } from './import.ts'
-import { crawlCents, labCents, renderablePages } from './crawl-price.ts'
+import { confirmedOffer, priceCrawl, type CrawlConfirmation } from './crawl-price.ts'
 import { selected } from './evidence.ts'
 import { digest, Fault, resolveScope, workspaceCommand, workspaceQuery } from './access.ts'
+import { limitCode } from './spending.ts'
 
 export function getAuditSummary(db: Database, actor: Principal, target: AuditInput) {
   const input = AuditInput.parse(target)
@@ -124,7 +128,11 @@ export async function jobsPage(db: Database, actor: Principal, input: JobQuery) 
   return resultPage
 }
 
-export function orgVersions({ directory, appearance }: Awaited<ReturnType<typeof sessionScope>>) {
+export function orgVersions({
+  directory,
+  appearance,
+  balanceHidden,
+}: Awaited<ReturnType<typeof sessionScope>>) {
   return {
     orgAccess: digest(
       JSON.stringify([
@@ -138,6 +146,7 @@ export function orgVersions({ directory, appearance }: Awaited<ReturnType<typeof
     orgRevision: digest(
       JSON.stringify([
         appearance?.version,
+        balanceHidden,
         directory.organizations.map((o) => [o.organizationId, o.revision, o.name, o.solo]),
       ]),
     ),
@@ -148,23 +157,28 @@ export async function dashboard(db: Database, actor: Principal) {
   const result = await db.read(actor, async (tx) => {
     const sites = []
     const snapshot = await sessionScope(tx)
-    const { directory, scopes, appearance } = snapshot
+    const { directory, scopes, appearance, balanceHidden } = snapshot
     for (const scope of scopes) {
       await bind(tx, scope, 'read')
-      sites.push(await auditQueries.overview(tx, scope))
+      const view = await auditQueries.overview(tx, scope)
+      sites.push({
+        ...view,
+        ...(view.crawlPriceVersion && renderingEnabled() && { crawlRendering: true }),
+      })
     }
     return Dashboard.parse({
       identity: { subject: actor.subject, name: actor.name, session: digest(actor.sessionId) },
       sites,
       directory,
       ...(appearance && { appearance }),
+      ...(balanceHidden && { balanceHidden }),
       ...orgVersions(snapshot),
       view: currentView(scopes),
     })
   })
   // A slow read may have waited while access was revoked. Recheck outside
   // the snapshot. A newer result is delivered by the revision channel.
-  const current = await db.read(actor, sessionScope)
+  const current = await db.read(actor, (tx) => sessionScope(tx, 'revisions'))
   if (
     orgVersions(current).orgAccess !== result.orgAccess ||
     current.scopes.length !== result.sites.length ||
@@ -178,7 +192,7 @@ export async function dashboard(db: Database, actor: Principal) {
 export function signal(db: Database, actor: Principal) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
   return db.read(actor, async (tx) => {
-    const snapshot = await sessionScope(tx)
+    const snapshot = await sessionScope(tx, 'revisions')
     const { scopes } = snapshot
     const versions = scopes.map((s) => ({
       workspaceId: s.site,
@@ -193,18 +207,30 @@ export function signal(db: Database, actor: Principal) {
     })
   })
 }
-export function readerAccess(db: Database, actor: Principal) {
+
+// A reader grant identifies exactly one site, even when its owner manages several.
+function readGrant<T>(db: Database, actor: Principal, read: (tx: Tx, site: Scope) => T | Promise<T>) {
   if (actor.kind !== 'mcp' && actor.kind !== 'api') throw new Fault('forbidden')
   return db.read(actor, async (tx) => {
-    const [target] = await listScopes(tx)
-    if (!target) throw new Fault('forbidden')
+    const [target, ...others] = await listScopes(tx)
+    if (!target || others.length || !target.binding.startsWith('grant:')) throw new Fault('forbidden')
     await bind(tx, target, 'read')
-    return {
-      workspaceId: target.site,
-      market: (await marketReader.kinds(tx, target)).length > 0,
-      measurements: await measurementReader.features(tx, target),
-    }
+    return read(tx, target)
   })
+}
+
+export function workspaceBinding(db: Database, actor: Principal) {
+  return readGrant(db, actor, (_, scope) =>
+    WorkspaceBinding.parse({ workspaceId: scope.site, domain: scope.domain }),
+  )
+}
+
+export function readerAccess(db: Database, actor: Principal) {
+  return readGrant(db, actor, async (tx, target) => ({
+    workspaceId: target.site,
+    market: (await marketReader.kinds(tx, target)).length > 0,
+    measurements: await measurementReader.features(tx, target),
+  }))
 }
 export async function requireGrant(db: Database, actor: Principal) {
   return (await readerAccess(db, actor)).workspaceId
@@ -221,8 +247,14 @@ function accepted(workspaceId: WorkspaceId, operationId: OperationId): Accepted 
 
 const renderingEnabled = () => process.env.CF_RENDER_ENABLED === '1'
 
-function fingerprint(workspaceId: WorkspaceId, input: AuditJobInput, consent: Consent, files?: string) {
-  return digest(JSON.stringify({ workspaceId, input, consent, files }))
+function fingerprint(
+  workspaceId: WorkspaceId,
+  input: AuditJobInput,
+  consent: Consent,
+  files?: string,
+  seen: CrawlConfirmation = {},
+) {
+  return digest(JSON.stringify({ workspaceId, input, consent, files, offer: confirmedOffer(seen) }))
 }
 function validateOrigin(
   input: AuditJobInput,
@@ -235,7 +267,7 @@ function validateOrigin(
     input.mode !== (approved ? 'http' : offline ? 'export' : origin ? 'http' : 'sample') ||
     (approved && (!offline || origin)) ||
     // A confirmed owner check allows large crawls. Exports keep their file bound.
-    input.pageLimit > (approved ? auditPageLimit : offline ? exportPageLimit : unverifiedPageLimit) ||
+    input.pageLimit > (approved ? ownedPageLimit : offline ? exportPageLimit : unverifiedPageLimit) ||
     ((origin || offline) && price !== 0)
   )
     throw new Fault('invalid_request')
@@ -261,11 +293,10 @@ async function admit(
     result: Awaited<ReturnType<typeof analyzeExport>>
   },
   publicProof?: { lease: string; hash: string; access: string; subdomains?: true },
-  // Absent accepts the current version. Null confirms a free crawl only.
-  seenVersion?: number | null,
+  seen: CrawlConfirmation = {},
 ) {
   if ((input.mode === 'export') !== !!imported) throw new Fault('invalid_request')
-  const hash = fingerprint(id, input, consent, imported?.hash ?? publicProof?.hash)
+  const hash = fingerprint(id, input, consent, imported?.hash ?? publicProof?.hash, seen)
   function recheckAccess(scope: Scope, current: Scope) {
     if (current.org !== scope.org || current.binding !== scope.binding || current.stamp !== scope.stamp)
       throw new Fault('forbidden')
@@ -274,6 +305,7 @@ async function admit(
     if (publicProof && current.stamp !== publicProof.access) throw new Fault('forbidden')
   }
 
+  let refusal: Awaited<ReturnType<typeof limitCode>> = 'limit_reached'
   const operationId = await workspaceCommand(db, actor, id, async (tx, scope, queue) => {
     const existing = await admissions.lockRequest(tx, scope, key, hash)
     const current = await resolveScope(tx, id, 'start')
@@ -284,38 +316,27 @@ async function admit(
     if ((input.sitemap || input.scope || input.assets) && !publicProof) throw new Fault('unavailable')
     if (input.render && (!publicProof || !renderingEnabled())) throw new Fault('unavailable')
     const state = await admissions.lockResources(tx, current, clock)
+    if (input.pageLimit > auditPageLimit && (db.serviceMode !== 'selfhost' || state.compute))
+      throw new Fault('forbidden')
     validateOrigin(input, await evidence.origin(tx, current), current.domain, state.price, !!publicProof)
     if (input.packageId) selected(await evidence.eligible(tx, current, input.packageId))
     if (state.priceVersion !== consent.priceVersion || state.price > consent.maximum)
       throw new Fault('conflict')
-    // A crawl of our own computing reserves its binding maximum (compute_price.sql).
-    const compute =
-      state.compute && input.mode === 'http'
-        ? {
-            version: state.compute.version,
-            maximumCents: crawlCents(
-              state.compute,
-              input.pageLimit,
-              renderablePages(input, renderingEnabled()),
-            ),
-            // The Lighthouse sample is measured after publication and reserved
-            // then. It is part of the confirmed maximum and of the balance check.
-            labCents: labCents(
-              state.compute,
-              Math.min(input.pageLimit, await auditPerformance.labPages(tx, current)),
-            ),
-          }
-        : undefined
-    if (seenVersion !== undefined && seenVersion !== (compute?.version ?? null))
-      throw new Fault('conflict')
+    const rates = input.mode === 'http' ? state.compute : null
+    if (seen.priceVersion === null && state.price > 0) throw new Fault('conflict')
+    const compute = priceCrawl(
+      rates,
+      input,
+      renderingEnabled(),
+      rates ? await auditPerformance.labPages(tx, current) : 0,
+      seen,
+    )
     const now = clock()
     if (Math.floor(now / 86400000) !== state.day) throw new Fault('unavailable')
     const total = state.price + (compute?.maximumCents ?? 0)
     const needed = { cents: total, jobs: 1, pages: input.pageLimit }
-    if (
-      state.available < total + (compute?.labCents ?? 0) ||
-      state.limits.some((l) => l.remaining < needed[l.unit])
-    ) {
+    if (state.available < total || state.limits.some((l) => l.remaining < needed[l.unit])) {
+      refusal = await limitCode(tx, total)
       await admissions.decline(tx, current, key)
       return null
     }
@@ -329,7 +350,7 @@ async function admit(
     if (publicProof?.subdomains) await admissions.includeSubdomains(tx, operationId)
     return operationId
   })
-  if (!operationId) throw new Fault('limit_reached')
+  if (!operationId) throw new Fault(refusal)
   return accepted(id, operationId)
 }
 
@@ -364,12 +385,15 @@ export async function startPublicAudit(
   const request = RequestKey.parse(key)
   const { pageLimit, packageId, confirmed, render, sitemap, scope, assets, crawl, urls, ...approval } =
     PublicAudit.parse(body)
-  // Unchanged requests keep their earlier input and request fingerprint.
+  // The old endpoint ignored rendering and included it in the fingerprint.
+  // Never enable extra rendering or change the price for a previously valid request.
+  const extended = pageLimit > auditPageLimit
   const input = AuditJobInput.parse({
     mode: 'http',
     pageLimit,
     ...(packageId && { packageId }),
     ...(render && { render }),
+    ...(extended && { rendering: approval.rendering }),
     ...(sitemap && { sitemap }),
     ...(scope && { scope }),
     ...(assets && { assets }),
@@ -383,7 +407,8 @@ export async function startPublicAudit(
     if (prior?.conflict) throw new Fault('conflict')
     if (prior?.rejected) throw new Fault('limit_reached')
     if (prior?.operationId) return { prior: prior.operationId }
-    if (render && !renderingEnabled()) throw new Fault('unavailable')
+    if (extended && db.serviceMode !== 'selfhost') throw new Fault('forbidden')
+    if ((render || input.rendering === 'all') && !renderingEnabled()) throw new Fault('unavailable')
     if (approval.origin !== 'https://' + s.domain) throw new Fault('invalid_request')
     if (packageId) {
       selected(await evidence.eligible(tx, s, packageId))
@@ -393,6 +418,7 @@ export async function startPublicAudit(
     const claim = await admissions.claimPublic(tx, s, approval, request)
     if (claim === 'limit') throw new Fault('limit_reached')
     if (!claim) throw new Fault('conflict')
+    if (extended && (!claim.extended || claim.sourceId)) throw new Fault('forbidden')
     return { ...claim, hash, access: s.stamp }
   })
   if ('prior' in proof) return accepted(site, proof.prior)
@@ -423,7 +449,9 @@ export async function startPublicAudit(
     signal?.throwIfAborted()
     // The verified HTTPS dialog confirms no charge, even if a rate was
     // activated while the ownership proof was in flight.
-    return await admit(db, actor, site, request, input, consent, Date.now, undefined, proof, null)
+    return await admit(db, actor, site, request, input, consent, Date.now, undefined, proof, {
+      priceVersion: null,
+    })
   } catch (error) {
     // A stale or closed session cannot change state. Unused challenges expire in one minute.
     await workspaceCommand(db, actor, site, (tx, s) =>
@@ -457,7 +485,7 @@ export async function startSiteCrawl(
   if (actor.kind !== 'session') throw new Fault('forbidden')
   const id = WorkspaceId.parse(site)
   const request = RequestKey.parse(key)
-  const { pageLimit, scope, crawl, urls, rendering, subdomains, priceVersion } = SiteCrawl.parse(body)
+  const { pageLimit, scope, crawl, urls, rendering, subdomains, ...seen } = SiteCrawl.parse(body)
   // Rule set 11. Samples per template unless the member chose every page or none.
   if (rendering === 'all' && !renderingEnabled()) throw new Fault('unavailable')
   const input = AuditJobInput.parse({
@@ -476,7 +504,12 @@ export async function startSiteCrawl(
   // joins the fingerprint: a retry with another choice is a conflict.
   const hash = digest(subdomains ? 'site-crawl:subdomains' : 'site-crawl')
   const proof = await workspaceCommand(db, actor, id, async (tx, s) => {
-    const prior = await admissions.replayImport(tx, s, request, fingerprint(id, input, consent, hash))
+    const prior = await admissions.replayImport(
+      tx,
+      s,
+      request,
+      fingerprint(id, input, consent, hash, seen),
+    )
     if (prior?.conflict) throw new Fault('conflict')
     if (prior?.rejected) throw new Fault('limit_reached')
     if (prior?.operationId) return { prior: prior.operationId }
@@ -489,7 +522,7 @@ export async function startSiteCrawl(
   })
   if ('prior' in proof) return accepted(id, proof.prior)
   // An unused lease expires after one minute and the next start replaces it.
-  return admit(db, actor, id, request, input, consent, Date.now, undefined, proof, priceVersion)
+  return admit(db, actor, id, request, input, consent, Date.now, undefined, proof, seen)
 }
 
 export async function importSite(
@@ -543,7 +576,7 @@ export async function startAudit(
   clock: () => number = Date.now,
 ) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
-  const { priceVersion, ...start } = AuditStart.parse(input)
+  const { priceVersion, maximumCents, lighthouseUrls, ...start } = AuditStart.parse(input)
   return admit(
     db,
     actor,
@@ -554,6 +587,6 @@ export async function startAudit(
     clock,
     undefined,
     undefined,
-    priceVersion,
+    { priceVersion, maximumCents, lighthouseUrls },
   )
 }

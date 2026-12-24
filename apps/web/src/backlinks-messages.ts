@@ -6,6 +6,7 @@ export const backlinksMessages = {
   b3Pool: ['Aus dem Wettbewerber-Pool', 'From the competitor pool'],
   b3PoolEmpty: ['Wettbewerber-Pool ist leer', 'The competitor pool is empty'],
   b3CheckPrice: ['Prüfen · {price}', 'Check · {price}'],
+  b3CheckOwn: ['{domain} prüfen · {price}', 'Check {domain} · {price}'],
   b3Open: ['Lagebild öffnen', 'Open situation'],
   b3Parts: ['Bausteine', 'Parts'],
   b3TileOwn: ['Eigene Quellen', 'Own sources'],
@@ -55,7 +56,10 @@ export const backlinksMessages = {
   ],
   b3RemoveConfirm: ['Endgültig löschen', 'Delete for good'],
   b3NoCheck: ['Noch keine Prüfung', 'No check yet'],
-  b3NoCheckNote: ['das zeigt das Lagebild nach dem ersten Abruf', 'the situation after the first fetch'],
+  b3NoCheckNote: [
+    'Nach dem ersten Abruf steht hier das Lagebild deiner Backlinks.',
+    'Your backlink situation shows here after the first fetch.',
+  ],
   b3Course: ['Verlauf', 'Trend'],
   b3OwnSources: ['Aus deinen Quellen', 'From your sources'],
   b3OnlyOwn: ['nur {domain}', 'only {domain}'],
@@ -364,14 +368,9 @@ export const backlinksMessages = {
     'Prüfe die frühere Quellseite und das Linkziel. Hat sich die Adresse geändert, schlage die aktuelle URL vor.',
     'Check the former source and destination pages. If the address has changed, suggest the current URL.',
   ],
-  blRecorded: ['Gespeicherte Daten einer Website öffnen', 'Open a website’s saved data'],
   blChoose: ['Website auswählen', 'Select a website'],
   blOpen: ['Backlinks öffnen', 'Open backlinks'],
   blTarget: ['Passende Websites für {target}', 'Matching websites for {target}'],
-  blSavedOnly: [
-    'Die Website öffnet sich mit ihren eigenen Daten.',
-    'The website opens with its own data.',
-  ],
   blHistory: ['Gespeicherte Stände', 'Saved snapshots'],
   blCompare: ['Stände vergleichen', 'Compare snapshots'],
   blInventory: ['Aktiver Bestand', 'Active inventory'],
@@ -972,4 +971,4 @@ export const backlinksMessages = {
     'Jeder Abruf wird mit Datum gespeichert und bleibt vergleichbar.',
     'Every fetch is saved with its date and stays comparable.',
   ],
-} as const
+} satisfies Record<string, readonly [string, string]>

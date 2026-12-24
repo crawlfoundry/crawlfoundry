@@ -36,10 +36,8 @@ await test('compare Google landing pages and plan the loss of the other URL usin
   const { site, page, click, accept, dialog, visible } = p
   await page.goto(site.origin + '/#/uebersicht?tab=google&site=' + site.fixture.a)
   await click('Search Console verbinden')
-  await dialog.getByLabel('Name für diesen Zugang').fill('Suchbeleg')
-  await accept('Mit Google verbinden')
-  await accept('Properties abrufen')
-  await accept('Property verbinden')
+  await accept('Mit Google anmelden')
+  await accept('Verbinden')
   await dialog.waitFor({ state: 'hidden' })
   await visible('rosen pflegen')
   await page.goto(site.origin + '/#/content?ansicht=leistung&site=' + site.fixture.a)

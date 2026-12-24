@@ -2,26 +2,33 @@ import { z } from 'zod'
 import { hashPassword } from 'better-auth/crypto'
 import { configuration } from '@crawlfoundry/database/runtime'
 import { migrate } from '@crawlfoundry/database/migrate'
-import { bindConnect, issueCode, maintain, Maintenance } from '@crawlfoundry/database/operator'
+import {
+  bindConnect,
+  issueCode,
+  maintain,
+  Maintenance,
+  releaseConnect,
+} from '@crawlfoundry/database/operator'
 import { policy } from '@crawlfoundry/core'
 import { operatorCents, runCents } from '@crawlfoundry/core/agent-loop'
 import { Setup } from '@crawlfoundry/contracts/session'
+import { OperatorRefusal, operatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
+import { readOperatorInput } from './operator-input.ts'
 
 async function run() {
   const { url, epoch, serviceMode } = await configuration('migrate')
   process.stdin.setEncoding('utf8')
-  let data = ''
-  for await (const chunk of process.stdin) {
-    if (typeof chunk !== 'string' || data.length + chunk.length > 4096)
-      throw new Error('Expected a local command')
-    data += chunk
-  }
-  const input = z.record(z.string(), z.unknown()).parse(JSON.parse(data))
+  const input = await readOperatorInput(process.stdin)
   switch (input.action) {
     case 'bind-connect':
       if (serviceMode !== 'selfhost' || input.confirmed !== true)
         throw new Error('Review the permanent Connect side')
       await bindConnect(url, epoch, z.enum(['connect-local', 'connect-cloud']).parse(input.mode))
+      return { ok: true }
+    case 'release-connect':
+      if (serviceMode !== 'connect-local' || input.confirmed !== true)
+        throw new Error('Review the former Connect profile')
+      await releaseConnect(url, epoch)
       return { ok: true }
     case 'reconcile-agent':
       return maintain(url, epoch, Maintenance.parse(input), { operatorCents, runCents })
@@ -55,11 +62,7 @@ async function run() {
 
 run()
   .then((result) => process.stdout.write(JSON.stringify(result) + '\n'))
-  .catch(() => {
-    // The command line answers its operator in a sentence. No cause is printed,
-    // because a database message may quote input or credentials.
-    process.stderr.write(
-      'Local operation refused. Check the command, account, database version and recovery state.\n',
-    )
+  .catch((error: unknown) => {
     process.exitCode = 1
+    process.stderr.write(operatorRefusal[error instanceof OperatorRefusal ? error.reason : 'unknown'])
   })

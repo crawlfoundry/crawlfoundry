@@ -23,7 +23,7 @@ export function pageLimitOptions(minimum: number, maximum: number, current: numb
 }
 type Fields = typeof unrestricted
 
-function paths(value: string) {
+export function paths(value: string) {
   return [
     ...new Set(
       value
@@ -116,7 +116,7 @@ export function ScopeFields({
   )
 }
 
-export type CrawlChoice = 'links' | 'sitemap' | 'list'
+type CrawlChoice = 'links' | 'sitemap' | 'list'
 export const linksOnly = { mode: 'links' as CrawlChoice, urls: '' }
 type Crawl = typeof linksOnly
 

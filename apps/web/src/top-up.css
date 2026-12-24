@@ -1,0 +1,216 @@
+.pay-packages {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 8px;
+}
+.pay-packages legend {
+  font-size: 0.94rem;
+  font-weight: 520;
+  padding: 0;
+  margin-bottom: 8px;
+}
+.pay-packages label {
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 52px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  cursor: pointer;
+  font-variant-numeric: tabular-nums;
+}
+.pay-packages label span {
+  font-weight: 620;
+}
+.pay-packages label:hover {
+  background: var(--hover);
+}
+.pay-packages label:has(input:checked) {
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+  background: var(--inset);
+}
+.pay-packages label:has(input:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
+}
+.pay-packages input {
+  position: absolute;
+  opacity: 0;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  cursor: pointer;
+}
+.pay-sum {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 0;
+  margin: 0;
+  font-size: 0.94rem;
+}
+.pay-sum dt {
+  color: var(--sub);
+  padding-inline-end: 16px;
+}
+.pay-sum dd {
+  margin: 0;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.pay-sum .pay-total {
+  color: var(--fg);
+  font-weight: 620;
+  font-size: 1.12rem;
+}
+.pay-sum dt.pay-total,
+.pay-sum dt.pay-total + dd {
+  padding-block: 8px;
+  border-block: 1px solid var(--line);
+}
+.pay-confirm .check-control {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr);
+  align-items: start;
+  gap: 0 10px;
+  cursor: pointer;
+}
+.pay-confirm input {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 2px 0 0;
+  flex: none;
+  accent-color: var(--primary);
+}
+.pay-confirm .sub {
+  grid-column: 2;
+}
+.pay-go {
+  display: grid;
+  gap: 10px;
+}
+.pay-go p {
+  margin: 0;
+  line-height: 1.5;
+}
+.pay-go .btn {
+  width: 100%;
+  justify-content: center;
+  min-height: 42px;
+}
+.pay-outcome {
+  display: grid;
+  justify-items: center;
+  text-align: center;
+  gap: 10px;
+  padding: 22px var(--pad);
+  max-width: 460px;
+  margin-inline: auto;
+}
+.pay-outcome strong {
+  font-size: 1.12rem;
+}
+.pay-outcome p {
+  margin: 0;
+  line-height: 1.55;
+}
+.pay-outcome .actions {
+  margin-top: 8px;
+  justify-content: center;
+}
+.pay-mark {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--inset);
+  color: var(--sub);
+}
+.pay-mark svg {
+  width: 22px;
+  height: 22px;
+}
+.pay-mark.good {
+  color: var(--viz-good-text);
+  background: var(--viz-good-soft);
+}
+.pay-mark.info {
+  color: var(--viz-info-text);
+  background: var(--viz-info-soft);
+}
+.pay-mark.warn {
+  color: var(--viz-warn-text);
+  background: var(--viz-warn-soft);
+}
+@media (prefers-reduced-motion: no-preference) {
+  .pay-mark svg.lucide-loader-circle {
+    animation: pay-turn 1s linear infinite;
+  }
+}
+@keyframes pay-turn {
+  to {
+    transform: rotate(1turn);
+  }
+}
+.pay-list :is(th, td) {
+  overflow-wrap: normal;
+}
+.pay-more {
+  display: flex;
+  justify-content: flex-end;
+  gap: 16px;
+}
+.pay-more .btn {
+  white-space: nowrap;
+}
+.pay-list .state-text {
+  white-space: normal;
+}
+.pay-list .pay-narrow {
+  display: none;
+}
+@media (max-width: 480px) {
+  .pay-packages {
+    grid-template-columns: repeat(6, minmax(0, 1fr));
+  }
+  .pay-packages label {
+    grid-column: span 2;
+  }
+  .pay-packages label:nth-of-type(n + 4) {
+    grid-column: span 3;
+  }
+}
+@container (max-width: 49.3rem) {
+  .pay-list .pay-narrow:not(:empty) {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-start;
+    gap: 0 14px;
+  }
+  .pay-purchases .col-net {
+    width: 22%;
+  }
+  .pay-purchases :is(.col-date, .col-state) {
+    width: 39%;
+  }
+  .pay-purchases :is(.col-date, .col-net, .col-state) {
+    padding-inline: 8px;
+  }
+  .pay-accounts .col-name {
+    width: 32%;
+  }
+  .ad-list.pay-accounts .col-state {
+    width: auto;
+  }
+  .pay-list :is(th, td) {
+    padding-inline: 10px;
+  }
+}

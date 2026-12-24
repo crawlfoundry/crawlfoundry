@@ -3,9 +3,11 @@ import { Badge, Button, Dialog, Icon, Notice, Panel } from '@crawlfoundry/ui'
 import type { Connections, RemoveConnection } from '@crawlfoundry/contracts/connections'
 import type { GoogleProvider } from '@crawlfoundry/contracts/google'
 import type { SourceFeature } from '@crawlfoundry/contracts/sources'
-import { usePage, displayDate } from './context.ts'
+import { usePage } from './context.ts'
 import { sourceName } from './source-info.tsx'
 import { GooglePicker } from './google-picker.tsx'
+import { AccountEditor } from './google-account.tsx'
+import { accountName, type GoogleAccount } from './google-match.ts'
 import { ProviderRow } from './agents-connections.tsx'
 import { useSiteQuery, useCommand, ResultPanel } from './feature-state.tsx'
 
@@ -26,6 +28,7 @@ function SettingsConnections({
   const { t, site, client, locale, openSite, go } = usePage()
   const [removing, remove] = useState<Removal>()
   const [provider, manage] = useState<GoogleProvider>()
+  const [editing, edit] = useState<{ provider: GoogleProvider; account: GoogleAccount }>()
   const { run, pending, problem } = useCommand()
   const show = (feature: SourceFeature) =>
     openSite(site, '/uebersicht', { tab: feature === 'googleSearch' ? 'google' : 'besucher' })
@@ -46,8 +49,8 @@ function SettingsConnections({
           }
           tools={
             enabled ? (
-              <Button icon="link" onClick={() => manage(service)}>
-                {t(accounts.length ? 'gcManage' : 'gcCreate')}
+              <Button icon="plus" onClick={() => manage(service)}>
+                {t('gcCreate')}
               </Button>
             ) : (
               <Badge>{t('gcDisabled')}</Badge>
@@ -59,16 +62,23 @@ function SettingsConnections({
             {accounts.map((account) => (
               <div key={account.id} className="feature-row split">
                 <div>
-                  <strong className="url-path">{account.label}</strong>
+                  <strong className="url-path">{accountName(account, accounts, locale)}</strong>
                   <div className="sub">
-                    {displayDate(account.createdAt, locale)} ·{' '}
                     {t(account.shared ? 'gcShared' : 'gcPrivate')}
+                    {account.inUse && ' · ' + t('gcBound')}
                   </div>
                 </div>
-                {account.inUse ? (
-                  <Badge tone="teal">{t('gcBound')}</Badge>
-                ) : (
-                  (account.own || (account.shared && owner)) && (
+                <span className="actions">
+                  {account.own && (
+                    <Button
+                      icon="edit"
+                      variant="ghost"
+                      onClick={() => edit({ provider: service, account })}
+                    >
+                      {t('gcEdit')}
+                    </Button>
+                  )}
+                  {!account.inUse && (account.own || (account.shared && owner)) && (
                     <Button
                       icon="trash"
                       variant="ghost"
@@ -81,8 +91,8 @@ function SettingsConnections({
                     >
                       {t('gcRemove')}
                     </Button>
-                  )
-                )}
+                  )}
+                </span>
               </div>
             ))}
           </div>
@@ -164,6 +174,7 @@ function SettingsConnections({
         </Panel>
       )}
       {provider && <GooglePicker provider={provider} close={() => manage(undefined)} />}
+      {editing && <AccountEditor {...editing} close={() => edit(undefined)} />}
       {removing && (
         <Dialog
           title={t(account ? 'gcRemove' : 'scDrop')}

@@ -3,16 +3,17 @@ import type { Prompt } from '@crawlfoundry/contracts/documents'
 import { units } from '../amount.ts'
 import { apiOrigin, locationCodes } from './dataforseo-products.ts'
 import { coversLiveSearch } from './dataforseo-client.ts'
+import { isLinkLogin } from '../connect-relay/account.ts'
 import { listedAmountMatches, listedStatus } from './dataforseo-lookup.ts'
 import { externalId, providerReceipt, usdText } from './receipt.ts'
 import { VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
 import {
-  cleanFollowUps,
   cleanResponseText,
   dispatchJsonGet,
   dispatchJsonPost,
   extractBrands,
-  partitionLinks,
+  invalidAnswer,
+  normalizeAnswer,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
 import type { Transport } from './provider-http.ts'
@@ -318,6 +319,31 @@ function aiText(part: AiPart, citations: string[]): string {
   return combine(part, parts)
 }
 
+function readSerpItems(task: z.infer<typeof TaskSchema>) {
+  const items = task.result?.[0]?.items ?? []
+  const textChunks: string[] = []
+  const rawCitations: string[] = []
+  const rawSources: string[] = []
+  const rawQueries: string[] = []
+
+  for (const item of items) {
+    if (item.type === 'ai_overview') {
+      const text = aiText(item, rawCitations)
+      if (text) textChunks.push(text)
+    } else if (item.type === 'organic') {
+      if (item.url) rawSources.push(item.url)
+    } else if (item.type === 'people_also_ask' || item.type === 'related_searches') {
+      for (const sub of item.items ?? []) {
+        if (typeof sub === 'string') rawQueries.push(sub)
+        else if (sub.title) rawQueries.push(sub.title)
+        else if (sub.text) rawQueries.push(sub.text)
+      }
+    }
+  }
+
+  return { joined: textChunks.join('\n\n').trim(), rawCitations, rawSources, rawQueries }
+}
+
 function parseSerpTask(
   kind: 'google_ai_overview' | 'google_ai_mode',
   model: string,
@@ -347,29 +373,9 @@ function parseSerpTask(
     }
   }
 
-  const items = task.result?.[0]?.items ?? []
-  const textChunks: string[] = []
-  const rawCitations: string[] = []
-  const rawSources: string[] = []
-  const rawFollowUps: string[] = []
-
-  for (const item of items) {
-    if (item.type === 'ai_overview') {
-      const text = aiText(item, rawCitations)
-      if (text) textChunks.push(text)
-    } else if (item.type === 'organic') {
-      if (item.url) rawSources.push(item.url)
-    } else if (item.type === 'people_also_ask' || item.type === 'related_searches') {
-      for (const sub of item.items ?? []) {
-        if (typeof sub === 'string') rawFollowUps.push(sub)
-        else if (sub.title) rawFollowUps.push(sub.title)
-        else if (sub.text) rawFollowUps.push(sub.text)
-      }
-    }
-  }
-
   // An organic SERP may be billable even when Google shows no AI answer.
-  const rawText = textChunks.join('\n\n').trim()
+  const output = readSerpItems(task)
+  const rawText = output.joined
   if (!rawText || actualUsd === null) {
     const liveNoAnswer =
       !rawText &&
@@ -389,32 +395,9 @@ function parseSerpTask(
     }
   }
 
-  let response: string
-  try {
-    response = cleanResponseText(rawText)
-  } catch {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: free,
-      receipt,
-    }
-  }
-
-  const { citations, sources } = partitionLinks(rawCitations, rawSources)
-
-  return {
-    kind: 'completed',
-    provider: kind,
-    model,
-    response,
-    citations,
-    sources,
-    followUps: cleanFollowUps(rawFollowUps),
-    brands: extractBrands(response, prompt.brand),
-    actualUsd,
-    receipt,
-  }
+  const answer = normalizeAnswer(prompt.brand, output)
+  if (!answer) return invalidAnswer(receipt, free)
+  return { kind: 'completed', provider: kind, model, ...answer, actualUsd, receipt }
 }
 
 export async function askDataForSeoVisibility(
@@ -461,7 +444,11 @@ export async function askDataForSeoVisibility(
     return { kind: 'failed', issue: 'access', confirmedUnbilled: true }
   }
   const authorization = basicHeader(config)
-  if (!(await coversLiveSearch(config.login, authorization, spec.maximumUsd, authorize, send))) {
+  // Crawl Foundry checks its own account at the supplier.
+  if (
+    !isLinkLogin(config.login) &&
+    !(await coversLiveSearch(config.login, authorization, spec.maximumUsd, authorize, send))
+  ) {
     return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
   }
   const endpoint =

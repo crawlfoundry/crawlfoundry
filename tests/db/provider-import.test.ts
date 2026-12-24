@@ -8,7 +8,7 @@ import { connectionKey, policy } from '@crawlfoundry/core'
 import { providerHub, providerSettingsService } from '@crawlfoundry/core/provider-settings'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { ImportError, runImport } from '../../tools/provider-import.ts'
 import { setup } from '../setup.ts'
 
@@ -69,7 +69,7 @@ await test('the import stores every recognized account once, sealed and without 
   assert.equal(profile.dataforseo?.settings.dailyLimitCents, 1000)
   assert.equal(profile.dataforseo?.settings.aiSearch, true)
   assert.equal(profile.ai.openrouter?.apiKey, values.OPENROUTER_API_KEY)
-  assert.deepEqual(profile.ai.openrouter?.settings.models, ['openai/gpt-5.2'])
+  assert.deepEqual(profile.ai.openrouter?.settings.models, ['openai/gpt-6-luna'])
   assert.equal(profile.ai.gemini?.apiKey, values.GOOGLE_GENERATIVE_AI_API_KEY)
   const view = await providerSettingsService(t.app, key, hub).view(owner)
   assert.equal(view.items.length, 6)
@@ -142,7 +142,7 @@ await test('missing limits, a missing installation and a closed database never e
 })
 
 await test('the OpenRouter schema change keeps existing settings and usage', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { epoch, urls } = await pg.create()
   await migrate(urls.migrate, epoch, policy, { baseline: true })
   await seed(urls.migrate, epoch)

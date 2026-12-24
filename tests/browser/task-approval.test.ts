@@ -11,7 +11,7 @@ import { standard } from '../setup.ts'
 import { product } from './product.ts'
 
 await test('a manager sees the exact instruction and cannot approve a replacement in an open dialog', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, accept, dialog } = p
   const { a, org, owner } = site.fixture
   const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })

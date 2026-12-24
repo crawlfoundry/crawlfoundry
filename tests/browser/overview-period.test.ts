@@ -47,15 +47,19 @@ await test('a longer period shows stored data at once and loads its missing days
 
   // Three months: the stored month is there, the rest arrives without a click.
   const before = google.calls.length
+  const missing = page.waitForResponse(
+    (response) =>
+      response.url() === endpoint &&
+      response.ok() &&
+      !!response.request().postData()?.includes('"refresh":true'),
+  )
   await page.goto(address('tab=google&', 90))
-  await page.reload()
   await visible('rosen pflegen')
   await none()
   await page.locator('.monitor-chart').first().waitFor()
-  await page
-    .waitForResponse((response) => response.url() === endpoint && response.ok())
-    .catch(() => null)
-  await page.waitForTimeout(1500)
+  await missing
+  // Everything the arrived days set off is a request of its own and starts at once.
+  await page.waitForLoadState('networkidle')
   assert.deepEqual(fetches, [{ span: 90, refresh: true }])
   const loaded = google.calls.length
   assert.ok(loaded > before, 'the missing days are requested from Google')
@@ -65,7 +69,7 @@ await test('a longer period shows stored data at once and loads its missing days
   // The stored period answers a reload: no second request to Google.
   await page.reload()
   await visible('rosen pflegen')
-  await page.waitForTimeout(1500)
+  await page.waitForLoadState('networkidle')
   await none()
   assert.equal(google.calls.length, loaded)
 
@@ -80,12 +84,14 @@ await test('a longer period shows stored data at once and loads its missing days
 
   // The overview tab draws the days as a chart on the page.
   await page.goto(address('', 90))
-  await page.getByRole('heading', { name: 'Google-Suche je Tag' }).waitFor()
+  const trend = main.locator('.ov-trends').getByRole('region', { name: 'Google-Suche' })
+  await trend.waitFor()
   await none()
   // A window opened for the first time on this tab fills itself as well: the loaded
   // period brings its comparison, which the stored month alone never has.
-  const trend = main.locator('.ov-trends .panel').filter({ hasText: 'Google-Suche je Tag' })
   const ranges = async () => ((await trend.innerText()).match(/ bis /g) ?? []).length
+  // The comparison follows shortly after the first picture.
+  for (let i = 0; i < 80 && (await ranges()) < 2; i++) await page.waitForTimeout(100)
   assert.equal(await ranges(), 2)
   const sent = fetches.length
   await page.goto(address('', 180))

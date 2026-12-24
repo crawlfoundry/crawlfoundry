@@ -6,7 +6,14 @@ import { z } from 'zod'
 import { Comparison, FindingPage, UrlEvidence, WebsiteContext } from '@crawlfoundry/contracts/reader'
 import { WorkPackage } from '@crawlfoundry/contracts/evidence'
 import { Problem, type PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
-import { policy, startAudit, getOperation, createPackage, decidePackage } from '@crawlfoundry/core'
+import {
+  policy,
+  startAudit,
+  getOperation,
+  createPackage,
+  decidePackage,
+  digest,
+} from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { installation, openDatabase } from '@crawlfoundry/database'
@@ -354,6 +361,60 @@ await test('one owner, two clients of the agency and separate grants keep pagina
         await Promise.all([left.close(), right.close()])
       }
     })
+  await suite.test(
+    'REST and MCP can resume large findings and comparisons across old cursor limits',
+    async () => {
+      // Repeat the five findings of the first page on another 2,000 URLs without crawling.
+      await admin.query(
+        `WITH urls AS (
+        INSERT INTO data.url_ref(workspace_id,normalization,path)
+        SELECT $1,1,'/more/'||n||'/' FROM generate_series(1,2000)n
+        RETURNING workspace_id,id,path
+      ) INSERT INTO data.audit_page(workspace_id,audit_id,url_id,ordinal,status,facts,issues,incoming,outgoing)
+        SELECT u.workspace_id,p.audit_id,u.id,split_part(u.path,'/',3)::int+1,p.status,p.facts,p.issues,0,0
+        FROM urls u CROSS JOIN data.audit_page p WHERE p.audit_id=$2 AND p.ordinal=0`,
+        [a, first.auditId],
+      )
+      await admin.query(
+        'UPDATE data.audit SET page_limit=5000,pages_checked=2002,finding_count=finding_count+10000 WHERE id=$1',
+        [first.auditId],
+      )
+      const grant = await issue(a, 'mcp')
+      const clients = await Promise.all([connect(t, legacy, grant), connect(t, modern, grant)])
+      const pair = { workspaceId: a, beforeAuditId: first.auditId, afterAuditId: last.auditId }
+      try {
+        for (const [path, name, args, current, previous, schema] of [
+          [list, 'audit_findings', first, first.auditId, null, FindingPage],
+          [diffPath, 'compare_audits', pair, last.auditId, first.auditId, Comparison],
+        ] as const) {
+          // Start with an old-format cursor and follow the server's next page.
+          const resume = (at: number) =>
+            at + '.' + digest(JSON.stringify([a, current, previous, null, at]))
+          for (const at of [2200, 9999]) {
+            const part = schema.parse(await rest(path + '?limit=1&cursor=' + resume(at)))
+            assert.ok(part.total > 10000)
+            assert.equal(part.nextCursor, resume(at + 1))
+            const expected = schema.parse(await rest(path + '?limit=20&cursor=' + part.nextCursor))
+            assert.equal(expected.total, part.total)
+            const rows = 'findings' in expected ? expected.findings : expected.changes
+            assert.equal(rows.length, Math.min(20, part.total - at - 1))
+            assert.equal(expected.nextCursor, at + 21 < part.total ? resume(at + 21) : null)
+            for (const client of clients) {
+              const result = await client.callTool({
+                name,
+                arguments: { ...args, limit: 20, cursor: part.nextCursor },
+              })
+              assert.deepEqual(result.structuredContent, expected)
+            }
+          }
+          await expectProblem(await get(path + '?cursor=' + resume(2147483648)), 400)
+        }
+      } finally {
+        await Promise.all(clients.map((client) => client.close()))
+        await maintain(t.urls.migrate, t.epoch, { action: 'revoke', id: grant.id })
+      }
+    },
+  )
   assert.equal(calls, hits)
   await admin.query('UPDATE data.audit SET checked_at=1 WHERE id=$1', [first.auditId])
   for (const expired of [list, pageUrl, diffPath]) await expectProblem(await get(expired), 410)

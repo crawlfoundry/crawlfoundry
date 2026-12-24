@@ -251,8 +251,10 @@ await test('lab pool enforces queue timeout, memory pause and hang watchdog', as
   used = 50
 
   // A measurement hanging past timeout + watchdogGraceMs triggers stalled().
+  const hanging = Promise.withResolvers<LabMeasureOutput>()
+  t.after(() => hanging.resolve({ browser: null, result: { state: 'failed', reason: 'interrupted' } }))
   const hung = new LabPool(
-    { run: () => new Promise(() => undefined) },
+    { run: () => hanging.promise },
     { ...poolOptions(), defaultTimeoutMs: 20, watchdogGraceMs: 10 },
     () => stalled++,
   )
@@ -264,7 +266,7 @@ await test('lab pool enforces queue timeout, memory pause and hang watchdog', as
   assert.equal(stalled, 0)
   // Verify with short defaultTimeoutMs and omitted timeout.
   const fastStall = new LabPool(
-    { run: () => new Promise(() => undefined) },
+    { run: () => hanging.promise },
     { ...poolOptions(), defaultTimeoutMs: 20, watchdogGraceMs: 10 },
     () => stalled++,
   )

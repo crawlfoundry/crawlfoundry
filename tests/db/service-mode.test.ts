@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { ProviderSettings } from '@crawlfoundry/contracts/provider-settings'
+import { Capabilities } from '@crawlfoundry/contracts/session'
 import { policy, digest } from '@crawlfoundry/core'
 import {
   importProviderSettings,
@@ -11,14 +12,14 @@ import {
 } from '@crawlfoundry/core/provider-settings'
 import { openDatabase } from '@crawlfoundry/database'
 import { migrate, restore } from '@crawlfoundry/database/migrate'
-import { bindConnect } from '@crawlfoundry/database/operator'
+import { bindConnect, releaseConnect } from '@crawlfoundry/database/operator'
 import { assertMarketMode } from '@crawlfoundry/database/runtime'
 import { seed } from '@crawlfoundry/database/testing'
 import { createApp } from '@crawlfoundry/server/app'
 import { runInstallationSupplier } from '@crawlfoundry/worker/run'
 import { redeliverFromHub, selectedOrder } from '../../apps/worker/src/redeliver.ts'
 import { runImport } from '../../tools/provider-import.ts'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 
 const direct = {
   kind: 'dataforseo' as const,
@@ -48,10 +49,8 @@ function sessions(owner: Awaited<ReturnType<typeof seed>>['owner']) {
 }
 
 async function installation(stack: AsyncDisposableStack, serviceMode: 'selfhost' | 'cloud') {
-  const pg = stack.use(await disposablePostgres())
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  await migrate(urls.migrate, epoch, policy, { serviceMode })
+  const pg = stack.use(await sharedPostgres())
+  const { urls, epoch } = await pg.live(serviceMode)
   const { owner, org, a } = await seed(urls.migrate, epoch)
   const client = new Client({ connectionString: urls.migrate })
   await client.connect()
@@ -214,6 +213,70 @@ await test('Connect binding is explicit, one way, restartable and fences already
   await assert.rejects(createApp(opts), /Invalid market/)
   const server = await createApp({ ...opts, connectDisabled: true })
   stack.defer(() => server.close())
+  // The browser learns the former pairing here and then names a next step that exists.
+  const capabilities = Capabilities.parse(
+    await (
+      await server.app.request(origin + '/api/v1/capabilities', { headers: { host: 'crawl.example' } })
+    ).json(),
+  )
+  assert.deepEqual([capabilities.formerConnect, capabilities.connect], [true, undefined])
+})
+
+await test('the former buyer side returns to a normal self-host once and only when nothing is open', async () => {
+  await using stack = new AsyncDisposableStack()
+  const { epoch, urls, client: admin, org, owner } = await installation(stack, 'selfhost')
+  const release = () => releaseConnect(urls.migrate, epoch)
+  const mode = async () =>
+    (
+      await admin.query<{ mode: string }>(
+        'SELECT service_mode AS mode FROM app.installation WHERE NOT paused',
+      )
+    ).rows[0]?.mode
+  await release()
+  await bindConnect(urls.migrate, epoch, 'connect-local')
+  await admin.query("SELECT set_config('cf.epoch',$1,false)", [epoch])
+  // An expired pairing of the former profile that nobody revoked.
+  const pairing = randomUUID()
+  await admin.query(
+    `INSERT INTO billing.connect_grant(id,side,organization_id,approver,incarnation,epoch,installation,key_hash,
+       price_version,daily_limit,issued_at,expires_at)
+     SELECT $1,'local',$2,user_id,incarnation,$3,gen_random_uuid(),$4,2,500,1000,2000
+     FROM app.membership WHERE organization_id=$2 AND user_id=$5`,
+    [pairing, org, epoch, digest('former key'), owner.subject],
+  )
+  // Nobody changes the role past the command, not even with its own setting.
+  await assert.rejects(admin.query("UPDATE app.installation SET service_mode='selfhost'"), {
+    code: '42501',
+  })
+  await admin.query(
+    `INSERT INTO billing.connect_sale(id,grant_id,operation_id,fingerprint,maximum,exposure,sent_at,state)
+     VALUES(gen_random_uuid(),$1,gen_random_uuid(),$2,1,1,1500,'sent')`,
+    [pairing, digest('open')],
+  )
+  await assert.rejects(release(), { code: '42501' })
+  assert.equal(await mode(), 'connect-local')
+  await admin.query('DELETE FROM billing.connect_sale WHERE grant_id=$1', [pairing])
+  await release()
+  await release()
+  assert.equal(await mode(), 'selfhost')
+  const { rows } = await admin.query<{ ended: boolean }>(
+    'SELECT revoked_at IS NOT NULL AS ended FROM billing.connect_grant WHERE id=$1',
+    [pairing],
+  )
+  assert.deepEqual(rows, [{ ended: true }])
+  // The account of the installation can be chosen again, the old profile cannot.
+  await assert.rejects(bindConnect(urls.migrate, epoch, 'connect-local'), { code: '42501' })
+  const [stored] = await importProviderSettings(urls.migrate, epoch, randomBytes(32), [direct], false)
+  assert.equal(stored?.issue, 'ok')
+  const db = await openDatabase({ url: urls.app, role: 'app', policy, epoch })
+  stack.defer(() => db.close())
+})
+
+await test('the relay side of the former profile keeps its role', async () => {
+  await using stack = new AsyncDisposableStack()
+  const { epoch, urls } = await installation(stack, 'selfhost')
+  await bindConnect(urls.migrate, epoch, 'connect-cloud')
+  await assert.rejects(releaseConnect(urls.migrate, epoch), /mode mismatch/)
 })
 
 await test('worker startup rejects wrong roles before opening a direct supplier or redelivery secret', () => {
@@ -237,4 +300,40 @@ await test('worker startup rejects wrong roles before opening a direct supplier 
   assertMarketMode('connect-local', { CF_CONNECT_PROFILE: randomUUID() }, 'market')
   assertMarketMode('cloud', { CF_MARKET_MODE: 'cloud' }, 'market')
   assertMarketMode('selfhost', { CF_MARKET_MODE: 'installation' }, 'redeliver')
+})
+
+await test('an open domain check keeps the service mode, also on the way back from Connect', async () => {
+  await using stack = new AsyncDisposableStack()
+  const { epoch, urls, client: admin, org, owner } = await installation(stack, 'selfhost')
+  const mode = async () =>
+    (
+      await admin.query<{ mode: string }>(
+        'SELECT service_mode AS mode FROM app.installation WHERE NOT paused',
+      )
+    ).rows[0]?.mode
+  const check = randomUUID()
+  await admin.query(
+    `INSERT INTO jobs.check_order(id,organization_id,epoch,actor,kind,input,payer,channel,scope_key,
+       price_version,eur_per_usd,external_usd,external_cents,maximum_cents,daily_cents,simulated,state,created_at,expires_at,accepted_at)
+     VALUES($1,$2,$3,$4,'links','{}','operator','selfhost',$5,1,0.92,0.18,17,0,500,false,'accepted',$6,$6::bigint+600000,$6)`,
+    [check, org, epoch, owner.subject, digest('account'), Date.now()],
+  )
+  const state = (value: 'accepted' | 'quoted') =>
+    admin.query(
+      `UPDATE jobs.check_order SET state=$2,accepted_at=CASE WHEN $2='accepted' THEN created_at END WHERE id=$1`,
+      [check, value],
+    )
+
+  await assert.rejects(bindConnect(urls.migrate, epoch, 'connect-local'), { code: '42501' })
+  assert.equal(await mode(), 'selfhost')
+  await state('quoted')
+  await bindConnect(urls.migrate, epoch, 'connect-local')
+  assert.equal(await mode(), 'connect-local')
+
+  await state('accepted')
+  await assert.rejects(releaseConnect(urls.migrate, epoch), { code: '42501' })
+  assert.equal(await mode(), 'connect-local')
+  await state('quoted')
+  await releaseConnect(urls.migrate, epoch)
+  assert.equal(await mode(), 'selfhost')
 })

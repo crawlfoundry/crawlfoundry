@@ -24,14 +24,18 @@ import {
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
 import { Accepted } from '@crawlfoundry/contracts/audit'
+import { RunStats } from '@crawlfoundry/contracts/audit-stats'
 import { Keyword } from '@crawlfoundry/contracts/keywords'
 import { KeywordDelivery, type OrderPlan } from '@crawlfoundry/contracts/keyword-orders'
 import { MailMessage } from '@crawlfoundry/contracts/mail'
+import type { MarketPlan } from '@crawlfoundry/contracts/market-library'
+import { Preferences } from '@crawlfoundry/contracts/settings'
 
 const MailJobPayload = z.strictObject({ v: z.literal(1), id: z.uuid() })
 import type { Scope } from './access.ts'
 import type { Database, Principal, Tx } from './connection.ts'
 import * as keywordOrders from './keyword-orders.ts'
+import * as marketOrders from './market-orders.ts'
 import { automationQueue, enqueue as enqueueAudit, mailQueue } from './queue.ts'
 import { enqueueEdition } from './shared-reports.ts'
 
@@ -128,6 +132,23 @@ const ClaimResult = z.discriminatedUnion('decision', [
     decision: z.literal('admit_site_crawl'),
     runId: AutomationRunId,
     operationId: OperationId,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
+  z.strictObject({
+    decision: z.literal('admit_links'),
+    runId: AutomationRunId,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+    // None when a list of the same day already exists.
+    delivery: marketOrders.Message.nullable(),
+  }),
+  // The AI answers of the website. The web server sends the questions, so nothing is delivered here.
+  z.strictObject({
+    decision: z.literal('admit_visibility'),
+    runId: AutomationRunId,
     workspaceId: WorkspaceId,
     organizationId: OrganizationId,
     scheduleName: z.string(),
@@ -419,15 +440,21 @@ export async function markNotificationsRead(tx: Tx, s: Scope, ids: string[]): Pr
     .parse(result.rows[0]?.cnt ?? 0)
 }
 
+// Before the module lock of "Run now", so a click locks in the order of every purchase.
+export async function lockPayer(tx: Tx, s: Scope, scheduleId: ScheduleId) {
+  await tx.execute(sql`SELECT jobs.lock_automation_payer(${s.site},${scheduleId})`)
+}
+
 export async function claimAndAdmitSlot(
   tx: Tx,
   queue: Database['queue'],
   scheduleId: ScheduleId,
   slotAt: number,
-  trackingPlans: OrderPlan[] | null = null,
+  // The orders of a ranking run or the one order of a backlink check.
+  plans: OrderPlan[] | MarketPlan[] | null = null,
 ): Promise<ClaimResult | null> {
   const result = await tx.execute(
-    sql`SELECT jobs.claim_automation_slot(${scheduleId},${slotAt},${trackingPlans ? JSON.stringify(trackingPlans) : null}::jsonb) AS value`,
+    sql`SELECT jobs.claim_automation_slot(${scheduleId},${slotAt},${plans ? JSON.stringify(plans) : null}::jsonb) AS value`,
   )
   const parsed = ClaimResult.nullable().parse(result.rows[0]?.value ?? null)
   if (!parsed) return null
@@ -437,6 +464,15 @@ export async function claimAndAdmitSlot(
     await enqueueAudit(tx, queue, parsed.operationId, true)
   } else if (parsed.decision === 'admit_tracking') {
     for (const delivery of parsed.deliveries) await keywordOrders.enqueue(tx, queue, delivery)
+  } else if (parsed.decision === 'admit_links') {
+    const { delivery } = parsed
+    if (delivery)
+      await marketOrders.enqueue(
+        tx,
+        queue,
+        { site: delivery.workspaceId, org: delivery.organizationId },
+        delivery.id,
+      )
   } else if (parsed.decision === 'admit_report') {
     await enqueueEdition(tx, queue, parsed.delivery)
   }
@@ -533,6 +569,18 @@ export async function failSlot(
   })
 }
 
+// The website a backlink schedule checks. The customer selects the supplier grant.
+const LinkTarget = z.strictObject({
+  domain: z.string(),
+  market: Preferences.shape.market,
+  language: Preferences.shape.language,
+  customerId: z.uuid(),
+})
+export async function linkTarget(tx: Tx, id: ScheduleId) {
+  const result = await tx.execute(sql`SELECT jobs.automation_link_target(${id}) AS value`)
+  return LinkTarget.nullable().parse(result.rows[0]?.value ?? null)
+}
+
 export async function dueSchedules(db: Database, atMs: number, maxCount = 20): Promise<DueSchedule[]> {
   return db.process(async (tx) => {
     const result = await tx.execute(
@@ -560,6 +608,116 @@ export async function completeRuns(
     const result = await tx.execute(sql`SELECT jobs.complete_automation_runs(${atMs}) AS value`)
     return z.array(CompletedRunNotificationPayload).parse(result.rows[0]?.value ?? [])
   })
+}
+
+// What was already low after a run, so a warning is given once until it recovers.
+export const AlertLow = z.strictObject({
+  month: z.string(),
+  balance: z.boolean(),
+  cap: z.boolean(),
+  quota: z.boolean(),
+})
+export type AlertLow = z.infer<typeof AlertLow>
+const place = z.int().min(1).max(100).nullable()
+const AuditFacts = z.strictObject({
+  ruleVersion: z.int().positive(),
+  // The other stored counts are not needed here.
+  stats: RunStats.pick({
+    checked: true,
+    errors: true,
+    affected: true,
+    levels: true,
+    rules: true,
+  }).strip(),
+})
+// One finished run and the earlier run it may be compared with, read by the worker.
+export const AlertFacts = z.strictObject({
+  runId: AutomationRunId,
+  scheduleId: ScheduleId,
+  scheduleName: z.string(),
+  toolKind: AutomationToolKind,
+  status: z.enum(['completed', 'failed']),
+  costCents: z.int().nonnegative().nullable(),
+  reason: z.string().nullable(),
+  summary: z.record(z.string(), z.unknown()).nullable(),
+  audit: AuditFacts.extend({
+    before: AuditFacts.extend({ at: z.int().nonnegative() }).nullable(),
+  }).nullable(),
+  rankings: z
+    .strictObject({
+      depth: z.int().min(1).max(100),
+      keywords: z.array(
+        z.strictObject({
+          phrase: z.string(),
+          now: place,
+          before: place,
+          at: z.int().nonnegative(),
+          // Present when both runs measured every keyword.
+          whole: z.strictObject({ before: place, volume: z.int().nonnegative().nullable() }).nullable(),
+        }),
+      ),
+    })
+    .nullable(),
+  links: z
+    .strictObject({
+      at: z.int().nonnegative(),
+      // Domains of the earlier complete list that the new complete list no longer names.
+      lost: z.array(
+        z.strictObject({
+          domain: z.string(),
+          rank: z.int().nonnegative().nullable(),
+          links: z.int().nonnegative(),
+          nofollow: z.int().nonnegative().nullable(),
+          spam: z.int().nonnegative().nullable(),
+        }),
+      ),
+    })
+    .nullable(),
+  budget: z
+    .union([
+      z.strictObject({
+        spentCents: z.int().nonnegative(),
+        capCents: z.int().nonnegative().nullable(),
+        availableCents: z.int().nonnegative().nullable(),
+      }),
+      z.strictObject({
+        siteUsed: z.int().nonnegative(),
+        siteLimit: z.int().positive(),
+        accountUsed: z.int().nonnegative(),
+        accountLimit: z.int().positive(),
+      }),
+    ])
+    .nullable(),
+  month: z.string(),
+  low: AlertLow.nullable(),
+  untracked: z.boolean(),
+  rules: z.array(
+    z.strictObject({
+      id: z.uuid(),
+      event: NotificationItem.shape.event,
+      threshold: NotificationRule.shape.threshold,
+    }),
+  ),
+})
+export type AlertFacts = z.infer<typeof AlertFacts>
+
+export async function pendingAlerts(db: Database): Promise<AutomationRunId[]> {
+  return db.process(async (tx) => {
+    const result = await tx.execute(sql`SELECT jobs.pending_automation_alerts() AS value`)
+    return z.array(AutomationRunId).parse(result.rows[0]?.value ?? [])
+  })
+}
+
+// Locks the run until the messages are written. Null when it was already handled.
+export async function alertFacts(tx: Tx, runId: AutomationRunId): Promise<AlertFacts | null> {
+  const result = await tx.execute(sql`SELECT jobs.automation_alert_facts(${runId}) AS value`)
+  return AlertFacts.nullable().parse(result.rows[0]?.value ?? null)
+}
+
+export async function closeAlerts(tx: Tx, runId: AutomationRunId, low: AlertLow | null) {
+  await tx.execute(
+    sql`SELECT jobs.close_automation_alerts(${runId},${low ? JSON.stringify(low) : null}::jsonb)`,
+  )
 }
 
 export async function notificationContext(
@@ -608,7 +766,7 @@ export async function enqueueAutomationMail(
   tx: Tx,
   queue: Database['queue'],
   m: MailMessage,
-): Promise<{ queued: boolean; id?: string }> {
+): Promise<{ queued: boolean; full?: true; id?: string }> {
   const msg = MailMessage.parse(m)
   const result = await tx.execute(
     sql`SELECT app.enqueue_automation_mail(${msg.key},${msg.to},${msg.subject},${msg.text},${msg.html ?? null}) AS value`,
@@ -616,7 +774,7 @@ export async function enqueueAutomationMail(
   const raw = result.rows[0]?.value
   if (raw === null || raw === undefined) return { queued: false }
   const parsed = OutboxEnqueueResult.parse(raw)
-  if ('issue' in parsed) return { queued: false }
+  if ('issue' in parsed) return { queued: false, full: true }
   if (parsed.created) {
     const body = MailJobPayload.parse({ v: 1, id: parsed.id })
     await queue.send(mailQueue, body, { id: body.id, db: fromDrizzle(tx, sql) })
@@ -631,9 +789,9 @@ export async function pendingDigests(db: Database, atMs: number): Promise<Pendin
   })
 }
 
-export async function markDigestSent(tx: Tx, ids: string[]): Promise<void> {
+export async function markDigestSent(tx: Tx, ids: string[], mailed: boolean): Promise<void> {
   if (ids.length === 0) return
-  await tx.execute(sql`SELECT app.mark_automation_digest_sent(${sql.param(ids)}::uuid[])`)
+  await tx.execute(sql`SELECT app.mark_automation_digest_sent(${sql.param(ids)}::uuid[],${mailed})`)
 }
 
 // Every keyword the scope names, local ones included. Nothing is cut silently.

@@ -33,7 +33,7 @@ const secondLevels = new Set([
   'go',
   'lg',
 ])
-const sharedSuffixes = [
+export const sharedSuffixes = [
   'appspot.com',
   'azurewebsites.net',
   'blogspot.com',

@@ -14,6 +14,7 @@ import { checkedSource, type KeywordSource } from './keyword-worker.ts'
 import { submitArea, recoverArea, pollArea } from './providers/dataforseo-area.ts'
 
 type Scope = Pick<KeywordDelivery, 'workspaceId' | 'organizationId'>
+type Due = Scope & { id: string }
 const day = 86400000
 
 // Retain the longest contiguous prefix that fits each point's share of
@@ -78,17 +79,28 @@ async function processBatch(job: areaDispatch.AreaClaim, source: KeywordSource, 
     await step('stop')
     return
   }
+  // Both numbers follow from the stored position, so a repeated request names
+  // the same part of the run again.
+  const perGroup = Math.ceil(count / 100)
+  const order = {
+    operation: job.run,
+    product: 'area' as const,
+    part: Math.floor(index / count) * perGroup + offset / 100 + 1,
+    parts: Math.ceil(units / count) * perGroup,
+    totalUsd: job.maximumUsd,
+  }
   let tickets = job.tickets
   if (!tickets) {
     const maximum = areaPrice(source.rates, depth, targets.length).purchase.total
     const response = job.sentAt
-      ? await recoverArea(source, targets, job.sentAt, check)
+      ? await recoverArea(source, targets, job.sentAt, check, order)
       : await submitArea(
           source,
           targets,
           maximum,
           async () => !signal.aborted && step('intent', tags),
           check,
+          order,
         )
     if (response.state !== 'submitted') {
       // No transport failure authorizes a second POST. A timed-out receipt
@@ -113,7 +125,7 @@ async function processBatch(job: areaDispatch.AreaClaim, source: KeywordSource, 
     const target = targets[i]
     const ticket = tickets[i]
     if (!target || !ticket || ticket.tag !== target.tag) throw new Error('Invalid area receipt')
-    const result = await pollArea(source, target, ticket, check)
+    const result = await pollArea(source, target, ticket, check, undefined, order)
     if (result.state === 'complete')
       polled[i] = { point: fit(result.urls, count), confirmedUsd: result.costUsd }
     else if (Date.now() - (job.sentAt ?? job.acceptedAt) >= day)
@@ -151,7 +163,7 @@ async function processBatch(job: areaDispatch.AreaClaim, source: KeywordSource, 
 
 export async function processAreaSchedule(
   db: Database,
-  resolve: (job: Scope) => Promise<KeywordSource | undefined>,
+  resolve: (job: Due) => Promise<KeywordSource | undefined>,
   signal: AbortSignal,
   scope?: Scope,
 ): Promise<void> {

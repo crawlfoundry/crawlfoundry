@@ -2,6 +2,12 @@ import { createHash } from 'node:crypto'
 import { closeSync, fstatSync, lstatSync, openSync, readFileSync } from 'node:fs'
 import { z } from 'zod'
 import {
+  AgreementTerms,
+  CloseSales,
+  EndAgreement,
+  LimitConnect,
+  OpenSales,
+  RecordAgreement,
   SupplierScope,
   SupplierApproval,
   SupplierRevocation,
@@ -26,11 +32,53 @@ export function supplierCommand(
   return SupplierApproval.parse({ action, confirmed: true, scope, evidenceHash: approvalHash(file) })
 }
 
-export function approvalScope<T extends { epoch: string; expiresAt: number }>(
-  schema: z.ZodType<T>,
+const sales = z.strictObject({ ...common, channel: z.string(), supplier: z.string() })
+const amount = z.strictObject({ ...common, euros: z.string().regex(/^[1-9][0-9]{0,6}$/) })
+export const agreementActions = [
+  'record-agreement',
+  'end-agreement',
+  'open-sales',
+  'close-sales',
+  'limit-connect',
+] as const
+
+// Standing agreements and the switches that open sales with them.
+export function agreementCommand(
+  action: (typeof agreementActions)[number],
+  options: unknown,
   epoch: string,
-  raw = '',
+  input?: string,
 ) {
+  const confirmed = true
+  switch (action) {
+    case 'end-agreement':
+      return EndAgreement.parse({ action, confirmed, id: revoke.parse(options).grant })
+    case 'limit-connect':
+      return LimitConnect.parse({ action, confirmed, cents: Number(amount.parse(options).euros) * 100 })
+    case 'open-sales':
+    case 'close-sales': {
+      const { channel, supplier } = sales.parse(options)
+      const schema = action === 'open-sales' ? OpenSales : CloseSales
+      return schema.parse({ action, confirmed, channel, supplier })
+    }
+    case 'record-agreement': {
+      const [file] = grant.parse(options).receipt
+      const terms = flatScope(AgreementTerms, input)
+      const startsAt = Date.parse(terms.startsAt)
+      // The contract includes its last day.
+      const endsAt = terms.endsAt === null ? null : Date.parse(terms.endsAt) + 86400000
+      if (endsAt !== null && endsAt <= Date.now()) throw new Error('This agreement has already ended')
+      return RecordAgreement.parse({
+        action,
+        confirmed,
+        agreement: { ...terms, epoch, startsAt, endsAt },
+        evidenceHash: approvalHash(file),
+      })
+    }
+  }
+}
+
+function flatScope<T extends object>(schema: z.ZodType<T>, raw = '') {
   const scope = schema.parse(
     JSON.parse(raw, (_key: string, value: unknown, ctx?: { source?: string }) => {
       if (typeof value === 'number' && String(value) !== ctx?.source)
@@ -42,6 +90,15 @@ export function approvalScope<T extends { epoch: string; expiresAt: number }>(
   // recipient, product or account fields override the reviewed scope.
   if (raw.replace(/"(?:[^"\\]|\\.)*"/g, '').split(':').length !== Object.keys(scope).length + 1)
     throw new Error('Review the approval fields')
+  return scope
+}
+
+export function approvalScope<T extends { epoch: string; expiresAt: number }>(
+  schema: z.ZodType<T>,
+  epoch: string,
+  raw = '',
+) {
+  const scope = flatScope(schema, raw)
   const now = Date.now()
   if (scope.epoch !== epoch || scope.expiresAt <= now || scope.expiresAt > now + 86400000)
     throw new Error('Review the installation and the approval window')

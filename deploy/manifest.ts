@@ -1,10 +1,17 @@
 import { z } from 'zod'
+import { ReleaseVersion } from '@crawlfoundry/contracts/update-notice'
+
+export const ImageRef = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9._-]*(?::\d{1,5})?(?:\/[a-z0-9][a-z0-9._-]*)+@sha256:[a-f0-9]{64}$/)
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
 const digest = z.string().regex(/^sha256:[0-9a-f]{64}$/)
 const upstream = z.strictObject({
   image: z.string().regex(/^[a-z0-9./_-]+:[A-Za-z0-9._-]+$/),
   id: digest,
   manifest: digest,
+  // Platform manifest for the published images. Local source builds run on amd64 only.
+  arm64: digest.optional(),
 })
 export const Upstream = z.record(z.string(), upstream)
 
@@ -20,8 +27,20 @@ export function pinnedReference(
 ) {
   return !!pin && ref.endsWith('@' + pin.manifest) && pinnedImage(pin, id)
 }
+// Written into the installer image by tools/release-images.mjs.
+export const Published = z.strictObject({
+  platforms: z.array(z.enum(['linux/amd64', 'linux/arm64'])).min(1),
+  images: z.strictObject({
+    app: ImageRef,
+    worker: ImageRef,
+    browser: ImageRef,
+    postgres: ImageRef,
+    valkey: ImageRef,
+    caddy: ImageRef,
+  }),
+})
 export const Release = z.strictObject({
-  version: z.string().regex(/^\d+\.\d+\.\d+$/),
+  version: ReleaseVersion,
   platform: z.literal('linux/amd64'),
   postgres: z.literal(18),
   queueSchema: z.literal(49),
@@ -32,7 +51,7 @@ export const Release = z.strictObject({
   minimumFreeMiB: z.int().min(2048),
   predecessors: z.array(
     z.strictObject({
-      version: z.string().regex(/^\d+\.\d+\.\d+$/),
+      version: ReleaseVersion,
       schema: z.int().positive(),
       fixture: z.boolean(),
       webCompatible: z.boolean(),
@@ -40,3 +59,11 @@ export const Release = z.strictObject({
   ),
   images: z.strictObject({ app: hash, worker: hash, browser: hash }),
 })
+
+// Packages name the tested predecessor. A matching version alone is insufficient.
+export function upgradeFrom(release: z.infer<typeof Release>, previous: string) {
+  if (release.version.localeCompare(previous, 'en', { numeric: true }) <= 0) return
+  return release.predecessors.find(
+    (p) => p.version === previous && !p.fixture && p.webCompatible && p.schema <= release.schema,
+  )
+}

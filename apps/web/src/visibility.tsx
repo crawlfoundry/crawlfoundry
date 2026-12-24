@@ -26,14 +26,11 @@ import { useLocked } from './empty-state-owner.tsx'
 import { Pages, RemoveDocument, useSave } from './documents.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
-import { PromptExplorer } from './visibility-explorer.tsx'
 import { campaignKey, type Campaign } from './visibility-data.ts'
 import { History } from './visibility-history.tsx'
 import { useVisibility } from './visibility-query.ts'
 import { VisibilityRuns } from './visibility-runs.tsx'
 import { ModelTable, PromptTable, TableTools, VisibilityOverview } from './visibility-tables.tsx'
-
-export { PromptExplorer }
 
 function label(value: Campaign) {
   return [value.brand, value.market, value.language.toUpperCase()].join(' · ')
@@ -246,7 +243,6 @@ function EmptyPreview({ tracking, start }: { tracking: boolean; start: () => voi
   return (
     <EmptyState
       state={site.canStart ? 'start' : 'locked'}
-      height={420}
       backdrop={
         <>
           <GhostKpis labels={[t('visFound'), 'ChatGPT', 'Gemini', 'Perplexity']} />
@@ -418,12 +414,12 @@ function Entries({
 }
 
 export function VisibilityList({ overview = false }: { overview?: boolean }) {
-  const { site, t, path, openSite } = usePage()
+  const { site, t, path, openSite, search: address } = usePage()
   const tracking = path === '/ki/tracking'
   const [mode, setMode] = useState<'all' | 'tracked'>(tracking ? 'tracked' : 'all')
   const [page, setPage] = useState(1)
   const [filter, search] = useState('')
-  const [viewTab, changeTab] = useState('overview')
+  const [viewTab, changeTab] = useState(address.ansicht === 'automation' ? 'runs' : 'overview')
   const [campaign, choose] = useState('')
   const [dialog, setDialog] = useState<'create' | 'manage'>()
   const query = {
@@ -491,7 +487,9 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
               )}
               {site.canStart && (
                 <Button
-                  variant={dialog || (empty && mode !== 'tracked') ? 'plain' : 'primary'}
+                  variant={
+                    dialog || viewTab === 'runs' || (empty && mode !== 'tracked') ? 'plain' : 'primary'
+                  }
                   icon="plus"
                   onClick={tracking ? manage : create}
                 >
@@ -556,7 +554,6 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
 
 export function Visibility() {
   const { t, path, search } = usePage()
-  if (path === '/ki/explorer') return <PromptExplorer />
   if (path === '/ki/prompts' && search.entry) {
     const id = DocumentId.safeParse(search.entry)
     return id.success ? <Detail id={id.data} /> : <Notice title={t('notAvailable')} />

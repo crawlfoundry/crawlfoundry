@@ -7,19 +7,21 @@ import { serpLabel } from './rankings-serp-types.ts'
 import { difficultyTone, positionTone, type Ranked, type Zone } from './domain-view-data.ts'
 import { Spark, Swatch } from './domain-view-charts.tsx'
 import {
-  Bar,
   Delta,
   FullList,
   Num,
   Table,
   pickColumn,
   useChosen,
-  useKeywordActions,
   usePickColumn,
+  type Chosen,
   type ListId,
   type ServerList,
 } from './domain-view-parts.tsx'
 import type { Shared } from './domain-view-model.ts'
+import { useWindow } from './domain-view-open.ts'
+import { AdoptionBar } from './keyword-window.tsx'
+import { regionParams } from './keyword-region.ts'
 
 export const bandColors = [
   'var(--viz-rank-1)',
@@ -235,14 +237,13 @@ export function KeywordTable<T extends Ranked>({
 }) {
   const { t } = usePage()
   const chosen = useChosen()
-  const { actions, modal } = useKeywordActions(chosen, shared.market)
+  const { allowed } = useWindow().state
   const pick = usePickColumn<T>(
     chosen,
     rows.map((r) => r.phrase),
     (r) => r.phrase,
     (r) => r.phrase,
   )
-  const allowed = !!shared.groups.length
   return (
     <>
       <Table
@@ -251,14 +252,32 @@ export function KeywordTable<T extends Ranked>({
         columns={allowed ? [pick, ...columns] : columns}
         identify={(r) => r.phrase}
       />
-      <Bar chosen={chosen} actions={actions} />
-      {modal}
-      <span className="sr">{t('dvChooseHint')}</span>
+      <PageBar shared={shared} chosen={chosen} />
+      {allowed && <span className="sr">{t('dvChooseHint')}</span>}
     </>
   )
 }
 
-// A full keyword list with selection: in a tab or as a dialog.
+// The shared bar for the keywords chosen on the page.
+function PageBar({ shared, chosen }: { shared: Shared; chosen: Chosen }) {
+  const compare = useCompare(shared)
+  return (
+    <AdoptionBar state={useWindow().state} phrases={chosen.chosen} chosen={chosen} compare={compare} />
+  )
+}
+// Compares the ranking domains of one keyword in the competitor analysis.
+export function useCompare(shared: Shared) {
+  const { site, openSite, search } = usePage()
+  return (phrase: string) =>
+    openSite(site, '/domains', {
+      cpView: 'keywords',
+      kwText: phrase,
+      ...regionParams(shared.market),
+      zeit: search.zeit,
+    })
+}
+
+// A full keyword list with selection in its tab.
 export function KeywordList<T extends Ranked>({
   shared,
   list,
@@ -267,7 +286,6 @@ export function KeywordList<T extends Ranked>({
   server,
   columns,
   fallback,
-  dialog = false,
   tools,
 }: {
   shared: Shared
@@ -277,14 +295,12 @@ export function KeywordList<T extends Ranked>({
   server?: ServerList<T> | undefined
   columns: Column<T>[]
   fallback: string
-  dialog?: boolean
   tools?: ReactNode
 }) {
   const { t } = usePage()
   const chosen = useChosen()
-  const { actions, modal } = useKeywordActions(chosen, shared.market)
+  const { allowed } = useWindow().state
   const sorts = Object.fromEntries(columns.flatMap((c) => (c.sort ? [[c.id, c.sort]] : [])))
-  const allowed = !!shared.groups.length
   return (
     <FullList
       shared={shared}
@@ -310,14 +326,8 @@ export function KeywordList<T extends Ranked>({
       text={(r) => r.phrase + ' ' + r.url}
       fallback={fallback}
       identify={(r) => r.phrase}
-      dialog={dialog}
       tools={tools}
-      after={
-        <>
-          <Bar chosen={chosen} actions={actions} />
-          {modal}
-        </>
-      }
+      after={<PageBar shared={shared} chosen={chosen} />}
     />
   )
 }

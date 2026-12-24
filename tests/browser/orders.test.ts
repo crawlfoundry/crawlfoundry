@@ -33,7 +33,7 @@ await test('all jobs filter real demo purchases and open the matching receipts a
     await t.user.call('documents/buy-market', { id, maximumCents, priceVersion, confirmed: true }),
   )
 
-  await page.reload()
+  await page.goto(page.url())
   await page.getByRole('link', { name: 'Alle Aufträge', exact: true }).first().click()
   const main = page.getByRole('main')
   const select = (name: string) => main.getByRole('combobox', { name, exact: true })

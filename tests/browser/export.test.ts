@@ -2,18 +2,18 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises'
 import { resolve } from 'node:path'
-import { chromium } from 'playwright'
 import { issueCode } from '@crawlfoundry/database/operator'
 import { Dashboard, SiteImport } from '@crawlfoundry/contracts/audit'
 import { ActionPackage, WorkPackage } from '@crawlfoundry/contracts/evidence'
 import { blankInstallation } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
+import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 
 await test('an owner audits a local folder, verifies a corrected page and reopens its private report without Google', async () => {
   await using t = await blankInstallation({ web: true })
   const code = await issueCode(t.urls.migrate, t.epoch)
-  const browser = await chromium.launch({
+  const browser = await launch({
     args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   })
   await using cleanup = new AsyncDisposableStack()
@@ -27,7 +27,7 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     (route) => route.abort('blockedbyclient'),
   )
   const page = await context.newPage()
-  page.setDefaultTimeout(12500)
+  page.setDefaultTimeout(20_000)
   const root = await mkdtemp(resolve('.agent-work/staging/website-'))
   cleanup.defer(() => rm(root, { recursive: true, force: true }))
   const home = resolve(root, 'index.html')
@@ -63,7 +63,7 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     })
   await page.goto(t.origin)
   await page.getByLabel('Einmalcode').fill(code)
-  await page.getByLabel('Organisation').fill('Studio')
+  await page.getByLabel('Dein Name oder deine Firma').fill('Studio')
   await page.getByLabel('Erste Website').selectOption('export')
   await page.getByLabel('Domain', { exact: true }).fill('blumen.test')
   await page.locator('input[type=email]').fill('owner@blumen.test')
@@ -72,21 +72,17 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   await button('Website hinzufügen').waitFor()
   assert.equal(await page.getByText('garten.example', { exact: true }).count(), 0)
   await button('Website hinzufügen').click()
-  await modal.getByLabel('Domain', { exact: true }).fill('https://invalid.test/path')
+  await modal.getByLabel('Adresse der Website', { exact: true }).fill('https://localhost/path')
   const create = modal.getByRole('button', { name: 'Website hinzufügen' })
   assert.ok(await create.isDisabled())
-  await modal.getByLabel('Domain', { exact: true }).fill('katalog.test')
+  await modal.getByLabel('Adresse der Website', { exact: true }).fill('katalog.test')
   await shot('site-add')
   await verifyLayout(page, 'Add a website')
   await create.click()
-  // On the dashboard the new site joins the list. Its audit is one click away.
-  await page
-    .locator('.db-row')
-    .filter({ hasText: 'katalog.test' })
-    .getByRole('button', { name: 'Zum Site Audit', exact: true })
-    .click()
+  // A new site opens its audit at once.
   await page.getByRole('heading', { name: 'Site Audit' }).waitFor()
   await page.getByText('katalog.test', { exact: true }).first().waitFor()
+  await modal.waitFor({ state: 'detached' })
   assert.equal(sent, 0)
   const auditUrl = page.url()
   const audit = async (packageId?: string) => {
@@ -95,7 +91,6 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
     // with uploaded HTML. The recheck starts on the task page.
     const start = again ? 'Nachprüfung starten' : 'Crawl starten'
     await button(again ? start : 'Neuer Crawl').click()
-    if (!again) await modal.getByRole('combobox', { name: 'Modus' }).selectOption('upload')
     const confirm = modal.getByRole('button', { name: start })
     assert.ok(await confirm.isDisabled())
     await modal.locator('input[type=file]').setInputFiles(root)
@@ -217,7 +212,6 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   const upload = async () => {
     await page.goto(auditUrl)
     await button('Neuer Crawl').click()
-    await modal.getByRole('combobox', { name: 'Modus' }).selectOption('upload')
   }
   await upload()
   const input = modal.locator('input[type=file]')
@@ -344,7 +338,6 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
   await page.getByRole('heading', { name: '/shop/13.html' }).first().waitFor()
   assert.equal(sent, 5)
   await page.goto(savedReport)
-  await page.reload()
   await report.getByRole('heading', { name: title, level: 1 }).waitFor()
   await checkReport()
   assert.deepEqual(issues, [])

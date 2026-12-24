@@ -7,12 +7,12 @@ import { adapters } from '@crawlfoundry/core/providers'
 import { openDatabase, organizations } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { analyticsFixture } from '../tracking.ts'
 
 await test('a daily grant survives unrelated assignments, never actual withdrawal or restore', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const initial = await testDatabase(pg)
   const f = await seed(initial.urls.migrate, initial.epoch)
   const admin = new Client({ connectionString: initial.urls.migrate })

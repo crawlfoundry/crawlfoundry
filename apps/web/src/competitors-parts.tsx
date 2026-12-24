@@ -1,9 +1,12 @@
 import { useId, type ReactNode } from 'react'
 import { Button } from '@crawlfoundry/ui'
 import type { AnalysisPrices, CompetitorAnalysis } from '@crawlfoundry/contracts/competitors'
+import { isLinkModule } from '@crawlfoundry/contracts/domain-profile'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import type { CompetitorTimeline } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
+import { blockNote, priceBlock, type FetchBlock } from './fetch-block.ts'
+import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { rangeShort } from './period-range.ts'
 import type { Rankings } from './rankings-data.ts'
@@ -165,6 +168,31 @@ export function DomainButton({ shared, side }: { shared: Shared; side: Side }) {
   )
 }
 
+const analysisBlock = {
+  ...blockNote,
+  rights: 'caCannotBuy',
+  provider: 'caNoSupplier',
+} as const satisfies Record<FetchBlock, Label>
+
+// Why the analysis offers no fetch of these lines, or that nothing was fetched yet
+// while the prices are unknown.
+export function noFetchText(
+  prices: AnalysisPrices | undefined,
+  domain: string,
+  market: Market,
+  lines: Line[],
+): Label {
+  const block =
+    prices &&
+    priceBlock(
+      { canManage: prices.canManage, offered: false },
+      domain,
+      market,
+      lines.some((line) => !isLinkModule(line.module)),
+    )
+  return block ? analysisBlock[block] : 'caNoMarket'
+}
+
 export function FetchButton({
   shared,
   lines,
@@ -183,13 +211,7 @@ export function FetchButton({
   if (!lines.length) return null
   if (!shared.prices?.canBuy || !price)
     return (
-      <span className="sub ca-muted">
-        {!shared.prices
-          ? t('caNoMarket')
-          : !shared.prices.canManage
-            ? t('caCannotBuy')
-            : t('caNoSupplier')}
-      </span>
+      <span className="sub ca-muted">{t(noFetchText(shared.prices, domain, shared.market, lines))}</span>
     )
   return (
     <Button

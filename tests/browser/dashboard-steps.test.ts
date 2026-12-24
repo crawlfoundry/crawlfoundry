@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { ConnectResult, PeriodResult } from '@crawlfoundry/contracts/sources'
 import { analyticsFixture } from '../tracking.ts'
 import { ok, featureClient } from '../features.ts'
+import { addClient } from './clients.ts'
 import { product } from './product.ts'
 import { periodLoads, periodPicker, periodsSettled, type Span } from './period.ts'
 
@@ -14,6 +15,7 @@ await test('all six dashboard steps show stored figures in one layout and load a
   const { providers, calls } = analyticsFixture()
   await using p = await product(providers)
   const { site, page, context, screens } = p
+  const client = await addClient(page, site.origin, site.fixture.org, 'Gartenbau', [site.fixture.a])
   const owner = await featureClient(site, 'owner')
   const result = ConnectResult.parse(
     await ok(
@@ -68,7 +70,6 @@ await test('all six dashboard steps show stored figures in one layout and load a
   })
   const stored = calls.length
   await page.goto(site.origin + '/#/dashboard')
-  await page.reload()
   await registry.getByText('1:15').waitFor()
   const reference = await geometry()
   assert.deepEqual(reference.labels, ['Besucher', 'Seitenaufrufe'])
@@ -111,31 +112,19 @@ await test('all six dashboard steps show stored figures in one layout and load a
   await settled()
   assert.equal(loads.length, 2)
   assert.equal(calls.length, loaded)
-  // Loading ends for good: half a minute later nothing was asked again, no mark turns.
-  // A stored report that the source refreshed after is not a new state to load.
-  const requests: string[] = []
-  page.on('request', (req) => {
-    if (req.url().endsWith('/sources/period') && req.postData()?.includes('"refresh":true'))
-      requests.push(req.url())
-  })
   await period.choose(480)
   await registry.getByText('1:15').waitFor()
-  await page.waitForTimeout(30000)
-  assert.deepEqual(requests, [])
-  assert.equal(await main.locator('[data-mark="loading"]').count(), 0)
-  assert.equal(loads.length, 2)
-  assert.equal(calls.length, loaded)
   await screens('dashboard-step-stored')
 
-  // The organization page reads the same reports and keeps its head the same way.
+  // The page of a client reads the same reports and keeps its head the same way.
   const org = await context.newPage()
-  org.setDefaultTimeout(9000)
+  org.setDefaultTimeout(20_000)
   const elsewhere = periodLoads(org)
   const table = org.locator('.cu-table')
   const tabs = org.locator('.cu-tabs')
   const shape: number[][] = []
   for (const step of steps) {
-    await org.goto(site.origin + '/#/org?org=' + site.fixture.org + '&zeit=' + step)
+    await org.goto(site.origin + '/o/studio-nord/clients?client=' + client + '&period=' + step)
     await table.getByText('1:15').waitFor()
     assert.equal(await org.locator('.db-period').count(), 0, String(step))
     assert.doesNotMatch(await tabs.innerText(), /Besuche\b/, String(step))
@@ -143,11 +132,36 @@ await test('all six dashboard steps show stored figures in one layout and load a
     assert.ok(rect)
     shape.push([rect.x, rect.y, rect.width, rect.height].map(Math.round))
   }
-  assert.equal(new Set(shape.map(String)).size, 1)
+  assert.equal(new Set(shape.map(String)).size, 1, shape.join(' | '))
   await periodsSettled(org)
   assert.deepEqual(elsewhere, [])
   assert.equal(loads.length, 2)
   assert.equal(calls.length, loaded)
   await org.close()
+
+  // Loading ends for good: half a minute later nothing was asked again, no mark turns.
+  // A stored report that the source refreshed after is not a new state to load.
+  const requests: string[] = []
+  page.on('request', (req) => {
+    if (req.url().endsWith('/sources/period') && req.postData()?.includes('"refresh":true'))
+      requests.push(req.url())
+  })
+  await page.clock.install()
+  await page.reload()
+  await period.choose(480)
+  await registry.getByText('1:15').waitFor()
+  await settled()
+  for (let turn = 0; turn < 3; turn++) {
+    // A new answer of the server draws the page again, as it does in a real half minute.
+    const answer = page.waitForResponse('**/api/v1/dashboard')
+    await page.evaluate(() => window.dispatchEvent(new Event('focus')))
+    await answer
+    await page.clock.runFor(10_000)
+    await settled()
+  }
+  assert.deepEqual(requests, [])
+  assert.equal(await main.locator('[data-mark="loading"]').count(), 0)
+  assert.equal(loads.length, 2)
+  assert.equal(calls.length, loaded)
   p.clean()
 })

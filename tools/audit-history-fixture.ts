@@ -143,7 +143,7 @@ export async function insertPages(db: Client, p: Projection) {
   try {
     await db.query(
       `INSERT INTO data.url_ref(workspace_id,path,normalization)
-       SELECT $1,path,$3 FROM unnest($2::text[]) path ON CONFLICT(workspace_id,normalization,path) DO NOTHING`,
+       SELECT $1,path,$3 FROM unnest($2::text[]) path ON CONFLICT(workspace_id,normalization,path,host) DO NOTHING`,
       [p.workspaceId, paths, p.normalization],
     )
     const inserted = await db.query(
@@ -151,7 +151,7 @@ export async function insertPages(db: Client, p: Projection) {
        SELECT $1,$2,u.id,x.ord,x.outgoing,x.status,CASE WHEN x.status=200 THEN t.facts END,
          CASE WHEN x.status=200 THEN '{}'::text[] ELSE ARRAY['http_error'] END
        FROM unnest($3::text[],$4::int[],$5::int[],$6::int[],$7::int[]) x(path,ord,status,outgoing,template)
-       JOIN data.url_ref u ON u.workspace_id=$1 AND u.normalization=$8 AND u.path=x.path
+       JOIN data.url_ref u ON u.workspace_id=$1 AND u.normalization=$8 AND u.host=0 AND u.path=x.path
        LEFT JOIN data.audit_page t ON t.workspace_id=$1 AND t.audit_id=$2 AND t.ordinal=x.template`,
       [
         p.workspaceId,
@@ -223,6 +223,15 @@ export async function finish(db: Client, p: Projection, warnings: string[]) {
       [p.workspaceId, p.auditId, warnings, p.total],
     )
     assert.equal(updated.rowCount, 1)
+    // Only the original 25 pages were known at publication. Invalidate those
+    // derived rows in this disposable projection before the worker backfills it.
+    const key = [p.workspaceId, p.auditId]
+    await db.query('DELETE FROM data.audit_link_page WHERE workspace_id=$1 AND audit_id=$2', key)
+    await db.query('DELETE FROM data.audit_link_run WHERE workspace_id=$1 AND audit_id=$2', key)
+    await db.query(
+      'UPDATE data.audit SET stats=data.run_stats($1,$2) WHERE workspace_id=$1 AND id=$2',
+      key,
+    )
     await db.query('COMMIT')
   } catch (error) {
     await db.query('ROLLBACK')
@@ -236,17 +245,17 @@ const Counted = z.tuple([z.object({ n: count })]).transform(([row]) => row.n)
 export const counted = (rows: unknown) => Counted.parse(rows)
 
 // Audit tables of the lab report. Fixed identifiers, never user input.
-export const auditTables = [
-  'audit',
+const contentTables = [
   'audit_page',
   'audit_edge',
   'edge_template',
+  'edge_omission',
   'url_ref',
-  'evidence',
+  'audit_link_page',
+  'audit_link_run',
 ] as const
+export const auditTables = ['audit', ...contentTables, 'evidence'] as const
 type AuditTable = (typeof auditTables)[number]
-// Physical tables covered by the stand digest. Restore must keep them byte-identical.
-const contentTables = ['audit_page', 'audit_edge', 'edge_template', 'url_ref'] as const
 const relations = (names: readonly AuditTable[]) => names.map((name) => 'data.' + name).join(',')
 
 // A fresh lab database has no guaranteed autovacuum pass. Large inserts
@@ -301,11 +310,22 @@ const standRows = {
   pages: 'data.audit_page x WHERE x.workspace_id=$1 AND x.audit_id=$2',
   edges: 'data.audit_edge x WHERE x.workspace_id=$1 AND x.audit_id=$2',
   templates: 'data.edge_template x WHERE x.workspace_id=$1 AND x.audit_id=$2',
+  omissions: 'data.edge_omission x WHERE x.workspace_id=$1 AND x.audit_id=$2',
+  metrics: 'data.audit_link_page x WHERE x.workspace_id=$1 AND x.audit_id=$2',
+  listing: 'data.audit_link_run x WHERE x.workspace_id=$1 AND x.audit_id=$2',
   urls: `data.url_ref x WHERE x.workspace_id=$1 AND x.id IN
     (SELECT p.url_id FROM data.audit_page p WHERE p.workspace_id=$1 AND p.audit_id=$2)`,
 }
 const Part = z.object({ rows: count, digest: z.string().regex(/^[0-9a-f]{64}$/) })
-const Fingerprint = z.object({ pages: Part, edges: Part, templates: Part, urls: Part })
+const Fingerprint = z.object({
+  pages: Part,
+  edges: Part,
+  templates: Part,
+  omissions: Part,
+  metrics: Part,
+  listing: Part,
+  urls: Part,
+})
 
 // Fingerprint of one stand. The restore phase compares it between the lab
 // database and its restored local clone.
@@ -318,15 +338,7 @@ export async function digest(db: Client, workspaceId: string, auditId: string) {
 const activeStatus = ['queued', 'running', 'acceptance_unknown']
 const pendingDelivery = ['created', 'retry', 'active']
 // Exact row counts of the complete lab database across all workspaces.
-const tables = [
-  'data.audit',
-  'data.audit_page',
-  'data.audit_edge',
-  'data.edge_template',
-  'data.url_ref',
-  'data.evidence',
-  'jobs.operation',
-]
+const tables = [...auditTables.map((name) => 'data.' + name), 'jobs.operation']
 
 // Close at most once. A repeated call during cleanup waits for the first
 // attempt and does not report its failure a second time.

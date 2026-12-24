@@ -1,0 +1,26 @@
+.ad-market {
+  display: grid;
+  gap: 10px;
+  padding: 16px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.ad-market .notice {
+  flex-wrap: wrap;
+  min-height: 0;
+  padding: 0;
+}
+.ad-market .notice > div {
+  flex: 1 1 14rem;
+}
+.ad-market code {
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--inset);
+  font-size: 0.86rem;
+  user-select: all;
+}
+dialog .ad-market {
+  padding-inline: 0;
+  border: 0;
+}

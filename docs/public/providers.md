@@ -1,0 +1,96 @@
+# Connect data providers
+
+Rankings, market data and AI answers come from external providers. The operator of the installation connects them once under **Admin area** → **Providers**. The accounts then apply to every organization and website. You can also buy SEO data [from your balance at Crawl Foundry](connect.md) instead. With your own accounts you pay the providers directly. Crawl Foundry adds no charge, but every purchase shows its maximum before you approve it.
+
+## Add an account
+
+1. Open **Admin area** → **Providers** and select **Set up** next to the provider.
+2. Enter the key and the limits. DataForSEO also needs the areas you want to use.
+3. Select **Test connection**. The test is free. It confirms the key, not every single model.
+
+| Provider                                     | Used for                                                                                           |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| DataForSEO                                   | Keyword data, search results, rankings, domain analysis, backlinks, Google AI Overview and AI Mode |
+| Autocomplete                                 | Keyword suggestions                                                                                |
+| OpenAI, Google Gemini, Anthropic, Perplexity | AI visibility                                                                                      |
+| OpenRouter                                   | AI visibility and agents                                                                           |
+
+Changes apply immediately, to scheduled checks within 15 seconds. Only autocomplete needs a restart. Keys are stored encrypted and never shown again. The page shows at most their last four characters. Members, organization owners and API keys cannot read or change providers. If you change a login or a gateway address, enter the secret again.
+
+## Limits
+
+DataForSEO has a limit per day and per month, every AI provider one per month. The limits cover all websites together, and 0 blocks every paid request. Before each request Crawl Foundry reserves the maximum, so purchases at the same time cannot exceed the limit together. An unclear answer keeps the amount reserved until you [check it against the invoice](invoice-check.md).
+
+A model used through OpenRouter counts towards the OpenRouter limit, even if its maker is also connected directly. A new login, exchange rate or area changes the prices. Get a new quote afterwards and check your schedules.
+
+## Web search for AI answers
+
+AI answers use web search if the model supports it. [AI visibility](visibility.md) lists the supported models. The page **Providers** has no switch for it, but the API has.
+
+1. Read `GET /api/v1/operator/providers` and keep `kind`, `version` and the complete `settings` of the provider.
+2. Set `settings.webSearch` to `true` or `false` and send the three fields to `POST /api/v1/operator/providers` with your session, `X-Crawl-Session` and `X-Crawl-Provider`. Without `secret` the key stays.
+3. Check the new price. Earlier approvals no longer apply. After a change to OpenRouter, repeat the connection test for agents.
+
+## Import accounts from a file
+
+With the source at hand you can store several accounts without the browser. The command never prints a key.
+
+```sh
+corepack pnpm providers:import --daily-eur 10 --monthly-eur 50 --areas all < .env
+```
+
+It recognizes `DATAFORSEO_LOGIN`, `DATAFORSEO_PASSWORD`, `OPENAI_API_KEY`, `OPENROUTER_API_KEY`, `GEMINI_API_KEY`, `ANTHROPIC_API_KEY` and `PERPLEXITY_API_KEY`.
+
+| Option                         | Meaning                                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| `--daily-eur`, `--monthly-eur` | Required. DataForSEO receives both limits, every AI provider the monthly limit.                                          |
+| `--areas`                      | Required for DataForSEO, `all` or a list of `keywords,domains,links,ai-search`                                           |
+| `--eur-per-usd`                | Exchange rate, otherwise 0.92                                                                                            |
+| `--replace`                    | Overwrites accounts that are already set up                                                                              |
+| `--production`                 | Writes to an installation instead of the local development database. Needs `CF_DB_HOST`, `CF_EPOCH` and `CF_SECRET_DIR`. |
+
+## Keyword suggestions
+
+Suggestions are off by default. Once a source is connected, they appear while you type in keyword research, and a research run asks the source for more variants. The server sends the phrase, country and language, never a person or website. The browser never contacts the source.
+
+- **Directly from Google** needs no account. The source may refuse requests or change its format.
+- **Through your own gateway** also supports suggestions for videos, shopping, news and images. The gateway accepts `query`, `locale`, `country` and `vertical` as JSON at `/v1/suggest` with a bearer token.
+
+Set the source up under **Admin area** → **Providers** or on the installation host.
+
+```sh
+node dist/cf.mjs autocomplete --home DIR --direct google-web
+node dist/cf.mjs status --home DIR
+node dist/cf.mjs autocomplete --home DIR --disable
+```
+
+`services.suggestions` must report `healthy`. Switch an existing gateway off before you select direct suggestions. Answers are reused for seven days. While typing, each person can trigger 30 new lookups per minute. After an error, wait 20 seconds.
+
+## Choose sources with a private file
+
+Google sign-in and some optional sources are set with a private JSON file on the installation host. Keep it outside the repository and the web directory and readable only by you.
+
+```json
+{
+  "external": true,
+  "google": { "clientId": "…", "clientSecret": "…", "testing": false },
+  "autocomplete": { "direct": "google-web" }
+}
+```
+
+```sh
+node dist/cf.mjs providers --home DIR < PRIVATE_FILE
+node dist/cf.mjs providers --home DIR --disable
+```
+
+Each call replaces the whole selection, so always include every source you want to keep. `--disable` removes all of them. An update keeps the selection. A restored installation starts without it.
+
+| Field            | Effect                                                                                                                                                                                         |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `external`       | Allows connections to Umami, Matomo, Plausible, Cloudflare and the providers above. Connect each one in its website.                                                                           |
+| `google`         | Search Console and Google Analytics 4, needs `external`. `testing` describes the state of your Google project. [How to set it up](installation.md#google-search-console-and-google-analytics). |
+| `autocomplete`   | `{"direct":"google-web"}` or a gateway with `address` and `token`                                                                                                                              |
+| `marketSupplier` | [Market account in a file](market-supplier.md), needs `external`                                                                                                                               |
+| `marketLibrary`  | [Licensed market data](market-library.md)                                                                                                                                                      |
+
+An account saved under **Admin area** → **Providers** takes precedence over a file. Never pass keys as command arguments.

@@ -24,7 +24,7 @@ export const auditAlertMessages = {
   aaTriggerRequired: ['Wähle mindestens einen Anlass aus.', 'Choose at least one trigger.'],
   aaCount: ['Welche Befunde zählen?', 'Which findings count?'],
   aaErrors: ['Nur Fehler', 'Errors only'],
-  aaWarnings: ['Fehler und Warnungen zusammen', 'Errors and warnings combined'],
+  aaWarnings: ['Alle Befunde, auch Hinweise', 'All findings, including notices'],
   aaThreshold: ['Mindestanzahl pro Prüfung (1 bis 10.000)', 'Minimum count per audit (1 to 10,000)'],
   aaThresholdInvalid: ['Gib eine Zahl von 1 bis 10.000 ein.', 'Enter a number from 1 to 10,000.'],
   aaOverride: ['Eigene Regel für geplante Prüfungen', 'Use a separate rule for scheduled audits'],

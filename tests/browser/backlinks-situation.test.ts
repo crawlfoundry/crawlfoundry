@@ -106,8 +106,21 @@ await test('backlink situation: empty start with prices, own sections, lists, de
   assert.equal(await dialog.getByText('Wettbewerber').count(), 0)
   assert.equal(await dialog.locator('tbody tr').count(), 4)
   await page.screenshot({ path: shots + 'kauf-modal-hell.png' })
+  // The simulated supplier can deliver before the page paints the running state.
+  // Hold the page's next read until that state was seen.
+  const seen = Promise.withResolvers<void>()
+  const view = '**/backlinks/view'
+  await page.route(view, async (route) => {
+    await seen.promise
+    await route.continue().catch(() => undefined)
+  })
   await dialog.getByRole('button', { name: /^Für .* abrufen$/ }).click()
-  await page.getByRole('button', { name: 'Wird abgerufen …' }).first().waitFor()
+  try {
+    await page.getByRole('button', { name: 'Wird abgerufen …' }).first().waitFor()
+  } finally {
+    seen.resolve()
+  }
+  await page.unroute(view)
 
   // A refused purchase names what blocks it: here no running order, so the spent budget.
   // The answer keeps the release headers of a real one, only its result is the refusal.

@@ -12,13 +12,15 @@ const label = z
 export const Day = z.iso.date().refine((day) => day >= '1990-01-01')
 // Search Console dates and on-chart events share a Pacific calendar day,
 // including daylight saving transitions.
-const searchCalendar = new Intl.DateTimeFormat('en-CA', {
-  timeZone: 'America/Los_Angeles',
-  year: 'numeric',
-  month: '2-digit',
-  day: '2-digit',
-})
+// Loading a time zone takes longer than all schemas here, so only its first use pays.
+let searchCalendar: Intl.DateTimeFormat | undefined
 export function pacificDay(now: number) {
+  searchCalendar ??= new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'America/Los_Angeles',
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  })
   const parts = searchCalendar.formatToParts(now)
   return Day.parse(
     ['year', 'month', 'day'].map((name) => parts.find((p) => p.type === name)?.value).join('-'),

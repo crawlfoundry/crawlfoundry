@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { ConnectResult } from '@crawlfoundry/contracts/sources'
 import { analyticsFixture } from '../tracking.ts'
 import { ok, featureClient } from '../features.ts'
+import { addClient } from './clients.ts'
 import { product } from './product.ts'
 import { periodLoads, periodPicker, periodsSettled } from './period.ts'
 
@@ -13,6 +14,7 @@ await test('dashboard and organization share saved periods and load a missing on
   const { providers, calls, state } = analyticsFixture()
   await using p = await product(providers)
   const { site, page, context, screens, click, visible } = p
+  const client = await addClient(page, site.origin, site.fixture.org, 'Gartenbau', [site.fixture.a])
   const owner = await featureClient(site, 'owner')
   const result = ConnectResult.parse(
     await ok(
@@ -36,12 +38,12 @@ await test('dashboard and organization share saved periods and load a missing on
     assert.equal(await fetch.count(), 1)
   }
   const org = await context.newPage()
-  org.setDefaultTimeout(9000)
+  org.setDefaultTimeout(20_000)
   const elsewhere = periodLoads(org)
   const before = calls.length
-  // The organization page asks first: it shows the stored month at once and loads
+  // The page of a client asks first: it shows the stored month at once and loads
   // the 16 months once for the connected website.
-  await org.goto(site.origin + '/#/org?org=' + site.fixture.org + '&zeit=480')
+  await org.goto(site.origin + '/o/studio-nord/clients?client=' + client + '&period=480')
   await org.locator('.cu-table').getByText('1:15').waitFor()
   assert.equal(await org.locator('.db-period').count(), 0)
   await periodsSettled(org)
@@ -49,7 +51,7 @@ await test('dashboard and organization share saved periods and load a missing on
   assert.deepEqual(elsewhere, [long])
   const received = calls.length
   assert.ok(received > before)
-  // The dashboard reads what the organization page stored and loads nothing.
+  // The dashboard reads what the page of the client stored and loads nothing.
   await page.reload()
   await registry.getByText('1:15').waitFor()
   await period.choose(480)
@@ -115,7 +117,6 @@ await test('dashboard and organization share saved periods and load a missing on
     200,
   )
   await page.goto(path + '?zeit=180')
-  await page.reload()
   await registry.getByText('1:15').waitFor()
   await periodsSettled(page)
   assert.equal(await main.locator('.db-period').count(), 0)

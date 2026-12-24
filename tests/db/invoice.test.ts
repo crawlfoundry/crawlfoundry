@@ -127,7 +127,7 @@ await test('only the installation owner compares one scoped invoice without chan
   const responseId = 'gen-1730000000-testPrivateProviderReference'
   let calls = 0
   const api = visibilityService(t.app, {
-    openrouter: { apiKey: 'simulated-only-api-key', eurPerUsd: '1' },
+    openrouter: { apiKey: 'simulated-only-api-key', model: 'openai/gpt-5.2', eurPerUsd: '1' },
     transports: {
       openrouter: () => {
         calls++
@@ -153,7 +153,10 @@ await test('only the installation owner compares one scoped invoice without chan
     },
   })
   const signal = new AbortController().signal
-  const offer = (await api.change(owner, a, { action: 'explorer-status' }, signal))?.offers[0]
+  // The same account also offers Claude and Perplexity.
+  const offer = (await api.change(owner, a, { action: 'explorer-status' }, signal))?.offers.find(
+    (item) => item.provider === 'openrouter',
+  )
   assert.ok(offer)
   const question = { text: 'Private prompt?', brand: 'Garden', language: 'de', market: 'DE' } as const
   const approval = (

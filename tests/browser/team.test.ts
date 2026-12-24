@@ -1,7 +1,10 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium, type Page } from 'playwright'
+import { Client as Postgres } from 'pg'
+import type { Page } from 'playwright'
 import { local } from '../../tools/local.ts'
+import { fakeSmtp } from '../smtp.ts'
+import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 
 async function copyOnce(page: Page) {
@@ -24,7 +27,7 @@ async function copyOnce(page: Page) {
 
 await test('team scopes, single-use links, explicit renewal, revocation and ownership work across separate sessions', async () => {
   await using t = await local({ web: true, worker: false })
-  const browser = await chromium.launch()
+  const browser = await launch()
   const url = t.origin + '/#/org/team?org=' + t.fixture.org
   const errors: string[] = []
   async function visit(profile: 'owner' | 'editor' | 'reader') {
@@ -35,7 +38,7 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     })
     assert.equal(account.status(), 200)
     const page = await context.newPage()
-    page.setDefaultTimeout(9000)
+    page.setDefaultTimeout(20_000)
     page.on('pageerror', (error) => errors.push(error.message))
     page.on('request', (req) => {
       if (new URL(req.url()).origin !== t.origin)
@@ -63,6 +66,10 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     const main = page.getByRole('main')
     const dialog = page.getByRole('dialog')
     const click = (name: string) => main.getByRole('button', { name, exact: true }).click()
+    const act = async (name: string, action: string) => {
+      await click('Aktionen für ' + name)
+      await page.getByRole('menuitem', { name: action, exact: true }).click()
+    }
     const submit = (name: string) => dialog.getByRole('button', { name, exact: true }).click()
     const receipt = (value: string) => main.getByText(value, { exact: true }).waitFor()
     await receipt('Eli Bach')
@@ -71,28 +78,34 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
       await page.setViewportSize({ width, height: 855 })
       await verifyLayout(page, 'Team ' + width)
     }
-    const details = main.getByRole('button', { name: 'Details für Eli Bach' })
-    await details.press('Enter')
-    assert.equal(await details.getAttribute('aria-expanded'), 'true')
-    await main
-      .getByRole('row')
-      .filter({ hasText: 'reader@demo.example' })
-      .getByText('garten.example', { exact: true })
-      .waitFor()
-    await verifyLayout(page, 'Team member details')
+    // Leaders, people and invitations stay in separate lists with the same columns.
+    await main.getByRole('table', { name: 'Organisation' }).getByText('Inhaber').waitFor()
+    const people = main.getByRole('table', { name: 'Team und Kunden' })
+    await people.getByText('reader@demo.example', { exact: true }).waitFor()
+    assert.equal(await main.getByRole('heading', { name: 'Eingeladen' }).count(), 0)
+    const menu = main.getByRole('button', { name: 'Aktionen für Eli Bach' })
+    await menu.press('Enter')
+    const entries = page.getByRole('menuitem')
+    await entries.first().waitFor()
+    assert.deepEqual(await entries.allInnerTexts(), ['Zugriff ändern', 'Aus dem Team entfernen'])
+    // Every entry has its own line inside the menu. Nothing hides beside it.
+    const [upper, lower] = await Promise.all([
+      entries.first().boundingBox(),
+      entries.last().boundingBox(),
+    ])
+    assert.ok(upper && lower && lower.x === upper.x && lower.y >= upper.y + upper.height)
     await accessibility(page)
-    await details.press('Space')
-    assert.equal(await details.getAttribute('aria-expanded'), 'false')
-    assert.equal(await main.getByText('reader@demo.example', { exact: true }).count(), 0)
+    await page.keyboard.press('Escape')
+    await entries.first().waitFor({ state: 'hidden' })
     const mail = 'team@agency.example'
-    await click('Mitglied einladen')
+    await click('Person einladen')
     await dialog.getByLabel('E-Mail-Adresse').fill(mail)
     const create = dialog.getByRole('button', { name: 'Einladungslink erstellen' })
     assert.ok(await create.isDisabled())
     await dialog.getByRole('checkbox', { name: 'garten.example' }).check()
     const billing = dialog.getByRole('checkbox', { name: 'Rechnungen und Aufladen' })
     await billing.check()
-    await dialog.getByRole('combobox', { name: 'Zugriffsstufe' }).selectOption('customer')
+    await dialog.getByRole('combobox', { name: 'Zugriff' }).selectOption('customer')
     assert.equal(await billing.count(), 0)
     await verifyLayout(page, 'Client invitation mobile')
     await accessibility(page)
@@ -101,27 +114,29 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     await page.reload()
     await receipt(mail)
     assert.ok(!(await page.locator('body').innerText()).includes(first))
-    await click('Link erneuern für ' + mail)
+    await act(mail, 'Link erneuern')
     await submit('Abbrechen')
-    await click('Link erneuern für ' + mail)
+    await act(mail, 'Link erneuern')
     await submit('Link erneuern')
     const replacement = await copyOnce(page)
     assert.ok(first !== replacement)
 
     await click('Zugriff für Eli Bach ändern')
-    await dialog.getByRole('combobox', { name: 'Zugriffsstufe' }).selectOption('manage')
+    await dialog.getByRole('combobox', { name: 'Zugriff' }).selectOption('manage')
     await submit('Speichern')
     await receipt('Zugriff geändert.')
     const manager = await visit('reader')
     const mine = manager.getByRole('main')
-    await mine.getByText('Eli Bach', { exact: true }).waitFor()
+    await mine.getByRole('heading', { name: 'Mein Zugriff' }).waitFor()
+    await mine.getByText('Verwalten', { exact: true }).waitFor()
     assert.equal(await mine.getByText(mail, { exact: true }).count(), 0)
     assert.equal(await mine.getByText('Jana Wolf', { exact: true }).count(), 0)
-    await mine.getByRole('button', { name: 'Mitglied einladen' }).click()
+    await mine.getByRole('button', { name: 'Person einladen' }).click()
     const limited = manager.getByRole('dialog')
-    assert.equal(await limited.getByRole('combobox', { name: 'Rolle' }).count(), 0)
     assert.equal(
-      await limited.locator('option[value="manage"],option[value="all"],option[value="none"]').count(),
+      await limited
+        .locator('option[value="manage"],option[value="all"],option[value="none"],option[value="admin"]')
+        .count(),
       0,
     )
     assert.equal(await limited.getByRole('checkbox').count(), 1)
@@ -142,26 +157,25 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
 
     await page.reload()
     await receipt('coeditor@agency.example')
-    await click('Einladung für ' + mail + ' widerrufen')
+    await act(mail, 'Einladung widerrufen')
     await submit('Einladung widerrufen')
     await receipt('Einladung widerrufen.')
     assert.equal(await main.getByText(mail, { exact: true }).count(), 0)
-    await click('Zugriff für Eli Bach ändern')
-    await submit('Mitglied entfernen')
+    await act('Eli Bach', 'Aus dem Team entfernen')
+    await dialog.getByText('Das endet sofort', { exact: true }).waitFor()
     await submit('Abbrechen')
-    await click('Zugriff für Eli Bach ändern')
-    await submit('Mitglied entfernen')
-    await submit('Mitglied entfernen')
+    await act('Eli Bach', 'Aus dem Team entfernen')
+    await submit('Aus dem Team entfernen')
     await receipt('Mitglied entfernt.')
     assert.equal(await main.getByText('coeditor@agency.example', { exact: true }).count(), 0)
 
-    await click('Zugriff für Jana Wolf ändern')
-    assert.equal(await dialog.getByRole('button', { name: 'Inhaberschaft übertragen' }).count(), 0)
-    await dialog.getByRole('combobox', { name: 'Rolle' }).selectOption('admin')
+    await click('Aktionen für Jana Wolf')
+    assert.equal(await page.getByRole('menuitem', { name: 'Inhaberschaft übertragen' }).count(), 0)
+    await page.getByRole('menuitem', { name: 'Zugriff ändern' }).click()
+    await dialog.getByRole('combobox', { name: 'Zugriff' }).selectOption('admin')
     await submit('Speichern')
     await receipt('Zugriff geändert.')
-    await click('Zugriff für Jana Wolf ändern')
-    await submit('Inhaberschaft übertragen')
+    await act('Jana Wolf', 'Inhaberschaft übertragen')
     const transfer = dialog.getByRole('button', { name: 'Inhaberschaft übertragen' })
     assert.ok(await transfer.isDisabled())
     await dialog.getByRole('textbox').fill('editor@demo.example')
@@ -183,8 +197,76 @@ await test('team scopes, single-use links, explicit renewal, revocation and owne
     await page.waitForURL((url) => url.pathname === '/' && !url.hash)
     await main.getByRole('button', { name: 'Leave organization' }).waitFor({ state: 'hidden' })
     await successor.reload()
-    await successor.getByText('Du bist noch allein', { exact: true }).waitFor()
+    await successor.getByText('Wen möchtest du dazuholen?', { exact: true }).waitFor()
+    // Alone there are no roles, only the way to the first invitation.
+    assert.equal(await successor.getByRole('main').getByRole('table').count(), 0)
+    await verifyLayout(successor, 'Team alone')
+    await accessibility(successor)
+    await successor.getByLabel('E-Mail-Adresse').fill('first@agency.example')
+    await successor.getByRole('button', { name: 'Weiter', exact: true }).click()
+    const next = successor.getByRole('dialog')
+    assert.equal(await next.getByLabel('E-Mail-Adresse').inputValue(), 'first@agency.example')
     assert.deepEqual(errors, [])
+  } finally {
+    await browser.close()
+  }
+})
+
+await test('admins cannot push each other out, and invitations go out by mail', async () => {
+  await using smtp = await fakeSmtp()
+  await using t = await local({
+    web: true,
+    worker: false,
+    mail: { resolve: () => Promise.resolve('127.0.0.1'), plaintext: true, timeout: 5000 },
+  })
+  const admin = new Postgres({ connectionString: t.urls.migrate })
+  await admin.connect()
+  await admin.query(
+    `INSERT INTO app.mail_setting(host,port,security,sender,version,updated_at)
+     VALUES('smtp.test',$1,'starttls','team@studio.example',1,$2)`,
+    [smtp.port, Date.now()],
+  )
+  await admin.query(
+    `UPDATE app.membership SET role='admin',scope='all',level='manage',billing=true
+     WHERE organization_id=$1 AND role='member'`,
+    [t.fixture.org],
+  )
+  await admin.query('DELETE FROM app.assignment WHERE organization_id=$1', [t.fixture.org])
+  await admin.end()
+  const browser = await launch()
+  try {
+    const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
+    const account = await context.request.post(t.origin + '/api/v1/demo', {
+      headers: { origin: t.origin },
+      data: { profile: 'editor' },
+    })
+    assert.equal(account.status(), 200)
+    const page = await context.newPage()
+    page.setDefaultTimeout(20_000)
+    await page.goto(t.origin + '/#/org/team?org=' + t.fixture.org)
+    const main = page.getByRole('main')
+    const dialog = page.getByRole('dialog')
+    await main.getByText('Eli Bach', { exact: true }).waitFor()
+    // Another admin and the owner have no actions here.
+    assert.equal(await main.getByRole('button', { name: /^Aktionen für/ }).count(), 0)
+    assert.equal(await main.getByRole('button', { name: /^Zugriff für/ }).count(), 0)
+    await main.getByRole('button', { name: 'Person einladen' }).click()
+    assert.equal(await dialog.locator('option[value="admin"]').count(), 0)
+    await dialog.getByLabel('E-Mail-Adresse').fill('noa@agency.example')
+    await dialog.getByRole('checkbox', { name: 'garten.example' }).check()
+    await verifyLayout(page, 'Invitation by mail')
+    await dialog.getByRole('button', { name: 'Einladung senden' }).click()
+    await main.getByText('Einladung gesendet.', { exact: true }).waitFor()
+    await main
+      .getByRole('table', { name: 'Eingeladen' })
+      .getByText('noa@agency.example', { exact: true })
+      .waitFor()
+    await main.getByRole('button', { name: 'Aktionen für noa@agency.example' }).click()
+    await page.getByRole('menuitem', { name: 'Erneut senden' }).click()
+    await dialog.getByRole('button', { name: 'Erneut senden' }).click()
+    await dialog.getByText('An diese Adresse ging gerade erst eine E-Mail.', { exact: false }).waitFor()
+    await dialog.getByRole('button', { name: 'Nur Link erstellen' }).click()
+    await dialog.getByRole('button', { name: 'Link kopieren' }).waitFor()
   } finally {
     await browser.close()
   }

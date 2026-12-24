@@ -1,6 +1,7 @@
 import { access } from 'node:fs/promises'
 import { parseArgs } from 'node:util'
 import { local } from './local.ts'
+import { samplePolar } from './sample-payments.ts'
 
 const { values } = parseArgs({
   options: {
@@ -9,22 +10,23 @@ const { values } = parseArgs({
     'simulate-keywords': { type: 'boolean', default: false },
   },
 })
-const simulatePayments = values['simulate-payments']
+const sample = values['simulate-payments'] ? samplePolar() : undefined
 const simulateMarket = values['simulate-market']
 const simulateKeywords = values['simulate-keywords']
 await access(new URL('../apps/web/dist/index.html', import.meta.url))
 const demo = await local({
   web: true,
   simulateKeywords,
-  simulatePayments,
+  ...(sample && { payments: sample.payments }),
   ...(simulateMarket && { marketPurchases: true as const }),
-  ...(!simulateMarket && !simulateKeywords && !simulatePayments && { port: 3100 }),
+  ...(!simulateMarket && !simulateKeywords && !sample && { port: 3100 }),
 })
+await sample?.enable(demo)
 console.log('Crawl Foundry · local sample · ' + demo.origin + ' · Ctrl+C to stop')
 if (simulateMarket)
   console.log('Market simulation · fictional domain and link data · no supplier charges')
-if (simulatePayments)
-  console.log('Sample checkout · fictional EUR amounts only · no payment provider or real charges')
+if (sample)
+  console.log('Simulated Polar · fictional EUR amounts only · no payment provider or real charges')
 if (simulateKeywords)
   console.log(
     'Free keyword simulation · fictional data and €10 test balance · no external requests or real charges',

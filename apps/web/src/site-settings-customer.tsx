@@ -1,15 +1,14 @@
-import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { canAdminister, type Organization, type OrgView } from '@crawlfoundry/contracts/organization'
-import { Button, Notice, Select } from '@crawlfoundry/ui'
+import { Button, Notice } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import { PendingAssignmentJobs } from './customers-access.tsx'
-import { assignmentPaused, customerLabels, websites } from './customers-data.ts'
+import { customerLabels, websites } from './customers-data.ts'
 import { useEditor } from './customers-dialog.tsx'
 import { ResultPanel } from './feature-state.tsx'
+import { openAssignment } from './new-site-steps.ts'
 import { orgApi } from './organization-api.ts'
-import { SaveSettings, SettingsSection } from './site-settings-form.tsx'
+import { SettingRow, SettingsSection } from './site-settings-form.tsx'
 
 function Assignment({ view }: { view: OrgView }) {
   const page = usePage()
@@ -23,7 +22,9 @@ function Assignment({ view }: { view: OrgView }) {
       view,
       async change(command) {
         try {
-          return await orgApi(data.identity.session, organization).change(command)
+          const result = await orgApi(data.identity.session, organization).change(command)
+          openAssignment.clear(site.workspaceId)
+          return result
         } catch (error) {
           if (feed.getSnapshot().generation === page.generation) {
             if (error instanceof RequestError && error.code === 'unauthorized') feed.fail(error)
@@ -36,50 +37,47 @@ function Assignment({ view }: { view: OrgView }) {
     rows,
     feed.refresh,
   )
-  const [draft, setDraft] = useState<string>()
   if (!editor.allowed || !website) return <Notice title={t('notAvailable')} />
-  const current = website.customer?.id ?? ''
-  const selected = draft ?? current
-  const dirty = selected !== current
-  const paused = assignmentPaused(site)
-  const label = customerLabels(customers)
-  const confirm = () => {
-    if (dirty && !paused && !editor.active)
-      editor.open({ action: 'assign', website, targetId: selected })
-  }
+  const { customer } = website
+  // The website was added, assigning it did not work (new-site-steps.ts).
+  const missing = customer
+    ? undefined
+    : customers.find((c) => c.id === openAssignment.read(site.workspaceId))
   return (
     <>
-      <SettingsSection title={t('ssCustomer')} subtitle={t('ssCustomerHelp')} save={confirm}>
-        <div className="settings-fields">
-          <div className="field">
-            <span>{t('ssCustomer')}</span>
-            <Select
-              label={t('ssCustomer')}
-              value={selected}
-              disabled={!customers.length}
-              options={[
-                ...customers.map((c) => ({ value: c.id, label: label(c) })),
-                { value: '', label: t('ssCustomerNone') },
-              ]}
-              change={setDraft}
-            />
-          </div>
-          {dirty && paused && <PendingAssignmentJobs page={page} site={site} />}
-        </div>
-        {customers.length ? (
-          <SaveSettings
-            dirty={dirty}
-            blocked={paused || editor.active}
-            discard={() => setDraft(undefined)}
-          />
-        ) : (
-          <footer className="site-setting-foot">
-            <span className="sub">{t('cuNoCustomers')}</span>
-            <Button icon="plus" onClick={() => editor.open({ action: 'addCustomer' })}>
-              {t('cuAdd')}
+      {missing && (
+        <Notice
+          tone="amber"
+          icon="warning"
+          title={t('clOpen', { name: missing.name })}
+          description={t('clOpenHint')}
+          action={
+            <Button
+              variant="primary"
+              onClick={() => editor.open({ action: 'assign', website, targetId: missing.id })}
+            >
+              {t('cuAssign')}
             </Button>
-          </footer>
-        )}
+          }
+        />
+      )}
+      <SettingsSection title={t('ssCustomer')} subtitle={t('ssCustomerHelp')}>
+        <SettingRow
+          label={t('ssCustomer')}
+          value={customer ? customerLabels(customers)(customer) : t('ssCustomerNone')}
+          hint={customers.length ? undefined : t('cuNoCustomers')}
+          action={
+            customers.length ? (
+              <Button icon="edit" onClick={() => editor.open({ action: 'assign', website })}>
+                {t(customer ? 'cuChange' : 'cuAssign')}
+              </Button>
+            ) : (
+              <Button icon="plus" onClick={() => editor.open({ action: 'addCustomer' })}>
+                {t('cuAdd')}
+              </Button>
+            )
+          }
+        />
       </SettingsSection>
       {editor.dialog}
     </>

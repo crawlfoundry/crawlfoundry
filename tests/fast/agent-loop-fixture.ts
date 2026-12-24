@@ -15,6 +15,7 @@ import {
 } from '@crawlfoundry/contracts/agents'
 import {
   platformModels,
+  platformPrice,
   StaleLease,
   type Agenda,
   type Lease,
@@ -259,6 +260,7 @@ export function fakeModels(script: Script, available = true) {
       available && choice.provider === 'crawlfoundry'
         ? {
             eurPerUsd: '0.92',
+            price: platformPrice(choice.model)!,
             client: {
               async chat(request, authorize) {
                 if (!(await authorize())) return { ok: false, confirmedUnbilled: true }

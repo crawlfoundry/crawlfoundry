@@ -40,6 +40,16 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
     const cookie = await login(t, 'editor')
     const readCookie = await login(t, 'reader')
     const headers = { origin, cookie, 'content-type': 'application/json' }
+    const bindingUrl = root + '/workspace-binding'
+    const binding = { workspaceId: a, domain: 'garten.example' }
+    await suite.test('a reader can discover only its bound website before the first audit', async () => {
+      const read = readHeaders(apiKey)
+      assert.deepEqual(await (await fetch(bindingUrl, { headers: read })).json(), binding)
+      await expectProblem(await fetch(bindingUrl + '?workspaceId=' + b, { headers: read }), 400)
+      await expectProblem(await fetch(bindingUrl, { headers }), 403)
+      await expectProblem(await fetch(bindingUrl, { headers: readHeaders(grant) }), 401)
+      await expectProblem(await fetch(bindingUrl), 401)
+    })
     const key = randomUUID()
     const request = (id: string, body: unknown = standard, as = cookie) =>
       fetch(url(id), {
@@ -223,6 +233,18 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
       'io.modelcontextprotocol/clientInfo': { name: 'audit-reader', version: '1.0.0' },
       'io.modelcontextprotocol/clientCapabilities': {},
     }
+    await expectRpc(
+      await postMcp(
+        {
+          jsonrpc: '2.0',
+          id: 1,
+          method: 'tools/call',
+          params: { name: 'workspace_binding', arguments: { workspaceId: b } },
+        },
+        { 'MCP-Protocol-Version': legacy },
+      ),
+      -32602,
+    )
     await suite.test('MCP checks the profile and routing headers before the named client', async () => {
       const request = { jsonrpc: '2.0', id: 1, method: 'tools/list' }
       const clientInfo = { name: 'internalTrace', version: '1.0.0' }
@@ -356,6 +378,7 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
                 'audit_details',
                 'work_packages',
                 'work_package',
+                'workspace_binding',
                 'website_context',
                 'audit_findings',
                 'url_evidence',
@@ -363,6 +386,14 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
                 'seo_knowledge',
               ],
             )
+            const lookup = { name: 'workspace_binding' }
+            const [here, there] = await Promise.all([
+              active.callTool(lookup),
+              second.callTool({ ...lookup, arguments: {} }),
+            ])
+            assert.deepEqual(here.structuredContent, binding)
+            assert.deepEqual(here.content, [{ type: 'text', text: JSON.stringify(binding) }])
+            assert.deepEqual(there.structuredContent, { workspaceId: b, domain: 'radhaus.example' })
             const [response, other, wrongA, wrongB] = await Promise.all([
               active.callTool(tool),
               second.callTool({ ...tool, arguments: targetB }),
@@ -389,10 +420,16 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
             await active.close()
             const fresh = await connect(t, version, selected)
             try {
+              assert.deepEqual((await fresh.callTool(lookup)).structuredContent, binding)
               assert.deepEqual((await fresh.callTool(tool)).structuredContent, summary)
               await admin.query('UPDATE app.access_grant SET revoked=true WHERE id=$1', [selected.id])
               await assert.rejects(fresh.callTool(tool))
+              await assert.rejects(fresh.callTool(lookup))
               await assert.rejects(connect(t, version, selected))
+              assert.deepEqual(
+                (await second.callTool(lookup)).structuredContent,
+                there.structuredContent,
+              )
               assert.deepEqual(
                 (await second.listTools()).tools.map((t) => t.name),
                 list.tools.map((t) => t.name),
@@ -416,6 +453,7 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
       { code: 'CF403' },
     )
     await admin.query('UPDATE app.access_grant SET revoked=true WHERE id=$1', [apiKey.id])
+    await expectProblem(await fetch(bindingUrl, { headers: readHeaders(apiKey) }), 401)
     await expectProblem(await fetch(link, { headers: readHeaders(apiKey) }), 401)
     await admin.query('UPDATE app.membership SET active=false WHERE user_id=$1', [
       t.fixture.editor.subject,

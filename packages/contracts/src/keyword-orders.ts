@@ -2,11 +2,13 @@ import { z } from 'zod'
 import { Cents, OrganizationId, Revision, WorkspaceId } from './access.ts'
 import { Budget, BudgetUsage, DecimalAmount as decimal } from './order-money.ts'
 import { KeywordId } from './keywords.ts'
+import { reasonEnum } from './errors.ts'
 
 const instant = z.int().positive()
 const stamp = z.string().regex(/^[a-f0-9]{64}$/)
 export const OrderId = z.uuid().toLowerCase().brand<'KeywordOrder'>()
 export type OrderId = z.infer<typeof OrderId>
+export const RedeliveryOrder = z.union([OrderId, stamp])
 export const Measurement = z.enum(['metrics', 'serp', 'tracking'])
 export type Measurement = z.infer<typeof Measurement>
 export const MeasurementDepth = z.union([z.literal(10), z.literal(100)])
@@ -76,6 +78,19 @@ export const ConfirmOrder = z.strictObject({
   confirmed: z.literal(true),
 })
 export type ConfirmOrder = z.infer<typeof ConfirmOrder>
+// Why an order ended before it was sent (jobs.keyword_order.failure). Nothing was bought.
+export const keywordFailureFamily = {
+  tariff: 'operator',
+  balance: 'operator',
+  rates: 'operator',
+  account: 'operator',
+  busy: 'transient',
+  expired: 'transient',
+  revoked: 'user',
+  declined: 'transient',
+} as const
+export const KeywordFailure = reasonEnum(keywordFailureFamily)
+export type KeywordFailure = z.infer<typeof KeywordFailure>
 export const OrderState = z.enum([
   'queued',
   'running',

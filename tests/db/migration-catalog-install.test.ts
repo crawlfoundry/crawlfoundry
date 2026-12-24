@@ -3,13 +3,81 @@ import { test } from 'node:test'
 import { appendFile, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { Client } from 'pg'
+import { is, sql } from 'drizzle-orm'
+import { getTableConfig, PgDialect, PgTable } from 'drizzle-orm/pg-core'
+import * as schema from '../../packages/database/src/schema.ts'
 import { migrate, schemaLevel, validateHistory } from '@crawlfoundry/database/migrate'
 import { policy } from '@crawlfoundry/core'
 import { disposablePostgres } from '../../tools/postgres.ts'
 import { compactFile, compactLevel } from '../../packages/database/src/compact.ts'
 import { files } from '../../packages/database/src/history.ts'
-import { migrationCatalog, migrationStartData } from './migration-catalog.ts'
+import { checkFunctionAccess, migrationCatalog, migrationStartData } from './migration-catalog.ts'
 import { digest, pack, unpack } from '../../tools/install-baseline.ts'
+
+// Let PostgreSQL normalize both expressions with the same column types.
+// LIKE omits existing checks. Drizzle's index mode emits unqualified columns.
+async function checkDeclaredChecks(db: Client) {
+  const dialect = new PgDialect()
+  await db.query('BEGIN')
+  try {
+    for (const table of Object.values(schema)) {
+      if (!is(table, PgTable)) continue
+      const t = getTableConfig(table)
+      if (!t.checks.length) continue
+      const name = t.schema + '_' + t.name
+      const checks = t.checks.map((c) => sql`CONSTRAINT ${sql.identifier(c.name)} CHECK (${c.value})`)
+      const create = sql`CREATE TEMP TABLE ${sql.identifier(name)} (LIKE ${table}, ${sql.join(checks, sql`, `)}) ON COMMIT DROP`
+      await db.query(dialect.sqlToQuery(create.inlineParams(), 'indexes').sql)
+      const { rows } = await db.query(
+        `SELECT conname,pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=$1::regclass AND contype='c'
+         EXCEPT
+         SELECT conname,pg_get_constraintdef(oid) FROM pg_constraint WHERE conrelid=$2::regclass AND contype='c' AND convalidated`,
+        ['pg_temp.' + name, t.schema + '.' + t.name],
+      )
+      assert.deepEqual(rows, [], name)
+    }
+  } finally {
+    await db.query('ROLLBACK')
+  }
+}
+
+// Both installation paths can agree on the same SQL change while Drizzle
+// still describes an older key. Allow additional SQL-only tables and indexes.
+async function checkDeclaredKeys(db: Client) {
+  const { rows } = await db.query<{ name: string; relation: string; kind: string; columns: string[] }>(`
+    SELECT n.nspname||'.'||x.relname AS name,t.relname AS relation,coalesce(k.contype::text,'i') AS kind,
+      ARRAY(SELECT a.attname::text FROM unnest(i.indkey) WITH ORDINALITY u(num,pos)
+        JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=u.num
+        WHERE u.pos<=i.indnkeyatts ORDER BY u.pos) AS columns
+    FROM pg_index i JOIN pg_class x ON x.oid=i.indexrelid JOIN pg_class t ON t.oid=i.indrelid
+    JOIN pg_namespace n ON n.oid=t.relnamespace
+    LEFT JOIN pg_constraint k ON k.conindid=i.indexrelid AND k.contype IN ('u','p')
+    WHERE i.indisvalid AND i.indisunique AND i.indpred IS NULL AND i.indexprs IS NULL`)
+  const keys = new Map(rows.map(({ name, ...key }) => [name, key]))
+  for (const table of Object.values(schema)) {
+    if (!is(table, PgTable)) continue
+    const t = getTableConfig(table)
+    const check = (name: string | undefined, kind: string, fields: { name: string }[]) => {
+      const id = t.schema + '.' + name
+      const columns = fields.map((c) => c.name)
+      assert.deepEqual(keys.get(id), { relation: t.name, kind, columns }, id)
+    }
+    for (const c of t.columns) {
+      if (c.primary) check(t.name + '_pkey', 'p', [c])
+      if (c.isUnique) check(c.uniqueName, 'u', [c])
+    }
+    for (const k of t.primaryKeys) check(k.getName(), 'p', k.columns)
+    for (const k of t.uniqueConstraints) check(k.getName(), 'u', k.columns)
+    for (const { config: k } of t.indexes) {
+      if (
+        k.unique &&
+        !k.where &&
+        k.columns.every((c): c is { name: string } => 'name' in c && typeof c.name === 'string')
+      )
+        check(k.name, 'i', k.columns)
+    }
+  }
+}
 
 async function checkQueueAccess(db: Client) {
   const { rows } = await db.query(`
@@ -87,6 +155,12 @@ await test('compact installation equals the historical chain at the cut and acro
     // untracked database, a privileged writer or a foreign queue into a
     // legitimate fresh installation. Leave all preexisting data untouched.
     const refuse = () => assert.rejects(install(), /Unexpected nonempty installation/)
+    // Unlogged history or queue metadata would be truncated after a crash.
+    for (const table of ['cf_schema.change', 'pgboss.version']) {
+      await db.query('ALTER TABLE ' + table + ' SET UNLOGGED')
+      await refuse()
+      await db.query('ALTER TABLE ' + table + ' SET LOGGED')
+    }
     await db.query('CREATE TABLE public.untracked AS SELECT 1 AS marker')
     await refuse()
     assert.deepEqual((await db.query('SELECT marker FROM public.untracked')).rows, [{ marker: 1 }])
@@ -184,6 +258,11 @@ await test('compact installation equals the historical chain at the cut and acro
     await compare(compactLevel)
     for (const target of [compact, legacy]) await migrate(target.urls.migrate, target.epoch, policy)
     await compare(schemaLevel)
+    for (const client of [db, reference]) {
+      await checkFunctionAccess(client)
+      await checkDeclaredKeys(client)
+      await checkDeclaredChecks(client)
+    }
     await assert.rejects(install(), /Downgrade refused/)
     // A missing entry at the cut is a hole, not a shorter prefix.
     await db.query('BEGIN')

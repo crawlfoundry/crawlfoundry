@@ -9,7 +9,7 @@ import { restore } from '@crawlfoundry/database/migrate'
 import { Upstream } from '../../deploy/manifest.ts'
 import { disposablePostgres } from '../../tools/postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
-import { migrationStartData } from './migration-catalog.ts'
+import { checkFunctionAccess, migrationStartData } from './migration-catalog.ts'
 
 const bin = process.env.CF_TEST_PG_BIN
 const docker = process.env.CF_TEST_PG_DOCKER === '1'
@@ -18,6 +18,7 @@ const skip = !bin && !docker && 'Set CF_TEST_PG_BIN to run pg_dump and pg_restor
 // A dump can turn an implicit grant into an explicit one. Compare what each
 // role can actually do, including on objects created after the restore.
 async function privileges(client: Client) {
+  await checkFunctionAccess(client)
   await client.query('BEGIN')
   try {
     await client.query(`

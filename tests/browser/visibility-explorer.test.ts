@@ -7,6 +7,7 @@ import { ProviderResponse, type LocalVisibility } from '@crawlfoundry/core/provi
 import type { VisibilityConfig } from '../../packages/core/src/providers/visibility.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
+import { saleClosed } from './sale-closed.ts'
 
 const task = z.tuple([z.object({ tag: z.uuid() })])
 
@@ -217,6 +218,9 @@ await test('Prompt Explorer previews itemized costs, enforces balance, uses simu
   await click('Preis prüfen')
   await dialog.getByText(/40,00\s*€/).waitFor()
   assert.equal(await confirmBtn.isDisabled(), false)
+  await saleClosed(p, 'explorer-run', /^Verbindlich abfragen/u)
+  assert.equal(calls.length, 0)
+  await click('Preis prüfen')
   await confirmBtn.click()
 
   await page.getByRole('button', { name: 'Neue Frage' }).waitFor()
@@ -253,14 +257,18 @@ await test('Prompt Explorer previews itemized costs, enforces balance, uses simu
   assert.equal(calls.length, 6)
 
   await click('Ins Tracking übernehmen')
+  const saved = page.getByRole('button', { name: 'Im Tracking gespeichert' })
+  await saved.waitFor()
   await page.reload()
-  await page.getByRole('button', { name: 'Im Tracking gespeichert' }).waitFor()
+  await saved.waitFor()
   for (const width of [1440, 375]) {
     await page.setViewportSize({ width, height: 900 })
     await verifyLayout(page, 'Explorer results ' + width)
     await accessibility(page)
   }
-  await click('Im Tracking gespeichert')
+  await saved.click()
+  // The explorer shows the same question and stays until the code of the next page is here.
+  await page.waitForURL((url) => url.pathname.includes('/ai/prompts'))
   await page.getByText('Welche Möbel passen auf kleine Terrassen?').first().waitFor()
   assert.equal(calls.length, 6)
   p.clean()

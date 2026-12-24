@@ -1,7 +1,7 @@
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { Client } from 'pg'
-import { HttpsProfile, PublicHttpsProfile } from '@crawlfoundry/contracts/fetch'
+import { auditPageLimit, HttpsProfile, PublicHttpsProfile } from '@crawlfoundry/contracts/fetch'
 import { type Command, log } from './maintenance-command.ts'
 
 export async function installationOwner(db: Client, cmd: { email: string; organization: string }) {
@@ -81,6 +81,12 @@ export async function approvePublicHttps(
   const actor = await installationOwner(db, cmd)
   const { workspace, organization, origin } = cmd
   const approvalId = randomUUID()
+  if (cmd.maxPages) {
+    const { rows } = await db.query<{ allowed: boolean }>(
+      "SELECT app.service_mode()='selfhost' AND billing.compute_rates() IS NULL AS allowed",
+    )
+    if (!rows[0]?.allowed) throw new Error('Large crawls require unpriced self-hosted computing')
+  }
   const file = cmd.verification === 'file' ? randomBytes(32).toString('hex') : null
   const binding = await db.query<{ customer_id: string; source: string | null; authority: string }>(
     `SELECT w.customer_id,s.id AS source,CASE WHEN $6 THEN app.public_file_authority($4,w.id,$5)
@@ -112,10 +118,10 @@ export async function approvePublicHttps(
   const result = await db.query<{ version: number; expires: string }>(
     `WITH instant AS (SELECT floor(extract(epoch FROM clock_timestamp())*1000)::bigint AS ms)
      INSERT INTO app.public_https_approval(id,workspace_id,organization_id,customer_id,epoch,actor,
-       version,origin,source_id,authority,approved_at,expires_at,file_digest,cadence)
+       version,origin,source_id,authority,approved_at,expires_at,file_digest,cadence,max_pages)
      SELECT $1,$2,$3,$4,app.config('epoch')::uuid,$5,
        (SELECT coalesce(max(version),0)+1 FROM app.public_https_approval WHERE workspace_id=$2),
-       $6,$7,$8,t.ms,t.ms+$9::bigint*60000,$10,$11 FROM instant t
+       $6,$7,$8,t.ms,t.ms+$9::bigint*60000,$10,$11,$12 FROM instant t
      ON CONFLICT DO NOTHING RETURNING version,expires_at::text AS expires`,
     [
       approvalId,
@@ -129,6 +135,7 @@ export async function approvePublicHttps(
       cmd.minutes,
       file && createHash('sha256').update(file).digest('hex'),
       cmd.cadence ?? null,
+      cmd.maxPages ?? auditPageLimit,
     ],
   )
   const approval = result.rows[0]

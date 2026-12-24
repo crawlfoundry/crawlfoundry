@@ -1,174 +1,19 @@
 import assert from 'node:assert/strict'
-import { spawnSync } from 'node:child_process'
-import { generateKeyPairSync, randomUUID, sign } from 'node:crypto'
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { test, type TestContext } from 'node:test'
-import { buildSync } from 'esbuild'
-import { makeKey, unlock } from '../../deploy/archive.ts'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { test } from 'node:test'
+import { UpdateNotice } from '@crawlfoundry/contracts/update-notice'
+import { unlock } from '../../deploy/archive.ts'
+import { installedBundle } from '../../deploy/check-update.ts'
 import { sourceDigest } from '../../deploy/hash.ts'
-import { maintenanceWindow } from '../../deploy/update-channel.ts'
-import { prepareUpdate, writeUpdate } from '../../tools/release-update.ts'
-import { signedBundle } from './signed-bundle.ts'
+import { lockInstallation } from '../../deploy/lock.ts'
+import { withReleaseEvidence } from '../../deploy/update-channel.ts'
+import { runInstaller } from './run-installer.ts'
+import { installation, maintenance } from './update-installation.ts'
 import { channelRequest, exerciseChannel } from '../release/channel.ts'
 import { interruptAfterMigration } from '../release/interrupt.ts'
 import { recover as recoverInstallation } from '../release/recover.ts'
-
-function controller(bundle: string) {
-  const digest = 'sha256:' + sourceDigest(join(bundle, 'images/worker'))
-  const upstream = { image: 'image:1', id: digest, manifest: digest }
-  const base = { postgres: upstream, valkey: upstream, caddy: upstream }
-  writeFileSync(join(bundle, 'templates/images.json'), JSON.stringify(base))
-  for (const name of ['maps.yaml', 'site-crawl.yaml', 'nginx.yaml', 'suggestions.yaml'])
-    writeFileSync(join(bundle, 'templates', name), name)
-  const web = join(bundle, 'images/app/web/assets')
-  mkdirSync(web, { recursive: true })
-  writeFileSync(join(web, 'release.js'), 'example')
-  buildSync({
-    entryPoints: ['deploy/cf.ts'],
-    platform: 'node',
-    format: 'esm',
-    target: 'node24',
-    bundle: true,
-    outfile: join(bundle, 'cf.mjs'),
-    alias: { 'node:child_process': resolve('tests/fast/update-docker.ts') },
-  })
-}
-
-async function installation(
-  t: TestContext,
-  mode: 'caddy' | 'nginx',
-  automation: 'patch' | 'feature' | 'manual' = 'patch',
-  suggestions = false,
-  successor = controller,
-) {
-  const keys = generateKeyPairSync('ed25519')
-  const old = signedBundle(t, '1.0.9', '1.0.8', keys, {}, controller)
-  const { home, key, root, bundle } = old
-  const notes = {
-    features: automation === 'feature' ? ['Report'] : [],
-    fixes: ['Fixed'],
-    security: [],
-    steps: [],
-    breaking: [],
-  }
-  const next = signedBundle(
-    t,
-    automation === 'feature' ? '1.1.0' : '1.0.10',
-    old.manifest.version,
-    keys,
-    {
-      automation,
-      downtimeMinutes: 4,
-      de: notes,
-      en: notes,
-    },
-    successor,
-  )
-  const source = join(root, 'mirror')
-  const input = {
-    bundle: next.bundle,
-    evidence: next.root,
-    publicKey: key,
-    sequence: 17,
-    expiresAt: Date.now() + 3600000,
-    predecessor: { bundle, evidence: root },
-  }
-  const signature = sign(null, prepareUpdate(input).bytes, keys.privateKey)
-  const index = writeUpdate(source, input, signature)
-  const images = Object.fromEntries(
-    ['app', 'worker', 'browser', 'postgres', 'valkey', 'proxy']
-      .filter((name) => mode === 'caddy' || name !== 'proxy')
-      .map((name) => [
-        'CF_' + (name === 'proxy' ? 'CADDY' : name.toUpperCase()) + '_IMAGE',
-        old.postgres.replace('/postgres@', '/' + name + '@'),
-      ]),
-  )
-  const instance = {
-    id: 'cf0000000000000000',
-    epoch: randomUUID(),
-    origin: 'https://test.example',
-    port: 3120,
-    mode,
-    version: old.manifest.version,
-    ...(suggestions && {
-      providers: { id: randomUUID(), external: false, google: false, suggestions: true },
-    }),
-    images,
-  }
-  chmodSync(home, 0o700)
-  mkdirSync(join(home, 'secrets'), { mode: 0o700 })
-  mkdirSync(join(home, 'web/assets'), { recursive: true })
-  writeFileSync(join(home, 'web/assets/old.js'), 'older')
-  writeFileSync(join(home, 'instance.json'), JSON.stringify(instance))
-  writeFileSync(
-    join(home, '.env'),
-    Object.entries({
-      ...images,
-      CF_ORIGIN: instance.origin,
-      CF_EPOCH: instance.epoch,
-      ...(instance.providers && { CF_PROVIDER_SET: instance.providers.id }),
-      CF_BIND: '0.0.0.0',
-      CF_PORT: 443,
-      CF_UPSTREAM: instance.port,
-    })
-      .map(([key, value]) => key + '=' + value + '\n')
-      .join(''),
-  )
-  writeFileSync(join(home, 'nginx.yaml'), 'nginx.yaml')
-  if (suggestions) writeFileSync(join(home, 'suggestions.yaml'), 'suggestions.yaml')
-  const recover = join(root, 'recovery', 'key')
-  await makeKey(recover)
-  const trace = join(root, 'trace')
-  const archive = join(root, 'save')
-  const caller = join(bundle, 'cf.mjs')
-  const target = join(home, 'updates', index.version)
-  const environment = {
-    ...process.env,
-    CF_RELEASE_PUBLIC_KEY: key,
-    CF_PREDECESSOR_DIST: bundle,
-    CF_PREDECESSOR_EVIDENCE: root,
-    CF_UPDATE_POLICY: 'manual',
-    CF_UPDATE_WINDOW_UTC: '',
-    UPDATE_TRACE: trace,
-    UPDATE_FAIL: '',
-    UPDATE_RECOVERY: '',
-  }
-  function run(args: string[], status = 0, env: NodeJS.ProcessEnv = {}, cli = caller, offline = true) {
-    writeFileSync(trace, '')
-    const result = spawnSync(
-      process.execPath,
-      [cli, ...args, '--home', home, ...(offline ? ['--offline'] : [])],
-      {
-        env: { ...environment, ...env },
-        encoding: 'utf8',
-        windowsHide: true,
-        timeout: 30000,
-      },
-    )
-    assert.equal(result.status, status, result.stderr + result.stdout)
-    return { log: readFileSync(trace, 'utf8'), out: result.stdout, err: result.stderr }
-  }
-  const check = ['check-channel', '--source', source]
-  const apply = ['apply-channel', '--source', source, '--archive', archive, '--key', recover]
-  const manual = [...apply, '--confirm', '--sequence', String(index.sequence)]
-  const marker = join(home, 'update.json')
-  return {
-    environment,
-    caller,
-    instance,
-    run,
-    check,
-    apply,
-    manual,
-    home,
-    archive,
-    recover,
-    marker,
-    target,
-    lab: { index, previous: old.manifest.version, directory: source, proof: root },
-  }
-}
 
 await test('a killed signed upgrade reconciles the exact pre-migration archive with the previous controller', async (t) => {
   const { lab, archive, home, caller, environment, instance, run, recover } = await installation(
@@ -176,10 +21,11 @@ await test('a killed signed upgrade reconciles the exact pre-migration archive w
     'caddy',
     'manual',
   )
-  const request = channelRequest(lab, archive, (args, status, env) => {
+  const request = await channelRequest(lab, archive, async (args, status, env) => {
     const withKey = args[0] === 'check-channel' ? args : [...args, '--key', recover]
-    return run(withKey, status, { ...env, CF_RELEASE_EVIDENCE: lab.proof }, caller, false).out
+    return (await run(withKey, status, { ...env, CF_RELEASE_EVIDENCE: lab.proof }, caller, false)).out
   })
+  // This upgrade runs as a real program, including the handover, until it is killed.
   const fingerprint = await interruptAfterMigration(
     caller,
     home,
@@ -199,13 +45,10 @@ await test('a killed signed upgrade reconciles the exact pre-migration archive w
   const restored = join(lab.proof, 'restored')
   const receipts = ['b'.repeat(64)]
   writeFileSync(environment.UPDATE_TRACE, '')
-  recoverInstallation(
-    (dir, action, args = [], options = {}) => {
-      const result = spawnSync(process.execPath, [caller, action, '--home', dir, ...args], {
+  await recoverInstallation(
+    async (dir, action, args = [], options = {}) => {
+      const result = await runInstaller(caller, [action, '--home', dir, ...args], {
         env: { ...environment, CF_RELEASE_EVIDENCE: lab.proof, UPDATE_RECOVERY: organization },
-        windowsHide: true,
-        encoding: 'utf8',
-        timeout: 30000,
         input: options.input,
       })
       assert.equal(result.status, options.status ?? 0, action + ' ' + result.stderr)
@@ -247,9 +90,9 @@ await test('proxy lab drives the signed CLI with and without automatic admission
       mode,
     )
     const commands: string[] = []
-    exerciseChannel(lab, archive, (args, status, env) => {
+    await exerciseChannel(lab, archive, async (args, status, env) => {
       const withKey = args[0] === 'check-channel' ? args : [...args, '--key', recover]
-      const { out, log } = run(
+      const { out, log } = await run(
         withKey,
         status,
         { ...env, CF_RELEASE_EVIDENCE: lab.proof },
@@ -266,33 +109,82 @@ await test('proxy lab drives the signed CLI with and without automatic admission
   }
 })
 
+function preview(log: string) {
+  const rows = log.split('\n').filter((line) => line.startsWith('preview '))
+  assert.equal(rows.length, 1)
+  return UpdateNotice.parse(JSON.parse(rows[0]!.slice(8)))
+}
+
+await test('only --notify publishes fresh verified diagnostics, including silent retries and superseded offers', async (t) => {
+  const { run, check, publishFollowup, lab, home } = await installation(t, 'caddy')
+  const notify = [...check, '--notify']
+  assert.doesNotMatch((await run(check)).log, /update-notice/)
+  const legacy = await run(notify, 0, { UPDATE_FAIL: 'legacy' })
+  assert.match(legacy.out, /available/)
+  assert.match(legacy.err, /no operator preview/)
+  assert.doesNotMatch(legacy.log, /update-notice/)
+  const unavailable = await run(notify, 0, { UPDATE_FAIL: 'update-notice' })
+  assert.equal(unavailable.out, '')
+  assert.match(unavailable.err, /preview unavailable/)
+  const offline = await run(notify, 2, { UPDATE_FAIL: 'status' })
+  assert.match(offline.err, /preview unavailable/)
+  assert.equal(offline.log.match(/operator\.status/g)?.length, 1)
+  assert.doesNotMatch(offline.log, /operator\.update-notice/)
+  const again = await run(notify)
+  assert.equal(again.out, '')
+  const offer = preview(again.log)
+  assert.ok(offer.status === 'available' && offer.notes.de.fixes.includes('Fixed'))
+  assert.equal(offer.notes.downtimeMinutes, 4)
+  assert.equal(offer.target, lab.index.version)
+  assert.equal(offer.sequence, lab.index.sequence)
+  assert.ok(!JSON.stringify(offer).includes(home))
+  const held = preview((await run(notify, 2, { UPDATE_FAIL: 'busy' })).log)
+  assert.ok(held.status === 'blocked' && held.reason === 'orders')
+  assert.equal(preview((await run(notify)).log).status, 'available')
+  publishFollowup()
+  const blocked = preview((await run(notify, 2)).log)
+  assert.ok(blocked.status === 'blocked' && blocked.reason === 'intermediate')
+  assert.equal(blocked.requiredVersion, offer.target)
+  assert.equal(blocked.sequence, offer.sequence + 1)
+  writeFileSync(join(lab.directory, 'stable.json'), 'not a signed catalog')
+  const failed = preview((await run(notify, 1)).log)
+  assert.deepEqual(failed, {
+    status: 'unknown',
+    reason: 'unverified',
+    checkedAt: failed.checkedAt,
+    current: offer.current,
+  })
+})
+
 await test('manual channel verifies the selected offer and restores the fresh backup before switching', async (t) => {
   const { run, check, apply, manual, home, archive, recover, marker, target } = await installation(
     t,
     'caddy',
   )
-  assert.match(run(manual, 1).err, /Preview/)
-  assert.match(run(check).out, /available/)
-  assert.match(run([...check, '--notify']).out, /available/)
-  assert.equal(run([...check, '--notify']).out, '')
+  assert.match((await run(manual, 1)).err, /Preview/)
+  assert.match((await run(check)).out, /available/)
+  assert.match((await run([...check, '--notify'])).out, /available/)
+  assert.equal((await run([...check, '--notify'])).out, '')
   assert.equal(existsSync(archive), false)
-  assert.match(run([...apply, '--automatic'], 2).out, /deferred/)
-  assert.doesNotMatch(run(manual, 2, { UPDATE_FAIL: 'busy' }).log, /drain|inspect/)
-  assert.doesNotMatch(run(manual, 1, { UPDATE_FAIL: 'offline' }).log, /drain/)
-  const rollback = run(manual, 1, { UPDATE_FAIL: 'restore' })
+  assert.match((await run([...apply, '--automatic'], 2)).out, /deferred/)
+  assert.doesNotMatch((await run(manual, 2, { UPDATE_FAIL: 'busy' })).log, /drain|inspect/)
+  assert.doesNotMatch((await run(manual, 1, { UPDATE_FAIL: 'offline' })).log, /drain/)
+  const rollback = await run(manual, 1, { UPDATE_FAIL: 'restore' })
   assert.match(rollback.log, /dump[\s\S]*restore\noperator.status\noperator.restart/)
   assert.doesNotMatch(rollback.log, /operator.migrate/)
   assert.equal(existsSync(marker), false)
   assert.match(readFileSync(join(home, 'instance.json'), 'utf8'), /1\.0\.9/)
-  assert.match(run(manual, 1).err, /new archive/)
+  assert.match((await run(manual, 1)).err, /new archive/)
   const fresh = archive + '-fresh'
-  const installed = run(manual.map((arg) => (arg === archive ? fresh : arg)))
+  const installed = await run(manual.map((arg) => (arg === archive ? fresh : arg)))
   assert.match(
     installed.log,
-    /operator.drain[\s\S]*dump[\s\S]*restore[\s\S]*operator.verified\nstop\noperator.migrate\noperator.restart/,
+    /operator.drain[\s\S]*dump[\s\S]*restore[\s\S]*operator.verified\nstop\noperator.migrate\nagent-role\noperator.restart/,
   )
   assert.match(installed.out, /installed/)
-  assert.match(run(check).out, /current/)
+  assert.match((await run(check)).out, /current/)
+  const current = preview((await run([...check, '--notify'])).log)
+  assert.ok(current.status === 'current' && current.current === '1.0.10')
   assert.equal(existsSync(marker), false)
   await using snapshot = await unlock(fresh, recover, home)
   assert.equal(snapshot.info.version, '1.0.9')
@@ -307,145 +199,109 @@ await test('manual channel verifies the selected offer and restores the fresh ba
   }
 })
 
-function maintenance() {
-  const hour = (offset: number) => new Date(Date.now() + offset * 3600000).toISOString().slice(11, 16)
-  return hour(-1) + '-' + hour(1)
-}
-
-await test('policy and maintenance window gate unattended patches, migration errors require explicit resume', async (t) => {
-  const { run, apply, archive, recover, marker, target } = await installation(t, 'nginx')
-  const automatic = [...apply, '--automatic']
-  assert.equal(maintenanceWindow('23:30-00:15', 10, new Date('2026-01-01T00:00Z')), true)
-  assert.equal(maintenanceWindow('23:30-00:15', 16, new Date('2026-01-01T00:00Z')), false)
-  assert.equal(maintenanceWindow('01:00-01:00', 0, new Date('2026-01-01T01:00Z')), false)
+await test('one scheduled controller installs consecutive signed patches with independent verified backups', async (t) => {
+  const { run, check, apply, home, archive, recover, marker, publishFollowup, lab, caller } =
+    await installation(t, 'caddy')
   const selected = { CF_UPDATE_POLICY: 'patch', CF_UPDATE_WINDOW_UTC: maintenance() }
-  for (const config of [{ ...selected, CF_UPDATE_POLICY: 'feature' }, { CF_UPDATE_POLICY: 'patch' }])
-    assert.match(run(automatic, 2, config).out, /deferred/)
-  const interrupted = run(automatic, 1, { ...selected, UPDATE_FAIL: 'migrate' })
-  assert.match(interrupted.log, /operator.migrate/)
-  assert.doesNotMatch(interrupted.log, /operator.restart/)
-  assert.equal(existsSync(marker), true)
-  assert.match(run(automatic, 1, selected).err, /Resume the interrupted update/)
-  const resume = ['update', '--archive', archive, '--key', recover]
-  const env = { CF_RELEASE_EVIDENCE: join(target, 'evidence') }
-  const result = run(resume, 0, env, join(target, 'dist/cf.mjs'))
-  assert.match(result.log, /operator.migrate\noperator.restart/)
-  assert.doesNotMatch(result.log, /dump/)
-  assert.equal(existsSync(marker), false)
-})
-
-await test('a compatible feature needs its own opt-in, live schema and verified predecessor', async (t) => {
-  const { run, apply, home } = await installation(t, 'caddy', 'feature')
   const automatic = [...apply, '--automatic']
-  const authorized = { CF_UPDATE_POLICY: 'feature', CF_UPDATE_WINDOW_UTC: maintenance() }
-  for (const change of [
-    { CF_UPDATE_POLICY: 'patch' },
-    { CF_PREDECESSOR_DIST: '' },
-    { UPDATE_FAIL: 'schema' },
-    { UPDATE_FAIL: 'status' },
-  ]) {
-    const denied = run(automatic, 2, { ...authorized, ...change })
-    assert.doesNotMatch(denied.log, /inspect|drain/)
+  const first = await run(automatic, 0, selected)
+  assert.match(first.out, /installed/)
+  const active = publishFollowup()
+  const secondArchive = archive + '-next'
+  const args = automatic.map((item) => (item === archive ? secondArchive : item))
+  assert.match((await run(check, 0, selected)).out, /available/)
+  {
+    await using lock = await lockInstallation(home)
+    assert.ok(lock.listening)
+    assert.match((await run(args, 1, selected)).err, /Another local command/)
   }
-  const file = join(home, 'instance.json')
-  const original = readFileSync(file, 'utf8')
-  writeFileSync(file, original.replace('/postgres@', '/different@'))
-  assert.match(run(automatic, 2, authorized).out, /PostgreSQL image/)
-  writeFileSync(file, original)
-  const changed = run(automatic, 2, { ...authorized, UPDATE_FAIL: 'drift' })
-  assert.match(changed.out, /running images/)
-  assert.doesNotMatch(changed.log, /drain/)
-  assert.match(run(automatic, 0, authorized).out, /installed/)
-})
-
-await test('automatic installation will not hand control to an older updater without final admission', async (t) => {
-  const { run, apply, marker } = await installation(t, 'caddy', 'patch', false, (bundle) => {
-    controller(bundle)
-    writeFileSync(
-      join(bundle, 'cf.mjs'),
-      'export function update(){throw new Error("legacy updater invoked")}',
+  assert.doesNotMatch((await run(args, 2, { ...selected, UPDATE_FAIL: 'drift' })).log, /drain|dump/)
+  const second = await run(args, 0, selected)
+  assert.match(second.out, /installed/)
+  assert.match(readFileSync(join(home, 'instance.json'), 'utf8'), /1\.0\.11/)
+  assert.equal(readFileSync(installedBundle(home), 'utf8'), sourceDigest(join(active, 'dist')))
+  assert.match((await run(check)).out, /current/)
+  const snapshot = ['snapshot', '--directory', dirname(archive), '--key', recover]
+  const timed = await run(snapshot, 0, { CF_RELEASE_EVIDENCE: lab.proof }, caller, false)
+  assert.match(timed.out, /"sourceVersion":"1\.0\.11"/)
+  for (const result of [first, second])
+    assert.match(
+      result.log,
+      /operator.drain[\s\S]*dump[\s\S]*restore[\s\S]*operator.verified\nstop\noperator.migrate\nagent-role\noperator.restart/,
     )
-  })
-  const result = run([...apply, '--automatic'], 2, {
-    CF_UPDATE_POLICY: 'patch',
-    CF_UPDATE_WINDOW_UTC: maintenance(),
-  })
-  assert.match(result.out, /guarded automatic admission/)
+  await using before = await unlock(archive, recover, home)
+  await using after = await unlock(secondArchive, recover, home)
+  assert.equal(before.info.version, '1.0.9')
+  assert.equal(after.info.version, '1.0.10')
+  assert.notEqual(before.fingerprint, after.fingerprint)
   assert.equal(existsSync(marker), false)
 })
 
-await test('automatic admission expires during image download without stopping any service', async (t) => {
-  const { run, apply, marker, archive } = await installation(t, 'nginx', 'patch', true)
-  const automatic = [...apply, '--automatic']
-  const clock = (minutes: number) => new Date(Date.now() + minutes * 60_000).toISOString().slice(11, 16)
-  for (const [failure, end] of [
-    ['pull-window', 15],
-    ['pull-expiry', 90],
-    ['pull-profile', 90],
-  ] as const) {
-    const result = run(
-      automatic,
-      2,
-      {
-        CF_UPDATE_POLICY: 'patch',
-        CF_UPDATE_WINDOW_UTC: clock(-15) + '-' + clock(end),
-        UPDATE_FAIL: failure,
-      },
-      undefined,
-      false,
+await test('the scheduled backup uses the installed controller and its proof after a channel update', async (t) => {
+  const { run, check, manual, home, archive, recover, caller, lab } = await installation(t, 'caddy')
+  const start = { CF_RELEASE_EVIDENCE: lab.proof }
+  const directory = join(dirname(archive), 'snapshots')
+  mkdirSync(directory, { mode: 0o700 })
+  const snapshot = ['snapshot', '--directory', directory, '--key', recover]
+  assert.match((await run(snapshot, 0, start, caller, false)).out, /"sourceVersion":"1\.0\.9"/)
+  await run(check, 0, start)
+  await run(manual, 0, start)
+  const file = archive + '-live'
+  const params = ['--archive', file, '--key', recover]
+  const save = ['backup', ...params]
+  const verify = ['verify-backup', ...params]
+  const held = await run(save, 1, { ...start, UPDATE_FAIL: 'source-hold' }, caller, false)
+  assert.match(held.err, /Reconcile pending agent/)
+  assert.doesNotMatch(held.log, /dump|operator\.backup\n/)
+  assert.ok(!existsSync(file))
+  const saved = await run(save, 0, start, caller, false)
+  assert.match(saved.out, /"version":"1\.0\.10"/)
+  assert.doesNotMatch(saved.log, /restore/)
+  const failed = await run(verify, 1, { ...start, UPDATE_FAIL: 'restore' })
+  assert.match(failed.log, /restore[\s\S]*operator\.backup_failed/)
+  assert.doesNotMatch(failed.log, /operator\.verified/)
+  const blocked = await run(verify, 1, { ...start, UPDATE_FAIL: 'copy-hold' })
+  assert.match(blocked.err, /Reconcile pending agent/)
+  assert.match(blocked.log, /restore[\s\S]*operator\.backup_failed/)
+  assert.doesNotMatch(blocked.log, /operator\.verified/)
+  const verified = await run(verify, 0, { CF_RELEASE_EVIDENCE: undefined }, caller, false)
+  assert.match(verified.out, /"sourceVersion":"1\.0\.10"/)
+  assert.doesNotMatch(verified.log, /dump/)
+  const timed = await run(snapshot, 0, start, caller, false)
+  assert.match(timed.log, /dump[\s\S]*restore[\s\S]*operator\.verified/)
+  assert.match(timed.out, /"sourceVersion":"1\.0\.10"/)
+  assert.equal(readdirSync(directory).length, 2)
+  const restore = ['restore', ...params, '--origin', 'https://test.example', '--mode', 'caddy']
+  assert.match((await run(restore, 1, start)).err, /Restore using the matching package/)
+  const missingKey = await run(snapshot, 1, { ...start, CF_RELEASE_PUBLIC_KEY: undefined })
+  assert.match(missingKey.err, /verified controller/)
+  assert.doesNotMatch(missingKey.log, /operator|inspect|dump|restore/)
+  {
+    await using lock = await lockInstallation(home)
+    assert.ok(lock.listening)
+    assert.match((await run(snapshot, 1, start)).err, /Another local command/)
+  }
+  const receipt = installedBundle(home)
+  writeFileSync(receipt, '0'.repeat(64))
+  for (const command of [save, verify, snapshot]) {
+    const denied = await run(command, 1, start)
+    assert.match(denied.err, /verified controller/)
+    assert.doesNotMatch(denied.log, /operator|inspect|dump|restore/)
+  }
+  assert.equal(readdirSync(directory).length, 2)
+})
+
+await test('a delegated backup cannot leave its release evidence in the caller', async () => {
+  const before = process.env.CF_RELEASE_EVIDENCE
+  await withReleaseEvidence('starter', async () => {
+    await assert.rejects(
+      withReleaseEvidence('active', () => {
+        assert.equal(process.env.CF_RELEASE_EVIDENCE, 'active')
+        return Promise.reject(new Error('Verification failed'))
+      }),
+      /Verification failed/,
     )
-    assert.match(result.log, /pull[\s\S]*suggestions/)
-    assert.match(result.out, /"status": "deferred"/)
-    assert.match(result.out, /after image downloads/)
-    assert.doesNotMatch(result.log, /operator.drain|dump|stop/)
-    assert.equal(existsSync(marker), false)
-    assert.equal(existsSync(archive), false)
-  }
-})
-
-await test('only enabled profiles gate automatic admission, absence and unhealthy runtime defer before drain', async (t) => {
-  const selected = { CF_UPDATE_POLICY: 'patch', CF_UPDATE_WINDOW_UTC: maintenance() }
-  const enabled = await installation(t, 'caddy', 'patch', true)
-  for (const failure of ['profile-missing', 'profile-unhealthy']) {
-    const result = enabled.run([...enabled.apply, '--automatic'], 2, {
-      ...selected,
-      UPDATE_FAIL: failure,
-    })
-    assert.match(result.out, /deferred/)
-    assert.match(result.log, /suggestions/)
-    assert.doesNotMatch(result.log, /operator.drain|dump|stop/)
-    assert.equal(existsSync(enabled.marker), false)
-  }
-  const disabled = await installation(t, 'caddy')
-  const result = disabled.run([...disabled.apply, '--automatic'], 0, {
-    ...selected,
-    UPDATE_FAIL: 'profile-missing',
+    assert.equal(process.env.CF_RELEASE_EVIDENCE, 'starter')
   })
-  assert.match(result.out, /installed/)
-  assert.doesNotMatch(result.log, /suggestions/)
-})
-
-await test('automatic upgrades retain the start marker until profiles and target images pass on explicit resume', async (t) => {
-  const { run, apply, archive, recover, marker, target } = await installation(t, 'nginx', 'patch', true)
-  const first = run([...apply, '--automatic'], 1, {
-    CF_UPDATE_POLICY: 'patch',
-    CF_UPDATE_WINDOW_UTC: maintenance(),
-    UPDATE_FAIL: 'profile-start',
-  })
-  assert.match(first.err, /Check the upgraded services/)
-  assert.doesNotMatch(first.out, /installed/)
-  assert.match(readFileSync(marker, 'utf8'), /"phase":"start"/)
-  const resume = ['update', '--archive', archive, '--key', recover]
-  const env = { CF_RELEASE_EVIDENCE: join(target, 'evidence') }
-  const controller = join(target, 'dist/cf.mjs')
-  for (const failure of ['profile-after', 'drift-after']) {
-    const interrupted = run(resume, 1, { ...env, UPDATE_FAIL: failure }, controller)
-    assert.match(interrupted.err, /Check the upgraded services/)
-    assert.doesNotMatch(interrupted.log, /operator.migrate|dump/)
-    assert.equal(existsSync(marker), true)
-  }
-  const success = run(resume, 0, env, controller)
-  assert.match(success.log, /operator.restart[\s\S]*suggestions/)
-  assert.doesNotMatch(success.log, /operator.migrate|dump/)
-  assert.equal(existsSync(marker), false)
+  assert.equal(process.env.CF_RELEASE_EVIDENCE, before)
 })

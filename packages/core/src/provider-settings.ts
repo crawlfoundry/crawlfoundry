@@ -15,20 +15,33 @@ import {
   type ProviderTestOutcome,
   type ServiceMode,
 } from '@crawlfoundry/contracts/provider-settings'
-import { providerSettings as store, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  connectInstallation,
+  providerSettings as store,
+  type Database,
+  type Principal,
+} from '@crawlfoundry/database'
+import { marketProviders } from '@crawlfoundry/database/market-wait'
 import { Fault, ProviderError } from './fault.ts'
 import { digest } from './digest.ts'
 import { openSealed, seal } from './sources.ts'
 import { AutocompleteConfig, autocomplete } from './providers/autocomplete.ts'
+import { isLinkLogin, LinkSecret } from './connect-relay/account.ts'
 import { nativeConfig } from './providers/dataforseo-config.ts'
 import { apiRoot } from './providers/dataforseo-products.ts'
 import { MarketSupplier, supplierScope } from './providers/market-supplier.ts'
+import { checkAccount } from './providers/check-account.ts'
 import { keywordRates } from './providers/dataforseo-config.ts'
 import { ProviderResponse, providerHttp, type Transport } from './providers/provider-http.ts'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { rateScope } from './keyword-quote.ts'
 import { logError, logEvent } from './log.ts'
-import type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
+import { marketServiceState } from './market-service.ts'
+import type {
+  InstallationVisibility,
+  LinkedAnswers,
+  VisibilityMeter,
+} from './providers/visibility-providers.ts'
 import { DEFAULT_EUR_PER_USD, VISIBILITY_MODEL_DEFAULTS } from './providers/visibility-models.ts'
 
 // The standard model and rate for a new AI provider setting.
@@ -67,6 +80,16 @@ function credential(keys: ProfileKeys, kind: ProviderKind, settings: Record<stri
     kind === 'dataforseo' ? settings.login : kind === 'autocomplete' ? settings.address : kind
   return { key, aad: Buffer.from(JSON.stringify([context, kind, identity ?? null])) }
 }
+// The key of a Connect link. It is created before the link has an ID.
+const linkKeyContext = Buffer.from(JSON.stringify(['crawl-foundry/connect-key/v1']))
+export const sealLinkKey = (key: Buffer, secret: string) => seal(key, secret, linkKeyContext)
+export const openLinkKey = (key: Buffer, sealed: string) =>
+  z.string().parse(openSealed(key, sealed, linkKeyContext))
+const LinkTerms = z.strictObject({
+  installation: z.uuid(),
+  epoch: z.uuid(),
+  priceVersion: z.int().positive(),
+})
 function hint(secret: string) {
   return secret.length >= 16 ? secret.slice(-4) : null
 }
@@ -93,6 +116,8 @@ export type InstallationProfile = {
   dataforseo?: DataForSeoProfile
   autocomplete?: AutocompleteConfig
   ai: Partial<Record<AiProviderKind, AiProfile>>
+  // Where AI answers come from. Missing outside the web server.
+  answers?: { own: boolean; link?: LinkedAnswers }
 }
 export type ProviderScope = { org: string; site: string; customer: string }
 
@@ -100,19 +125,30 @@ const Secret = z.string().min(1).max(4096)
 // Satisfies the profile schema where the password is not available. It never
 // leaves this module because such a profile yields no supplier.
 const withheld = '*'
-// Without the key only the DataForSEO prices are read and no secret is opened.
+// Without the key no secret is opened. Only the DataForSEO prices and a
+// suggestion source that has no secret are read.
 export function openProfile(
   rows: store.RuntimeRow[],
   keys?: ProfileKeys,
-  dataforseoOnly = false,
+  kinds: readonly ProviderKind[] = ProviderKind.options,
 ): InstallationProfile {
   const profile: InstallationProfile = { ai: {} }
   for (const row of rows) {
-    if ((!keys || dataforseoOnly) && row.kind !== 'dataforseo') continue
+    if (!kinds.includes(row.kind)) continue
+    if (!keys && row.kind !== 'dataforseo' && (row.kind !== 'autocomplete' || row.sealed)) continue
     // A row that cannot be opened, for example after a key change, stays off.
     try {
       let secret = null
-      if (row.sealed && keys) {
+      // While SEO data comes from Crawl Foundry the row holds the terms of the
+      // link. The password then carries what a signed call needs.
+      const { link, ...settings } = row.settings
+      if (row.sealed && keys && link !== undefined) {
+        const terms = LinkTerms.parse(link)
+        const shared = Buffer.isBuffer(keys) ? keys : keys.providerKey
+        if (!shared) throw new Error('Missing provider key')
+        const key = openLinkKey(shared, row.sealed)
+        secret = JSON.stringify(LinkSecret.parse({ link: row.grantId, ...terms, key }))
+      } else if (row.sealed && keys) {
         const { key, aad } = credential(keys, row.kind, row.settings)
         secret = Secret.parse(openSealed(key, row.sealed, aad))
       }
@@ -123,7 +159,7 @@ export function openProfile(
         row.validUntil
       )
         profile.dataforseo = {
-          settings: DataForSeoSettings.parse(row.settings),
+          settings: DataForSeoSettings.parse(settings),
           password: secret ?? withheld,
           opened: secret !== null,
           grantId: row.grantId,
@@ -152,6 +188,31 @@ export function openProfile(
     }
   }
   return profile
+}
+
+// Opens the key of the link for AI answers. An unreadable key only switches them off.
+function openAnswers(
+  row: connectInstallation.Answers,
+  key: Buffer,
+): NonNullable<InstallationProfile['answers']> {
+  const { own, link } = row
+  if (!link) return { own }
+  const { binding, eurPerUsd, google, models, installation, epoch, sealed } = link
+  try {
+    const secret = JSON.stringify(
+      LinkSecret.parse({
+        link: binding.grantId,
+        installation,
+        epoch,
+        priceVersion: binding.priceVersion,
+        key: openLinkKey(key, sealed),
+      }),
+    )
+    return { own, link: { binding, eurPerUsd, google, models, secret } }
+  } catch {
+    logEvent('warn', 'provider_setting.unreadable', { kind: 'connect' })
+    return { own }
+  }
 }
 
 function uuid8(hash: string) {
@@ -294,8 +355,9 @@ export type ProviderHub = ReturnType<typeof providerHub>
 // While no installation profile exists, a file profile keeps working.
 // Without a connection key the hub only prices, for example in the schedule
 // worker. It then returns no supplier and never holds a secret.
-// The market worker opens DataForSEO only. The agent needs its prices
-// without the password and opens only the OpenRouter setting.
+// The market worker opens the DataForSEO account and the suggestion source, never
+// the key of an AI model. The agent needs the prices without the password and
+// opens only the OpenRouter setting.
 export function providerHub(
   db: Database,
   connectionKey:
@@ -304,6 +366,8 @@ export function providerHub(
     marketSupplier?: MarketSupplier | undefined
     keywordRates?: RateCard | undefined
     autocomplete?: boolean
+    // The hosted account of the Cloud, paid from the balance of each customer.
+    hosted?: { scope: string; supplier: (s: ProviderScope) => MarketSupplier } | undefined
   } = {},
 ) {
   const direct = (db.serviceMode ?? 'selfhost') === 'selfhost'
@@ -315,23 +379,44 @@ export function providerHub(
       ? worker
       : worker?.providerKey
   let profile: InstallationProfile = { ai: {} }
+  // The account that was used before. It finishes the orders bought with it.
+  let former: DataForSeoProfile | undefined
   let signature = ''
+  // Until the settings are read, one may be stored.
+  let ownSuggestions = true
   let derived = new Map<string, { supplier: MarketSupplier; rates: RateCard | undefined } | null>()
   let sites = new Map<string, ProviderScope>()
   let loadedAt = 0
   let loading: Promise<void> | undefined
   const listeners = new Set<(next: InstallationProfile) => void>()
   async function refresh() {
-    const rows = await store.runtime(db)
+    // Agents buy no SEO data, so they never ask for the resting account.
+    const { rows, resting } =
+      worker?.task === 'agent'
+        ? { rows: await store.runtime(db), resting: [] }
+        : await store.accounts(db)
+    // Only the web server asks for AI answers.
+    const answers = direct && key && !worker ? await connectInstallation.answers(db) : null
     if (!direct && rows.some((row) => row.kind === 'dataforseo')) throw new Fault('forbidden')
-    const next = JSON.stringify(
-      rows.map((row) => [row.kind, row.grantId, row.version, row.sealed, row.agentReady]),
-    )
+    const next = JSON.stringify([
+      [...rows, ...resting].map((row) => [
+        row.kind,
+        row.grantId,
+        row.version,
+        row.sealed,
+        row.agentReady,
+      ]),
+      answers,
+    ])
     if (next === signature) return false
     if (worker?.task === 'agent') {
       const models = rows.filter((row) => row.kind === 'openrouter')
       profile = { ...openProfile(rows), ai: openProfile(models, key).ai }
-    } else profile = openProfile(rows, key, !!worker)
+    } else profile = openProfile(rows, key, worker && marketProviders)
+    ownSuggestions = rows.some((row) => row.kind === 'autocomplete')
+    const shared = Buffer.isBuffer(key) ? key : key && 'providerKey' in key ? key.providerKey : undefined
+    if (answers && shared) profile.answers = openAnswers(answers, shared)
+    former = openProfile(resting, key, ['dataforseo']).dataforseo
     signature = next
     derived = new Map()
     for (const listen of listeners) listen(profile)
@@ -350,10 +435,9 @@ export function providerHub(
       })
     return loading
   }
-  function forScope(s: ProviderScope) {
-    const account = profile.dataforseo
+  function forScope(s: ProviderScope, account = profile.dataforseo) {
     if (!account || account.validUntil <= Date.now()) return undefined
-    const id = [s.org, s.site, s.customer].join(':')
+    const id = [account.grantId, s.org, s.site, s.customer].join(':')
     let entry = derived.get(id)
     if (entry === undefined) {
       try {
@@ -367,26 +451,81 @@ export function providerHub(
     }
     return entry ?? undefined
   }
+  const { hosted } = fallback
+  if (hosted && db.serviceMode !== 'cloud') throw new Fault('forbidden')
   const supplier = (s: ProviderScope) =>
-    profile.dataforseo
-      ? profile.dataforseo.opened
-        ? forScope(s)?.supplier
-        : undefined
-      : fallback.marketSupplier
+    hosted
+      ? hosted.supplier(s)
+      : profile.dataforseo
+        ? profile.dataforseo.opened
+          ? forScope(s)?.supplier
+          : undefined
+        : fallback.marketSupplier
+  const formerSupplier = (s: ProviderScope) =>
+    former?.opened ? forScope(s, former)?.supplier : undefined
+  const linked = (account?: DataForSeoProfile) => !!account && isLinkLogin(account.settings.login)
   const rates = (s: ProviderScope) => (profile.dataforseo ? forScope(s)?.rates : fallback.keywordRates)
   return {
     refresh,
     loadSites,
     profile: () => profile,
+    former: () => former,
     subscribe(listen: (next: InstallationProfile) => void) {
       listeners.add(listen)
       return () => listeners.delete(listen)
     },
     installation: () => !!profile.dataforseo,
+    // The source of the installation files counts only while none is stored. A stored
+    // one that cannot be opened is unavailable: search terms never go to a source the
+    // operator did not choose.
+    suggestions: (files?: AutocompleteConfig) =>
+      profile.autocomplete ?? (ownSuggestions ? undefined : files),
+    // The account whose prepaid balance pays for this organization. The key changes
+    // with the account and its login, never with the secret itself.
+    payingAccount(org: string) {
+      const own = profile.dataforseo
+      if (own)
+        return own.opened && !linked(own)
+          ? {
+              key: ['installation', own.grantId, own.version].join(':'),
+              login: own.settings.login,
+              password: own.password,
+            }
+          : undefined
+      const file = fallback.marketSupplier
+      if (!file?.dataforseo || file.simulated || file.organizationId !== org) return undefined
+      const { login, password } = file.dataforseo
+      return { key: ['file', file.grantId, file.priceVersion].join(':'), login, password }
+    },
     supplier,
     rates,
+    // SEO data is bought from the balance with Crawl Foundry.
+    linked: () => linked(profile.dataforseo),
+    formerSupplier,
+    // An order ends with the account it was bought with.
+    supplierOf: (s: ProviderScope, throughLink: boolean) =>
+      profile.dataforseo && linked(profile.dataforseo) === throughLink ? supplier(s) : formerSupplier(s),
+    formerScope() {
+      const found = formerSupplier({ org: nil, site: nil, customer: nil })
+      return found && supplierScope(found)
+    },
+    hosted: hosted?.supplier,
+    // The account that pays a check without a website. The installation account and the
+    // hosted one serve every organization, a file only the one it names. Without an
+    // organization the worker asks for whatever account it may use.
+    checkAccount: (org?: string) => {
+      const scope = { org: org ?? nil, site: nil, customer: nil }
+      const own = profile.dataforseo
+      if (hosted) return checkAccount(hosted.supplier(scope), true)
+      // Checks are not sold through Connect yet, so none is offered.
+      if (linked(own)) return undefined
+      if (own) return checkAccount(forScope(scope)?.supplier, own.settings.aiSearch)
+      const file = fallback.marketSupplier
+      return !org || file?.organizationId === org ? checkAccount(file, false) : undefined
+    },
     // All workspace grants of the installation account share this scope.
     marketScope() {
+      if (hosted) return hosted.scope
       const found =
         profile.dataforseo?.opened && forScope({ org: nil, site: nil, customer: nil })?.supplier
       return found ? supplierScope(found) : undefined
@@ -403,12 +542,12 @@ export function providerHub(
     // Market orders name the derived workspace grant. A grant of a changed
     // or removed profile resolves to nothing.
     async supplierByGrant(grantId: string) {
-      if (!profile.dataforseo?.opened) return undefined
+      if (!hosted && !profile.dataforseo?.opened && !former?.opened) return undefined
       for (const attempt of [0, 1]) {
         if (attempt) await loadSites()
         for (const scope of sites.values()) {
-          const found = forScope(scope)?.supplier
-          if (found?.grantId === grantId) return found
+          const found = [supplier(scope), formerSupplier(scope)].find((s) => s?.grantId === grantId)
+          if (found) return found
         }
       }
       return undefined
@@ -426,6 +565,17 @@ export function providerHub(
       }
       return rates(known)
     },
+    // The link offer for scheduled checks, the same in the web server and the planner. The
+    // planner reads only the installation account, so a supplier file or Connect has none.
+    // Its price needs no opened account, only the supplier worker sends the order.
+    lookupMarket: (s: ProviderScope) =>
+      hosted
+        ? hosted.supplier(s)
+        : profile.dataforseo
+          ? forScope(s)?.supplier
+          : fallback.marketSupplier?.simulated
+            ? fallback.marketSupplier
+            : undefined,
     // The keyword reading profile of the account, shared by all workspaces.
     keywordProfile(): { scope: string; channel: RateCard['channel']; grant?: string } | undefined {
       const card = profile.dataforseo
@@ -529,9 +679,15 @@ export function providerSettingsService(
     if (!direct && raw && typeof raw === 'object' && 'kind' in raw && raw.kind === 'dataforseo')
       throw new Fault('forbidden')
   }
-  function visible({ items }: Pick<ProviderSettings, 'items'>): ProviderSettings {
+  async function visible(
+    actor: Principal,
+    { items }: Pick<ProviderSettings, 'items'>,
+  ): Promise<ProviderSettings> {
     const fallback = hub.fallback()
-    if (direct) return { items, fallback }
+    if (direct) {
+      const market = await db.read(actor, (tx) => marketServiceState(db, tx))
+      return { items, fallback, ...(market && { market }) }
+    }
     return {
       directMarket: false,
       items: items.filter((i) => i.kind !== 'dataforseo'),
@@ -539,7 +695,7 @@ export function providerSettingsService(
     }
   }
   async function view(actor: Principal): Promise<ProviderSettings> {
-    return visible(await store.settings(db, operator(actor)))
+    return visible(actor, await store.settings(db, operator(actor)))
   }
   async function save(actor: Principal, raw: unknown): Promise<ProviderResult> {
     permit(raw)
@@ -548,7 +704,7 @@ export function providerSettingsService(
     const { issue, settings: stored } = await store.save(db, operator(actor), prepared)
     if (issue !== 'ok') return { ok: false, issue }
     await hub.refresh()
-    return { ok: true, settings: visible(stored) }
+    return { ok: true, settings: await visible(actor, stored) }
   }
   async function remove(actor: Principal, raw: unknown): Promise<ProviderResult> {
     permit(raw)
@@ -556,7 +712,7 @@ export function providerSettingsService(
     const { issue, settings } = await store.remove(db, operator(actor), input.kind, input.version)
     if (issue !== 'ok') return { ok: false, issue }
     await hub.refresh()
-    return { ok: true, settings: visible(settings) }
+    return { ok: true, settings: await visible(actor, settings) }
   }
   async function test(actor: Principal, raw: unknown): Promise<ProviderTest> {
     permit(raw)
@@ -571,7 +727,7 @@ export function providerSettingsService(
     )
     const outcome = await probeProvider(input.kind, openProfile(rows, key), send)
     const { settings } = await store.recordTest(db, who, input.kind, input.version, outcome)
-    return { outcome, settings: visible(settings) }
+    return { outcome, settings: await visible(actor, settings) }
   }
   return { view, save, remove, test }
 }
@@ -579,10 +735,13 @@ export function providerSettingsService(
 // The AI providers of the installation for prompt runs, the Prompt Explorer
 // and AI tracking. The first allowed model is the one in use.
 export function installationVisibility(profile: InstallationProfile): InstallationVisibility {
-  const result: InstallationVisibility = {}
+  const { answers } = profile
+  const result: InstallationVisibility = { ...(answers?.link && { connect: answers.link }) }
   for (const kind of ['openai', 'gemini', 'perplexity', 'anthropic', 'openrouter'] as const) {
     const entry = profile.ai[kind]
     if (!entry) continue
+    // The chosen source answers for these makers. An outage never changes it.
+    if (answers?.own === false && kind !== 'openai' && kind !== 'gemini') continue
     result[kind] = {
       binding: store.priceBinding(entry),
       apiKey: entry.apiKey,
@@ -609,5 +768,10 @@ export function installationMeter(db: Database): VisibilityMeter {
     settlesWithResult: true,
     reserve: (kind, ref, maximumCents, binding) => store.reserve(db, kind, ref, maximumCents, binding),
     settle: (ref, costCents) => store.settle(db, ref, costCents),
+    connect: {
+      open: (ref, seller, maximumCents, binding) =>
+        connectInstallation.openAnswer(db, ref, seller, maximumCents, binding),
+      find: (ref) => connectInstallation.findAnswer(db, ref),
+    },
   }
 }

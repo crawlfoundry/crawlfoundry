@@ -3,7 +3,7 @@ import { useState, type ReactNode } from 'react'
 import { Badge, Button, Dialog, Icon, Pager, Table, type Tone } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import type { Label } from './messages.ts'
-import { BudgetAmounts, decimal, euro, usd } from './order-money.tsx'
+import { BudgetAmounts, decimal, euro, usd, usdCeiling } from './order-money.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
 import { CancelOrder } from './order-cancel.tsx'
 
@@ -94,7 +94,7 @@ export function OrderSummary({ order }: { order: KeywordOrder }) {
           {order.externalUsd != null && (
             <>
               <dt>{t('odEstimate')}</dt>
-              <dd>{usd(order.externalUsd, locale)}</dd>
+              <dd>{usdCeiling(order.externalUsd, locale)}</dd>
             </>
           )}
           <dt>{t('odExternal')}</dt>
@@ -248,7 +248,7 @@ function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }
     [t('koPrice'), euro(order.maximumCents, locale)],
     [t('koBilled'), order.chargedCents === null ? open : euro(order.chargedCents, locale)],
   ]
-  if (order.externalUsd != null) facts.push([t('odEstimate'), usd(order.externalUsd, locale)])
+  if (order.externalUsd != null) facts.push([t('odEstimate'), usdCeiling(order.externalUsd, locale)])
   if (order.channel === 'selfhost')
     facts.push([t('odExternal'), order.actualUsd == null ? open : usd(order.actualUsd, locale)])
   if (order.budget) {

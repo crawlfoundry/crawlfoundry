@@ -293,6 +293,16 @@ export function formatScopeSummary(scope: ScheduleScope, locale: 'de' | 'en' = '
     }
     return `${targets[scope.filter]} · Top ${scope.depth}`
   }
+  if (scope.kind === 'visibility') {
+    const questions =
+      scope.prompts === 'tracked'
+        ? de
+          ? 'Alle beobachteten Fragen'
+          : 'All tracked questions'
+        : `${scope.promptIds?.length ?? 0} ${de ? 'Fragen' : 'questions'}`
+    const providers = `${scope.providers.length} ${de ? 'Anbieter' : scope.providers.length === 1 ? 'provider' : 'providers'}`
+    return `${questions} · ${providers}`
+  }
   return scope.label || scope.domain || scope.reportType || scope.kind
 }
 

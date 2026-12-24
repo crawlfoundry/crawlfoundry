@@ -22,6 +22,7 @@ import {
 } from '@crawlfoundry/contracts/backlinks'
 import { belongsTo, type MarketLink } from '@crawlfoundry/contracts/documents'
 import type { Market } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { windowEnding } from '@crawlfoundry/contracts/monitoring'
 import { platformHosts } from '@crawlfoundry/contracts/competitors'
 import {
@@ -325,12 +326,15 @@ async function marketOf(tx: Tx, s: Scope): Promise<Market> {
   return { market, language, device: 'desktop', engine: 'google', location: null }
 }
 
+// The website itself as a target of link data.
+const ownTarget = (s: Scope) => marketDomain(s.domain)
+
 async function load(tx: Tx, s: Scope, query: BacklinkQuery, extra: readonly string[] = []) {
   const at = query.at && query.at < today() ? query.at : today()
   const rows = await backlinks.linkDocuments(tx, s, [query.domain, ...extra], at, 4)
   const read: Read = {
     domain: query.domain,
-    own: query.domain === s.domain,
+    own: query.domain === ownTarget(s),
     at,
     window: windowEnding(Date.parse(at) - dayMs, query.span),
     data: sort(rows, query.domain),
@@ -348,8 +352,8 @@ async function rivalsOf(tx: Tx, s: Scope) {
     .filter(
       (host) =>
         !(platformHosts as readonly string[]).includes(host) &&
-        !belongsTo(host, s.domain) &&
-        !belongsTo(s.domain, host),
+        !belongsTo(host, ownTarget(s)) &&
+        !belongsTo(ownTarget(s), host),
     )
     .filter((host, i, list) => list.indexOf(host) === i)
     .slice(0, rivalLimit)
@@ -379,7 +383,7 @@ const SavedImport = z.object({
 
 // The own website's three sources, each keyed by registrable domain.
 async function ownSources(tx: Tx, s: Scope) {
-  const { read } = await load(tx, s, { domain: s.domain, span: 30 })
+  const { read } = await load(tx, s, { domain: ownTarget(s), span: 30 })
   const current = newest(read.data.reports.referrers, read.at)
   const previous = current && before(read.data.reports.referrers, current.date)
   const entries: LinkEntry[] = []
@@ -437,7 +441,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
     view(actor: Principal, id: WorkspaceId, input: BacklinkQuery) {
       const query = BacklinkQuery.parse(input)
       return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), BacklinkView, async (tx, s) => {
-        const rivals = query.domain === s.domain ? await rivalsOf(tx, s) : []
+        const rivals = query.domain === ownTarget(s) ? await rivalsOf(tx, s) : []
         const { read, rows } = await load(tx, s, query, rivals)
         const market = await marketOf(tx, s)
         const view = readView(read, market, s.site)
@@ -446,7 +450,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           const history = sort(rows, domain).reports.linkHistory[0]
           return {
             domain,
-            own: domain === s.domain,
+            own: domain === ownTarget(s),
             date: history?.date ?? null,
             points: (history?.report.rows ?? [])
               .filter((row) => row.date >= since)
@@ -489,7 +493,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
               ? [{ date, modules: modules.flatMap((m) => BacklinkModule.safeParse(m).data ?? []) }]
               : [],
           ),
-          rivals: query.domain === s.domain ? [line(query.domain), ...rivals.map(line)] : [],
+          rivals: query.domain === ownTarget(s) ? [line(query.domain), ...rivals.map(line)] : [],
         }
       })
     },
@@ -517,7 +521,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
               const view = readView(
                 {
                   domain,
-                  own: domain === s.domain,
+                  own: marketDomain(domain) === ownTarget(s),
                   at: st.date,
                   window: windowEnding(Date.parse(st.date) - dayMs, 30),
                   data,
@@ -545,7 +549,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
               return {
                 domain: st.domain,
                 date: st.date,
-                own: st.domain === s.domain,
+                own: marketDomain(st.domain) === ownTarget(s),
                 latest,
                 sources: sourceOrder.filter((src) => st.modules.some((m) => sourceOf[m] === src)),
                 domains: figure?.domains ?? null,
@@ -657,7 +661,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
       return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), BacklinkTable, async (tx, s) => {
         const { read } = await load(tx, s, query)
         const table = readTable({ ...read, query, workspaceId: s.site })
-        if (table.table !== 'domains' || query.domain !== s.domain) return table
+        if (table.table !== 'domains' || query.domain !== ownTarget(s)) return table
         // Source marks of the own website: which other sources know the domain too.
         const own = await ownSources(tx, s)
         return {
@@ -679,7 +683,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         BacklinkPrices,
         async (tx, s) => {
           const market = await marketOf(tx, s)
-          const { canManage } = await settings.preferences(tx, s)
+          const { canBuy } = await settings.preferences(tx, s)
           const day = today()
           let direct = false
           const selectionOf = (target: string) => ({
@@ -691,7 +695,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             page: 1,
           })
           // A link history only buys the months after the stored ones.
-          const rivals = domain === s.domain ? await rivalsOf(tx, s) : []
+          const rivals = domain === ownTarget(s) ? await rivalsOf(tx, s) : []
           const months = new Map<string, StoredMonths | undefined>()
           for (const target of [domain, ...rivals])
             months.set(
@@ -724,7 +728,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
                 module,
                 rows: price.rows,
                 maximumCents: price.maximumCents,
-                ...(canManage && includePreview && { previewId: price.previewId }),
+                ...(canBuy && includePreview && { previewId: price.previewId }),
               },
             ]
           }
@@ -746,7 +750,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           ]
           // Competitors by month, and on request daily with gained and lost.
           let detail: BacklinkPart[] = []
-          if (domain === s.domain) {
+          if (domain === ownTarget(s)) {
             groups.push(['rivals', rivals.flatMap((rival) => part(rival, 'linkHistory', historyMonths))])
             detail = rivals.flatMap((rival) => [
               ...part(rival, 'linkDays', seriesDays),
@@ -757,7 +761,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             workspaceId: s.site,
             domain,
             market,
-            canBuy: canManage,
+            canBuy,
             direct,
             sources: groups
               .filter(([, parts]) => parts.length > 0)

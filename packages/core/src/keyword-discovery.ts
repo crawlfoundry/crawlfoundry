@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -7,73 +6,54 @@ import {
   CandidatePage,
   CompetitorSuggestions,
   ConfirmDiscovery,
-  CreateRun,
   DiscoveryBudget,
   DiscoveryOrder,
   DiscoveryOrderId,
   DiscoveryOrders,
   DiscoveryReceipt,
   DiscoverySource,
-  ExtendRun,
   FanoutMatrix,
   FanoutModels,
   LiveSuggest,
   type LiveSuggestions,
-  RunList,
-  RunListQuery,
-  type RunListItem,
-  RunSummary,
   SaveCandidates,
   SavedCandidates,
   SearchConsoleStarts,
   Topics,
   runLimits,
-  type SourceProgress,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { ImportKeywords, Intent, Phrase, importLimit } from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
   keywordDiscovery as store,
   keywords,
+  modules,
+  settings,
   type Database,
   type Principal,
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { Fault } from './access.ts'
+import { Fault, workspaceCommand } from './access.ts'
 import { checkQuietPurchase } from './account.ts'
+import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { importKeywords } from './keywords.ts'
 import type { AutocompleteConfig } from './providers/autocomplete.ts'
 import type { InstallationProfile, ProviderScope } from './provider-settings.ts'
+import type { MarketSupplier } from './providers/market-supplier.ts'
 import type { Transport } from './providers/provider-http.ts'
 import type { VisibilityMeter } from './providers/visibility-providers.ts'
 import { fanoutModels, queryOrigin } from './keyword-discovery-fanout.ts'
 import { candidateDetail, receiptOf } from './keyword-discovery-detail.ts'
-import {
-  defaultGroups,
-  fold,
-  matchesSeed,
-  merge,
-  opportunity,
-  questionOf,
-  type Found,
-} from './keyword-discovery-text.ts'
-import {
-  cacheDays,
-  cacheKey,
-  localMatches,
-  lookupSuggestions,
-  matchesQuery,
-  searchProvenance,
-  titlePhrases,
-} from './keyword-discovery-sources.ts'
+import { discoveryRuns, findRun } from './keyword-discovery-runs.ts'
+import { fold, opportunity } from './keyword-discovery-text.ts'
+import { cacheDays, cacheKey, lookupSuggestions, searchFigures } from './keyword-discovery-sources.ts'
 import {
   candidateFilter,
   csv,
-  enrich,
-  metricInput,
   purchasedReading,
   refreshEnrichment,
   stale,
@@ -81,6 +61,7 @@ import {
 } from './keyword-discovery-enrich.ts'
 import { applyRows, budgetOf, discoveryQuotes } from './keyword-discovery-quote.ts'
 import { logEvent } from './log.ts'
+import { limitCode } from './spending.ts'
 
 export { metricInput, purchasedReading, csv } from './keyword-discovery-enrich.ts'
 export { discoveryPrice } from './keyword-discovery-quote.ts'
@@ -135,57 +116,13 @@ export type DiscoveryDeps = {
   meter: VisibilityMeter
   // Sales channel of the workspace. Without Connect it is self-hosted.
   channel?: (scope: ProviderScope) => RateCard['channel']
+  // The hosted account of the Cloud, paid from the balance of the customer.
+  hosted?: ((scope: ProviderScope) => MarketSupplier) | undefined
   // Recorded transports for tests. Production uses the real HTTPS clients.
   send?: { dataforseo?: Transport; autocomplete?: Transport; ai?: Transport } | undefined
 }
 
 type Run = store.RunRow
-const RunNumber = z.int().min(1).max(2147483647)
-
-async function findRun(tx: Tx, s: Scope, number: number) {
-  const run = await store.runByNumber(tx, s.site, RunNumber.parse(number))
-  if (!run) throw new Fault('not_found')
-  return run
-}
-
-function progress(source: string, value: unknown): SourceProgress | null {
-  const parsed = z
-    .object({
-      state: z.string(),
-      found: z.int().optional(),
-      done: z.int().optional(),
-      total: z.int().optional(),
-      issue: z.string().nullable().optional(),
-    })
-    .safeParse(value)
-  if (!parsed.success || !DiscoverySource.safeParse(source).success) return null
-  return {
-    source: source as SourceProgress['source'],
-    state: parsed.data.state as SourceProgress['state'],
-    found: parsed.data.found ?? 0,
-    done: parsed.data.done ?? 0,
-    total: parsed.data.total ?? 0,
-    issue: (parsed.data.issue ?? null) as SourceProgress['issue'],
-  }
-}
-function summary(s: Scope, run: Run, busy: boolean): RunSummary {
-  return RunSummary.parse({
-    id: run.id,
-    number: run.number,
-    workspaceId: s.site,
-    seeds: run.seeds,
-    market: run.market,
-    language: run.language,
-    groups: run.groups,
-    state: busy ? 'collecting' : 'ready',
-    candidates: run.candidates ?? 0,
-    measured: run.measured ?? 0,
-    withVolume: run.with_volume ?? 0,
-    sources: Object.entries(run.sources).flatMap(([k, v]) => progress(k, v) ?? []),
-    createdAt: run.created_at,
-    updatedAt: run.updated_at,
-  })
-}
 function order(run: Run, t: store.TaskRow): DiscoveryOrder {
   return DiscoveryOrder.parse({
     id: t.id as DiscoveryOrder['id'],
@@ -208,203 +145,6 @@ function order(run: Run, t: store.TaskRow): DiscoveryOrder {
 export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   const now = () => Date.now()
   const quotes = discoveryQuotes(db, deps)
-
-  // Free local sources run inside the request. Google suggestions follow in
-  // the worker, delivered in the same transaction.
-  async function collect(
-    tx: Tx,
-    s: Scope,
-    queue: Database['queue'],
-    run: Run,
-    seeds: string[],
-    groups: string[],
-  ) {
-    const language = run.language
-    const found: Found[] = []
-    const sources: Record<string, unknown> = {}
-    const lang = language === 'de' || language === 'en' ? language : null
-    const saved = lang ? await store.savedKeywords(tx, s.site, run.market, lang) : []
-    const savedFound = localMatches(
-      seeds,
-      language,
-      saved.map((k) => k.phrase),
-      'saved',
-    )
-    found.push(...savedFound)
-    sources.saved = { state: 'done', found: savedFound.length, done: 1, total: 1, issue: null }
-    // Fresh saved readings become reusable discovery metrics at no cost.
-    const reuse = saved.flatMap((k) =>
-      k.observed_at && k.observed_at > now() - 30 * day
-        ? (metricInput(fold(k.phrase), k.phrase, k.metrics, k.observed_at) ?? [])
-        : [],
-    )
-    if (reuse.length) await store.upsertMetrics(tx, s.site, run.market, run.language, reuse)
-    // Search Console queries that match a seed, with their clicks,
-    // impressions, average position and best page.
-    const search = await store.searchQueries(tx, s.site)
-    const gscFound = (search?.rows ?? []).flatMap((row) => {
-      const seed = seeds.find((x) => matchesQuery(row.name, x, language))
-      return seed ? [{ phrase: row.name, provenance: searchProvenance(row, seed) }] : []
-    })
-    found.push(...gscFound)
-    sources.search_console =
-      search === null
-        ? { state: 'unavailable', found: 0, done: 0, total: 0, issue: 'module_off' }
-        : !search.rows.length
-          ? { state: 'unavailable', found: 0, done: 0, total: 0, issue: 'not_stored' }
-          : { state: 'done', found: gscFound.length, done: 1, total: 1, issue: null }
-    const titles = titlePhrases(await store.auditTitles(tx, s.site))
-    const auditFound = localMatches(seeds, language, titles, 'audit')
-    found.push(...auditFound)
-    sources.audit = { state: 'done', found: auditFound.length, done: 1, total: 1, issue: null }
-    // "People also ask" and related searches of stored result pages of saved
-    // keywords that match a seed. Pages fetched before 2026-12 carry neither.
-    const matched = saved.flatMap((k) => {
-      const seed = seeds.find((x) => matchesSeed(k.phrase, x, language))
-      return seed ? [{ id: k.id, seed }] : []
-    })
-    const pages = await store.serpPhrases(
-      tx,
-      s.site,
-      matched.slice(0, 2000).map((m) => m.id),
-    )
-    const seedOf = new Map(matched.map((m) => [m.id, m.seed]))
-    const serpFound: Found[] = pages.flatMap((page) => {
-      const seed = seedOf.get(page.keyword_id) ?? ''
-      return [...page.questions, ...page.related].map((phrase) => ({
-        phrase,
-        provenance: { source: 'serp_related', seed },
-      }))
-    })
-    found.push(...serpFound)
-    sources.serp_related = pages.some((p) => p.questions.length || p.related.length)
-      ? { state: 'done', found: serpFound.length, done: 1, total: 1, issue: null }
-      : { state: 'unavailable', found: 0, done: 0, total: 0, issue: 'not_stored' }
-    const config = deps.autocomplete()
-    const usable = !!config && ('direct' in config || lang !== null)
-    for (const source of ['autocomplete', 'questions'])
-      sources[source] = usable
-        ? { state: 'queued', found: 0, done: 0, total: 0, issue: null }
-        : { state: 'unavailable', found: 0, done: 0, total: 0, issue: 'not_configured' }
-    const { rows } = merge(seeds, found)
-    await store.upsertCandidates(
-      tx,
-      s.site,
-      run.id,
-      rows.map((r) => ({
-        key: r.key,
-        phrase: r.phrase,
-        words: r.words,
-        question: questionOf(r.phrase, language),
-        sources: [...new Set(r.provenance.map((p) => p.source))],
-        provenance: r.provenance,
-      })),
-      now(),
-      runLimits.candidates,
-    )
-    await store.updateRun(tx, s.site, run.id, { sources }, now())
-    if (usable) {
-      const id = randomUUID()
-      await store.insertTask(
-        tx,
-        s,
-        { id, run: run.id, kind: 'collect', plan: { seeds, groups }, maximumCents: 0, expiresAt: null },
-        now(),
-      )
-      await store.enqueue(tx, queue, { id, workspaceId: s.site, organizationId: s.org })
-    }
-    const fresh = (await store.runById(tx, s.site, run.id))!
-    await enrich(tx, s, fresh, now())
-  }
-
-  function create(actor: Principal, site: WorkspaceId, raw: unknown) {
-    const input = CreateRun.parse(raw)
-    return moduleCommand('keywords', db, actor, site, async (tx, s, queue) => {
-      const seeds = merge(input.seeds, []).rows.map((r) => r.phrase)
-      const groups = input.groups?.length ? [...new Set(input.groups)] : defaultGroups
-      const run = await store.createRun(
-        tx,
-        s,
-        { seeds, market: input.market, language: input.language, groups, sources: {} },
-        now(),
-      )
-      await collect(tx, s, queue, run, seeds, groups)
-      const fresh = await store.runById(tx, s.site, run.id)
-      return summary(s, fresh!, await store.busy(tx, s.site, run.id))
-    })
-  }
-
-  function extend(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
-    const input = ExtendRun.parse(raw)
-    return moduleCommand('keywords', db, actor, site, async (tx, s, queue) => {
-      const run = await findRun(tx, s, number)
-      const known = new Set(run.seeds.map(fold))
-      const added = merge(input.seeds, [])
-        .rows.map((r) => r.phrase)
-        .filter((p) => !known.has(fold(p)))
-      if (!added.length) return summary(s, run, await store.busy(tx, s.site, run.id))
-      if (run.seeds.length + added.length > runLimits.seeds * 5) throw new Fault('limit_reached')
-      await store.updateRun(tx, s.site, run.id, { seeds: [...run.seeds, ...added] }, now())
-      await collect(tx, s, queue, { ...run, seeds: [...run.seeds, ...added] }, added, run.groups)
-      return summary(s, (await store.runById(tx, s.site, run.id))!, await store.busy(tx, s.site, run.id))
-    })
-  }
-
-  // Runs newest first. Without a query: the first 100.
-  function list(actor: Principal, site: WorkspaceId, query: RunListQuery = { pageSize: 100 }) {
-    const { page, pageSize } = RunListQuery.parse(query)
-    return moduleQuery('keywords', db, actor, site, RunList, async (tx, s) => {
-      const listed = await store.listRuns(tx, s.site, page, pageSize)
-      const busy = new Set(
-        listed.runs.length
-          ? await store.busyRuns(
-              tx,
-              s.site,
-              listed.runs.map((r) => r.id),
-            )
-          : [],
-      )
-      return {
-        workspaceId: s.site,
-        page,
-        pageSize,
-        total: listed.total,
-        runs: listed.runs.map((run) => {
-          const { sources, ...rest } = summary(s, run, busy.has(run.id))
-          void sources
-          return {
-            ...rest,
-            spentCents: run.spent_cents,
-            purchases: run.purchases.filter((k) =>
-              ['metrics', 'related', 'competitor', 'fanout'].includes(k),
-            ) as RunListItem['purchases'],
-            sources: run.found.flatMap((x) => {
-              const source = DiscoverySource.safeParse(x.source).data
-              return source && x.found > 0 ? [{ source, found: x.found }] : []
-            }),
-          }
-        }),
-      }
-    })
-  }
-
-  function get(actor: Principal, site: WorkspaceId, number: number) {
-    return moduleQuery('keywords', db, actor, site, RunSummary, async (tx, s) => {
-      const run = await findRun(tx, s, number)
-      return summary(s, run, await store.busy(tx, s.site, run.id))
-    })
-  }
-
-  // Deletes a run with its candidates, orders and topics. A run with open
-  // work or an open hold stays (conflict).
-  function remove(actor: Principal, site: WorkspaceId, number: number) {
-    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
-      const outcome = await store.deleteRun(tx, s, RunNumber.parse(number))
-      if (outcome === 'not_found') throw new Fault('not_found')
-      if (outcome === 'busy') throw new Fault('conflict')
-      return { deleted: true as const }
-    })
-  }
 
   // Reads a run after its stored enrichment is current. A change since the
   // last refresh (new candidates, saved keywords, six hours) refreshes once.
@@ -479,6 +219,7 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   function receipt(actor: Principal, site: WorkspaceId, number: number, id: string) {
     const orderId = DiscoveryOrderId.parse(id)
     return moduleQuery('keywords', db, actor, site, DiscoveryReceipt, async (tx, s) => {
+      if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
       const run = await findRun(tx, s, number)
       const t = await store.task(tx, s.site, orderId)
       if (!t || t.run_id !== run.id || t.kind === 'collect') throw new Fault('not_found')
@@ -571,11 +312,12 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   function orders(actor: Principal, site: WorkspaceId, number: number) {
     return moduleQuery('keywords', db, actor, site, DiscoveryOrders, async (tx, s) => {
       const run = await findRun(tx, s, number)
+      // Whoever only reads the website sees what was found, not what it cost.
+      const { canBuy } = await settings.preferences(tx, s)
+      const tasks = canBuy ? await store.tasks(tx, s.site, run.id) : []
       return {
         run: run.number,
-        orders: (await store.tasks(tx, s.site, run.id))
-          .filter((t) => t.kind !== 'collect')
-          .map((t) => order(run, t)),
+        orders: tasks.filter((t) => t.kind !== 'collect').map((t) => order(run, t)),
       }
     })
   }
@@ -591,21 +333,26 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
     if (actor.kind !== 'session') throw new Fault('forbidden')
     const consent = ConfirmDiscovery.parse(raw)
     const idem = z.uuid().parse(key)
-    return moduleCommand('keywords', db, actor, site, async (tx, s, queue) => {
+    // The admission locks the payer, then the module and the website.
+    return workspaceCommand(db, actor, site, async (tx, s, queue) => {
+      await modules.ensure(tx, s, 'keywords')
       const run = await findRun(tx, s, number)
       const t = await store.task(tx, s.site, consent.id)
       if (!t || t.run_id !== run.id || t.kind === 'collect') throw new Fault('not_found')
+      if (t.state === 'quoted') await requireMarketService(db, tx)
       if (t.state === 'quoted' && quietCents !== undefined) {
         if (quietCents !== t.maximum_cents) throw new Fault('conflict')
         await checkQuietPurchase(tx, quietCents, t.maximum_cents)
       }
       // A changed tariff since the quote never buys at the old price.
-      const tariff = quotes.tariff(t.plan.meter === 'dataforseo' ? 'dataforseo' : 'ai')
+      const tariff = quotes.tariff(t.plan.meter === 'dataforseo' ? 'dataforseo' : 'ai', s)
+      if (t.state === 'quoted' && !tariff && t.plan.channel !== 'selfhost')
+        throw new Fault('unavailable')
       if (t.state === 'quoted' && (!tariff || tariff.priceVersion !== t.plan.priceVersion))
         throw new Fault('conflict')
       const decision = await store.admit(tx, s, t.id, idem, consent.maximumCents, consent.priceVersion)
       if (decision === 'not_found') throw new Fault('not_found')
-      if (decision === 'limit') throw new Fault('limit_reached')
+      if (decision === 'limit') throw new Fault(await limitCode(tx, consent.maximumCents))
       if (decision === 'channel') throw new Fault('unavailable')
       if (decision === 'conflict' || decision === 'expired') throw new Fault('conflict')
       if (decision === 'ok')
@@ -636,20 +383,7 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       const search = await store.searchQueries(tx, s.site)
       const rows = (search?.rows ?? []).flatMap((r) => {
         const phrase = Phrase.safeParse(r.name.replace(/["“”]/gu, '').trim()).data
-        return phrase
-          ? [
-              {
-                phrase,
-                clicks: Math.max(0, Math.round(r.clicks)),
-                impressions: Math.max(0, Math.round(r.impressions)),
-                position:
-                  r.position !== null && r.position >= 1
-                    ? Math.min(1000, Math.round(r.position * 10) / 10)
-                    : null,
-                page: r.page ? r.page.slice(0, 1100) : null,
-              },
-            ]
-          : []
+        return phrase ? [{ phrase, ...searchFigures(r) }] : []
       })
       const top = [...rows]
         .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
@@ -674,23 +408,23 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   function competitors(actor: Principal, site: WorkspaceId) {
     return moduleQuery('keywords', db, actor, site, CompetitorSuggestions, async (tx, s) => ({
       domain: s.domain,
-      competitors: (await store.competitorSuggestions(tx, s.site, s.domain, platformHosts, 50)).flatMap(
-        (r) => {
-          const domain = WebsiteDomain.safeParse(r.domain).data
-          if (!domain) return []
-          return [
-            {
-              domain,
-              label: r.label,
-              origins: r.origins as CompetitorSuggestions['competitors'][number]['origins'],
-              keywords: r.keywords,
-              shared: r.shared,
-              best: r.best,
-              analyzedAt: r.analyzed && /^\d{4}-\d{2}-\d{2}$/.test(r.analyzed) ? r.analyzed : null,
-            },
-          ]
-        },
-      ),
+      competitors: (
+        await store.competitorSuggestions(tx, s.site, marketDomain(s.domain), platformHosts, 50)
+      ).flatMap((r) => {
+        const domain = WebsiteDomain.safeParse(r.domain).data
+        if (!domain) return []
+        return [
+          {
+            domain,
+            label: r.label,
+            origins: r.origins as CompetitorSuggestions['competitors'][number]['origins'],
+            keywords: r.keywords,
+            shared: r.shared,
+            best: r.best,
+            analyzedAt: r.analyzed && /^\d{4}-\d{2}-\d{2}$/.test(r.analyzed) ? r.analyzed : null,
+          },
+        ]
+      }),
     }))
   }
 
@@ -839,11 +573,7 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   }
 
   return {
-    create,
-    extend,
-    list,
-    get,
-    remove,
+    ...discoveryRuns(db, deps),
     candidates,
     detail,
     topics,

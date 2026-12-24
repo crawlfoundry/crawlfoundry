@@ -3,7 +3,7 @@ import { createSecretKey, randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AgentRunId, ProposalId } from '@crawlfoundry/contracts/agents'
 import { RepositoryResult, type RepositoryAction } from '@crawlfoundry/contracts/repository'
-import { agents, type Principal } from '@crawlfoundry/database'
+import { agents, impact, type Principal } from '@crawlfoundry/database'
 import { digest } from '@crawlfoundry/core'
 import { repositoryService, type RepositoryIntegration } from '@crawlfoundry/core/repository'
 import { createApp } from '@crawlfoundry/server/app'
@@ -71,6 +71,7 @@ function fake(t: TestSystem) {
           pullStatus: flags.pull ? 'draft' : 'absent',
           mergeCommit: null,
         }),
+      readPull: () => Promise.resolve(null),
       readPreview: () => Promise.resolve({ url: flags.origin, head: flags.head, deploymentId: 4 }),
       readDeployment: () =>
         Promise.resolve(
@@ -218,6 +219,13 @@ await test('repository approvals are bound to an existing proposal and a current
       assert.deepEqual(f.effects, ['draft'])
       assert.equal((await f.reconcile()).state, 'merged')
       assert.equal(f.allowed[0], f.allowed[1])
+      const measured = () => site(t, owner, a, 'read', (tx, s) => impact.task(tx, s, f.id))
+      // A merge is not live. The measurement waits for the check of the website.
+      assert.deepEqual(await measured(), {
+        packageId: f.id,
+        suggested: ['https://garten.example/'],
+        measurement: null,
+      })
       assert.equal((await f.reconcile()).reason, 'deployment')
       f.flags.live = true
       f.flags.deployment = base
@@ -230,7 +238,14 @@ await test('repository approvals are bound to an existing proposal and a current
       assert.equal((await f.reconcile()).reason, 'recheck')
       f.flags.check = true
       assert.equal((await f.reconcile()).state, 'verified')
+      const started = (await measured())?.measurement
+      assert.deepEqual(
+        [started?.source, started?.state, started?.pages],
+        ['github', 'measuring', ['https://garten.example/']],
+      )
+      assert.ok(started && started.liveAt >= started.changedAt)
       assert.equal((await f.reconcile()).state, 'verified')
+      assert.deepEqual((await measured())?.measurement, started)
       assert.deepEqual(f.effects, ['draft', 'merge'])
       const record = await site(t, owner, a, 'read', (tx, s) => agents.taskRecord(tx, s, f.id))
       assert.equal(record?.proposal?.state, 'approved')

@@ -6,6 +6,9 @@ import { usePage } from './context.ts'
 import { Pages, useDocument, useDocuments, useSave } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { marketNames } from './keyword-dialogs.tsx'
+import { DomainField } from './domain-field.tsx'
+import { brandField, competitorBody } from './competitor-brand.ts'
+import { competitorPoolApi } from './competitor-pool-api.ts'
 import { candidate, overlaps } from './domains-data.ts'
 
 export type Entry = Stored & { body: Competitor }
@@ -127,11 +130,12 @@ export function DomainPicker({
 }
 
 export function DomainEditor({ draft, close }: { draft: Draft; close: () => void }) {
-  const { site, t, locale, openSite, client } = usePage()
+  const { site, t, locale, openSite, client, data } = usePage()
   const { record } = draft
   const [text, setText] = useState(draft.domain)
   const [market, setMarket] = useState(draft.market)
   const [note, setNote] = useState(record?.body.note ?? '')
+  const [typed, setBrand] = useState<string>()
   const { save, pending, retryable, problem } = useSave()
   const disabled = pending || retryable
   const { domain, error } = candidate(text, [site.domain])
@@ -164,6 +168,14 @@ export function DomainEditor({ draft, close }: { draft: Draft; close: () => void
     },
     !!domain,
   )
+  // Only an offer: without the keyword module or a known name the field stays empty.
+  const known = useSiteQuery(
+    ['competitor-brand', domain],
+    (signal) => competitorPoolApi(data.identity.session, site).brand(domain ?? '', signal),
+    !!domain,
+  )
+  const offer = known.data?.domain === domain ? known.data?.name : null
+  const brand = brandField(typed, record?.body, domain, offer)
   const maySave = !!domain && !disabled && matching.isSuccess && matching.data === null
   function show(entry: string) {
     close()
@@ -182,14 +194,29 @@ export function DomainEditor({ draft, close }: { draft: Draft; close: () => void
           const unchanged = record?.body.domain === domain && record.body.market === market
           save(
             unchanged ? record.title : title,
-            { kind: 'competitor', domain, market, note: note.trim() || null },
+            competitorBody(domain, brand, market, note),
             (saved) => show(saved.id),
             record,
           )
         }}
       >
-        <Field label={t('docDomain')} type="text" value={text} change={setText} disabled={disabled} />
-        {text.trim() && error && <Notice tone="amber" title={t(error)} />}
+        <DomainField t={t} label={t('docDomain')} value={text} change={setText} disabled={disabled} />
+        {error === 'dmDuplicate' && <Notice tone="amber" title={t(error)} />}
+        <div className="stack compact">
+          <Field
+            type="text"
+            label={t('dmBrand')}
+            value={brand}
+            change={setBrand}
+            maxLength={120}
+            autoComplete="off"
+            optional
+            disabled={disabled}
+          />
+          <p className="sub">
+            {t(typed === undefined && offer && brand === offer ? 'dmBrandKnown' : 'dmBrandHelp')}
+          </p>
+        </div>
         <div className="stack compact">
           <span className="sub">{t('kwMarket')}</span>
           <Select

@@ -1,0 +1,48 @@
+# Domain-Übersicht und Backlinks
+
+Die Domain-Übersicht zeigt, wie eine Domain in der Google-Suche dasteht. Beim Öffnen siehst du deine eigene Website, jede andere Domain funktioniert genauso. Gespeicherte Daten anzusehen, kostet nie etwas. Gekauft wird erst, wenn du einen Preis bestätigst.
+
+## Was die Reiter zeigen
+
+| Reiter        | Inhalt                                                                           |
+| ------------- | -------------------------------------------------------------------------------- |
+| **Überblick** | Geschätzte Besuche und ihr Wert, Keywords, Autorität und Links mit ihrem Verlauf |
+| **Chancen**   | Keywords und Seiten, bei denen eine bessere Position die meisten Klicks bringt   |
+| **Rankings**  | Alle Keywords, für die die Domain rankt, mit Position, Suchvolumen und Seite     |
+| **Markt**     | Wettbewerber in denselben Suchergebnissen und die Keyword-Lücke                  |
+| **Verlauf**   | Monate und Veränderungen im Vergleich                                            |
+
+Traffic ist eine Schätzung aus Position und Suchvolumen. Bei deiner eigenen Website stehen im Überblick auch gemessene Besucher und Suchklicks zum Vergleich. Die Autorität reicht von 0 bis 100: ab 60 stark, ab 30 mittel, darunter schwach.
+
+## Daten abrufen
+
+**Alles abrufen** holt alle fehlenden oder veralteten Bereiche auf einmal, **Abrufen** einen einzelnen. Der Dialog zeigt vorher jeden Bereich mit Zeilen und Preis. Noch aktuelle Bereiche werden kostenlos wiederverwendet. Bestätige mit **Kostenpflichtig abrufen**.
+
+- Eine Website mit und ohne www. zählt als dieselbe Domain. Die Werte gelten für ein Land auf dem Desktop, Links weltweit.
+- Listen sind Ausschnitte bis zur gewählten Zeilenzahl. Gesamtwerte kommen vom Anbieter und zählen alles.
+- Ein Monatsverlauf umfasst ab Werk zwölf Monate. Er beginnt für Rankings im Oktober 2020 und für Links im Januar 2019. Fehlende Monate bleiben leer.
+- Eine Aktualisierung kostet den vollen Preis, auch wenn sich nichts geändert hat.
+
+[Angebote, Belege und Unterbrechungen](market-supplier.md) sind gesondert erklärt. Ist kein Abruf möglich, nennt die Seite den Grund: Gerät oder Region werden nicht angeboten, dir fehlen Bearbeitungsrechte oder der Betreiber hat keinen [Anbieter verbunden](providers.md).
+
+## Vergleichen und Keywords übernehmen
+
+Veränderungen zählen nur Keywords, die in zwei vollständigen Ständen derselben Quelle, desselben Marktes und derselben Tiefe geprüft wurden. Ein unvollständiger Stand zeigt Positionen, aber keine Gewinne oder Verluste. Fehlt ein Keyword in einer späteren Liste, hat es seine Position nicht unbedingt verloren.
+
+Markiere in den Rankings oder in der Keyword-Lücke bis zu 200 Keywords und wähle **Keywords hinzufügen**. Sie landen in der Keyword-Datenbank, mit **Position beobachten** zusätzlich in den [Rankings](rankings.md). Das Übernehmen kauft nichts. Deine eigene Domain erscheint nie unter den Wettbewerbern.
+
+## Automatisch wiederholen
+
+Unter **Domain-Zeitpläne** planen Verwalter einen wöchentlichen oder monatlichen Stand mit 2 bis 12 Terminen. Die Vorschau zeigt Termine, Höchstbetrag je Termin und Gesamtbetrag. Verpasste Termine entfallen. Du kannst den Zeitplan jederzeit pausieren oder beenden. Bereits gesendete Abrufe können noch berechnet werden.
+
+## Verlorene Links melden lassen
+
+Öffne auf der Seite **Backlinks** das Uhr-Symbol und richte eine wöchentliche oder monatliche Prüfung ein. Jede Website hat eine. Jeder Lauf ruft die Liste der Domains ab, die auf deine Website verlinken. Du legst einen Höchstbetrag je Lauf und je Monat fest, und ein teurerer Lauf startet nicht. Dafür braucht der Betreiber ein eigenes [Anbieterkonto](providers.md). Eine Liste vom selben Tag wird ohne Kosten verwendet.
+
+Gemeldet wird, wenn wichtige Domains nicht mehr auf dich verlinken. Wichtig ist eine Domain mit einer Autorität ab 30, die nicht nur mit Nofollow verlinkt und deren Spam-Wert unter 60 liegt. Du legst fest, ab wie vielen verlorenen Domains die Meldung kommt. Jeder Verlust meldet einmal.
+
+Verglichen werden nur zwei vollständige Listen. Die erste Liste, ein Teilauszug, eine leere Liste und ein fehlgeschlagener Abruf melden deshalb nichts. Eine Liste umfasst höchstens 1.000 Domains. Verlinken mehr Domains auf dich, bleibt sie ein Teilauszug und der Lauf weist darauf hin.
+
+## Gespeicherte Daten löschen
+
+Verwalter können einen gespeicherten Stand löschen. Beleg und Kosten bleiben, nichts wird erstattet und Links auf den Stand funktionieren nicht mehr. Zeitpläne laufen weiter, pausiere sie also gesondert. Der nächste Abruf derselben Daten kostet wieder den vollen Preis.

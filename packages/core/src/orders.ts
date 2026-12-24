@@ -87,7 +87,7 @@ export async function ordersPage(db: Database, actor: Principal, input: OrderQue
     }
   })
   // A module, a role or a workspace may have changed while the read was waiting.
-  const now = await db.read(actor, sessionScope)
+  const now = await db.read(actor, (tx) => sessionScope(tx, 'revisions'))
   if (currentView(now.scopes) !== query.view || orgVersions(now).orgAccess !== result.access)
     throw new Fault('conflict')
   return result.data

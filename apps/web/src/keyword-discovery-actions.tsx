@@ -9,7 +9,7 @@ import {
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useMarketExport } from './market-export.tsx'
-import { usePrice, type Discovery } from './keyword-discovery-data.ts'
+import { useModels, usePrice, withoutModels, type Discovery } from './keyword-discovery-data.ts'
 import type { Purchases } from './keyword-discovery-buy.tsx'
 import type { Selection } from './keyword-discovery-table.tsx'
 import type { Row } from './keyword-discovery-view.ts'
@@ -80,6 +80,7 @@ export function ActionBar({
       : undefined
   const metricsPrice = usePrice(discovery, run, metrics)
   const relatedPrice = usePrice(discovery, run, related)
+  const models = useModels(discovery, write)
   const [busy, setBusy] = useState<'copy' | 'export'>()
   const output = useMarketExport([run.id, selection])
   function authorize(action: () => Promise<void>) {
@@ -163,7 +164,7 @@ export function ActionBar({
         if (ready) purchases.start(related, relatedPrice.data)
       },
     })
-  if (write && !selection.all && settled.picked.length > 0)
+  if (write && !selection.all && settled.picked.length > 0 && !withoutModels(models.data))
     actions.push({
       id: 'fanout',
       label: t('kdAiSelected'),

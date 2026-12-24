@@ -160,7 +160,7 @@ await test('older visitor reports remain usable and missing daily or device data
       ttfb: unavailable,
     },
   })
-  await page.reload()
+  await page.goto(page.url())
   const detail = page.locator('.vv-detail')
   const metric = (name: string) =>
     page.locator('.vv-summary').getByRole('button', { name: new RegExp(name) })

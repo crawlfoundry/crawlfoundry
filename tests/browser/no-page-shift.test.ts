@@ -6,8 +6,9 @@
 // bare loading line, so the head vanished, the page collapsed and the scroll bar blinked.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium, type Locator } from 'playwright'
+import type { Locator } from 'playwright'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 import { serveBundle } from './bundle.ts'
 
 type Frame = { t: number; path: string; head: string; main: string; scrolls: boolean }
@@ -20,7 +21,7 @@ declare global {
 await test('area and tab switches keep the main column and the page head in place', async () => {
   await using site = await local({ web: true, worker: false })
   // Real scroll bars, so a page that starts or stops scrolling could move the column.
-  const browser = await chromium.launch({
+  const browser = await launch({
     ignoreDefaultArgs: ['--hide-scrollbars'],
     args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   })
@@ -28,6 +29,8 @@ await test('area and tab switches keep the main column and the page head in plac
     const context = await browser.newContext({
       viewport: { width: 1440, height: 900 },
       serviceWorkers: 'block',
+      // Motion counts here, the default of launch() would hide it.
+      reducedMotion: 'no-preference',
     })
     await context.route(
       (url) => url.origin !== site.origin && !['blob:', 'data:'].includes(url.protocol),
@@ -47,24 +50,12 @@ await test('area and tab switches keep the main column and the page head in plac
     const page = await context.newPage()
     const errors: string[] = []
     page.on('pageerror', (e) => errors.push(e.message))
-    page.setDefaultTimeout(9000)
+    page.setDefaultTimeout(20_000)
     await page.goto(site.origin)
     await page.getByRole('button', { name: 'Demo öffnen', exact: true }).click()
     await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
     await page.locator('aside a[href*="/w/"]').first().click()
     await page.locator('main .page-bar').waitFor()
-    // The session fetches every screen in the background. Wait until that is done.
-    await page.waitForFunction(() =>
-      performance
-        .getEntriesByType('resource')
-        .some((e) => /\/assets\/settings-[\w-]+\.js$/.test(e.name)),
-    )
-    await page.waitForFunction(async () => {
-      const count = () => performance.getEntriesByType('resource').length
-      const before = count()
-      await new Promise((done) => setTimeout(done, 300))
-      return count() === before
-    })
     // Every painted frame: head and main box, and whether the page scrolls.
     await page.evaluate(() => {
       window.pageShift = { frames: [], still: 0, content: '' }
@@ -126,10 +117,11 @@ await test('area and tab switches keep the main column and the page head in plac
         'Übersicht',
         'Dashboard',
         'Alle Aufträge',
-        'Studio Nord',
       ])
         await area(name)
-      for (const name of ['Team', 'Guthaben']) await tab(name)
+      // This link also names its organization below the label and opens the team.
+      await open(page.locator('aside').getByRole('link', { name: 'Team und Guthaben' }))
+      for (const name of ['Guthaben', 'Team']) await tab(name)
     }
     const check = async (size: string) => {
       const frames = await page.evaluate(() => window.pageShift.frames.splice(0))

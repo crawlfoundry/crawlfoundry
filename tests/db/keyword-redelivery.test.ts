@@ -11,11 +11,13 @@ import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import { processKeywordOrder, redeliverKeywordOrder } from '@crawlfoundry/core/worker'
 import { keywordWork } from '@crawlfoundry/database'
 import { maintain } from '@crawlfoundry/database/operator'
+import { RoleEvidence } from '../../deploy/recovery-roles.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { confirmation, exampleRates, orderFixture } from '../keyword-orders.ts'
 import { rankings } from '../keyword-supplier.ts'
+import { redeliveryOperator } from './area-redelivery-operator.ts'
 
-await test('supplement settled rankings only through their original GET, without settling or purchasing again', async () => {
+await test('supplement settled rankings only through their original GET, without settling or purchasing again', async (ctx) => {
   await using f = await orderFixture(exampleRates({ channel: 'selfhost' }))
   const { db, site } = f
   const { owner, a, b, org, customerA } = site.fixture
@@ -133,19 +135,49 @@ await test('supplement settled rankings only through their original GET, without
       )
     ).rows
   const job = await order('Blume')
-  const inspect = (workspace: string, email = 'owner@demo.example') =>
+  const inspect = (workspace: string, email = 'owner@demo.example', order: string = job.id) =>
     maintain(site.urls.migrate, site.epoch, {
       action: 'check-redelivery',
       email,
       organization: org,
       workspace,
-      order: job.id,
+      order,
     })
   await assert.rejects(inspect(a))
   await db.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   assert.deepEqual(await inspect(a), { eligible: true })
   assert.deepEqual(await inspect(b), { eligible: false })
   await assert.rejects(inspect(a, 'another@example.org'))
+  const { cli, ref } = await redeliveryOperator(ctx, site, 'keyword', job.id)
+  await assert.rejects(inspect(a, 'another@example.org', ref))
+  assert.deepEqual(await inspect(b, undefined, ref), { eligible: false })
+  assert.deepEqual(cli(ref.slice(1), false, '--review-all', '--confirm'), [])
+  assert.equal(cli('0'.repeat(64), false, '--confirm').length, 1)
+  const [preflight, args] = cli(ref, true, '--review-all', '--confirm')
+  assert.deepEqual(preflight, {
+    action: 'check-redelivery',
+    email: 'owner@demo.example',
+    organization: org,
+    workspace: a,
+    order: ref,
+  })
+  assert.ok(
+    Array.isArray(args) &&
+      args.includes('CF_ORDER_REF=' + ref) &&
+      args.includes('CF_REVIEW_TICKETS=all'),
+  )
+  assert.ok(!JSON.stringify(args).includes(job.id))
+  const targetEpoch = randomUUID()
+  const journal = async () => {
+    const snapshot = RoleEvidence.parse({
+      mode: 'source',
+      sourceEpoch: site.epoch,
+      roles: await maintain(site.urls.migrate, site.epoch, { action: 'recovery-roles', targetEpoch }),
+    })
+    assert.equal(snapshot.mode, 'source')
+    return snapshot.roles
+  }
+  const original = await journal()
   const before = await settled(job.id)
   mode = 'free'
   const run = () => redeliverKeywordOrder(worker, job, source, authorize)
@@ -166,6 +198,7 @@ await test('supplement settled rankings only through their original GET, without
   assert.equal(await run(), null)
   assert.equal(restored.length, 1)
   assert.deepEqual(await settled(job.id), before)
+  assert.deepEqual(await journal(), original)
   assert.deepEqual(
     (await db.query('SELECT depth,position FROM data.keyword_reading WHERE order_id=$1', [job.id])).rows,
     [{ depth: 4, position: 3 }],
@@ -251,6 +284,7 @@ await test('supplement settled rankings only through their original GET, without
     1,
   )
   const purchased = await settled(quote.id)
+  const unadjusted = await journal()
   mode = 'settled'
   const review = () => redeliverKeywordOrder(worker, group, source, authorize, undefined, true)
   const calls = restored.length
@@ -263,6 +297,16 @@ await test('supplement settled rankings only through their original GET, without
     unconfirmed: 1,
   })
   assert.equal(restored.slice(calls).length, 4)
+  const adjusted = await journal()
+  assert.notEqual(adjusted.keywordJournal, unadjusted.keywordJournal)
+  assert.partialDeepStrictEqual(
+    await maintain(site.urls.migrate, site.epoch, {
+      action: 'retire',
+      targetEpoch,
+      fingerprint: unadjusted.fingerprint,
+    }),
+    { retired: false, reason: 'roles_changed' },
+  )
   assert.deepEqual(await review(), {
     checked: 3,
     adjusted: 0,
@@ -276,6 +320,7 @@ await test('supplement settled rankings only through their original GET, without
   assert.equal(disagree?.checked, 2)
   assert.equal(disagree?.unconfirmed, 2)
   assert.deepEqual(await settled(quote.id), purchased)
+  assert.deepEqual(await journal(), adjusted)
   assert.equal(
     (
       await db.query('SELECT FROM jobs.keyword_adjustment WHERE order_id=$1 AND cost_usd=0.0015', [

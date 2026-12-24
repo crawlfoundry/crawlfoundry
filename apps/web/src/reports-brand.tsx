@@ -23,7 +23,7 @@ import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { deliveryApi } from './reports-api.ts'
 import { useBrand } from './reports-create.tsx'
-import { BrandMark, brandStyle } from './shared-reports-document.tsx'
+import { BrandMark, brandStyle } from './report-brand.tsx'
 
 type Scope = 'org' | 'site'
 type Draft = Brand & { senderName: string; replyTo: string }

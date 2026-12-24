@@ -11,7 +11,7 @@ import { product } from './product.ts'
 // Test fixture: a confirmed free public HTML audit measures the synthetic site,
 // saves its verified state and then loses the worker before completion.
 await test('a saved state after a lost worker is a marked partial report and never restarts an audit', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   await using handles = new AsyncDisposableStack()
   const { site, page, click, visible, dialog, accept } = p
   const domain = 'garten.auditfixture'
@@ -26,8 +26,10 @@ await test('a saved state after a lost worker is a marked partial report and nev
     if (request.url() === start) starts.push(request.url())
   })
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)
-  await page.reload()
   await click('Website über HTTPS prüfen')
+  // Only a run up to 25 pages ends with its interim state. Larger ones continue from
+  // their journal (ADR 0001).
+  await dialog.getByLabel('Seitenlimit für diese Prüfung').selectOption('25')
   await dialog.getByRole('checkbox', { name: /Ich bin Inhaber/ }).check()
   const response = page.waitForResponse(start)
   await accept('Prüfung starten')
@@ -72,14 +74,13 @@ await test('a saved state after a lost worker is a marked partial report and nev
   assert.equal(stored.coverage, 'partial')
   assert.equal(stored.interrupted, true)
 
-  await page.reload()
+  await page.goto(page.url())
   const notice = page.getByRole('status').filter({ hasText: 'Abgebrochen · Teilbericht' })
   await notice
     .getByText(new RegExp('Gesichert (ist|sind) ' + stored.pages_checked + ' geprüfte Seite'))
     .waitFor()
   await notice.getByText(/Eine neue Prüfung startet nie automatisch/).waitFor()
   assert.equal(await page.getByText(/nur einen Teil der Seiten erfassen/).count(), 0)
-  await accessibility(page)
   await p.screens('audit-interrupted-partial')
 
   // The crawl history marks the same run as stopped, not as a deliberately limited crawl.

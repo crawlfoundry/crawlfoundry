@@ -4,14 +4,15 @@ import { Client } from 'pg'
 import { dashboard, policy, importKeywords } from '@crawlfoundry/core'
 import type { Transport } from '@crawlfoundry/core/providers'
 import { openDatabase } from '@crawlfoundry/database'
-import { migrate, restore } from '@crawlfoundry/database/migrate'
+import { restore } from '@crawlfoundry/database/migrate'
 import { maintain } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { hashPassword } from '@crawlfoundry/server/auth'
 import { recoveryProofs, RoleEvidence } from '../deploy/recovery-roles.ts'
 import { configuredConnect } from '../packages/core/src/connect-live.ts'
 import { recordSupplierContract } from '../packages/database/src/supplier-contract.ts'
-import { disposablePostgres } from '../tools/postgres.ts'
+import { sharedPostgres } from '../tools/shared-postgres.ts'
+import './scrypt-cache.ts'
 
 type Command = Parameters<typeof maintain>[2]
 const email = 'owner@demo.example'
@@ -26,18 +27,13 @@ export function profile<T extends { id: string; origin: string; epoch: string }>
 
 export async function installation(
   resources: AsyncDisposableStack,
-  serviceMode: 'connect-local' | 'connect-cloud',
+  serviceMode: 'connect-local' | 'connect-cloud' | 'cloud',
   password?: string,
 ) {
-  // Non-sample databases on two independent, disposable loopback clusters.
-  const pg = resources.use(await disposablePostgres())
+  // A database of its own without the test profile, so the rules for real money apply.
+  const pg = resources.use(await sharedPostgres())
   const connections = resources.use(new AsyncDisposableStack())
-  const urls = await pg.developer(true)
-  const epoch = randomUUID()
-  // Upgrade the empty predecessor in place. The populated source is later
-  // restored into a separate database through the actual recovery flow.
-  if (process.env.CF_TEST_UPGRADE === '1') await migrate(urls.migrate, epoch, policy, { baseline: true })
-  await migrate(urls.migrate, epoch, policy, { serviceMode })
+  const { urls, epoch, name } = await pg.live(serviceMode)
   const fixture = await seed(
     urls.migrate,
     epoch,
@@ -79,37 +75,11 @@ export async function installation(
     return ids.map((id) => ({ id, version: 0 }))
   }
   const call = (command: Command) => maintain(urls.migrate, epoch, command)
-  // TEMPLATE needs a quiescent source. Only these private loopback databases
-  // can be cloned. Restore invalidates the copied sessions and pairings.
-  async function copy(name: 'cf_stale' | 'cf_successor' | 'cf_lost' = 'cf_successor') {
+  // TEMPLATE needs a quiescent source. Restore invalidates the copied sessions and pairings.
+  async function copy() {
     await connections.disposeAsync()
     const backupAt = Date.now()
-    const admin = new URL(urls.migrate)
-    assert.equal(admin.hostname, '127.0.0.1')
-    assert.equal(admin.pathname, '/cf_development')
-    admin.pathname = '/postgres'
-    admin.username = 'test_admin'
-    admin.password = pg.ownerPassword
-    const root = new Client({ connectionString: admin.href })
-    await root.connect()
-    try {
-      await root.query('CREATE DATABASE ' + name + ' OWNER cf_migrate TEMPLATE cf_development')
-      await root.query('REVOKE ALL ON DATABASE ' + name + ' FROM PUBLIC')
-      await root.query('GRANT CONNECT ON DATABASE ' + name + ' TO cf_auth, cf_app, cf_worker')
-    } finally {
-      await root.end()
-    }
-    const destination = (source: string) => {
-      const url = new URL(source)
-      url.pathname = '/' + name
-      return url.href
-    }
-    const target = {
-      app: destination(urls.app),
-      worker: destination(urls.worker),
-      auth: destination(urls.auth),
-      migrate: destination(urls.migrate),
-    }
+    const { urls: target } = await pg.create(name)
     const targetEpoch = await restore(target.migrate, policy, serviceMode)
     const run = (command: Command) => maintain(target.migrate, targetEpoch, command)
     const cash = new Client({ connectionString: target.migrate })
@@ -372,5 +342,7 @@ export async function licenseConnect(
     )
     assert.equal(await licensed(), channel === 'connect')
   }
+  // Without the amount of the operator Connect sells nothing.
+  await cash.query('SELECT billing.set_connect_supply_limit(1000000,$1)', ['test'])
   return contract
 }

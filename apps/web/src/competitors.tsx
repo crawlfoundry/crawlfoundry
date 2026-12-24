@@ -266,6 +266,7 @@ export function CompetitorAnalysisPage({ settings }: { settings: Settings }) {
     ) : halfView && own ? (
       <AnalysisEntry
         domain={own}
+        market={market}
         lines={entryLines}
         stored={stored}
         prices={prices.data}

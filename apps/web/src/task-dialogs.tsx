@@ -12,12 +12,14 @@ import {
 import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { Button, ChoiceCard, Dialog, Icon, Notice, TextArea } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
+import { OwnLimit } from './team-spending-request.tsx'
 import { usePage } from './context.ts'
 import { useCommand } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import { Missing, useAgentCommands, useAgents } from './action-api.ts'
 import { agentName, euro, when } from './agents-labels.ts'
 import type { Label } from './messages.ts'
+import { decimal } from './order-money.tsx'
 
 type Work = ActionPackage | DataWorkPackage
 export type TaskDialog = 'start' | 'instruction' | 'remove' | 'approve'
@@ -41,7 +43,11 @@ function Problem({ error, review }: { error: unknown; review?: boolean }) {
         }
       />
     )
-  return <Notice tone="red" alert title={t(errorLabel(error))} />
+  return (
+    <OwnLimit error={error}>
+      <Notice tone="red" alert title={t(errorLabel(error))} />
+    </OwnLimit>
+  )
 }
 
 function Rows({ rows }: { rows: [Label, string][] }) {
@@ -58,7 +64,7 @@ function Rows({ rows }: { rows: [Label, string][] }) {
   )
 }
 
-function StartNow({
+export function StartNow({
   packageId,
   title,
   close,
@@ -107,9 +113,9 @@ function StartNow({
             {offer.direct && (
               <p className="sub">
                 {t('acOwnRate', {
-                  input: offer.direct.inputUsdPer1M,
-                  output: offer.direct.outputUsdPer1M,
-                  rate: offer.direct.eurPerUsd,
+                  input: decimal(offer.direct.inputUsdPer1M, locale),
+                  output: decimal(offer.direct.outputUsdPer1M, locale),
+                  rate: decimal(offer.direct.eurPerUsd, locale),
                   until: when(t, locale, offer.direct.expiresAt),
                 })}
               </p>

@@ -3,7 +3,12 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { AnalysisPrices } from '@crawlfoundry/contracts/competitors'
 import type { QuoteMarket } from '@crawlfoundry/contracts/market-library'
-import { MarketQuote, type ConfirmMarket, type MarketOrder } from '@crawlfoundry/contracts/market-orders'
+import {
+  MarketQuote,
+  OrderBundle,
+  type ConfirmMarket,
+  type MarketOrder,
+} from '@crawlfoundry/contracts/market-orders'
 import { RequestError } from '../../apps/web/src/api-response.ts'
 import { buyAnalysis } from '../../apps/web/src/competitors-purchase.ts'
 
@@ -147,8 +152,10 @@ await test('competitors confirm only exact invoice ceilings and count already av
   const gap = m.quotes[2]!
   gap.availableCents = 3
   assert.deepEqual(await m.submit(), { ordered: m.selection.lines })
+  const bundle = OrderBundle.parse(m.confirmations[0]?.bundle)
+  assert.equal(bundle.kind, 'competitors')
   assert.deepEqual(m.confirmations, [
-    { id: gap.id, maximumCents: 3, priceVersion: 4, confirmed: true, externalUsd: '0.03' },
+    { id: gap.id, maximumCents: 3, priceVersion: 4, confirmed: true, externalUsd: '0.03', bundle },
   ])
   assert.deepEqual(
     m.requests.map((r) => r.previewId),
@@ -156,6 +163,18 @@ await test('competitors confirm only exact invoice ceilings and count already av
   )
   assert.ok(m.requests.every((r) => !r.refresh))
   assert.deepEqual(m.requests[2]!.report, { type: 'gap', rival: 'rival.example' })
+})
+
+await test('one click lists all its parts under one entry and the next click under another', async () => {
+  const m = matrix()
+  await m.submit()
+  assert.equal(m.confirmations.length, 3)
+  const [first, ...rest] = m.confirmations.map((c) => OrderBundle.parse(c.bundle))
+  assert.equal(first?.kind, 'competitors')
+  for (const bundle of rest) assert.deepEqual(bundle, first)
+  const next = matrix()
+  await next.submit()
+  assert.notEqual(next.confirmations[0]?.bundle?.id, first?.id)
 })
 
 await test('competitors track accepted or uncertain parts without continuing after a lost reply, failed order or changed context', async () => {

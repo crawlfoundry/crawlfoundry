@@ -1,0 +1,1001 @@
+/* Customer documents of every export. Paper is always light, whatever the theme of
+   the app. Sizes are px at 96 dpi: A4 is 794 x 1122. Each page is a fixed sheet with
+   its own head and foot, so no browser adds a header and page numbers always match. */
+@page export {
+  size: A4;
+  margin: 0;
+}
+.ex-doc {
+  --ink: #17202b;
+  --soft: #55606e;
+  --rule: #dde3ea;
+  display: none;
+  color: var(--ink);
+  background: #fff;
+  color-scheme: light;
+  font-size: 11px;
+  line-height: 1.45;
+  letter-spacing: 0;
+  font-variant-numeric: tabular-nums;
+  print-color-adjust: exact;
+}
+@media print {
+  :root:has(> body > .ex-doc),
+  body:has(> .ex-doc) {
+    margin: 0;
+    background: #fff;
+    min-height: 0;
+    scrollbar-gutter: auto;
+  }
+  body:has(> .ex-doc) > :not(.ex-doc) {
+    display: none !important;
+  }
+  .ex-doc {
+    display: block;
+  }
+}
+.ex-doc :is(h1, h2, h3, p, ol, dl, dd, figure) {
+  margin: 0;
+  padding: 0;
+  color: inherit;
+}
+.ex-doc ol {
+  list-style: none;
+}
+.ex-doc small {
+  font-size: inherit;
+}
+.ex-doc h2 {
+  font-size: 13.5px;
+  line-height: 1.35;
+  font-weight: 640;
+  letter-spacing: -0.01em;
+}
+.ex-page {
+  page: export;
+  position: relative;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  width: 794px;
+  height: 1122px;
+  padding: 44px 56px 56px;
+  overflow: hidden;
+  break-after: page;
+}
+.ex-page:last-child {
+  break-after: auto;
+}
+.ex-foot {
+  position: absolute;
+  inset: auto 56px 24px;
+  display: grid;
+  grid-template-columns: 1.4fr 1fr auto;
+  gap: 16px;
+  color: var(--soft);
+  font-size: 9.5px;
+}
+.ex-foot span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ex-doc .rp-logo {
+  width: auto;
+  max-width: 160px;
+  max-height: none;
+  height: 34px;
+  object-fit: contain;
+}
+.ex-doc .rp-initials {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 34px;
+  height: 34px;
+  border-radius: 9px;
+  font-size: 13px;
+  font-weight: 650;
+  color: #fff;
+  background: var(--rp-primary);
+}
+.ex-doc :is(.ex-t1, .ex-t2, .ex-t3, .ex-t4, .ex-t5, .ex-t0) {
+  background: #f1eff8;
+}
+.ex-doc .ex-t0 {
+  box-shadow: inset 0 0 0 1px #9290aa;
+}
+.ex-doc .ex-t1 {
+  background: #38a075;
+}
+.ex-doc .ex-t2 {
+  background: #54c593;
+}
+.ex-doc .ex-t3 {
+  background: #f6b64b;
+}
+.ex-doc .ex-t4 {
+  background: #f3834a;
+}
+.ex-doc .ex-t5 {
+  background: #dc4971;
+}
+
+/* Tables. A row of one line is 25 px high, see rowHeight in export-document.tsx. */
+.ex-table table {
+  width: 100%;
+  min-width: 0;
+  table-layout: fixed;
+  border-collapse: collapse;
+}
+.ex-doc .ex-table :is(th, td) {
+  width: auto;
+  height: 25px;
+  padding: 5px 8px 5px 0;
+  overflow: hidden;
+  border: 0;
+  border-bottom: 1px solid var(--rule);
+  background: none;
+  color: inherit;
+  font-size: 11px;
+  line-height: 13px;
+  text-align: left;
+  vertical-align: middle;
+  overflow-wrap: anywhere;
+}
+.ex-doc .ex-table th {
+  height: 32px;
+  padding-block: 0 5px;
+  border-bottom: 1.5px solid var(--ink);
+  color: var(--soft);
+  font-size: 10px;
+  font-weight: 520;
+  line-height: 12px;
+  vertical-align: bottom;
+}
+.ex-doc.rp-font-technical .ex-table th {
+  font-size: 9px;
+}
+.ex-table th small {
+  display: block;
+  font-weight: 400;
+}
+.ex-doc .ex-table .ex-num {
+  padding-right: 14px;
+  text-align: right;
+}
+.ex-doc .ex-table td.ex-path {
+  word-break: break-all;
+}
+.ex-mark {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 2px;
+}
+.ex-digits {
+  display: inline-block;
+  min-width: 15px;
+}
+.ex-doc :is(.ex-up, .ex-down) {
+  font-weight: 600;
+}
+.ex-doc .ex-up {
+  color: #1c7350;
+}
+.ex-doc .ex-down {
+  color: #b3264d;
+}
+.ex-tick {
+  display: block;
+  width: 11px;
+  height: 11px;
+  border: 1.2px solid #8b97a5;
+  border-radius: 3px;
+}
+.ex-doc .ex-table .ex-note {
+  border-bottom-color: #b9c3ce;
+}
+.ex-inbar {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: center;
+  gap: 8px;
+}
+.ex-inbar > span {
+  display: flex;
+  justify-content: flex-end;
+}
+.ex-inbar > span > span {
+  height: 7px;
+  min-width: 2px;
+  border-radius: 0 3px 3px 0;
+  background: var(--rp-primary);
+  opacity: 0.75;
+}
+.ex-inbar b {
+  font-weight: inherit;
+}
+.ex-doc .ex-more {
+  color: var(--soft);
+}
+
+/* Charts */
+.ex-chart figcaption {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.ex-chart figcaption strong {
+  font-size: 12px;
+  font-weight: 620;
+}
+.ex-chart figcaption span {
+  color: var(--soft);
+  font-size: 10px;
+}
+/* The rows share their columns, so the values take the width of the longest one. */
+.ex-bars {
+  display: grid;
+  grid-template-columns: minmax(134px, max-content) 1fr minmax(52px, max-content);
+  gap: 6px 10px;
+}
+.ex-bars > div {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+  min-height: 14px;
+}
+.ex-bars > div > span {
+  max-width: 160px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ex-bars i {
+  display: block;
+  height: 9px;
+  border-radius: 0 3px 3px 0;
+  background: #eef2f5;
+}
+.ex-bars i > span {
+  display: block;
+  height: 100%;
+  min-width: 2px;
+  border-radius: inherit;
+  background: var(--rp-primary);
+}
+.ex-bars strong {
+  font-weight: 600;
+  text-align: right;
+}
+.ex-steps {
+  display: flex;
+  gap: 8px;
+}
+.ex-steps > div {
+  display: grid;
+  flex: 1;
+  gap: 3px;
+  text-align: center;
+}
+.ex-steps i {
+  display: flex;
+  align-items: flex-end;
+  height: 84px;
+}
+.ex-steps i > span {
+  flex: 1;
+  border-radius: 3px 3px 0 0;
+}
+.ex-steps strong {
+  align-self: end;
+  font-weight: 620;
+}
+.ex-steps > div > span {
+  color: var(--soft);
+  font-size: 10px;
+}
+
+/* The foot of the first page: where every value comes from. */
+.ex-sources {
+  display: grid;
+  gap: 3px;
+  margin-top: auto;
+  margin-bottom: 12px;
+  padding-top: 10px;
+  border-top: 1px solid var(--rule);
+  color: var(--soft);
+  font-size: 10px;
+}
+.ex-sources strong {
+  color: var(--ink);
+  font-weight: 600;
+}
+.ex-sources p {
+  display: grid;
+  grid-template-columns: 1.35fr 1fr 1fr;
+  gap: 12px;
+  font-size: 10px;
+  line-height: 1.4;
+}
+.ex-sources b {
+  color: var(--ink);
+  font-weight: 500;
+}
+.ex-sources p span:last-child {
+  text-align: right;
+}
+.ex-page section > h2 {
+  margin-bottom: 7px;
+}
+
+/* Style 1, the work list */
+.ex1-brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 14px;
+  border-bottom: 3px solid var(--rp-primary);
+  font-size: 13px;
+}
+.ex1-brand strong {
+  font-weight: 620;
+}
+.ex-doc .ex1-head h1 {
+  margin-top: 18px;
+  font-size: 25px;
+  font-weight: 660;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+  overflow-wrap: anywhere;
+}
+.ex-doc .ex1-head p {
+  margin-top: 4px;
+  color: var(--soft);
+  font-size: 12px;
+}
+.ex1-run {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 9px;
+  border-bottom: 2px solid var(--rp-primary);
+  font-size: 10.5px;
+}
+.ex1-run strong {
+  min-width: 0;
+  font-weight: 600;
+}
+.ex1-run span {
+  color: var(--soft);
+}
+/* A long name shortens in the running head. The first page shows it in full. */
+.ex1-run :is(strong, span),
+.ex2-run > :is(strong, span:last-child),
+.ex3-top > :is(strong, span:last-child) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ex-style-1 .ex-figures {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+}
+.ex-style-1 .ex-figures > div {
+  display: grid;
+  gap: 1px;
+  padding: 11px 14px;
+}
+.ex-style-1 .ex-figures > div + div {
+  border-left: 1px solid var(--rule);
+}
+.ex-style-1 .ex-figures :is(span, small) {
+  color: var(--soft);
+  font-size: 10.5px;
+}
+.ex-style-1 .ex-figures strong {
+  font-size: 22px;
+  font-weight: 640;
+  line-height: 1.25;
+  letter-spacing: -0.03em;
+}
+.ex-style-1 .ex-says {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 20px;
+}
+.ex-style-1 .ex-says h3 {
+  font-size: 12.5px;
+  font-weight: 640;
+  line-height: 1.35;
+}
+.ex-doc .ex-says p {
+  margin-top: 3px;
+  color: var(--soft);
+}
+.ex1-charts {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 22px 34px;
+}
+.ex1-explain {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 20px;
+  font-size: 10.5px;
+}
+.ex1-explain dt {
+  color: var(--ink);
+  font-size: 10.5px;
+  font-weight: 620;
+}
+.ex-doc .ex1-explain dd {
+  color: var(--soft);
+}
+.ex1-list {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  margin-bottom: -10px;
+}
+.ex1-list span {
+  color: var(--soft);
+}
+
+/* Style 2, the presentation */
+.ex-style-2 .ex-page {
+  padding-top: 40px;
+}
+.ex-doc .ex-page.ex-cover {
+  justify-content: space-between;
+  padding: 64px 64px 80px;
+  color: #fff;
+  background: var(--rp-primary);
+}
+.ex-cover .ex-foot {
+  inset-inline: 64px;
+  color: #ffffffd9;
+}
+.ex-doc :is(.ex-cover, .ex2-one aside) .rp-initials {
+  color: var(--rp-primary);
+  background: #fff;
+}
+.ex-cover :is(.rp-logo, .rp-initials) {
+  height: 48px;
+}
+.ex-doc .ex-cover .rp-initials {
+  width: 48px;
+  font-size: 17px;
+}
+.ex2-cover {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: space-between;
+}
+.ex2-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  font-size: 19px;
+}
+.ex2-title > span {
+  display: block;
+  padding-left: 14px;
+  border-left: 4px solid var(--rp-accent);
+  font-size: 24px;
+  line-height: 1.2;
+}
+.ex-doc .ex2-title h1 {
+  margin: 18px 0 20px;
+  font-size: 68px;
+  font-weight: 680;
+  line-height: 1.05;
+  letter-spacing: -0.045em;
+  overflow-wrap: anywhere;
+}
+.ex-doc .ex2-title h1.ex-medium {
+  font-size: 44px;
+}
+.ex-doc .ex2-title h1.ex-small {
+  font-size: 30px;
+}
+.ex2-title p {
+  font-size: 18px;
+}
+.ex2-hero {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding-top: 30px;
+  border-top: 1px solid #ffffff4d;
+}
+.ex2-hero > strong {
+  font-size: 92px;
+  font-weight: 640;
+  line-height: 0.9;
+  letter-spacing: -0.06em;
+}
+.ex2-hero p {
+  font-size: 20px;
+  line-height: 1.35;
+}
+.ex2-hero p span {
+  font-size: 15px;
+}
+.ex2-run {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-size: 11px;
+}
+.ex2-run strong {
+  font-weight: 620;
+}
+.ex2-run > span:last-child {
+  margin-left: auto;
+  color: var(--soft);
+}
+.ex-doc .ex2-run :is(.rp-logo, .rp-initials) {
+  height: 22px;
+}
+.ex-doc .ex2-run .rp-initials {
+  width: 22px;
+  border-radius: 6px;
+  font-size: 9px;
+}
+.ex-doc .ex2-heading {
+  margin-top: 6px;
+  color: var(--rp-primary);
+  font-size: 34px;
+  font-weight: 670;
+  line-height: 1.1;
+  letter-spacing: -0.04em;
+}
+.ex-style-2 .ex-says {
+  display: grid;
+  gap: 15px;
+}
+.ex-style-2 .ex-says li {
+  padding-left: 16px;
+  border-left: 3px solid var(--rp-accent);
+}
+.ex-style-2 .ex-says h3 {
+  font-size: 19px;
+  font-weight: 620;
+  line-height: 1.25;
+  letter-spacing: -0.02em;
+}
+.ex-style-2 .ex-says p {
+  font-size: 13px;
+}
+.ex-style-2 .ex-figures {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 24px;
+}
+.ex-style-2 .ex-figures > div {
+  display: grid;
+}
+.ex-style-2 .ex-figures strong {
+  order: -1;
+  color: var(--rp-primary);
+  font-size: 36px;
+  font-weight: 640;
+  line-height: 1.15;
+  letter-spacing: -0.045em;
+}
+.ex-style-2 .ex-figures[data-long] strong {
+  font-size: 27px;
+}
+.ex-style-2 .ex-figures span {
+  font-size: 13px;
+  font-weight: 550;
+}
+.ex-style-2 .ex-figures small {
+  color: var(--soft);
+}
+.ex-style-2 .ex-chart figcaption strong {
+  font-size: 15px;
+}
+.ex-style-2 .ex-page > .ex-chart .ex-bars {
+  grid-template-columns: minmax(150px, max-content) 1fr minmax(60px, max-content);
+}
+.ex-style-2 .ex-page > .ex-chart .ex-bars > div > span {
+  max-width: 240px;
+}
+.ex-style-2 .ex-page > .ex-chart .ex-bars > div {
+  min-height: 17px;
+  font-size: 12px;
+}
+.ex-style-2 .ex-page > .ex-chart .ex-bars i {
+  height: 11px;
+}
+.ex2-group .ex-table {
+  margin-top: 6px;
+}
+.ex2-group > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-end;
+  gap: 20px;
+  min-height: 40px;
+}
+.ex-doc .ex2-group h2 {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  color: var(--rp-primary);
+  font-size: 25px;
+  line-height: 1.2;
+  letter-spacing: -0.035em;
+}
+.ex2-group h2 span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ex2-group h2 small {
+  flex: none;
+  margin-left: 10px;
+  color: var(--soft);
+  font-size: 12px;
+  font-weight: 450;
+  letter-spacing: 0;
+}
+.ex-doc .ex2-group header p {
+  flex: none;
+  color: var(--soft);
+  font-size: 11.5px;
+}
+.ex-doc.ex-style-2 .ex-table td {
+  height: 29px;
+  padding-block: 6px;
+  font-size: 12px;
+  line-height: 15px;
+}
+.ex-doc.ex-style-2 .ex-table td:first-child {
+  font-weight: 560;
+}
+.ex-doc .ex-page.ex-one {
+  padding: 0;
+}
+.ex2-one {
+  display: grid;
+  grid-template-columns: 262px minmax(0, 1fr);
+  height: 100%;
+}
+.ex2-one aside {
+  display: flex;
+  flex-direction: column;
+  gap: 34px;
+  min-width: 0;
+  padding: 44px 30px 52px;
+  color: #fff;
+  background: var(--rp-primary);
+}
+.ex2-one aside > div > span {
+  font-size: 14px;
+}
+.ex-doc .ex2-one h1 {
+  margin: 5px 0 10px;
+  font-size: 31px;
+  font-weight: 670;
+  line-height: 1.12;
+  letter-spacing: -0.04em;
+  overflow-wrap: anywhere;
+}
+.ex-doc .ex2-one h1.ex-medium {
+  font-size: 21px;
+}
+.ex-doc .ex2-one h1.ex-small {
+  font-size: 16px;
+  letter-spacing: -0.02em;
+}
+.ex2-one aside p {
+  font-size: 12px;
+  line-height: 1.5;
+}
+.ex2-big {
+  display: grid;
+  padding-top: 24px;
+  border-top: 1px solid #ffffff4d;
+}
+.ex2-big strong {
+  font-size: 64px;
+  font-weight: 640;
+  line-height: 0.95;
+  letter-spacing: -0.06em;
+}
+.ex2-one aside .ex2-big span {
+  margin-top: 8px;
+  font-size: 16px;
+}
+.ex2-big small {
+  font-size: 12px;
+}
+.ex-doc .ex2-one aside dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.ex2-one dt {
+  color: #fff;
+  font-size: 11.5px;
+}
+.ex2-one dd {
+  font-size: 24px;
+  font-weight: 620;
+  line-height: 1.2;
+  letter-spacing: -0.03em;
+}
+.ex2-one dd small {
+  display: block;
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0;
+}
+.ex-doc .ex2-by {
+  margin-top: auto;
+}
+.ex2-main {
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+  min-width: 0;
+  padding: 44px 44px 48px 38px;
+}
+.ex2-main .ex-says h3 {
+  font-size: 18px;
+}
+.ex2-main .ex-says p {
+  font-size: 12.5px;
+}
+.ex2-main .ex-sources p {
+  grid-template-columns: 1fr 1fr;
+  gap: 0 12px;
+}
+.ex2-main .ex-sources p b {
+  grid-column: 1 / -1;
+}
+.ex-one .ex-foot {
+  inset-inline: 300px 44px;
+}
+
+/* Style 3, the report. Section names stand in the margin. */
+.ex-style-3 .ex-page {
+  gap: 17px;
+  padding-top: 40px;
+}
+.ex-doc.ex-style-3 :is(h1, h2, h3, .ex-figures strong),
+.ex-style-3 .ex-says li::before {
+  font-family: 'Source Serif 4', Georgia, 'Times New Roman', serif;
+}
+.ex3-top {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding-bottom: 11px;
+  border-bottom: 1px solid var(--ink);
+  font-size: 11px;
+}
+.ex-doc .ex3-top :is(.rp-logo, .rp-initials) {
+  height: 26px;
+}
+.ex-doc .ex3-top .rp-initials {
+  width: 26px;
+  border-radius: 7px;
+  font-size: 10px;
+}
+.ex3-top strong {
+  font-weight: 600;
+}
+.ex3-top > span:last-child {
+  max-width: 60%;
+  margin-left: auto;
+  color: var(--soft);
+}
+.ex-doc .ex3-title h1 {
+  font-size: 46px;
+  font-weight: 400;
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  overflow-wrap: anywhere;
+}
+.ex-doc .ex3-title h1.ex-medium {
+  font-size: 34px;
+}
+.ex-doc .ex3-title h1.ex-small {
+  font-size: 26px;
+}
+.ex-doc .ex3-title p {
+  margin-top: 7px;
+  color: var(--soft);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+.ex3-row {
+  display: grid;
+  grid-template-columns: 140px minmax(0, 520px);
+  gap: 22px;
+}
+.ex-doc .ex3-row > header h2 {
+  display: -webkit-box;
+  overflow: hidden;
+  margin: 0;
+  font-size: 14px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  overflow-wrap: anywhere;
+  hyphens: auto;
+}
+.ex-doc .ex3-row > header p {
+  margin-top: 3px;
+  color: var(--soft);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+.ex-style-3 .ex-says {
+  display: grid;
+  gap: 9px;
+  counter-reset: says;
+}
+.ex-style-3 .ex-says li {
+  position: relative;
+  padding-left: 24px;
+  counter-increment: says;
+}
+.ex-style-3 .ex-says li::before {
+  position: absolute;
+  top: 0;
+  left: 0;
+  color: var(--rp-accent-text);
+  font-size: 17px;
+  line-height: 1.3;
+  content: counter(says);
+}
+.ex-doc.ex-style-3 .ex-says h3 {
+  font-size: 17px;
+  font-weight: 400;
+  line-height: 1.3;
+}
+.ex-style-3 .ex-figures {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+}
+.ex-style-3 .ex-figures > div {
+  display: grid;
+  align-content: start;
+  padding-inline: 12px 6px;
+  border-left: 1px solid var(--rule);
+}
+.ex-style-3 .ex-figures > div:first-child {
+  padding-left: 0;
+  border: 0;
+}
+.ex-style-3 .ex-figures strong {
+  order: -1;
+  font-size: 25px;
+  font-weight: 400;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}
+.ex-style-3 .ex-figures[data-long='1'] strong {
+  font-size: 19px;
+}
+.ex-style-3 .ex-figures[data-long='2'] strong {
+  font-size: 14px;
+}
+.ex-style-3 .ex-figures span {
+  margin-top: 3px;
+  font-size: 10.5px;
+  font-weight: 560;
+}
+.ex-style-3 .ex-figures small {
+  color: var(--soft);
+  font-size: 10px;
+}
+.ex3-row > .ex-chart figcaption {
+  display: none;
+}
+.ex3-row .ex-steps i {
+  height: 48px;
+}
+.ex3-share > div {
+  display: flex;
+  gap: 2px;
+}
+.ex3-share > div > span {
+  flex: 0 1 auto;
+  min-width: 3px;
+  height: 13px;
+}
+.ex3-share ul {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  margin: 8px 0 0;
+  padding: 0;
+  list-style: none;
+}
+.ex3-share li {
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+}
+.ex3-share li strong {
+  font-weight: 620;
+}
+.ex3-share li span {
+  grid-column: 2;
+  color: var(--soft);
+  font-size: 10px;
+}
+.ex-doc .ex3-dots {
+  grid-template-columns: minmax(150px, max-content) 1fr minmax(52px, max-content);
+}
+.ex-doc .ex3-dots > div > span {
+  max-width: 210px;
+}
+.ex-doc .ex3-dots i {
+  display: flex;
+  height: 1px;
+  margin-right: 4px;
+  border-radius: 0;
+  background: var(--rule);
+}
+.ex-doc .ex3-dots i > span {
+  position: relative;
+  min-width: 0;
+  background: none;
+}
+.ex-doc .ex3-dots i > span::after {
+  position: absolute;
+  top: -3.5px;
+  right: -4px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--rp-primary);
+  content: '';
+}
+.ex-doc.ex-style-3 .ex-table .ex-num {
+  padding-right: 12px;
+}
+/* One table head per page. Later groups keep theirs for screen readers. */
+.ex3-list .ex3-row {
+  min-height: 96px;
+  margin-bottom: 10px;
+}
+.ex3-list .ex3-row + .ex3-row {
+  padding-top: 11px;
+  border-top: 1px solid var(--ink);
+}
+.ex3-list .ex3-row:first-child > header {
+  padding-top: 36px;
+}
+.ex3-list .ex3-row + .ex3-row thead {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.ex-doc .ex3-list tbody tr:last-child td {
+  border-bottom: 0;
+}

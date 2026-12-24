@@ -57,17 +57,6 @@ export function customerLabels(customers: Customer[]) {
       : customer.name + ' · ' + customer.id.slice(-8)
 }
 
-export function groups<T extends Website>(customers: Customer[], rows: T[], query = '') {
-  const assigned = Map.groupBy(rows, (row) => row.customer?.id)
-  return [...customers, null].flatMap((customer) => {
-    const sites = (assigned.get(customer?.id) ?? []).filter(({ site }) =>
-      matches(query, customer?.name, site.domain, site.displayName),
-    )
-    if (!sites.length && (!customer || !matches(query, customer.name))) return []
-    return [{ customer, sites }]
-  })
-}
-
 export type JobSummary = {
   active: number
   attention: number
@@ -163,7 +152,7 @@ function weightedPosition(values: Reading['values'][], impressions: Value) {
   return impressions && weighted !== null ? weighted / impressions : null
 }
 
-export function measurement(rows: SiteRow[], source: MetricSource) {
+export function measurement(rows: (DashboardSite & { partial?: boolean })[], source: MetricSource) {
   const included = rows.filter(
     (row) => row[source] && !row[source].stale && row[source].values.some((v) => v !== null),
   )
@@ -192,6 +181,47 @@ export function measurement(rows: SiteRow[], source: MetricSource) {
     }
   }
   return { count, period, partial, values, changes }
+}
+
+// A client in the list of the dashboard: its name in place of a domain, with the
+// readings and jobs of its websites added up.
+export type ClientRow = DashboardSite & { client: Customer; websites: number }
+export function clientRow(
+  client: Customer,
+  owner: { organizationId: string; name: string },
+  rows: DashboardSite[],
+): ClientRow {
+  function summary(source: MetricSource): Reading | null | undefined {
+    // One website speaks for itself, with every figure and its own period.
+    if (rows.length === 1) return rows[0]?.[source]
+    const { count, period, values, changes } = measurement(rows, source)
+    if (!count || !period) return rows.some((row) => row[source] !== undefined) ? null : undefined
+    const [first, second] = aggregate(rows, source).series
+    return {
+      ...period,
+      values,
+      lines: [first?.line ?? [], second?.line ?? []],
+      change: changes[0],
+      stale: false,
+    }
+  }
+  const counts: DashboardSite['counts'] = {}
+  for (const row of rows)
+    for (const [state, n] of Object.entries(row.counts) as [keyof typeof counts, number][])
+      counts[state] = (counts[state] ?? 0) + n
+  return {
+    id: client.id,
+    domain: client.name,
+    org: owner.organizationId,
+    organization: owner.name,
+    index: 0,
+    mine: false,
+    counts,
+    b: summary('b'),
+    g: summary('g'),
+    client,
+    websites: rows.length,
+  }
 }
 
 export const jobFields = ['active', 'attention', 'done'] as const

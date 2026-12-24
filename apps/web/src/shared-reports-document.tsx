@@ -1,22 +1,9 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import {
-  Badge,
-  BrandFrame,
-  Button,
-  DataTable,
-  Notice,
-  type BrandVars,
-  type ChartSource,
-} from '@crawlfoundry/ui'
-import {
-  contrastOnWhite,
-  textContrast,
-  type Report,
-  type ReportBrand,
-  type ReportChapter,
-} from '@crawlfoundry/contracts/documents'
+import { Badge, BrandFrame, Button, DataTable, Notice, type ChartSource } from '@crawlfoundry/ui'
+import type { Report, ReportChapter } from '@crawlfoundry/contracts/documents'
 import type { ReportPreview } from '@crawlfoundry/contracts/shared-reports'
 import { translator, type Locale, type Translate } from './messages.ts'
+import { BrandMark, brandStyle } from './report-brand.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { periodLabel, type Metric } from './reports-data.ts'
 import { ReportChartView, ReportTableView } from './report-chart.tsx'
@@ -37,26 +24,6 @@ const chapterSource: Partial<Record<ReportChapter, ChartSource>> = {
   health: 'audit',
   links: 'backlinks',
   ai: 'ai',
-}
-
-// Brand colors as custom properties. An accent too light for text only fills areas.
-export function brandStyle(brand: ReportBrand | null | undefined): BrandVars | undefined {
-  if (!brand) return undefined
-  return {
-    '--rp-primary': brand.primary,
-    '--rp-accent': brand.accent,
-    '--rp-accent-text': contrastOnWhite(brand.accent) >= textContrast ? brand.accent : brand.primary,
-  }
-}
-export function BrandMark({ brand, dark = false }: { brand: ReportBrand; dark?: boolean }) {
-  const logo = dark ? (brand.logoDark ?? brand.logoLight) : brand.logoLight
-  return logo ? (
-    <img className="rp-logo" src={logo} alt={brand.agency} />
-  ) : (
-    <span className="rp-initials" aria-hidden="true">
-      {brand.initials}
-    </span>
-  )
 }
 
 // Cards show the number and its change only, so tiles of one row stay equally tall.

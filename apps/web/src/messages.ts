@@ -1,8 +1,10 @@
 import { orderMessages } from './order-messages.ts'
-import { IntlMessageFormat } from 'intl-messageformat'
+import { connectMessages } from './connect-messages.ts'
+import { translate, type Texts } from './translator.ts'
 export type Locale = 'de' | 'en'
 import { marketMessages } from './market-messages.ts'
 import { documentRemovalMessages } from './document-removal-messages.ts'
+import { exportMessages } from './export-messages.ts'
 import { marketReportMessages } from './market-report-messages.ts'
 import { marketLibraryMessages } from './market-library-messages.ts'
 import { domainOverviewMessages } from './domain-overview-messages.ts'
@@ -19,7 +21,10 @@ import { searchPerformanceMessages } from './search-performance-messages.ts'
 import { visitorVitalsMessages } from './visitor-vitals-messages.ts'
 import { helpMessages } from './help-messages.ts'
 import { brandCheckMessages } from './brand-check-messages.ts'
+import { checksMessages } from './checks-messages.ts'
+import { toolsMessages } from './tools-messages.ts'
 import { visibilityMessages } from './visibility-messages.ts'
+import { visibilityScheduleMessages } from './visibility-schedule-messages.ts'
 import { sourceMessages } from './source-messages.ts'
 import { behaviorMessages } from './behavior-messages.ts'
 import { backlinksMessages } from './backlinks-messages.ts'
@@ -35,11 +40,15 @@ import { keywordLibraryMessages } from './keyword-library-messages.ts'
 import { keywordResearchMessages } from './keyword-research-messages.ts'
 import { keywordDiscoveryMessages } from './keyword-discovery-messages.ts'
 import { actionMessages } from './action-messages.ts'
+import { agentComputerMessages } from './agent-computer-messages.ts'
+import { repositoryMessages } from './repository-messages.ts'
+import { companyProfileMessages } from './company-profile-messages.ts'
 import { accountMessages } from './account-messages.ts'
+import { attentionMessages } from './order-attention-messages.ts'
 import { teamMessages } from './team-messages.ts'
 import { customerMessages } from './customers-messages.ts'
 import { fundsMessages } from './funds-messages.ts'
-import { checkoutMessages } from './checkout-messages.ts'
+import { paymentMessages } from './payment-messages.ts'
 import { billingReportMessages } from './billing-report-messages.ts'
 import { overviewMessages } from './overview-messages.ts'
 import { dashboardMessages } from './dashboard-messages.ts'
@@ -53,9 +62,11 @@ import { auditCheckMessages } from './audit-check-messages.ts'
 import { auditDeviceMessages } from './audit-device-messages.ts'
 import { marketSeriesMessages } from './market-series-messages.ts'
 import { firstAuditMessages } from './first-audit-messages.ts'
+import { domainInputMessages } from './domain-input-messages.ts'
 import { siteSettingsMessages } from './site-settings-messages.ts'
 import { siteTransferMessages } from './site-transfer-messages.ts'
 import { organizationMessages } from './organization-messages.ts'
+import { activityMessages } from './activity-messages.ts'
 import { operatorMessages } from './operator-messages.ts'
 import { providerMessages } from './provider-messages.ts'
 import { refreshMessages } from './refresh-messages.ts'
@@ -67,6 +78,7 @@ export const messages = {
   ...operatorMessages,
   ...providerMessages,
   ...organizationMessages,
+  ...activityMessages,
   ...overviewMessages,
   ...dashboardMessages,
   ...auditMessages,
@@ -78,15 +90,19 @@ export const messages = {
   ...auditDeviceMessages,
   ...auditProofMessages,
   ...firstAuditMessages,
+  ...domainInputMessages,
   ...siteSettingsMessages,
   ...siteTransferMessages,
   ...teamMessages,
   ...customerMessages,
   ...fundsMessages,
-  ...checkoutMessages,
+  ...paymentMessages,
   ...billingReportMessages,
   ...accountMessages,
   ...actionMessages,
+  ...agentComputerMessages,
+  ...repositoryMessages,
+  ...companyProfileMessages,
   ...keywordOrderMessages,
   ...keywordLibraryMessages,
   ...keywordResearchMessages,
@@ -102,17 +118,23 @@ export const messages = {
   ...sourceMessages,
   ...behaviorMessages,
   ...brandCheckMessages,
+  ...checksMessages,
+  ...toolsMessages,
   ...helpMessages,
   ...visibilityMessages,
+  ...visibilityScheduleMessages,
   ...analyticsMessages,
   ...searchPerformanceMessages,
   ...visitorVitalsMessages,
   ...workspaceMessages,
   ...marketMessages,
+  ...exportMessages,
   ...marketReportMessages,
   ...documentRemovalMessages,
   ...marketLibraryMessages,
   ...orderMessages,
+  ...connectMessages,
+  ...attentionMessages,
   ...domainOverviewMessages,
   ...domainViewMessages,
   ...marketSeriesMessages,
@@ -179,25 +201,23 @@ export const messages = {
   ],
   discardAndLoad: ['Aktuelle Werte laden', 'Load current values'],
   crawlSettingsHelp: [
-    'Das Limit gilt für neue Prüfungen. Nachprüfungen behalten das ursprüngliche Limit, damit die Ergebnisse vergleichbar sind.',
-    'This limit applies to new audits. Rechecks use the original limit to keep results comparable.',
+    'Gilt für jeden neuen Crawl dieser Website. Nachprüfungen behalten ihre ursprünglichen Werte, damit die Ergebnisse vergleichbar sind.',
+    'Applies to every new crawl of this website. Rechecks keep their original values so results stay comparable.',
   ],
-  perRun: ['Seiten je Prüfung', 'Pages per audit'],
+  perRun: ['Seiten je Crawl', 'Pages per crawl'],
   preferencesDenied: [
     'Du kannst diese Einstellungen einsehen. Änderungen übernimmt die Verwaltung der Website.',
     'You can view these settings. A website manager can change them.',
   ],
-  personalSettings: ['Persönliche Einstellungen', 'Personal settings'],
   signedInAs: ['Angemeldet als', 'Signed in as'],
   display: ['Darstellung', 'Appearance'],
-  sessionInfo: [
-    'Eine Sitzung gilt maximal zwei Stunden. Melde dich auf gemeinsam genutzten Geräten nach der Arbeit ab.',
-    'A session lasts up to two hours. Sign out after use on shared devices.',
-  ],
   readerKeys: ['Agenten und API', 'Agents and API'],
   readerAccess: ['Leseschlüssel', 'Read keys'],
   issueKey: ['Leseschlüssel erstellen', 'Create read key'],
-  grantTitle: ['Lesezugriff bestätigen', 'Confirm read access'],
+  readerIntro: [
+    'Verbinde Agenten und Programme mit dieser Website. Sie lesen nur und geben kein Guthaben aus.',
+    'Connect agents and programs to this website. They only read and never spend funds.',
+  ],
   revokeKey: ['Widerrufen', 'Revoke'],
   revokeTitle: ['Zugriff widerrufen?', 'Revoke access?'],
   clientName: ['Client-Name', 'Client name'],
@@ -207,8 +227,8 @@ export const messages = {
   ],
   protocol: ['Schnittstelle', 'Interface'],
   readerHelp: [
-    'Ein Schlüssel gilt bis zum Widerruf für genau diese Website. Er erlaubt den Zugriff auf gespeicherte Prüfergebnisse, URLs und Arbeitspakete. Er kann keine Aufträge starten und kein Guthaben ausgeben.',
-    'Each key stays valid until revoked and covers only this website. It can read stored audit results, URLs and work packages. It cannot start jobs or spend funds.',
+    'Ein Schlüssel gilt nur für diese Website. Er liest gespeicherte Prüfergebnisse, URLs und Arbeitspakete.',
+    'A key covers only this website. It reads stored audit results, URLs and work packages.',
   ],
   readerConfirm: [
     'Erteile nur einem vertrauenswürdigen Client Zugriff. Der Client kann gelesene Daten außerhalb dieser Installation speichern.',
@@ -291,15 +311,10 @@ export const messages = {
     'Lege die Website in dieser Organisation an. Den ersten Crawl startest du danach im Site Audit mit „Neuer Crawl“. Es gibt keinen automatischen Abruf.',
     'Add the website to this organization. Then start the first crawl in Site Audit with “New crawl”. Nothing is fetched automatically.',
   ],
-  domainHint: [
-    'Gib nur die Domain ein, zum Beispiel dein-shop.de.',
-    'Enter just the domain, such as your-store.com.',
-  ],
-  domainAs: ['Gespeichert als {domain}', 'Saved as {domain}'],
-  alreadySite: [
-    'Diese Website ist bereits in der Organisation.',
-    'This website is already in the organization.',
-  ],
+  alreadySite: ['Diese Website gibt es schon', 'This website already exists'],
+  siteIn: ['{domain} in {organization}', '{domain} in {organization}'],
+  siteOpen: ['Öffnen', 'Open'],
+  siteCustomer: ['Kunde', 'Client'],
   selectFiles: ['HTML-Export wählen', 'Choose HTML export'],
   singlePage: ['Eine HTML-Datei als Startseite', 'One HTML file as the homepage'],
   exportFolder: ['Ordner mit index.html', 'Folder containing index.html'],
@@ -440,9 +455,18 @@ export const messages = {
     'The limit is reached. Remove entries or raise the limit.',
   ],
   rateLimited: ['Zu viele Anfragen in kurzer Zeit.', 'Too many requests in a short time.'],
+  mailUnavailable: ['Der E-Mail-Versand ist nicht eingerichtet.', 'Sending email is not set up.'],
+  spendingLimit: [
+    'Du darfst hier nicht genug Guthaben ausgeben. Inhaber oder Admins können das unter Team ändern.',
+    'You may not spend enough of this balance. Owners or admins can change that under Team.',
+  ],
   quotesOpen: [
     'Zu viele Preisangebote sind noch offen. Sie verfallen nach spätestens 5 Minuten, danach geht es weiter.',
     'Too many price quotes are still open. They expire within 5 minutes at the latest, then you can continue.',
+  ],
+  serviceStopped: [
+    'Der Dienst für den Datenkauf läuft nicht. Es wurde nichts gekauft. Der Betreiber muss ihn auf dem Server starten.',
+    'The data purchase service is not running. Nothing was bought. The operator has to start it on the server.',
   ],
   proxy: ['Der Server hat keine gültige Antwort gesendet.', 'The server returned an invalid response.'],
   update: [
@@ -651,7 +675,6 @@ export const messages = {
   ],
   workPackages: ['Arbeitspakete', 'Work packages'],
   createTask: ['Arbeitspaket anlegen', 'Create work package'],
-  taskIntro: ['Noch keine Arbeitspakete', 'No work packages yet'],
   taskHint: [
     'Wähle im Site Audit einen Befund aus. Das Arbeitspaket hält fest, was die Prüfung gefunden hat.',
     'Select a finding in the site audit to keep a record of what the check found.',
@@ -884,14 +907,8 @@ export const messages = {
 } as const
 export type Label = keyof typeof messages
 export type Translate = (key: Label, args?: Record<string, string | number>) => string
-export function translator(locale: Locale): Translate {
-  const cache = new Map<Label, IntlMessageFormat>()
-  return (key, args) => {
-    let message = cache.get(key)
-    if (!message) {
-      message = new IntlMessageFormat(messages[key][locale === 'de' ? 0 : 1], locale)
-      cache.set(key, message)
-    }
-    return String(message.format(args))
-  }
-}
+const pick = (side: 0 | 1) =>
+  Object.fromEntries(Object.entries(messages).map(([key, pair]) => [key, pair[side]])) as Texts
+const loaded: Partial<Record<Locale, Texts>> = {}
+export const texts = (locale: Locale) => (loaded[locale] ??= pick(locale === 'de' ? 0 : 1))
+export const translator = (locale: Locale, linked = false) => translate(texts(locale), locale, linked)

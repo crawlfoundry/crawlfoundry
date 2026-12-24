@@ -1,11 +1,17 @@
 import { createHash } from 'node:crypto'
+import { erasureLines } from '@crawlfoundry/contracts/recovery'
 import { z } from 'zod'
 import type { Client } from 'pg'
 import { validateHistory } from './migrate.ts'
 import { log, type evidence, type Command } from './maintenance-command.ts'
 import { hasKeywordOrders, hasMarketOrders, requireKeywordIdle } from './maintenance-status.ts'
+import { usageJournal } from './maintenance-usage.ts'
+import { checkJournal } from './maintenance-checks.ts'
+import { discoveryJournal } from './maintenance-discovery.ts'
 import { installationOwner } from './maintenance-sites.ts'
 import { acceptBooks, connectBooks } from './maintenance-handoff.ts'
+import { welcomeJournal } from './maintenance-welcome.ts'
+import { blockingOperations, walletReservations } from './recovery-check.ts'
 
 export async function user(db: Client, mail: string) {
   const result = await db.query<{ id: string }>('SELECT id FROM auth."user" WHERE email=$1 FOR UPDATE', [
@@ -46,8 +52,9 @@ async function keywordJournal(db: Client, epoch: string) {
     SELECT encode(sha256(string_agg(sha256(convert_to((jsonb_build_array(
       o.id,o.organization_id,o.workspace_id,o.customer_id,o.epoch,o.actor,o.price_version,
       o.price,o.charged,o.settled_at,j.entry,j.amount,j.created_at
-    ) || CASE WHEN o.plan#>'{rates,direct}' IS NOT NULL THEN
-      -- A late direct invoice resolves exposure without changing the wallet journal.
+    ) || CASE WHEN o.plan#>'{rates,direct}' IS NOT NULL OR (o.receipt IS NOT NULL
+      AND o.plan#>>'{rates,channel}'='cloud' AND o.plan#>'{rates,simulated}'='false'::jsonb) THEN
+      -- A late direct or Cloud invoice changes supplier costs without changing the wallet journal.
       jsonb_build_array(o.state,o.exposure,o.accepted_at,o.sent_at,o.receipt)
     ELSE '[]'::jsonb END)::text,'UTF8')),''::bytea ORDER BY j.order_id,j.entry COLLATE "C")),'hex') AS value
     FROM billing.keyword_journal j JOIN jobs.keyword_order o ON o.id=j.order_id`)
@@ -58,7 +65,13 @@ async function keywordJournal(db: Client, epoch: string) {
 // Preserve the keywordJournal wire field and its exact digest on pre-market backups.
 async function orderJournal(db: Client, epoch: string) {
   const keywords = await keywordJournal(db, epoch)
-  if (!(await hasMarketOrders(db))) return keywords
+  const discovery = await discoveryJournal(db)
+  const searches = discovery
+    ? fingerprint(['discovery-journal/v1', epoch, keywords, discovery])
+    : keywords
+  const usage = await usageJournal(db)
+  const direct = usage ? fingerprint(['usage-journal/v1', epoch, searches, usage]) : searches
+  if (!(await hasMarketOrders(db))) return direct
   const result = await db.query<{ value: string | null }>(`
     SELECT encode(sha256(string_agg(sha256(convert_to(jsonb_build_array(
       o.id,o.organization_id,o.workspace_id,o.customer_id,o.epoch,o.purchase_key,o.state,o.plan->'simulated',
@@ -69,14 +82,17 @@ async function orderJournal(db: Client, epoch: string) {
       ON o.id=e.source_id AND o.organization_id=e.organization_id AND e.source='market'
     WHERE o.accepted_at IS NOT NULL`)
   const market = result.rows[0]?.value
-  return market ? fingerprint(['purchase-journal', epoch, keywords, market]) : keywords
+  return market ? fingerprint(['purchase-journal', epoch, direct, market]) : direct
 }
 
 async function purchaseJournal(db: Client, epoch: string) {
-  const orders = await orderJournal(db, epoch)
+  const purchases = await orderJournal(db, epoch)
+  const checks = await checkJournal(db)
+  const orders = checks ? fingerprint(['check-journal/v1', epoch, purchases, checks]) : purchases
   const books = await connectBooks(db)
   const journal = books.length ? fingerprint(['connect-books/v1', epoch, orders, books]) : orders
-  return { journal, books }
+  const welcome = await welcomeJournal(db)
+  return { journal: welcome ? fingerprint(['welcome', epoch, journal, welcome]) : journal, books }
 }
 
 export async function recoveryRoles(db: Client, targetEpoch: string) {
@@ -143,6 +159,64 @@ function confirmRole(
   if (!valid) throw new Error('Reconciliation required for this account and role')
 }
 
+// The controller checks the archive fingerprint and source/target installation
+// IDs. Here bind the independent review to the actual paused database and each
+// released role. Never infer a clean interval from an empty local journal.
+async function checkLostSource(
+  db: Client,
+  epoch: string,
+  account: string,
+  cmd: Extract<Command, { action: 'resume' | 'preflight' | 'replay' | 'recover-organization' }>,
+) {
+  const review = cmd.review
+  const later = cmd.action === 'recover-organization'
+  if (
+    !review?.erasureReceiptsSha256 ||
+    cmd.action === 'replay' ||
+    review.epoch !== epoch ||
+    review.organization !== (cmd.organization ?? null) ||
+    review.owner !== (cmd.organization ? account : null) ||
+    (!later && review.operator !== account) ||
+    (cmd.action === 'resume' && review.backupAt !== cmd.backupAt)
+  )
+    throw new Error('Independent reconciliation required for this recovery and role')
+  const checked = await db.query(
+    `SELECT FROM app.installation i JOIN app.system_event p ON p.target=i.epoch AND p.event='restore_paused'
+     WHERE i.epoch=$1 AND p.actor=$2 AND $3<=p.at AND $4>=coalesce(i.recovered_at,p.at)
+       AND (i.source_backup_at IS NULL OR i.source_backup_at=$3)
+       AND $5<=floor(extract(epoch FROM clock_timestamp())*1000)
+       AND NOT EXISTS(SELECT FROM app.system_event WHERE id=$6)`,
+    [epoch, review.operator, review.backupAt, review.through, review.reviewedAt, review.id],
+  )
+  if (checked.rowCount !== 1) throw new Error('Reconciliation required after the current recovery')
+  if (cmd.action === 'resume' || later) {
+    // The operator and the installation epoch are locked. Replay the entire
+    // reviewed set and approve in the same transaction, or roll both back.
+    const receipts = [...new Set(cmd.erasureReceipts)]
+    if (
+      createHash('sha256').update(erasureLines(receipts)).digest('hex') !== review.erasureReceiptsSha256
+    )
+      throw new Error('Reconciliation required for the complete erasure list')
+    if (!later) {
+      for (let first = 0; first < receipts.length; first += 32)
+        await eraseBatch(db, account, { receipts: receipts.slice(first, first + 32) })
+    }
+    // A retry can legitimately remove zero rows. Verify the receipts, not
+    // the number removed. Later owner approvals are strictly read-only here.
+    if (receipts.length) {
+      const verified = await db.query('SELECT FROM app.erasure WHERE digest=ANY($1::text[])', [receipts])
+      if (verified.rowCount !== receipts.length) throw new Error('Incomplete erasure replay')
+    }
+    await db.query('INSERT INTO app.system_event(id,at,event,actor,target) VALUES($1,$2,$3,$4,$5)', [
+      review.id,
+      review.reviewedAt,
+      later ? 'owner_reviewed' : 'restore_reviewed',
+      account,
+      later ? cmd.organization : epoch,
+    ])
+  }
+}
+
 async function releaseOwner(db: Client, org: string, id: string, mail: string, operator: string) {
   // An old handoff must never overwrite a later transfer or an active team.
   const locked = await db.query('SELECT FROM app.organization WHERE id=$1 FOR UPDATE', [org])
@@ -169,8 +243,9 @@ export async function recoverOrganization(
   await validateHistory(db, { exact: true })
   const id = await user(db, cmd.email)
   confirmRole(cmd.ownerProof, epoch, id, cmd.email, cmd.organization)
-  const account = await db.query<{ operator: string; needs_password: boolean }>(
-    `SELECT i.operator_id AS operator, a.password IS NULL AS needs_password
+  const account = await db.query<{ operator: string; needs_password: boolean; manual: boolean }>(
+    `SELECT i.operator_id AS operator, a.password IS NULL AS needs_password,
+      EXISTS(SELECT FROM app.system_event WHERE event='restore_reviewed' AND target=i.epoch) AS manual
      FROM app.installation i JOIN app.system_event p ON p.event='restore_paused' AND p.target=i.epoch
      JOIN auth.account a ON a."userId"=$1 AND a."providerId"='credential' AND a."accountId"=$1
      WHERE i.enabled AND NOT i.paused AND i.operator_id=p.actor AND i.recovered_at IS NOT NULL
@@ -182,6 +257,9 @@ export async function recoverOrganization(
   const row = account.rows[0]
   if (!row || account.rowCount !== 1 || row.needs_password !== (cmd.hash !== undefined))
     throw new Error('Supply a new password only for an unconfirmed local account')
+  if (typeof cmd.ownerProof !== 'string') await checkLostSource(db, epoch, id, cmd)
+  else if (row.manual || cmd.review || cmd.erasureReceipts)
+    throw new Error('Independent reconciliation required for this owner')
   await releaseOwner(db, cmd.organization, id, cmd.email, row.operator)
   // Keep the new password of a previously released account. In either case,
   // sessions open before this explicit role approval cannot use the new rights.
@@ -207,9 +285,8 @@ export async function validateRecovery(
       AND NOT EXISTS (SELECT FROM auth.session)
       AND NOT EXISTS (SELECT FROM app.access_grant WHERE NOT revoked)
       AND NOT EXISTS (SELECT FROM app.membership WHERE active)
-      AND NOT EXISTS (SELECT FROM billing.wallet WHERE reserved<>0)
-      AND NOT EXISTS (SELECT FROM jobs.operation WHERE status IN ('queued','running','acceptance_unknown')
-        AND (price<>0 OR coalesce(input->>'mode','') NOT IN ('sample','http','export')))`,
+      AND NOT EXISTS (${walletReservations})
+      AND NOT EXISTS (${blockingOperations})`,
     [id, cmd.organization ?? null],
   )
   const epoch = check.rows[0]?.epoch
@@ -223,13 +300,15 @@ export async function validateRecovery(
   confirmRole(cmd.operatorProof, epoch, id, cmd.email, null)
   if (cmd.organization) confirmRole(cmd.ownerProof, epoch, id, cmd.email, cmd.organization)
   if (typeof cmd.operatorProof === 'string') {
+    if (cmd.review || (cmd.action === 'resume' && cmd.erasureReceipts))
+      throw new Error('Reconciliation must use the stopped source')
     const { journal, books } = await purchaseJournal(db, epoch)
     if (cmd.keywordJournal !== journal)
       throw new Error('Purchase journal mismatch. Reconcile bookings or use a newer backup.')
     if (cmd.action === 'resume') await acceptBooks(db, cmd, epoch, books)
   } else if (cmd.action === 'resume' && cmd.retiredConnect) {
     throw new Error('Manual recovery cannot release Connect payments')
-  }
+  } else await checkLostSource(db, epoch, id, cmd)
   return id
 }
 export async function resume(db: Client, cmd: Extract<Command, { action: 'resume' }>) {
@@ -238,6 +317,12 @@ export async function resume(db: Client, cmd: Extract<Command, { action: 'resume
   await db.query(`DO $$
   DECLARE j jobs.operation; at_ms bigint:=floor(extract(epoch FROM clock_timestamp())*1000);
   BEGIN
+   -- The source could have sent these messages or revoked these recipients after the snapshot.
+   DELETE FROM app.mail_setting;
+   UPDATE app.mail_outbox SET state='failed',failure='setup',finished_at=at_ms,text_body='',html_body=NULL
+    WHERE state='pending';
+   UPDATE app.report_plan SET recipients='[]',version=version+1,updated_at=at_ms
+    WHERE jsonb_array_length(recipients)>0;
    FOR j IN SELECT * FROM jobs.operation WHERE status IN ('queued','running','acceptance_unknown') ORDER BY id FOR UPDATE LOOP
      PERFORM billing.settle(j,0,NULL,at_ms);
      UPDATE jobs.operation SET lease_until=NULL,
@@ -255,6 +340,13 @@ export async function resume(db: Client, cmd: Extract<Command, { action: 'resume
     [id, approvedAt, cmd.backupAt],
   )
   await log(db, 'restore_approved', id, cmd.organization, approvedAt)
+  // A manual recovery cannot prove that the backup held every assignment.
+  if (typeof cmd.operatorProof !== 'string')
+    await db.query(
+      `INSERT INTO app.system_event(at,event,actor,target)
+      SELECT $1,'welcome_source_lost',operator_id,epoch FROM app.installation WHERE service_mode='cloud'`,
+      [approvedAt],
+    )
 }
 export async function erasePackage(db: Client, cmd: Extract<Command, { action: 'erase' }>) {
   const owner = await installationOwner(db, cmd)
@@ -303,6 +395,10 @@ export async function erasePackage(db: Client, cmd: Extract<Command, { action: '
 // The retirement transfer carries only non-reversible digests of two random IDs.
 export async function replay(db: Client, cmd: Extract<Command, { action: 'replay' }>) {
   const actor = await validateRecovery(db, cmd)
+  return eraseBatch(db, actor, cmd)
+}
+
+async function eraseBatch(db: Client, actor: string, cmd: { receipts: string[] }) {
   const matches = await db.query<{ workspace_id: string; id: string }>(
     `
    SELECT p.workspace_id,p.id FROM data.work_package p JOIN app.workspace w ON w.id=p.workspace_id

@@ -1,9 +1,20 @@
 import { useState } from 'react'
 import type { AuditSummary, SiteCrawl } from '@crawlfoundry/contracts/audit'
 import { exportPageLimit } from '@crawlfoundry/contracts/audit'
-import { auditPageLimit, defaultPageLimit } from '@crawlfoundry/contracts/fetch'
+import { areaPath } from './crawl-area.ts'
 import type { AuditId } from '@crawlfoundry/contracts/access'
-import { Badge, Button, Check, Dialog, Icon, Notice, Select, SiteMark, TextArea } from '@crawlfoundry/ui'
+import {
+  Badge,
+  Button,
+  Check,
+  ChoiceCard,
+  Dialog,
+  Field,
+  Icon,
+  Notice,
+  Select,
+  SiteMark,
+} from '@crawlfoundry/ui'
 import { underway, usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { Start, usePublicStart, useStartDialog, type useStartState } from './start.tsx'
@@ -13,14 +24,7 @@ import { grade, gradeTone, useAuditStats } from './audit-statistics-data.tsx'
 import { runHealth } from '@crawlfoundry/contracts/audit-stats'
 import { FileSelection } from './static-export.tsx'
 import { useCrawlPrice } from './empty-state-owner.tsx'
-import {
-  pageLimitOptions,
-  readCrawl,
-  readScope,
-  ScopeFields,
-  unrestricted,
-  type CrawlChoice,
-} from './audit-scope.tsx'
+import { LoadProblem } from './evidence.tsx'
 
 type State = ReturnType<typeof useStartState>
 
@@ -102,47 +106,80 @@ function RunPicker({ shown }: { shown: AuditId | undefined }) {
   )
 }
 
-type Mode = CrawlChoice | 'upload'
+// The largest areas of the shown crawl. A first crawl knows none yet.
+const areaChoices = 6
+function useAreas(enabled: boolean) {
+  const { site, client } = usePage()
+  const auditId = site.latest?.auditId
+  const tree = useSiteQuery(
+    ['crawl-areas', auditId],
+    async (signal) => (auditId ? client.insights(auditId, { part: 'tree' }, signal) : null),
+    enabled && !!auditId,
+  )
+  if (tree.data?.part !== 'tree') return []
+  return tree.data.rows
+    .flatMap(({ folder, pages }) => {
+      const path = folder && areaPath(folder, site.domain)
+      return path ? [{ path, pages }] : []
+    })
+    .sort((a, b) => b.pages - a.pages)
+    .slice(0, areaChoices)
+}
 
-// One dialog: website crawl, sitemap only, URL list or uploaded HTML files.
+// One question: the whole website or a part of it. Everything else comes from the
+// crawler settings of the website. A website without a public address takes its
+// HTML export instead.
 function NewCrawl({ state }: { state: State }) {
   const { t, site, client, locale } = usePage()
   const { key, setKey, busy, setError } = state
   const { publicAction } = usePublicStart(busy || site.operations.some((job) => underway(job.status)))
   const { files, changeFiles, close, start, notice, retry } = useStartDialog(state)
-  const [mode, setMode] = useState<Mode>('links')
-  const [pageLimit, setLimit] = useState(defaultPageLimit)
-  const [urls, setUrls] = useState('')
-  const [scope, setScope] = useState(unrestricted)
-  const [rendering, setRendering] = useState<NonNullable<SiteCrawl['rendering']>>('auto')
+  const [whole, setWhole] = useState(true)
+  const [picked, setPicked] = useState<string[]>([])
+  const [other, setOther] = useState('')
   // Plan 13a. Off by default: the workspace host and its www twin only.
   const [subdomains, setSubdomains] = useState(false)
   const status = useSiteQuery(['site-crawl'], (signal) => client.crawlStatus(signal), site.canStart)
-  const price = useCrawlPrice(status.data?.rendering ? rendering : 'off')
+  const areas = useAreas(!!key && !whole)
+  const defaults = status.data?.defaults
+  const rendering = status.data?.rendering && defaults ? defaults.rendering : 'off'
+  const price = useCrawlPrice(rendering)
   if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
   const origin = status.data?.origin ?? null
-  const upload = mode === 'upload'
-  const crawl = !upload && origin ? readCrawl({ mode, urls }, origin, pageLimit) : undefined
-  const selection = upload ? undefined : readScope(scope)
-  const scopeInvalid = selection?.success === false
+  const upload = status.isSuccess && !origin
+  const own = whole ? undefined : areaPath(other, site.domain)
+  const include = whole ? [] : [...new Set([...picked, ...(own ? [own] : [])])]
   const ready = upload
     ? !!files
-    : !!origin && status.data?.online === true && crawl?.ok === true && !scopeInvalid
+    : !!origin && status.data?.online === true && (whole || (include.length > 0 && own !== null))
+  // Every change is another request.
+  const edit = (change: () => void) => {
+    change()
+    setKey(crypto.randomUUID())
+    setError(undefined)
+  }
   const submit = () => {
-    if (!ready) return
+    if (!ready || !defaults) return
     if (upload) {
       if (files)
         start((key) => client.importSite(key, { pageLimit: exportPageLimit, mode: 'export', ...files }))
       return
     }
+    const { maxDepth, exclude } = defaults
+    const scoped = include.length > 0 || exclude.length > 0 || maxDepth !== null
     start((key) =>
       client.crawl(key, {
-        pageLimit,
-        ...(selection?.success && { scope: selection.data }),
-        ...(crawl?.ok && crawl.crawl && { crawl: crawl.crawl }),
-        ...(crawl?.ok && 'urls' in crawl && { urls: crawl.urls }),
+        // A restricted crawl reads the homepage and at least one more page.
+        pageLimit: scoped ? Math.max(2, defaults.pageLimit) : defaults.pageLimit,
+        ...(scoped && {
+          scope: {
+            ...(maxDepth !== null && { maxDepth }),
+            ...(include.length && { include }),
+            ...(exclude.length && { exclude }),
+          },
+        }),
         ...(status.data?.rendering && rendering !== 'auto' && { rendering }),
-        ...(mode === 'links' && subdomains && { subdomains: true as const }),
+        ...(whole && subdomains && { subdomains: true as const }),
         // The price the person saw. A newer version answers conflict.
         ...(site.crawlPriceVersion != null && { priceVersion: site.crawlPriceVersion }),
       } satisfies SiteCrawl),
@@ -184,124 +221,104 @@ function NewCrawl({ state }: { state: State }) {
         <Dialog title={t('crNew')} close={close} closeLabel={t('close')}>
           <div className="stack fa-confirm">
             {crawlTarget()}
-            <div className="field">
-              <span>{t('crMode')}</span>
-              <Select
-                label={t('crMode')}
-                value={mode}
-                disabled={busy}
-                change={(next) => {
-                  setMode(next)
-                  setKey(crypto.randomUUID())
-                  setError(undefined)
-                }}
-                options={[
-                  { value: 'links', label: t('crLinks') },
-                  { value: 'sitemap', label: t('crSitemap') },
-                  { value: 'list', label: t('crList') },
-                  { value: 'upload', label: t('crUpload') },
-                ]}
-              />
-            </div>
             {upload ? (
-              <FileSelection limit={exportPageLimit} disabled={busy} change={changeFiles} />
+              <>
+                <Notice tone="amber" title={t('crNoSite')} />
+                <FileSelection limit={exportPageLimit} disabled={busy} change={changeFiles} />
+              </>
             ) : (
               <>
-                <div className="field">
-                  <span>{t('pageLimit')}</span>
-                  <Select
-                    label={t('pageLimit')}
-                    value={String(pageLimit)}
-                    disabled={busy}
-                    change={(value) => {
-                      setLimit(Number(value))
-                      setKey(crypto.randomUUID())
-                    }}
-                    options={pageLimitOptions(1, auditPageLimit, pageLimit).map((value) => ({
-                      value: String(value),
-                      label: value.toLocaleString(locale),
-                    }))}
+                <fieldset className="fa-extent" disabled={busy}>
+                  <legend className="sr">{t('crExtent')}</legend>
+                  <ChoiceCard
+                    name="crawl-extent"
+                    icon="globe"
+                    title={t('crWhole')}
+                    description={
+                      defaults
+                        ? t('crWholeHint', { limit: defaults.pageLimit.toLocaleString(locale) })
+                        : t(status.isError ? 'crWholePlain' : 'loading')
+                    }
+                    checked={whole}
+                    change={() => edit(() => setWhole(true))}
                   />
-                </div>
-                {status.data?.rendering && (
-                  <div className="field">
-                    <span>{t('crRendering')}</span>
-                    <Select
-                      label={t('crRendering')}
-                      value={rendering}
-                      disabled={busy}
-                      change={(next) => {
-                        setRendering(next)
-                        setKey(crypto.randomUUID())
-                      }}
-                      options={[
-                        { value: 'auto', label: t('crRenderAuto') },
-                        { value: 'all', label: t('crRenderAll') },
-                        { value: 'off', label: t('crRenderOff') },
-                      ]}
-                    />
-                  </div>
-                )}
-                {mode === 'list' && (
-                  <>
-                    <TextArea
-                      label={t('faCrawlUrls')}
-                      rows={5}
-                      placeholder={'/\n/leistungen\n/kontakt'}
-                      disabled={busy}
-                      value={urls}
-                      change={(next) => {
-                        setUrls(next)
-                        setKey(crypto.randomUUID())
-                      }}
-                    />
-                    {crawl?.ok === false && urls.trim() !== '' && (
-                      <Notice tone="red" alert title={t('faCrawlInvalid', { limit: pageLimit })} />
-                    )}
-                  </>
-                )}
-                {mode === 'links' && (
+                  <ChoiceCard
+                    name="crawl-extent"
+                    icon="folder"
+                    title={t('crPart')}
+                    description={t('crPartHint')}
+                    checked={!whole}
+                    change={() => edit(() => setWhole(false))}
+                  />
+                </fieldset>
+                {whole ? (
                   <Check
                     label={t('crSubdomains', { domain: site.domain.replace(/^www\./, '') })}
                     checked={subdomains}
                     disabled={busy}
-                    change={(next) => {
-                      setSubdomains(next)
-                      setKey(crypto.randomUUID())
-                    }}
+                    change={(next) => edit(() => setSubdomains(next))}
                   />
+                ) : (
+                  <>
+                    {areas.length > 0 && (
+                      <div className="fa-areas" role="group" aria-label={t('crAreas')}>
+                        {areas.map(({ path, pages }) => (
+                          <Check
+                            key={path}
+                            label={path}
+                            note={t('crRunPages', { count: pages })}
+                            checked={picked.includes(path)}
+                            disabled={busy}
+                            change={(on) =>
+                              edit(() =>
+                                setPicked(on ? [...picked, path] : picked.filter((row) => row !== path)),
+                              )
+                            }
+                          />
+                        ))}
+                      </div>
+                    )}
+                    <Field
+                      type="text"
+                      label={t(areas.length ? 'crOtherArea' : 'crArea')}
+                      value={other}
+                      placeholder="/blog"
+                      maxLength={2048}
+                      disabled={busy}
+                      change={(next) => edit(() => setOther(next))}
+                    />
+                    {own === null && <Notice tone="red" alert title={t('crAreaInvalid')} />}
+                  </>
                 )}
-                {mode === 'links' && (
-                  <ScopeFields
-                    value={scope}
-                    change={(next) => {
-                      setScope(next)
-                      setKey(crypto.randomUUID())
-                    }}
-                    disabled={busy}
-                    invalid={scopeInvalid}
-                  />
-                )}
-                {status.isSuccess && !origin && <Notice tone="amber" title={t('crNoSite')} />}
-                {status.isSuccess && origin && !status.data.online && (
+                {status.data?.online === false && (
                   <Notice tone="amber" icon="offline" title={t('crOffline')} />
+                )}
+                {status.isError && (
+                  <LoadProblem
+                    error={status.error}
+                    retry={() => {
+                      status.refetch().catch(() => undefined)
+                    }}
+                  />
                 )}
               </>
             )}
             {notice}
-            {!upload && <p className="sub">{price}</p>}
-            <div className="actions end">
-              <Button disabled={busy} onClick={close}>
-                {t('cancel')}
-              </Button>
-              <Button
-                disabled={busy || !ready}
-                icon={busy ? 'loading' : 'play'}
-                variant="primary"
-                onClick={submit}
-              >
-                {t(retry ? 'retry' : 'crStart')}
-              </Button>
+            <div className="fa-foot">
+              {!upload && <p className="sub">{price}</p>}
+              <div className="actions end">
+                <Button disabled={busy} onClick={close}>
+                  {t('cancel')}
+                </Button>
+                <Button
+                  disabled={busy || !ready}
+                  icon={busy ? 'loading' : 'play'}
+                  variant="primary"
+                  onClick={submit}
+                >
+                  {t(retry ? 'retry' : 'crStart')}
+                </Button>
+              </div>
             </div>
           </div>
         </Dialog>

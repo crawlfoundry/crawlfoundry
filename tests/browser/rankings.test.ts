@@ -35,6 +35,12 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
       })
       return Math.max(...tops) - Math.min(...tops)
     }, selector)
+  // The head looks for its shape again with every part that arrives, so all of them come first.
+  await main.locator('.page-head .auto-ctl').waitFor()
+  await main.getByRole('button', { name: /Messen\s*[\d.,]+\s*€/ }).waitFor()
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  )
   assert.notEqual(await page.locator('.page-bar').getAttribute('data-fit'), 'wrap')
   // With six areas the period folds into a compact choice when its buttons do not fit.
   const picker = main.getByRole('group', { name: 'Zeitraum' })

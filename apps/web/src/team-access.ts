@@ -17,7 +17,6 @@ export const administrator: Permission = {
   billing: true,
   targets: [],
 }
-export const levels = ['read', 'edit', 'manage', 'customer'] as const
 
 export function scopes(view: TeamView) {
   const { organization, customers, sites } = view
@@ -141,6 +140,8 @@ export function forLevel(previous: Permission, level: Permission['level']): Perm
 // directory must not be submitted after a scope change.
 export function assignable(view: TeamView, permission: Permission) {
   if (!Permission.safeParse(permission).success || !scopes(view).includes(permission.scope)) return false
+  // Only the owner decides who is an admin.
+  if (permission.role === 'admin' && view.organization.role !== 'owner') return false
   if (
     !canAdminister(view.organization) &&
     (permission.role !== 'member' || permission.billing || permission.level === 'manage')
@@ -150,8 +151,15 @@ export function assignable(view: TeamView, permission: Permission) {
   return permission.targets.every((id) => allowed.has(id))
 }
 
+// Admins never change or remove each other. Only the owner does that, so
+// nobody can push the others out. The server enforces the same rule.
 export function editable(view: TeamView, self: string, member: Member) {
-  return canAdminister(view.organization) && member.id !== self && member.role !== 'owner'
+  return (
+    canAdminister(view.organization) &&
+    member.id !== self &&
+    member.role !== 'owner' &&
+    (member.role !== 'admin' || view.organization.role === 'owner')
+  )
 }
 
 export function transferable(view: TeamView, self: string, member: Member) {
@@ -239,6 +247,32 @@ export function extendsOnly(current: Request['current'], next: Permission) {
     next.billing === current.billing &&
     rank[next.level] >= rank[current.level] &&
     current.targets.every((id) => next.targets.includes(id))
+  )
+}
+
+// One choice instead of role and level: what the person is for.
+export const accessKinds = ['read', 'edit', 'manage', 'customer', 'none', 'admin'] as const
+export type AccessKind = (typeof accessKinds)[number]
+export function accessKind({ role, scope, level }: Access): AccessKind {
+  if (role !== 'member') return 'admin'
+  return scope === 'none' ? 'none' : level
+}
+export function forKind(view: TeamView, value: Permission, kind: AccessKind): Permission {
+  if (kind === 'admin') return administrator
+  if (kind === 'none') return forScope('none')
+  const websites = value.role === 'member' && value.scope !== 'none'
+  return forLevel(websites ? value : forScope(scopes(view)[0] ?? 'site'), kind)
+}
+// The kinds the reader may grant here.
+export function grantableKinds(view: TeamView, memberOnly = false) {
+  const { organization } = view
+  const admin = canAdminister(organization)
+  return accessKinds.filter((kind) =>
+    kind === 'admin'
+      ? organization.role === 'owner' && !memberOnly
+      : kind === 'manage' || kind === 'none'
+        ? admin
+        : true,
   )
 }
 

@@ -67,6 +67,7 @@ const exportFeature = {
   visibility: 'visibility',
   discovery: 'keywords',
   area: 'keywords',
+  domainKeywords: 'keywords',
 } as const
 
 // The enriching domain profile of the customer (docs/domain-profile.md). Every
@@ -232,10 +233,10 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
     prices(actor: Principal, id: WorkspaceId, input: ProfilePriceQuery) {
       const query = ProfilePriceQuery.parse(input)
       return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), ProfilePrices, async (tx, s) => {
-        const { canManage } = await settings.preferences(tx, s)
+        const { canBuy } = await settings.preferences(tx, s)
         const day = today()
         const config = supplierFor(supplier, s)
-        const preview = await modulePreview(tx, s, query, day, canManage ? supplier : undefined)
+        const preview = await modulePreview(tx, s, query, day, canBuy ? supplier : undefined)
         const modules: OverviewModule[] =
           query.group === 'backlinks'
             ? [
@@ -248,7 +249,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                 'linkChanges',
               ]
             : ['ranked', 'totals', 'history', 'pages', 'rivals']
-        const items = !canManage
+        const items = !canBuy
           ? []
           : [
               ...modules.flatMap((module) => {
@@ -276,8 +277,8 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         const kind = query.group === 'backlinks' ? 'marketLinks' : 'domainSnapshot'
         return {
           workspaceId: s.site,
-          canBuy: canManage && items.length > 0,
-          blocked: await blockedState(tx, s, canManage, supplierReady(s, kind, supplier)),
+          canBuy: canBuy && items.length > 0,
+          blocked: await blockedState(tx, s, canBuy, supplierReady(s, kind, supplier)),
           eurPerUsd: config?.dataforseo?.eurPerUsd ?? config?.eurPerUsd ?? null,
           items,
         }
@@ -313,7 +314,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
     status(actor: Principal, id: WorkspaceId, input: StatusQuery) {
       const query = StatusQuery.parse(input)
       return moduleQuery(query.group, db, actor, WorkspaceId.parse(id), DomainStatus, async (tx, s) => {
-        const { canManage } = await settings.preferences(tx, s)
+        const { canBuy } = await settings.preferences(tx, s)
         const day = today()
         const now = Date.now()
         const own = poolHost(query.domain) === poolHost(s.domain)
@@ -339,7 +340,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         const orders = new Map<string, domainProfile.Order>()
         for (const o of await domainProfile.orders(tx, s, query.domain))
           if (o.market_key === marketOf(o.module)) orders.set(o.module + ':' + (o.rival ?? ''), o)
-        const preview = await modulePreview(tx, s, query, day, canManage ? supplier : undefined)
+        const preview = await modulePreview(tx, s, query, day, canBuy ? supplier : undefined)
         const lines: { module: OverviewModule; rival: string | null }[] = [
           ...(query.group === 'backlinks' ? backlinkModules : keywordModules).map((module) => ({
             module,
@@ -407,13 +408,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
             orderId: mine?.id ?? null,
             chargedCents: ended ? (mine?.charged ?? null) : null,
             retryCents: ended && price ? price.maximumCents : null,
-            // Market purchases need the right to manage. Stopping ends before the send.
-            canCancel:
-              canManage &&
-              decided.state === 'running' &&
-              !!mine &&
-              mine.settled_at === null &&
-              mine.sent_at === null,
+            canCancel: canBuy && decided.state === 'running' && mine?.cancellable === true,
           }
         })
         if (query.group === 'keywords' && !comparison.domains.length)
@@ -439,16 +434,16 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
           workspaceId: s.site,
           domain: query.domain,
           group: query.group,
-          canBuy: canManage && modules.some((m) => m.price !== null),
+          canBuy: canBuy && modules.some((m) => m.price !== null),
           blocked: await blockedState(
             tx,
             s,
-            canManage,
+            canBuy,
             supplierReady(s, query.group === 'backlinks' ? 'marketLinks' : 'domainSnapshot', supplier),
           ),
           opened: await openedOf(tx, s, query.domain),
-          reuse: { modules: reused, savedCents: canManage ? saved : null },
-          dueCents: canManage ? due : null,
+          reuse: { modules: reused, savedCents: canBuy ? saved : null },
+          dueCents: canBuy ? due : null,
           running: modules.some((m) => m.state === 'running'),
           comparison,
           modules,

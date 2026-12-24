@@ -6,7 +6,7 @@ import { product } from './product.ts'
 import { periodPicker } from './period.ts'
 
 await test('backlinks start with a real check and keep website history, filters, details and exports', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, click, dialog, screens } = p
   const stores: string[] = []
   page.on('request', (request) => {
@@ -19,15 +19,10 @@ await test('backlinks start with a real check and keep website history, filters,
   await screens('backlinks-start')
 
   await page.goto(site.origin + '/#/tools?tool=links')
-  await page.getByRole('searchbox', { name: 'Domain oder URL' }).waitFor()
-  await screens('backlinks-tool')
-  const field = page.getByRole('searchbox', { name: 'Domain oder URL' })
-  await field.fill('unbekannt.example')
-  await field.press('Enter')
-  await visible('Kein Ergebnis für unbekannt.example')
+  // Any domain needs a supplier. The lists of the own websites need none.
+  await visible('Prüfungen sind hier noch nicht möglich')
   assert.equal(await page.getByText('radsport-verband.de', { exact: true }).count(), 0)
-  // Clearing the lookup returns to the choice of a website.
-  await field.fill('')
+  await screens('backlinks-tool')
   const owner = await featureClient(site, 'owner')
   const source = 'https://rosen.example/empfehlung'
   const first = {
@@ -76,10 +71,7 @@ await test('backlinks start with a real check and keep website history, filters,
   })
   await save('Zweite Auswahl')
 
-  const choice = page.getByRole('combobox', { name: 'Website auswählen', exact: true })
-  assert.equal(await choice.inputValue(), '')
-  await choice.selectOption(site.fixture.a)
-  await click('Backlinks öffnen')
+  await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.a + '&ansicht=bestand')
   await visible('Zweite Auswahl')
   await visible('Teilauszug')
   await visible('3 von 3 Links')
@@ -147,6 +139,7 @@ await test('backlinks start with a real check and keep website history, filters,
   assert.ok(text.includes(first.to))
   assert.equal(text.trim().split('\n').length, 2)
   await click('Filter löschen')
+  const field = page.getByRole('searchbox', { name: 'Domain oder URL' })
   await field.fill('garten.example/magazin/')
   await field.press('Enter')
   await visible('2 von 2 Links')

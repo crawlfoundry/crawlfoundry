@@ -16,6 +16,7 @@ import {
   foreignKey,
 } from 'drizzle-orm/pg-core'
 import type { WorkspaceId, OrganizationId } from '@crawlfoundry/contracts/access'
+import type { UpdateNotice } from '@crawlfoundry/contracts/update-notice'
 
 export const app = pgSchema('app')
 export const jobs = pgSchema('jobs')
@@ -148,6 +149,17 @@ export const installation = app.table(
     ),
   ],
 )
+export const updateNotice = app
+  .table(
+    'update_notice',
+    {
+      id: boolean().primaryKey().default(true),
+      epoch: uuid().notNull(),
+      value: jsonb().$type<UpdateNotice>().notNull(),
+    },
+    (t) => [check('single_update_notice', sql`${t.id}`)],
+  )
+  .enableRLS()
 export const systemEvents = app.table(
   'system_event',
   {
@@ -200,7 +212,9 @@ export const workspaces = app
       displayName: text('display_name'),
       market: text().notNull().default('DE'),
       language: text().notNull().default('de'),
-      pageLimit: integer('page_limit').notNull().default(25),
+      pageLimit: integer('page_limit').notNull().default(5000),
+      // Defaults of a new crawl besides the page limit (contracts CrawlDefaults).
+      crawl: jsonb().notNull().default({ rendering: 'auto', maxDepth: null, exclude: [] }),
       preferencesRevision: integer('preferences_revision').notNull().default(0),
       offline: boolean().notNull().default(false),
       revision: integer().notNull().default(0),
@@ -210,7 +224,11 @@ export const workspaces = app
       unique().on(t.organizationId, t.domain),
       check(
         'workspace_defaults',
-        sql`${t.market} ~ '^[A-Z]{2}$' and ${t.language} in ('de','en') and ${t.pageLimit} between 1 and 25 and ${t.preferencesRevision}>=0 and (${t.displayName} is null or length(${t.displayName}) between 1 and 100) and (not ${t.offline} or ${t.origin} is null)`,
+        sql`${t.market} ~ '^[A-Z]{2}$' and ${t.language} in ('de','en') and ${t.pageLimit} between 1 and 5000 and ${t.preferencesRevision}>=0 and (${t.displayName} is null or length(${t.displayName}) between 1 and 100) and (not ${t.offline} or ${t.origin} is null)`,
+      ),
+      check(
+        'workspace_crawl',
+        sql`jsonb_typeof(${t.crawl})='object' and octet_length(${t.crawl}::text)<=65536`,
       ),
       foreignKey({
         columns: [t.organizationId, t.customerId],
@@ -280,8 +298,11 @@ export const invitations = app
       permission: jsonb().notNull(),
       createdAt: millis('created_at').notNull(),
       expiresAt: millis('expires_at').notNull(),
+      // What the invited person may spend per month, 0 nothing.
+      spendCents: money('spend_cents'),
     },
     (t) => [
+      check('invitation_spending', sql`${t.spendCents}>=0`),
       unique('one_invite').on(t.organizationId, t.email),
       index('invitation_expiry').on(t.expiresAt),
       check(
@@ -461,6 +482,8 @@ export const accessRequests = app
       granted: jsonb(),
       approverSeenAt: millis('approver_seen_at'),
       requesterSeenAt: millis('requester_seen_at'),
+      // The wanted monthly amount of a spending request, null without a limit.
+      amountCents: integer('amount_cents'),
     },
     (t) => [
       foreignKey({
@@ -485,9 +508,13 @@ export const accessRequests = app
       index('access_request_org').on(t.organizationId, t.createdAt),
       check(
         'access_request_values',
-        sql`${t.kind} in ('site','customer','all') and ${t.level} in ('customer','read','edit','manage') and ${t.state} in ('open','approved','declined','expired','withdrawn') and (${t.reason} is null or (length(${t.reason}) between 1 and 280 and ${t.reason} !~ '[[:cntrl:]]')) and (${t.decisionReason} is null or (length(${t.decisionReason}) between 1 and 280 and ${t.decisionReason} !~ '[[:cntrl:]]'))`,
+        sql`${t.kind} in ('site','customer','all','spending') and ${t.level} in ('customer','read','edit','manage') and ${t.state} in ('open','approved','declined','expired','withdrawn') and (${t.reason} is null or (length(${t.reason}) between 1 and 280 and ${t.reason} !~ '[[:cntrl:]]')) and (${t.decisionReason} is null or (length(${t.decisionReason}) between 1 and 280 and ${t.decisionReason} !~ '[[:cntrl:]]'))`,
       ),
-      check('access_request_target', sql`(${t.kind}='all') = (${t.targetId} is null)`),
+      check('access_request_target', sql`(${t.kind} in ('all','spending')) = (${t.targetId} is null)`),
+      check(
+        'access_request_amount',
+        sql`${t.amountCents} is null or (${t.kind}='spending' and ${t.amountCents} between 1 and 2147483646)`,
+      ),
       check(
         'access_request_decided',
         sql`(${t.state} in ('approved','declined')) = (${t.decidedBy} is not null and ${t.decidedAt} is not null)`,

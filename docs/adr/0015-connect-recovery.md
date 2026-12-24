@@ -12,7 +12,7 @@ A cloud recovery may continue the **same ledger** for the same payer, supplier a
 
 Test credit, clones, lost sources, incomplete statements, changed bindings and gaps in the confirmed chain keep historical funds blocked. Resolve pending work on the original before taking a final backup. Upgrade an older source to the handoff-capable schema before planned recovery. A privileged operator must isolate any copies outside the controller's reach. A local database cannot attest to their absence.
 
-[Operator procedure](../bank-statements.md) · [Handoff](../../tests/db/connect-handoff.test.ts) · [Reconciliation](../../tests/db/connect-continuation.test.ts)
+[Operator procedure](../cloud-operator.md) · [Handoff](../../tests/db/connect-handoff.test.ts) · [Reconciliation](../../tests/db/connect-continuation.test.ts)
 
 ## Deutsch
 
@@ -24,7 +24,7 @@ Bei einer Wiederherstellung der Cloud darf nur **dasselbe Buch** desselben Zahle
 
 Testguthaben, Klone, verlorene Quellen, unvollständige Auszüge, abweichende Zuordnungen und Lücken in der bestätigten Kette bleiben gesperrt. Vor der letzten Sicherung offene Käufe am Original klären und ältere Quellen auf einen Stand mit Übergabe aktualisieren. Der Betreiber muss weitere Kopien außerhalb des Controllers selbst vom Betrieb trennen. Die lokale Datenbank kann deren Abwesenheit nicht belegen.
 
-[Betriebsanleitung](../de/kontoauszug.md) · [Übergabe](../../tests/db/connect-handoff.test.ts) · [Abgleich](../../tests/db/connect-continuation.test.ts)
+[Betriebsanleitung](../cloud-operator.md) · [Übergabe](../../tests/db/connect-handoff.test.ts) · [Abgleich](../../tests/db/connect-continuation.test.ts)
 
 ## References · Vergleich
 

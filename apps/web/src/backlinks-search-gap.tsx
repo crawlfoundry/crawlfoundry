@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { Button, DataTable, Loading, Notice, Panel, type Column } from '@crawlfoundry/ui'
 import type { Window } from '@crawlfoundry/contracts/analytics'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { useLinkExport, type LinkSource } from './backlinks-proof.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
 import {
@@ -34,21 +35,22 @@ function isGapSortColumn(value: string): value is SearchGapSortColumn {
 function useLatestSiteMarketLinks() {
   const { site, client } = usePage()
   const enabled = site.modules?.includes('backlinks') === true
+  const domain = marketDomain(site.domain)
   return useSiteQuery(
-    ['latest-market-links', site.domain],
+    ['latest-market-links', domain],
     async (signal) => {
-      const index = await client.browse({ kind: 'marketLinks', domain: site.domain, page: 1 }, signal)
+      const index = await client.browse({ kind: 'marketLinks', domain, page: 1 }, signal)
       if (
         index.workspaceId !== site.workspaceId ||
         index.items.some(
           (item) =>
             item.workspaceId !== site.workspaceId ||
             item.kind !== 'marketLinks' ||
-            item.snapshot?.domain !== site.domain,
+            item.snapshot?.domain !== domain,
         )
       )
         throw new RequestError('proxy')
-      const best = pickLatestMarketLinks(index.items, site.domain)
+      const best = pickLatestMarketLinks(index.items, domain)
       if (!best) return null
       const doc = await client.document('marketLinks', best.id, signal)
       if (
@@ -56,7 +58,7 @@ function useLatestSiteMarketLinks() {
         doc.id !== best.id ||
         doc.kind !== 'marketLinks' ||
         doc.body.kind !== 'marketLinks' ||
-        doc.body.domain !== site.domain
+        doc.body.domain !== domain
       )
         throw new RequestError('proxy')
       return { list: doc.body, checks: linkChecks(doc) }
@@ -227,7 +229,7 @@ export function BacklinksSearchGap() {
   if (searchPages.status === 'missing') return <Notice icon="search" title={t('blGapNoSearch')} />
 
   const inventories = local && market ? [local, market.list] : [source.list]
-  const rows = searchGapRows(searchPages.pages, inventories, site.domain)
+  const rows = searchGapRows(searchPages.pages, inventories, marketDomain(site.domain))
   return (
     <SearchGapTable
       key={JSON.stringify([site.workspaceId, search.zeit ?? '30'])}

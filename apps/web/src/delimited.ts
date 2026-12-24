@@ -93,7 +93,10 @@ export function csvCell(value: string | number | null) {
   return '"' + safe.replaceAll('"', '""') + '"'
 }
 export function downloadText(name: string, text: string, type = 'text/plain;charset=utf-8') {
-  const url = URL.createObjectURL(new Blob([text], { type }))
+  downloadBlob(name, new Blob([text], { type }))
+}
+export function downloadBlob(name: string, file: Blob) {
+  const url = URL.createObjectURL(file)
   const a = document.createElement('a')
   a.href = url
   a.download = name

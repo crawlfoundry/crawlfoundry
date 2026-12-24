@@ -1,12 +1,14 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import type { MarketSupplier } from './market-supplier.ts'
+import { ProviderError } from '../fault.ts'
 import { transportFor, type Transport } from './provider-http.ts'
 import { validNative } from './dataforseo-config.ts'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { units } from '../amount.ts'
 import { free, invoiceJson, taskId } from './dataforseo-protocol.ts'
 import { reportKind } from '@crawlfoundry/contracts/market-reports'
+import { isLinkLogin, relayAccount, type Order } from '../connect-relay/account.ts'
 import {
   apiRoot,
   discoveryProducts,
@@ -40,10 +42,10 @@ const reply = z.object({ ...free, tasks: z.tuple([z.object({ ...free, result: z.
 // is below the maximum. rates: the supplier rate card differs from the catalogue.
 // tariff: the operator did not enable the area. account: the supplier refuses the
 // login or suspended the account. busy: the check stayed throttled or unanswered.
-export type Refusal = 'balance' | 'rates' | 'tariff' | 'account' | 'busy'
+export type Refusal = 'balance' | 'rates' | 'tariff' | 'account' | 'busy' | 'declined'
 
 // Inspect only the subscribed product. Optional paid modifiers are never requested.
-// No account details or balance are returned, logged or cached.
+// No account details or balance are returned, logged or cached here.
 function covers(raw: string, kind: ProductKey, maximumUsd: string): Refusal | null {
   const { money, price } = reply.parse(invoiceJson(raw)).tasks[0].result[0]
   const { metadata, baseUsd, rowUsd } = products[kind]
@@ -72,16 +74,23 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string): Refusal | nu
 
 // Status codes of the supplier, at the top or on the task. 20000 is success.
 // Payment codes end the order as a short balance, login and suspension codes as
-// a refused account. Every other code, such as the rate limit 40202, a parallel
-// limit or an outage, counts as a busy check that is tried again.
+// a refused account. Every other code counts as a busy check that is tried again.
+// The rate limit 40202 and the parallel limit 40209 only say that we asked too fast.
 const statuses = z
   .object({
     status_code: z.int(),
     tasks: z.array(z.object({ status_code: z.int() }).loose()).nullish(),
   })
   .loose()
-function statusOf(raw: string): 'ok' | 'throttled' | Refusal {
-  const value = statuses.safeParse(JSON.parse(raw) as unknown).data
+function statusOf(raw: string): 'ok' | 'throttled' | 'limited' | Refusal {
+  let body: unknown
+  try {
+    body = JSON.parse(raw)
+  } catch {
+    // An error page of a gateway says nothing about the tariff.
+    return 'throttled'
+  }
+  const value = statuses.safeParse(body).data
   // An answer without a status is unreadable, asking again would not help.
   if (!value) return 'busy'
   const codes = [value.status_code, ...(value.tasks ?? []).map((t) => t.status_code)]
@@ -89,7 +98,7 @@ function statusOf(raw: string): 'ok' | 'throttled' | Refusal {
   if (failed === undefined) return 'ok'
   if (failed === 40200 || failed === 40210) return 'balance'
   if (failed === 40201 || (failed >= 40100 && failed < 40200)) return 'account'
-  return 'throttled'
+  return failed === 40202 || failed === 40209 ? 'limited' : 'throttled'
 }
 
 // The supplier allows six account checks per minute and login. A burst of
@@ -111,6 +120,64 @@ async function slot(key: string) {
       return
     }
     await accountPace.sleep(Math.max(50, (times[0] ?? now) + 60000 - now + 50))
+  }
+}
+
+// The header shows what is left on the account. The supplier allows six checks per
+// minute and purchases pace themselves to five, so this read neither waits for a
+// slot nor takes one. During a full minute it gives way to them. Callers remember
+// the amount and ask at most every few minutes. Nothing else leaves this function.
+const balanceReply = z.object({
+  ...free,
+  tasks: z.tuple([z.object({ ...free, result: z.tuple([account.pick({ money: true })]) })]),
+})
+export const later = Symbol('later')
+export async function accountBalance(
+  settings: Credentials,
+  override?: Transport,
+): Promise<string | typeof later> {
+  const times = recent.get(createHash('sha256').update(settings.login).digest('hex')) ?? []
+  const lately = times.filter((t) => t > Date.now() - 60000)
+  if (lately.length >= accountPace.perMinute) return later
+  const authorization =
+    'Basic ' + Buffer.from(settings.login + ':' + settings.password).toString('base64')
+  const raw = await transportFor(() => Promise.resolve(true))(override)({
+    method: 'GET',
+    url: apiRoot + 'appendix/user_data',
+    headers: { authorization },
+  })
+  return balanceReply.parse(invoiceJson(raw)).tasks[0].result[0].money.balance
+}
+
+// A Live answer is billed even if we stop listening, and it cannot be fetched again.
+// 35 seconds is what our own leases of 90 leave for it (keyword-worker, dataforseo-market).
+// A paired installation may give up before its hub and then reads the stored answer
+// through status. Everything free or repeatable keeps the short default.
+const liveTimeout = 35000
+
+// The AI tools have no price per row to compare, so their check covers the login and
+// the prepaid balance. Their prices are fixed ceilings. Asked once per run of a check.
+export async function accountFunds(
+  settings: Credentials,
+  maximumUsd: string,
+  override?: Transport,
+): Promise<Refusal | null> {
+  const authorization =
+    'Basic ' + Buffer.from(settings.login + ':' + settings.password).toString('base64')
+  try {
+    if (!override) await slot(createHash('sha256').update(settings.login).digest('hex'))
+    const raw = await transportFor(() => Promise.resolve(true))(override)({
+      method: 'GET',
+      url: apiRoot + 'appendix/user_data',
+      headers: { authorization },
+    })
+    const status = statusOf(raw)
+    if (status === 'throttled' || status === 'limited') return 'busy'
+    if (status !== 'ok') return status
+    const { balance } = balanceReply.parse(invoiceJson(raw)).tasks[0].result[0].money
+    return units(balance) < units(DecimalAmount.parse(maximumUsd)) ? 'balance' : null
+  } catch {
+    return 'busy'
   }
 }
 
@@ -156,25 +223,36 @@ export async function coversLiveSearch(
 
 // Only a successful preflight can create a single-use paid transport.
 // Reconciliation receives a different capability with no purchase endpoint.
-export function dataAccount(config: MarketSupplier, override?: Transport) {
+export type DataAccount = Pick<
+  ReturnType<typeof authorizedAccount>,
+  'prepare' | 'review' | 'limited' | 'repeats'
+> & { for: (order?: Order) => DataAccount }
+export function dataAccount(config: MarketSupplier, override?: Transport): DataAccount {
   const settings = config.dataforseo
   if (!settings || !validNative(config)) throw new Error('Invalid direct account')
   // A module needs the operator's tariff for its parent market kind.
-  return authorizedAccount(
-    settings,
-    (kind) => {
-      if (kind === 'domainSnapshot' || kind === 'marketLinks') return !!config[kind]
-      if (kind === 'metrics' || kind === 'serp' || kind === 'tracking') return settings.keywords
-      if (isDiscovery(kind)) return settings.keywords
-      return !!config[reportKind(kind)]
-    },
-    override,
-  )
+  const entitled = (kind: ProductKey) => {
+    if (kind === 'domainSnapshot' || kind === 'marketLinks') return !!config[kind]
+    if (kind === 'metrics' || kind === 'serp' || kind === 'tracking') return settings.keywords
+    if (isDiscovery(kind)) return settings.keywords
+    return !!config[reportKind(kind)]
+  }
+  return isLinkLogin(settings.login)
+    ? relayAccount(settings, entitled)
+    : authorizedAccount(settings, entitled, override)
 }
 
 type Credentials = Pick<NonNullable<MarketSupplier['dataforseo']>, 'login' | 'password'>
 export function hostedMetricsAccount(settings: Credentials, override?: Transport) {
   return authorizedAccount(settings, (kind) => kind === 'metrics', override)
+}
+// The Cloud account. Which of these products may be sold is decided in SQL.
+export function hostedKeywordAccount(settings: Credentials, override?: Transport) {
+  return authorizedAccount(
+    settings,
+    (kind) => kind === 'metrics' || kind === 'serp' || kind === 'tracking',
+    override,
+  )
 }
 export function connectMetricsAccount(settings: Credentials, override?: Transport) {
   const service = hostedMetricsAccount(settings, override)
@@ -192,8 +270,10 @@ function authorizedAccount(
   const pace = createHash('sha256').update(settings.login).digest('hex')
   const authorization =
     'Basic ' + Buffer.from(settings.login + ':' + settings.password).toString('base64')
-  const connect = (authorize: Authorize): Transport => {
-    const send = transportFor(authorize)(override)
+  // The last refused check only met the supplier's speed limit.
+  let limited = false
+  const connect = (authorize: Authorize, timeout?: number): Transport => {
+    const send = transportFor(authorize, timeout)(override)
     return (req) => send({ ...req, headers: { ...req.headers, authorization } })
   }
   async function prepare(
@@ -207,20 +287,23 @@ function authorizedAccount(
     // A check without an answer, such as a rate limit during a burst of parts,
     // waits and asks again. An ambiguous tariff or a short balance ends the order.
     let refusal: Refusal | null = 'busy'
+    limited = false
     for (let attempt = 0; attempt <= accountPace.retries.length; attempt++) {
       if (attempt > 0) await accountPace.sleep(accountPace.retries[attempt - 1] ?? 0)
       if (!override) await slot(pace)
       let raw: string
       try {
         raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
-      } catch {
+      } catch (error) {
         // Without the permission to look, such as after the day changed, stop.
         if (!(await canPreview())) return 'busy'
+        limited = error instanceof ProviderError && error.issue === 'quota'
         continue
       }
       try {
         const status = statusOf(raw)
-        if (status === 'throttled') continue
+        limited = status === 'limited'
+        if (status === 'throttled' || status === 'limited') continue
         if (status !== 'ok') return status
         refusal = covers(raw, kind, maximumUsd)
       } catch {
@@ -229,7 +312,7 @@ function authorizedAccount(
       break
     }
     if (refusal) return refusal
-    const submit = connect(authorize)
+    const submit = connect(authorize, product.path.endsWith('/live') ? liveTimeout : undefined)
     let used = false
     return async (request) => {
       if (used || request.method !== 'POST' || request.url !== apiRoot + product.path || !request.body)
@@ -253,5 +336,14 @@ function authorizedAccount(
       return read(request)
     }
   }
-  return { prepare, review }
+  const account = {
+    prepare,
+    review,
+    limited: () => limited,
+    // A second request would be a second purchase. Only a receipt tells.
+    repeats: false,
+    // This account knows its purchases by their own tags.
+    for: () => account as DataAccount,
+  }
+  return account
 }

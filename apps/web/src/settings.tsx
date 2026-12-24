@@ -1,20 +1,19 @@
 import { useEffect, useState } from 'react'
 import { canAdminister } from '@crawlfoundry/contracts/organization'
 import type { Settings as SettingsData } from '@crawlfoundry/contracts/settings'
-import { Button, PageHeader, Notice, Panel, type SymbolName } from '@crawlfoundry/ui'
+import { Button, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { AuditAlerts } from './audit-alerts.tsx'
-import { Account } from './account.tsx'
-import { Instance } from './instance.tsx'
 import { AgentConnections } from './agents-connections.tsx'
 import { ConnectionPanel } from './connections.tsx'
-import { usePage, type Search } from './context.ts'
+import { usePage, type Route, type Search } from './context.ts'
+import { OverviewAreasPanel } from './overview-hidden.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { ModuleSettings } from './module-settings.tsx'
 import { ReadersPanel } from './readers.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { CustomerSettings } from './site-settings-customer.tsx'
+import { SettingsFrame } from './site-settings-frame.tsx'
 import { TransferPanel } from './site-transfer.tsx'
-import { PreferencesPanel } from './site-settings-preferences.tsx'
+import { CrawlerPanel, PreferencesPanel } from './site-settings-preferences.tsx'
 import { slugApi } from './address-book.ts'
 import { SlugPanel } from './slug-dialog.tsx'
 import { AgentPermissions, WebsiteNotifications } from './site-settings-status.tsx'
@@ -46,53 +45,15 @@ function Selection() {
   )
 }
 
-type Section = NonNullable<Search['s']>
-type Link = { id: Section; icon: SymbolName }
-
-function Navigation({ current, prefs }: { current: Section; prefs?: SettingsData | undefined }) {
-  const { t, site, go, openSite, href } = usePage()
-  const main: Link[] = [
-    { id: 'general', icon: 'sliders' },
-    { id: 'notifications', icon: 'mail' },
-    { id: 'agents', icon: 'bot' },
-  ]
-  if (prefs?.canManage) main.push({ id: 'connections', icon: 'plug' })
-  main.push({ id: 'crawler', icon: 'audit' })
-  if (prefs?.owner) main.push({ id: 'access', icon: 'team' })
-  const more: Link[] = []
-  if (site.modules && (prefs?.owner || prefs?.operator)) more.push({ id: 'modules', icon: 'tools' })
-  more.push({ id: 'account', icon: 'user' })
-  if (prefs?.operator) more.push({ id: 'operator', icon: 'monitor' })
-  const item = ({ id, icon }: Link) => (
-    <Button
-      key={id}
-      variant="row"
-      icon={icon}
-      active={current === id}
-      aria-current={current === id ? 'page' : undefined}
-      href={
-        id === 'account' ? href('/konto') : href('/einstellungen', { s: id, site: site.workspaceId })
-      }
-      onClick={() => (id === 'account' ? go('/konto') : openSite(site, '/einstellungen', { s: id }))}
-    >
-      {t(id)}
-    </Button>
-  )
-  return (
-    <nav className="settings-nav" aria-label={t('ssSections')}>
-      {main.map(item)}
-      <hr />
-      {more.map(item)}
-    </nav>
-  )
-}
+const sections = ['general', 'crawler', 'connections', 'access', 'agents', 'notifications'] as const
+type Section = (typeof sections)[number]
 
 function SectionContent({
   current,
   prefs,
   refresh,
 }: {
-  current: Exclude<Section, 'account'>
+  current: Section
   prefs: SettingsData
   refresh: () => void
 }) {
@@ -121,7 +82,8 @@ function SectionContent({
         return (
           <>
             {pending}
-            <PreferencesPanel current={prefs} crawler={false} reload={refresh} />
+            <PreferencesPanel current={prefs} reload={refresh} />
+            <OverviewAreasPanel />
             {org && canAdminister(org) && prefs.canManage && !paused && <CustomerSettings org={org} />}
             <SlugPanel
               kind="workspace"
@@ -140,7 +102,7 @@ function SectionContent({
         return (
           <>
             {pending}
-            <PreferencesPanel current={prefs} crawler reload={refresh} />
+            <CrawlerPanel current={prefs} reload={refresh} />
             <AuditAlerts key={site.workspaceId} />
           </>
         )
@@ -154,10 +116,6 @@ function SectionContent({
             </>
           )
         break
-      case 'modules':
-        if (paused) return pending
-        if (site.modules && (prefs.owner || prefs.operator)) return <ModuleSettings />
-        break
       case 'access':
         if (prefs.owner)
           return (
@@ -169,45 +127,50 @@ function SectionContent({
             </>
           )
         break
-      case 'operator':
-        if (prefs.operator) return <Instance />
-        break
     }
   }
   return <Notice title={t('notAvailable')} description={t('wrongTarget')} />
 }
 
+// Entries that belong to the organization, the account or the operator moved out of
+// the website. Their old addresses open the new place without a history entry.
+function Moved({ to, search }: { to: Route; search: Search }) {
+  const { t, go } = usePage()
+  const { org, s } = search
+  useEffect(() => {
+    go(to, { ...(org && { org }), ...(s && { s }) }, true)
+  }, [go, to, org, s])
+  return <Loading label={t('loading')} />
+}
+
 export function Settings() {
-  const { site, t, search } = usePage()
+  const { site, search } = usePage()
   const current = search.s ?? 'general'
   const prefs = useSiteOptions()
   useEffect(() => {
     document.querySelector<HTMLElement>('main h1')?.focus({ preventScroll: true })
   }, [current])
-  if (current === 'account') return <Account />
+  const section = sections.find((id) => id === current)
+  if (!section) {
+    if (current === 'modules')
+      return <Moved to="/org/einstellungen" search={{ org: site.organizationId, s: current }} />
+    if (current === 'operator') return <Moved to="/betreiber" search={{}} />
+    return <Moved to="/konto" search={current === 'security' ? { s: current } : {}} />
+  }
   return (
-    <div className="stack site-settings">
-      <PageHeader title={t('settings')} />
-      <div className="settings-layout">
-        <Navigation
-          current={current}
-          prefs={!prefs.isError && prefs.data?.workspaceId === site.workspaceId ? prefs.data : undefined}
-        />
-        <div className="stack site-settings-main">
-          <ResultPanel query={prefs}>
-            {(data) => (
-              <SectionContent
-                key={current}
-                current={current}
-                prefs={data}
-                refresh={() => {
-                  prefs.refetch().catch(() => undefined)
-                }}
-              />
-            )}
-          </ResultPanel>
-        </div>
-      </div>
-    </div>
+    <SettingsFrame point={{ path: '/einstellungen', section }}>
+      <ResultPanel query={prefs}>
+        {(data) => (
+          <SectionContent
+            key={section}
+            current={section}
+            prefs={data}
+            refresh={() => {
+              prefs.refetch().catch(() => undefined)
+            }}
+          />
+        )}
+      </ResultPanel>
+    </SettingsFrame>
   )
 }

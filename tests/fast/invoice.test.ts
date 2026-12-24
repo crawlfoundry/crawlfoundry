@@ -91,6 +91,45 @@ await test('an external ID alone cannot turn the held maximum or a token estimat
   }
 })
 
+await test('Discovery gaps count only unverified local amounts per reference, including sub-cent EUR', () => {
+  const local = { ...order, source: 'discovery', usd: null, operator: null }
+  const gap = { provider: row.provider, hash: null, usd: null }
+  const { orders, matched } = compareInvoice(invoice, {
+    wallet: true,
+    orders: [
+      {
+        ...local,
+        lines: [
+          { ...task, eur: '0.012' },
+          { ...gap, eur: '0.0000000001' },
+          { ...gap, hash: hash(randomUUID()), eur: '0.0010000002' },
+          { ...gap, eur: '0.0000000000' },
+          { ...gap, eur: null },
+        ],
+      },
+      { ...local, ref: hash(randomUUID()), lines: [{ ...gap, eur: '0' }] },
+      { ...order, ref: hash(randomUUID()), lines: [gap] },
+      { ...local, ref: hash(randomUUID()), lines: [{ ...task, hash: hash(randomUUID()) }] },
+    ],
+  })
+  assert.equal(matched, false)
+  assert.deepEqual(orders[0]?.discoveryUnverified, {
+    withCost: 2,
+    zeroCost: 1,
+    unknownCost: 1,
+    knownEur: '0.0010000003',
+  })
+  assert.equal(orders[0]?.internalUsd, null)
+  assert.equal(orders[0]?.invoicedUsd, null)
+  assert.deepEqual(orders[1]?.discoveryUnverified, {
+    withCost: 0,
+    zeroCost: 1,
+    unknownCost: 0,
+    knownEur: '0',
+  })
+  assert.ok(orders.slice(2).every((o) => !('discoveryUnverified' in o)))
+})
+
 await test('a settled local batch is checked at its settled total, never at the POST ticket list price', () => {
   const second = { provider: row.provider, externalId: randomUUID(), amountUsd: '0.00105' }
   const first = { ...second, externalId: row.externalId, amountUsd: '0.00465' }
@@ -115,7 +154,7 @@ await test('a settled local batch is checked at its settled total, never at the 
   )
 })
 
-await test('agent receipts check per-call operator cents plus the original cloud or Connect charge and return', () => {
+await test('agent receipts distinguish supplier costs from Cloud, Connect and own-account charges', () => {
   const item = { provider: 'openrouter', externalId: 'provider-call', amountUsd: '0.1' }
   const bill = { ...invoice, totalUsd: item.amountUsd, items: [item] }
   for (const [channel, markup] of [
@@ -152,6 +191,45 @@ await test('agent receipts check per-call operator cents plus the original cloud
     assert.deepEqual(issues(bill, [{ ...run, charged: 9, captured: 9, released: 21 }]), ['wallet'])
     assert.deepEqual(issues(bill, [{ ...run, released: 0 }]), ['reservation'])
     assert.deepEqual(issues(bill, [{ ...run, lines: [{ ...call, operator: 11 }] }]), ['conversion'])
+    if (channel !== 'cloud') continue
+    const undelivered = {
+      ...run,
+      agent: { type: 'instruction', cents: 0 },
+      charged: 0,
+      captured: 0,
+      released: 30,
+    }
+    assert.deepEqual(issues(bill, [undelivered]), [])
+    assert.deepEqual(issues(bill, [{ ...run, agent: undelivered.agent }]), ['wallet'])
+    assert.deepEqual(issues(bill, [{ ...undelivered, agent: { type: 'instruction', cents: markup } }]), [
+      'wallet',
+    ])
+    assert.deepEqual(issues(bill, [{ ...undelivered, agent: { type: 'instruction', cents: null } }]), [
+      'receipt',
+    ])
+    const direct = {
+      ...undelivered,
+      agent: { type: 'direct' },
+      reserved: 0,
+      released: 0,
+      charged: 10,
+      lines: [{ ...call, channel: 'selfhost' }],
+    }
+    assert.deepEqual(issues(bill, [direct]), [])
+    assert.deepEqual(
+      issues(bill, [{ ...direct, lines: [{ ...call, channel: 'selfhost', maximum: 9 }] }]),
+      ['ceiling'],
+    )
+    assert.deepEqual(
+      issues(bill, [{ ...direct, lines: [{ ...call, channel: 'selfhost', hash: null }] }]),
+      ['unknown', 'missing_receipt'],
+    )
+    assert.deepEqual(issues(bill, [{ ...direct, charged: 9 }]), ['conversion'])
+    assert.deepEqual(issues(bill, [{ ...direct, reserved: 10, captured: 10 }]), [
+      'reservation',
+      'wallet',
+    ])
+    assert.deepEqual(issues(bill, [{ ...direct, lines: null }]), ['unknown', 'missing_receipt'])
   }
 })
 
@@ -191,4 +269,102 @@ await test('operator reads one bounded original locally and sends only the selec
     assert.throws(() => checkInvoice(args, read))
   }
   assert.equal(reads, 2)
+})
+
+await test('direct backlink invoices use delivered rows and the accepted price before EUR rounding', () => {
+  const page = { index: 481444, received: 99, valid: 98 }
+  const terms = { requested: 100, priceVersion: 4, state: 'complete', rowUsd: '0.000036' }
+  const check = (amountUsd: string, counts: typeof page | null = page, rowUsd = terms.rowUsd) => {
+    const item = { ...row, amountUsd, baseFeeUsd: '0.024' }
+    const file = Invoice.parse({ ...invoice, totalUsd: amountUsd, items: [item] })
+    const line = {
+      ...task,
+      usd: amountUsd,
+      base: item.baseFeeUsd,
+      backlinks: { ...terms, rowUsd, counts },
+    }
+    const paid = { ...order, source: 'market', operator: 3, exposure: 3, usd: amountUsd, lines: [line] }
+    return compareInvoice(file, { wallet: true, orders: [paid] })
+  }
+  const full = check('0.0276', { ...page, received: 100 })
+  assert.equal(full.matched, true)
+  assert.deepEqual(full.orders[0]?.backlinkRows, {
+    ...terms,
+    ...page,
+    received: 100,
+    discarded: 2,
+    expectedUsd: '0.0276',
+  })
+  assert.equal(check('0.027564').matched, true)
+  for (const recordedUsd of ['0.0276', '0.027564000000000001']) {
+    const result = check(recordedUsd)
+    assert.equal(result.matched, false)
+    assert.deepEqual(result.findings, [
+      { order: order.ref, issue: 'row_amount', expectedUsd: '0.027564', recordedUsd },
+    ])
+    assert.partialDeepStrictEqual(result.orders[0], {
+      internalUsd: recordedUsd,
+      invoicedUsd: recordedUsd,
+      operatorCents: 3,
+      walletCapturedCents: 0,
+      backlinkRows: { ...terms, ...page, discarded: 1, expectedUsd: '0.027564' },
+    })
+  }
+  const empty = { index: 0, received: 0, valid: 0 }
+  assert.equal(check('0.024', empty).matched, true)
+  assert.equal(check('0.0276', empty).findings[0]?.issue, 'row_amount')
+  assert.equal(check('0.02697', page, '0.00003').matched, true)
+  assert.equal(check('0.0276', { ...page, received: 101 }).findings[0]?.issue, 'receipt')
+  const legacy = check('0.0276', null)
+  assert.equal(legacy.matched, true)
+  assert.deepEqual(legacy.orders[0]?.backlinkRows, {
+    ...terms,
+    index: null,
+    received: null,
+    valid: null,
+    discarded: null,
+    expectedUsd: null,
+  })
+})
+
+await test('a link pays delivered answers once, rounded once, and an open answer stays open', () => {
+  const grant = randomUUID()
+  const second = { ...row, externalId: randomUUID() }
+  const file = Invoice.parse({
+    ...scope,
+    grant,
+    currency: 'USD',
+    totalUsd: '0.02592',
+    items: [row, second],
+  })
+  const sale = {
+    ...order,
+    source: 'connect',
+    // 0.02592 USD at 0.95 with our margin are 3.45 cents.
+    maximum: 5,
+    charged: 4,
+    usd: '0.02592',
+    sold: '0.02592',
+    operator: 3,
+    exposure: 5,
+    reserved: 5,
+    captured: 4,
+    released: 1,
+    lines: [task, { ...task, hash: hash(second.externalId) }],
+  }
+  const check = (changed: object) =>
+    compareInvoice(file, { grant, wallet: true, orders: [{ ...sale, ...changed }] }).findings.map(
+      (f) => f.issue,
+    )
+  assert.deepEqual(check({}), [])
+  assert.deepEqual(check({ sold: row.amountUsd }), ['conversion'], 'an answer without a price')
+  assert.deepEqual(check({ lines: [task] }), ['order_total', 'missing_receipt'])
+  const open = { hash: null, provider: row.provider, usd: null, base: null }
+  assert.deepEqual(
+    check({ pending: true, usd: null, lines: [task, open] }),
+    ['pending', 'unknown', 'unknown', 'missing_receipt'],
+    'the invoice line without a match stays visible',
+  )
+  const connections = [{ grant, label: 'Agentur' }]
+  assert.deepEqual(compareInvoice(invoice, { ...snapshot, connections }).connections, connections)
 })

@@ -120,13 +120,17 @@ await test('death with an accepted effect, takeover, old worker return and exact
       ],
     )
     assert.deepEqual(
-      (await t.admin.query('SELECT reserved,consumed FROM billing.counter ORDER BY consumed')).rows,
+      (
+        await t.admin.query(`SELECT b.kind,b.unit,b.period,c.reserved,c.consumed
+          FROM billing.counter c JOIN billing.budget b ON b.id=c.budget ORDER BY b.kind,b.unit,b.period`)
+      ).rows,
       [
-        { reserved: 0, consumed: 0 },
-        { reserved: 0, consumed: 3 },
-        { reserved: 0, consumed: 80 },
-        // The organization's default monthly limit counts the same charge.
-        { reserved: 0, consumed: 80 },
+        { kind: 'installation', unit: 'jobs', period: 'parallel', reserved: 0, consumed: 0 },
+        // The allowance of the person and the default monthly limit count the same charge.
+        { kind: 'member', unit: 'cents', period: 'monthly', reserved: 0, consumed: 80 },
+        { kind: 'organization', unit: 'cents', period: 'daily', reserved: 0, consumed: 80 },
+        { kind: 'organization', unit: 'cents', period: 'monthly', reserved: 0, consumed: 80 },
+        { kind: 'workspace', unit: 'pages', period: 'lifetime', reserved: 0, consumed: 3 },
       ],
     )
     assert.equal((await t.admin.query('SELECT id FROM data.audit')).rowCount, 1)
@@ -208,9 +212,16 @@ await test('hard stop after business commit before queue acknowledgement, actual
   const worker = await t.worker()
   try {
     let [job] = await worker.queue.fetch(queueName, { includeMetadata: true })
+    assert.equal(job, undefined)
+    // Only the start moves back. pg-boss itself finds the overdue delivery and offers it again.
+    const overdue = await t.admin.query(
+      "UPDATE pgboss.job SET started_on=started_on-interval '10 seconds' WHERE id=$1 AND state='active' RETURNING expire_seconds",
+      [delivery],
+    )
+    assert.deepEqual(overdue.rows, [{ expire_seconds: 10 }])
     const timeout = Date.now() + 30000
     while (!job && Date.now() < timeout) {
-      await delay(500)
+      await delay(100)
       ;[job] = await worker.queue.fetch(queueName, { includeMetadata: true })
     }
     assert.ok(job)

@@ -4,12 +4,17 @@ import { seed } from '@crawlfoundry/database/testing'
 import { openDatabase } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
 import { disposablePostgres } from '../tools/postgres.ts'
+import { sharedPostgres } from '../tools/shared-postgres.ts'
 import type { StartInput } from '@crawlfoundry/contracts/audit'
 export const standard = { mode: 'sample', pageLimit: 25 } satisfies StartInput
 export const euro = { maximum: 100, priceVersion: 1 }
 
-export async function setup(options: NonNullable<Parameters<typeof seed>[2]> = {}) {
-  const pg = await disposablePostgres()
+// Tests that change roles need their own server. All others share one.
+export async function setup(
+  options: NonNullable<Parameters<typeof seed>[2]> = {},
+  server: { own?: boolean } = {},
+) {
+  const pg = await (server.own ? disposablePostgres() : sharedPostgres())
   try {
     const { urls, epoch, name } = await testDatabase(pg)
     const fixture = await seed(urls.migrate, epoch, options)

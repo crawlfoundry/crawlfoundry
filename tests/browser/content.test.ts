@@ -9,7 +9,7 @@ import { standard } from '../setup.ts'
 import { product } from './product.ts'
 
 await test('content starts with the first audit and keeps private text separate from the selected audit and its evidence', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, visible, screens, dialog } = p
   const { a, owner } = site.fixture
   const inventory = site.origin + '/#/content?site=' + a
@@ -43,7 +43,7 @@ await test('content starts with the first audit and keeps private text separate 
   } finally {
     await worker.close()
   }
-  await page.reload()
+  await page.goto(page.url())
   await page.getByRole('button', { name: '/garten/', exact: true }).waitFor()
   assert.equal(await page.locator('main .empty-state').count(), 0)
   await page.route('**/audits/*/urls?*', (route) => route.abort(), { times: 1 })

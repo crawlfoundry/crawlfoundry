@@ -16,7 +16,7 @@ import { dirname, join, resolve } from 'node:path'
 import { Readable } from 'node:stream'
 import { test, type TestContext } from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { buildSync } from 'esbuild'
+import { operatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
 import { connectionKey } from '@crawlfoundry/core'
 import { agentKey } from '@crawlfoundry/core/provider-settings'
 import { makeKey, seal, unlock } from '../../deploy/archive.ts'
@@ -25,6 +25,7 @@ import type * as Config from '../../deploy/config.ts'
 import type * as Control from '../../deploy/control.ts'
 import { derivedProviderKey } from '../../deploy/mail.ts'
 import { sellerDocuments, sellerTerms } from '../agent-contract.ts'
+import { installerPackage, runInstaller } from './run-installer.ts'
 
 function temporary(t: TestContext) {
   const stage = resolve('.agent-work/staging')
@@ -38,6 +39,7 @@ function temporary(t: TestContext) {
   return root
 }
 
+const packageInstaller = installerPackage('cf', 'config', 'control')
 // Bundle the real CLI with the process boundary replaced. No Docker daemon or network.
 function controller(t: TestContext) {
   const root = temporary(t)
@@ -110,7 +112,7 @@ function controller(t: TestContext) {
   writeFileSync(
     mock,
     `
-    import { appendFileSync } from 'node:fs'
+    import { appendFileSync, existsSync, readFileSync } from 'node:fs'
     import { join } from 'node:path'
     export function spawn() { throw new Error('Unexpected spawn') }
     let paused = false
@@ -130,14 +132,24 @@ function controller(t: TestContext) {
       if (args[0] === 'version') return ok('linux/amd64')
       if (args[0] === 'run') {
         const { action } = JSON.parse(options.input)
+        const probe = join(import.meta.dirname, 'probe')
+        if (action === 'status' && JSON.parse(options.input).recovery && existsSync(probe)) {
+          appendFileSync(trace, options.input+'\\n')
+          return ok(readFileSync(probe, 'utf8'))
+        }
+        const failure = join(import.meta.dirname, 'failure')
+        if (action === 'continue-connect-book' && existsSync(failure))
+          return JSON.parse(readFileSync(failure, 'utf8'))
         if (action === 'approve-agent-seller') return ok(JSON.stringify({ status: 'approved' }))
         if (action === 'revoke-agent-seller') return ok(JSON.stringify({ revoked: true }))
         if (action === 'check-statement') {
           appendFileSync(trace, options.input+'\\n')
           return ok(JSON.stringify({ known:true,wallet:true,openHolds:0,debtCents:0,entries:[] }))
         }
-        if (['record-payment','approve-cloud-funding','credit-cloud-payment','revoke-cloud-funding','continue-connect-book'].includes(action)) {
+        if (['record-payment','approve-cloud-funding','credit-cloud-payment','credit-connect-payment','revoke-cloud-funding','continue-connect-book'].includes(action)) {
           appendFileSync(trace, options.input+'\\n')
+          if (action === 'credit-connect-payment' && JSON.parse(options.input).entry.bookedAtMs === 2)
+            return ok(JSON.stringify({ status:'reconciliation_required' }))
           return ok(JSON.stringify({ status:'recorded' }))
         }
         if (action === 'drain') {
@@ -159,28 +171,18 @@ function controller(t: TestContext) {
     }
   `,
   )
-  buildSync({
-    entryPoints: ['deploy/cf.ts', 'deploy/control.ts', 'deploy/config.ts'],
-    platform: 'node',
-    bundle: true,
-    target: 'node24',
-    format: 'esm',
-    outdir: root,
-    outExtension: { '.js': '.mjs' },
-    alias: { 'node:child_process': mock },
-  })
-  function invoke(args: string[], input?: string, status = 0, fail = false) {
+  packageInstaller(root, { 'node:child_process': mock })
+  async function invoke(args: string[], input?: string, status = 0, fail = false) {
     writeFileSync(trace, '')
-    const result = spawnSync(process.execPath, [cli, ...args, '--home', home], {
+    const result = await runInstaller(cli, [...args, '--home', home], {
       env: { ...process.env, FAIL_AGENT: fail ? '1' : '', CF_AGENT_KEY_MODE: 'shared' },
-      encoding: 'utf8',
       input,
     })
     assert.equal(result.status, status, result.stderr)
     return { trace: readFileSync(trace, 'utf8'), stdout: result.stdout, stderr: result.stderr }
   }
-  function run(args: string[], status = 0, fail = false) {
-    return invoke(args, undefined, status, fail).trace
+  async function run(args: string[], status = 0, fail = false) {
+    return (await invoke(args, undefined, status, fail)).trace
   }
   async function bootstrap() {
     const config = (await import(pathToFileURL(join(root, 'config.mjs')).href)) as typeof Config
@@ -189,23 +191,94 @@ function controller(t: TestContext) {
     control.firstDatabase(config.open(home))
     return readFileSync(trace, 'utf8')
   }
-  return { root, home, file, instance, templates, previous, secrets, signing, run, invoke, bootstrap }
+  return {
+    root,
+    home,
+    cli,
+    file,
+    instance,
+    templates,
+    previous,
+    secrets,
+    signing,
+    run,
+    invoke,
+    bootstrap,
+  }
 }
 
+await test('check-recovery reads one source status and never treats missing evidence as clear', async (t) => {
+  const { root, file, instance, previous, invoke, run } = controller(t)
+  const cmd = ['check-recovery']
+  const state = {
+    installed: true,
+    paused: false,
+    schema: 1,
+    recovery: 'ok',
+    pending: 1,
+    reserved: '0',
+    connect: { pending: 0 },
+    private: 'sensitive',
+  }
+  const probe = async (patch: object, status: number) => {
+    writeFileSync(join(root, 'probe'), JSON.stringify({ ...state, ...patch }))
+    const result = await invoke(cmd, undefined, status)
+    assert.equal(result.stderr, '')
+    assert.doesNotMatch(result.stdout, /private|sensitive|owner@demo/u)
+    const calls = result.trace.split('\n').filter((s) => s.startsWith('{'))
+    assert.deepEqual(
+      calls.map((s): unknown => JSON.parse(s)),
+      [{ action: 'status', recovery: true }],
+    )
+    return JSON.parse(result.stdout) as Record<string, unknown>
+  }
+  assert.equal((await probe({}, 0)).status, 'clear')
+  const agent = await probe({ recovery: 'agent' }, 2)
+  assert.equal(agent.status, 'blocked')
+  assert.equal(agent.reason, 'agent')
+  assert.match(String(agent.next), /agent-receipts/u)
+  const sale = await probe({ recovery: 'connect', connect: { pending: 1 } }, 2)
+  assert.equal(sale.reason, 'connect')
+  assert.match(String(sale.next), /check-invoice --grant/u)
+  for (const patch of [
+    { recovery: undefined },
+    { recovery: 'sensitive' },
+    { connect: undefined },
+    { connect: { pending: 1 } },
+    { reserved: '1' },
+    { schema: 2 },
+    { paused: true },
+  ])
+    assert.equal((await probe(patch, 2)).status, 'unknown')
+  writeFileSync(join(root, 'probe'), 'sensitive')
+  const unreadable = await invoke(cmd, undefined, 2)
+  assert.match(unreadable.stdout, /"status":"unknown"/u)
+  assert.doesNotMatch(unreadable.stdout + unreadable.stderr, /sensitive/u)
+  assert.equal(await run([...cmd, '--confirm'], 1), '')
+  writeFileSync(file, JSON.stringify({ ...instance, version: previous }))
+  const stale = await invoke(cmd, undefined, 2)
+  assert.match(stale.stdout, /"status":"unknown"/u)
+  assert.doesNotMatch(stale.trace, /src\/operator/u)
+})
+
 await test('repository inspection refuses launch flags and never provisions an older provider key', async (t) => {
-  const { root, home, secrets, run, invoke } = controller(t)
+  const { root, home, cli, secrets, run } = controller(t)
   const check = ['repository-check']
-  assert.match(invoke(['--help']).stdout, /repository-check --home DIR/)
+  // The one start as a program of its own. All other commands run in this process, where
+  // nobody would notice that the program does not end.
+  const help = spawnSync(process.execPath, [cli, '--help'], { encoding: 'utf8', timeout: 30000 })
+  assert.equal(help.status, 0, help.stderr)
+  assert.match(help.stdout, /repository-check --home DIR/)
   for (const flag of ['--confirm', '--offline', '--disable', '--automatic'])
-    assert.equal(run([...check, flag], 1), '')
+    assert.equal(await run([...check, flag], 1), '')
   for (const args of [
     ['repository-start'],
     ['repository-start', '--confirm', '--offline'],
     ['repository-stop', '--confirm'],
     ['repository-stop', '--disable'],
   ])
-    assert.equal(run(args, 1), '')
-  assert.doesNotMatch(run(check, 1), /compose|version|run|pull|exec/)
+    assert.equal(await run(args, 1), '')
+  assert.doesNotMatch(await run(check, 1), /compose|version|run|pull|exec/)
   const config = (await import(pathToFileURL(join(root, 'config.mjs')).href)) as typeof Config
   const installation = {
     ...config.open(home),
@@ -234,26 +307,26 @@ await test('an unresolved repository session prevents reconfiguration and update
     ['update', '--archive', join(root, 'unused.archive')],
     ['apply-channel', '--source', root, '--sequence', '1', '--confirm'],
   ]) {
-    const calls = run(args, 1)
+    const calls = await run(args, 1)
     assert.doesNotMatch(calls, /compose --project| pull | build | run | exec | up | stop /)
   }
   assert.equal(control.automaticUpdateReady(config.open(home)), false)
   assert.equal(readFileSync(journal, 'utf8'), '{}')
 })
 
-await test('full shutdown remains available while restored or retired apps cannot resume', (t) => {
+await test('full shutdown remains available while restored or retired apps cannot resume', async (t) => {
   const { home, run } = controller(t)
-  run(['agent-isolate', '--confirm'])
+  await run(['agent-isolate', '--confirm'])
   for (const marker of ['restored.json', 'retired']) {
     writeFileSync(join(home, marker), '{}')
-    assert.doesNotMatch(run(['agent-stop'], 1), /compose --project| up | stop /)
-    const calls = run(['stop'])
+    assert.doesNotMatch(await run(['agent-stop'], 1), /compose --project| up | stop /)
+    const calls = await run(['stop'])
     assert.match(calls, /--profile agent stop --timeout 45 agent/)
     assert.doesNotMatch(calls, / up | run | start /)
   }
 })
 
-await test('the packaged CLI confirms the three seller documents and keeps the response private', (t) => {
+await test('the packaged CLI confirms the three seller documents and keeps the response private', async (t) => {
   const { instance, invoke } = controller(t)
   const scope = sellerTerms(instance.epoch, randomUUID(), randomUUID(), randomUUID())
   using files = sellerDocuments(scope)
@@ -271,20 +344,20 @@ await test('the packaged CLI confirms the three seller documents and keeps the r
     ...files.receipt.flatMap((file) => ['--receipt', file]),
   ]
   const input = JSON.stringify(scope)
-  assert.doesNotMatch(invoke(approve, input, 1).trace, /src\/operator/u)
-  const accepted = invoke([...approve, '--confirm'], input)
+  assert.doesNotMatch((await invoke(approve, input, 1)).trace, /src\/operator/u)
+  const accepted = await invoke([...approve, '--confirm'], input)
   assert.equal(accepted.stdout.trim(), '{"status":"approved"}')
   assert.equal(accepted.stderr, '')
-  const refused = invoke([...approve, '--confirm'], '{"login":"sensitive"}', 1)
+  const refused = await invoke([...approve, '--confirm'], '{"login":"sensitive"}', 1)
   assert.doesNotMatch(refused.trace, /src\/operator/u)
   assert.doesNotMatch(refused.stdout + refused.stderr, /sensitive|owner@demo/u)
-  const revoked = invoke(['revoke-agent-seller', ...owner, '--grant', scope.id, '--confirm'])
+  const revoked = await invoke(['revoke-agent-seller', ...owner, '--grant', scope.id, '--confirm'])
   assert.equal(revoked.stdout.trim(), '{"revoked":true}')
   assert.equal(revoked.stderr, '')
 })
 
-await test('the installed CLI reads a statement without confirmation and requires it for a posting', (t) => {
-  const { home, instance, run } = controller(t)
+await test('the installed CLI reads a statement without confirmation and requires it for a posting', async (t) => {
+  const { root, home, instance, run, invoke } = controller(t)
   const path = join(home, 'private.json')
   const organization = randomUUID(),
     workspace = randomUUID(),
@@ -310,8 +383,8 @@ await test('the installed CLI reads a statement without confirmation and require
   }
   const period = { ...scope, fromMs: 1, untilMs: 2, openingCents: 0, closingCents: 0, entries: [] }
   writeFileSync(path, JSON.stringify(period))
-  assert.match(run(['check-statement', ...args]), /"action":"check-statement"/u)
-  assert.doesNotMatch(run(['check-statement', ...args, '--confirm'], 1), /src\/operator/u)
+  assert.match(await run(['check-statement', ...args]), /"action":"check-statement"/u)
+  assert.doesNotMatch(await run(['check-statement', ...args, '--confirm'], 1), /src\/operator/u)
   const payment = {
     kind: 'payment',
     grossCents: 1190,
@@ -320,31 +393,48 @@ await test('the installed CLI reads a statement without confirmation and require
     reference: 'private-payment-ref',
   }
   writeFileSync(path, JSON.stringify({ ...period, entries: [payment] }))
-  assert.doesNotMatch(run(['check-statement', ...args], 2), /private-payment-ref/u)
-  writeFileSync(
-    path,
-    JSON.stringify({
-      ...scope,
-      ...payment,
-      netCents: 1000,
-      taxCents: 190,
-      taxVersion: 'v1',
-      basis: 'payment',
-      id,
-      paymentId: id,
-      linked: null,
-    }),
-  )
-  assert.doesNotMatch(run(['record-payment', ...args], 1), /src\/operator/u)
-  const posted = run(['record-payment', ...args, '--confirm'])
+  assert.doesNotMatch(await run(['check-statement', ...args], 2), /private-payment-ref/u)
+  const original = {
+    ...scope,
+    ...payment,
+    netCents: 1000,
+    taxCents: 190,
+    taxVersion: 'v1',
+    basis: 'payment',
+    id,
+    paymentId: id,
+    linked: null,
+  }
+  writeFileSync(path, JSON.stringify(original))
+  assert.doesNotMatch(await run(['record-payment', ...args], 1), /src\/operator/u)
+  const posted = await run(['record-payment', ...args, '--confirm'])
   assert.match(posted, /"action":"record-payment"/u)
   assert.doesNotMatch(posted, /private-payment-ref/u)
   const grant = randomUUID()
-  assert.doesNotMatch(run(['credit-cloud-payment', ...args, '--confirm'], 1), /src\/operator/u)
-  assert.doesNotMatch(run(['credit-cloud-payment', ...args, '--grant', grant], 1), /src\/operator/u)
-  const credited = run(['credit-cloud-payment', ...args, '--grant', grant, '--confirm'])
+  assert.doesNotMatch(await run(['credit-cloud-payment', ...args, '--confirm'], 1), /src\/operator/u)
+  assert.doesNotMatch(
+    await run(['credit-cloud-payment', ...args, '--grant', grant], 1),
+    /src\/operator/u,
+  )
+  const credited = await run(['credit-cloud-payment', ...args, '--grant', grant, '--confirm'])
   assert.match(credited, /"action":"credit-cloud-payment"/u)
   assert.doesNotMatch(credited, /private-payment-ref/u)
+  const credit = ['credit-connect-payment', ...args]
+  const confirm = [...credit, '--grant', grant, '--confirm']
+  assert.doesNotMatch(await run(confirm, 1), /src\/operator/u)
+  const connect = { ...original, channel: 'connect' }
+  writeFileSync(path, JSON.stringify(connect))
+  assert.doesNotMatch(await run(['record-payment', ...args, '--confirm'], 1), /src\/operator/u)
+  assert.doesNotMatch(await run(confirm, 1), /src\/operator/u)
+  const paired = { ...connect, agreement: randomUUID() }
+  writeFileSync(path, JSON.stringify(paired))
+  assert.doesNotMatch(await run([...credit, '--confirm'], 1), /src\/operator/u)
+  assert.doesNotMatch(await run([...credit, '--grant', grant], 1), /src\/operator/u)
+  const funding = await run(confirm)
+  assert.match(funding, /"action":"credit-connect-payment"/u)
+  assert.doesNotMatch(funding, /private-payment-ref/u)
+  writeFileSync(path, JSON.stringify({ ...paired, bookedAtMs: 2 }))
+  assert.match((await invoke(confirm, undefined, 2)).stdout, /reconciliation_required/u)
   writeFileSync(
     path,
     JSON.stringify({
@@ -367,11 +457,28 @@ await test('the installed CLI reads a statement without confirmation and require
     }),
   )
   const continuation = ['continue-connect-book', ...args]
-  assert.doesNotMatch(run([...continuation, '--confirm'], 1), /src\/operator/u)
-  assert.doesNotMatch(run([...continuation, '--grant', grant], 1), /src\/operator/u)
-  const continued = run([...continuation, '--grant', grant, '--confirm'])
+  assert.doesNotMatch(await run([...continuation, '--confirm'], 1), /src\/operator/u)
+  assert.doesNotMatch(await run([...continuation, '--grant', grant], 1), /src\/operator/u)
+  const continued = await run([...continuation, '--grant', grant, '--confirm'])
   assert.match(continued, /"action":"continue-connect-book"/u)
   assert.doesNotMatch(continued, /private-payment-ref|e{64}/u)
+  const refused = async (stderr: string, match: RegExp, status = 1, stdout = '') => {
+    writeFileSync(join(root, 'failure'), JSON.stringify({ status, stdout, stderr }))
+    const result = await invoke([...continuation, '--grant', grant, '--confirm'], undefined, 1)
+    assert.equal(result.stdout, '')
+    assert.match(result.stderr, match)
+    assert.doesNotMatch(result.stderr, /private|owner@demo|cf-operator|[a-f0-9]{8}-|a{64}/u)
+  }
+  await refused(operatorRefusal.pairing, /account and agreement.*pairing/u)
+  await refused(operatorRefusal.statement, /complete statement/u)
+  await refused(operatorRefusal.recovery, /recovery/u)
+  await refused(operatorRefusal.review, /Reconcile/u)
+  await refused(operatorRefusal.unknown, /Local operation refused/u)
+  const docker = /Docker run failed/u
+  await refused('private engine text', docker)
+  await refused(operatorRefusal.pairing + 'private details', docker)
+  await refused(operatorRefusal.pairing, docker, 125)
+  await refused(operatorRefusal.pairing, docker, 1, 'private response')
   writeFileSync(
     path,
     JSON.stringify({
@@ -386,21 +493,24 @@ await test('the installed CLI reads a statement without confirmation and require
       expiresAtMs: Date.now() + 3600000,
     }),
   )
-  assert.doesNotMatch(run(['approve-cloud-funding', ...args], 1), /src\/operator/u)
-  assert.match(run(['approve-cloud-funding', ...args, '--confirm']), /"action":"approve-cloud-funding"/u)
+  assert.doesNotMatch(await run(['approve-cloud-funding', ...args], 1), /src\/operator/u)
+  assert.match(
+    await run(['approve-cloud-funding', ...args, '--confirm']),
+    /"action":"approve-cloud-funding"/u,
+  )
   const revoke = ['revoke-cloud-funding', ...args.slice(0, -2), '--grant', grant]
-  assert.doesNotMatch(run(revoke, 1), /src\/operator/u)
-  assert.match(run([...revoke, '--confirm']), /"action":"revoke-cloud-funding"/u)
+  assert.doesNotMatch(await run(revoke, 1), /src\/operator/u)
+  assert.match(await run([...revoke, '--confirm']), /"action":"revoke-cloud-funding"/u)
 })
 
 await test('isolated key mode persists without starting the agent, even on failure or update rollback', async (t) => {
   const { home, file, instance, templates, previous, secrets, signing, run, bootstrap } = controller(t)
   const start = ['agent-start', '--confirm']
   assert.doesNotMatch(await bootstrap(), /cf_agent/)
-  assert.doesNotMatch(run(['start']), /agent/)
-  assert.equal(run(['agent-isolate'], 1), '')
-  assert.doesNotMatch(run(start, 1), / up /)
-  run(['agent-isolate', '--confirm'])
+  assert.doesNotMatch(await run(['start']), /agent/)
+  assert.equal(await run(['agent-isolate'], 1), '')
+  assert.doesNotMatch(await run(start, 1), / up /)
+  await run(['agent-isolate', '--confirm'])
   const role = (await bootstrap()).split('\n').find((s) => s.startsWith('CREATE ROLE cf_agent'))
   assert.ok(role && role.includes(' NOLOGIN ') && !role.includes('PASSWORD'))
   assert.ok(readFileSync('deploy/agent-role.sql', 'utf8').includes(role))
@@ -425,29 +535,29 @@ await test('isolated key mode persists without starting the agent, even on failu
     if (mode === undefined) delete process.env.CF_AGENT_KEY_MODE
     else process.env.CF_AGENT_KEY_MODE = mode
   }
-  const ordinary = run(['start'])
+  const ordinary = await run(['start'])
   assert.match(ordinary, /-f agent.yaml up /)
   assert.doesNotMatch(ordinary, /--profile/)
-  assert.equal(run(['agent-start'], 1), '')
-  assert.doesNotMatch(run(start, 1), / up /)
+  assert.equal(await run(['agent-start'], 1), '')
+  assert.doesNotMatch(await run(start, 1), / up /)
   const password = join(secrets, 'agent')
   copyFileSync(join(secrets, 'worker'), password)
-  assert.doesNotMatch(run(start, 1), / up /)
+  assert.doesNotMatch(await run(start, 1), / up /)
   writeFileSync(password, randomBytes(32).toString('hex'))
   const agentKeyFile = join(secrets, 'agent-key')
   rmSync(agentKeyFile)
   writeFileSync(agentKeyFile, derivedProviderKey(signing, instance.epoch))
-  assert.doesNotMatch(run(start, 1), / up /)
+  assert.doesNotMatch(await run(start, 1), / up /)
   writeFileSync(agentKeyFile, key)
   writeFileSync(overlay, yaml.replaceAll('isolated', 'shared'))
-  assert.doesNotMatch(run(start, 1), / up /)
+  assert.doesNotMatch(await run(start, 1), / up /)
   assert.equal(sameServices({ ...isolated, home }, templates), false)
   writeFileSync(overlay, yaml)
-  assert.match(run(start, 1, true), /--profile agent stop --timeout 45 agent/)
+  assert.match(await run(start, 1, true), /--profile agent stop --timeout 45 agent/)
   checkMode()
-  assert.match(run(start), /--profile agent up .*--no-deps --force-recreate agent/)
+  assert.match(await run(start), /--profile agent up .*--no-deps --force-recreate agent/)
   for (const action of ['agent-stop', 'stop']) {
-    assert.match(run([action]), /--profile agent stop --timeout 45 agent/)
+    assert.match(await run([action]), /--profile agent stop --timeout 45 agent/)
     checkMode()
   }
   const before = { ...isolated, version: previous }
@@ -457,9 +567,9 @@ await test('isolated key mode persists without starting the agent, even on failu
   const resume = ['update', '--archive', archive]
   const state = { before, after: isolated, phase: 'prepare', path: archive, at: Date.now() }
   writeFileSync(update, JSON.stringify({ ...state, after: instance }))
-  assert.doesNotMatch(run(resume, 1), / up /)
+  assert.doesNotMatch(await run(resume, 1), / up /)
   writeFileSync(update, JSON.stringify(state))
-  const rollback = run(resume, 1)
+  const rollback = await run(resume, 1)
   assert.match(rollback, /--profile agent stop --timeout 45 agent/)
   assert.match(rollback, /-f agent.yaml up -d --wait --wait-timeout 420\n/)
   assert.doesNotMatch(rollback, /--profile agent up/)
@@ -467,7 +577,7 @@ await test('isolated key mode persists without starting the agent, even on failu
   assert.deepEqual(JSON.parse(readFileSync(file, 'utf8')), before)
   writeFileSync(file, JSON.stringify(isolated))
   writeFileSync(update, JSON.stringify({ ...state, phase: 'start' }))
-  const finish = run(resume)
+  const finish = await run(resume)
   assert.match(finish, /-f agent.yaml up -d --wait --wait-timeout 420\n/)
   assert.doesNotMatch(finish, /--profile agent up/)
   assert.equal(existsSync(update), false)

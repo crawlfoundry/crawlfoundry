@@ -68,8 +68,15 @@ export async function disposablePostgres() {
   return { ...pg, ownerPassword: secrets.owner }
 }
 
+// Starts the server of tools/shared-postgres.ts and leaves it running.
+export async function newCluster(base: string, secrets: z.infer<typeof Keys>, connections: number) {
+  const pg = await cluster(base, secrets, true, () => Promise.resolve(), false, connections)
+  await pg.release()
+  return pg.port
+}
+
 const password = z.string().regex(/^[a-f0-9]{64}$/)
-const Keys = z.strictObject({
+export const Keys = z.strictObject({
   owner: password,
   migrate: password,
   app: password,
@@ -78,7 +85,7 @@ const Keys = z.strictObject({
   signing: password,
   epoch: z.uuid(),
 })
-function keys() {
+export function keys() {
   return {
     owner: secret(),
     migrate: secret(),
@@ -158,7 +165,7 @@ export async function runningDeveloper(home: string) {
 
 // A detached local app can exit while its private database remains ready.
 // Never remove a PID file, reinitialize a cluster or stop a borrowed server.
-async function runningCluster(data: string, controlPath: string, waitForRecovery = false) {
+export async function runningCluster(data: string, controlPath: string, waitForRecovery = false) {
   if (!(await readdir(data)).includes('postmaster.pid')) return
   const deadline = performance.now() + recoverySeconds * 1000
   let previous: string | undefined
@@ -219,6 +226,7 @@ async function cluster(
   fresh: boolean,
   cleanup?: () => Promise<void>,
   reconnect = false,
+  connections = 96,
 ) {
   const platform = process.platform === 'win32' ? 'windows' : process.platform
   const binary = z
@@ -246,6 +254,7 @@ async function cluster(
     Object.entries(process.env).filter(([key]) => !/^PG|^DATABASE_URL$/i.test(key)),
   )
   const options = { env, windowsHide: true, timeout: 60000, cwd: base }
+  const slowOptions = { ...options, timeout: (recoverySeconds + 10) * 1000 }
   let started = false
   let closed = false
   let adminClosed = false
@@ -301,11 +310,22 @@ async function cluster(
     dbs.add(name)
     return { name, urls: connection(name), epoch: randomUUID() }
   }
+  // Leaves the server running for other processes.
+  async function release() {
+    closed = true
+    await admin.end()
+  }
   async function close() {
     if (closed) return
     closed = true
     if (!adminClosed) await admin.end().catch(() => undefined)
-    if (started) await control(binary.pg_ctl, ['-D', data, '-m', 'fast', '-w', 'stop'], options)
+    // Flushing a large database can take as long as recovering it at startup.
+    if (started)
+      await control(
+        binary.pg_ctl,
+        ['-D', data, '-m', cleanup ? 'immediate' : 'fast', '-w', '-t', String(recoverySeconds), 'stop'],
+        slowOptions,
+      )
     await cleanup?.()
   }
   try {
@@ -330,6 +350,16 @@ async function cluster(
       await unlink(passfile)
     }
     const socket = platform === 'windows' ? '' : " -c unix_socket_directories=''"
+    // A disposable cluster is deleted on close, so it never has to survive a crash.
+    const volatile = cleanup
+      ? ' -c fsync=off -c full_page_writes=off -c synchronous_commit=off -c jit=off'
+      : ''
+    // One server for every test at once. Copying a small database is its most frequent work.
+    const busy =
+      connections > 96
+        ? ' -c shared_buffers=1GB -c max_wal_size=8GB -c checkpoint_timeout=1h -c wal_level=minimal' +
+          ' -c max_wal_senders=0 -c autovacuum_naptime=600'
+        : ''
     if (!live) {
       const startedAt = performance.now()
       await control(
@@ -342,7 +372,10 @@ async function cluster(
             host +
             ' -p ' +
             port +
-            ' -c timezone=UTC -c log_min_error_statement=panic -c max_connections=96' +
+            ' -c timezone=UTC -c log_min_error_statement=panic -c max_connections=' +
+            connections +
+            volatile +
+            busy +
             socket,
           '-l',
           join(base, 'server.log'),
@@ -350,7 +383,7 @@ async function cluster(
           ...(existing ? ['-t', String(recoverySeconds)] : []),
           'start',
         ],
-        existing ? { ...options, timeout: (recoverySeconds + 10) * 1000 } : options,
+        existing ? slowOptions : options,
       ).catch((cause: unknown) => {
         if (!existing) throw cause
         const timedOut = performance.now() - startedAt >= recoverySeconds * 1000
@@ -389,7 +422,7 @@ async function cluster(
       }
       await admin.query('ALTER ROLE cf_auth SET search_path = auth,pg_catalog')
     }
-    return { create, developer, checkpoint, close, [Symbol.asyncDispose]: close }
+    return { port, create, developer, checkpoint, release, close, [Symbol.asyncDispose]: close }
   } catch (error) {
     await close()
     throw error

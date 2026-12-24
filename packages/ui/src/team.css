@@ -9,116 +9,170 @@
 .tm-page.stack {
   gap: 20px;
 }
-.tm-table.panel {
-  border-radius: 14px;
-}
-.tm-table .toolbar {
-  justify-content: space-between;
-  padding: 10px 16px;
-}
-.tm-chip {
-  display: inline-flex;
-  align-items: center;
-  padding: 0 10px;
-  min-height: 28px;
-  font-size: 13px;
-  color: var(--teal);
-  background: var(--teal-bg);
-  border-radius: 99px;
-  font-weight: 520;
-}
-.tm-table .field {
-  flex: 0 1 17rem;
+.tm-table .panel-title .field {
+  width: min(17rem, 100%);
   min-width: 0;
 }
-.tm-table .field input {
-  width: 100%;
-}
+/* Every group uses the same column widths, so the lists line up below each other. */
 .tm-table table {
-  table-layout: auto;
+  table-layout: fixed;
   font-size: 13px;
 }
 .tm-table :is(td, th) {
-  padding: 4px 12px;
-  height: 38px;
-}
-.tm-table :is(td, th):first-child {
-  padding-left: 16px;
-  width: 100%;
+  height: 52px;
+  padding: 6px 12px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .tm-table th {
-  height: 34px;
+  height: 36px;
   font-size: 12.5px;
   padding-block: 0;
 }
-.tm-table :is(td, th):not(:first-child) {
-  white-space: nowrap;
+.tm-table :is(td, th):first-child {
+  padding-left: 16px;
 }
-.tm-table :is(td, th).number {
+.tm-table .col-person {
+  width: 34%;
+}
+.tm-table .col-access {
+  width: 13%;
+}
+.tm-table .col-spending {
+  width: 16%;
+}
+.tm-table .col-last {
+  width: 13%;
+}
+.tm-table .col-menu {
+  width: 64px;
   padding-right: 16px;
+  text-align: right;
 }
-.tm-table tr:not(.row-detail) > :last-child {
+.tm-table .col-menu .ac-more {
+  margin-left: auto;
+}
+/* The validity has its own column. The narrow list has room only below the address. */
+.tm-person .tm-until {
   display: none;
 }
-.tm-table .tm-name.btn {
-  font: inherit;
-  text-align: left;
-  justify-content: flex-start;
-  color: inherit;
-  padding: 0;
-  min-height: 29px;
-}
-.tm-name bdi {
+.tm-person {
+  display: flex;
+  align-items: center;
+  gap: 10px;
   min-width: 0;
 }
-.tm-name svg {
-  visibility: hidden;
-  color: var(--teal);
-  width: 14px;
-}
-.tm-table tr:hover .tm-name svg,
-.tm-name:focus-visible svg {
-  visibility: visible;
-}
-.tm-table .row-detail td {
-  border-top: 0;
-  background: var(--inset);
-  padding: 6px 16px 12px;
-}
-.tm-expanded {
+.tm-person > span:last-child {
   display: grid;
-  gap: 10px 16px;
-  grid-template-columns: repeat(auto-fit, minmax(min(126px, 100%), 1fr));
+  justify-items: start;
+  min-width: 0;
 }
-.tm-expanded dt {
+.tm-person :is(strong, small, .tm-name) {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tm-person strong,
+.tm-table .tm-name.btn {
+  font-weight: 560;
+}
+.tm-person small,
+.tm-kind small {
   color: var(--sub);
-  font-weight: 500;
   font-size: 12px;
 }
-.tm-expanded dd {
-  margin-top: 3px;
-  overflow-wrap: anywhere;
+.tm-table .tm-name.btn {
+  display: block;
+  font-size: inherit;
+  text-align: left;
+  color: inherit;
+  padding: 0;
+  min-height: 0;
 }
-@container team (min-width:310px) {
-  .tm-expanded .tm-mail {
-    grid-column: span 2;
-  }
+.tm-mark {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  background: var(--viz-info-soft);
+  color: var(--viz-info-text);
+  font-size: 12px;
+  font-weight: 600;
+  text-transform: uppercase;
 }
-.tm-count {
-  padding: 11px 16px;
-  border-top: 1px solid var(--line);
-  font-size: 12.5px;
+.tm-mark.invited {
+  background: transparent;
+  border: 1px dashed var(--strong);
   color: var(--sub);
 }
-.tm-details,
-.tm-role {
+.tm-mark svg {
+  width: 15px;
+  height: 15px;
+}
+.tm-kind {
+  display: grid;
+}
+.tm-kind small {
+  display: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tm-own {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(200px, 100%), 1fr));
+  gap: 16px 24px;
+  margin: 0;
+  padding: var(--pad);
+}
+.tm-own dt {
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.tm-own dd {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  align-items: baseline;
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+.tm-own .btn.link {
+  min-height: 0;
+  padding: 0;
+}
+.tm-quick {
+  display: flex;
+  gap: 8px;
+  width: min(400px, 100%);
+}
+.tm-quick label {
+  flex: 1;
+  min-width: 0;
+}
+/* The placeholder and the text above name the field. The label stays for screen readers. */
+.tm-quick label > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.tm-quick input {
+  width: 100%;
+  min-height: 36px;
+  padding: 0 12px;
+  border-radius: var(--control);
+}
+.tm-details {
   display: grid;
   gap: 4px;
   min-width: 0;
   overflow-wrap: anywhere;
-}
-.tm-role {
-  font-size: 0.9rem;
 }
 .tm-invitations {
   list-style: none;
@@ -132,8 +186,7 @@
   align-items: center;
   padding: 14px var(--pad);
 }
-.tm-invitations li + li,
-.tm-admin {
+.tm-invitations li + li {
   border-top: 1px solid var(--line);
 }
 .tm-dialog {
@@ -204,12 +257,7 @@ form.tm-dialog > .actions {
 .tm-checks .check-control:hover {
   background: var(--hover);
 }
-.tm-admin {
-  padding-top: 14px;
-}
-.tm-dialog [role='alert'],
-.tm-dialog .btn.tm-remove,
-.tm-invitations .btn.tm-remove {
+.tm-dialog [role='alert'] {
   color: var(--viz-bad-text);
 }
 .tm-dialog .btn.primary.tm-destructive {
@@ -225,68 +273,99 @@ form.tm-dialog > .actions {
   user-select: all;
   overflow-wrap: anywhere;
 }
+/* The access choice on the left, what it allows on the right. */
+dialog:has(.tm-access) {
+  width: min(780px, calc(100vw - 28px));
+}
+.tm-access {
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  gap: 20px;
+}
+.tm-access > .stack {
+  gap: 14px;
+}
+.tm-rights {
+  padding: 16px;
+  background: var(--inset);
+  border-radius: var(--control);
+}
+.tm-rights ul,
+.tm-ends {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.tm-rights ul {
+  margin-top: 12px;
+}
+:is(.tm-rights, .tm-ends) li {
+  display: flex;
+  gap: 8px;
+}
+:is(.tm-rights, .tm-ends) svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin-top: 2px;
+}
+.tm-rights .can svg {
+  color: var(--viz-good-text);
+}
+.tm-rights .cannot {
+  color: var(--sub);
+}
+.tm-ends svg {
+  color: var(--viz-bad-text);
+}
+.tm-who {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+}
+.tm-dialog .tm-only-link {
+  margin-right: auto;
+}
+.login .invite-choice {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+}
+@media (max-width: 760px) {
+  .tm-access {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  form.tm-dialog > .actions {
+    flex-wrap: wrap;
+  }
+}
 @container team (max-width:56rem) {
-  .tm-table :is(td, th).number {
+  .tm-table .col-last {
     display: none;
   }
-  .tm-table tr:not(.row-detail) > :last-child {
-    display: table-cell;
-    width: 48px;
-    padding: 0 12px 0 0;
-    font-size: 0;
+  .tm-person .tm-until {
+    display: block;
   }
-  .tm-table tr .btn.ghost {
-    color: var(--sub);
-    padding: 0;
-    width: 36px;
-    height: 36px;
-  }
-  .tm-table tr .btn.ghost[aria-expanded='true'] svg {
-    transform: rotate(180deg);
-  }
-  .tm-table tr:has(.btn[aria-expanded='true']) td {
-    background: var(--hover);
+  .tm-table .col-access {
+    width: 17%;
   }
 }
 @container team (max-width:44rem) {
   .tm-invitations li {
     grid-template-columns: minmax(0, 1fr);
   }
-  .tm-table .field {
-    flex-grow: 1;
-  }
-}
-@container team (max-width:38rem) {
-  .tm-chip {
-    min-height: 34px;
-    font-size: 12px;
-  }
   .tm-table .wide-cell {
     display: none;
   }
-  .tm-table th {
-    height: 44px;
+  .tm-table .col-person {
+    width: auto;
   }
-  .tm-table td {
-    height: 48px;
-    padding-inline: 8px;
+  .tm-table .col-access {
+    width: 36%;
   }
-  .tm-table :is(th, td):nth-child(2) {
-    min-width: min(124px, 35cqi);
-    white-space: normal;
-  }
-  .tm-table tr:not(.row-detail) > :last-child {
-    width: 56px;
-    padding-right: 16px;
-  }
-  .tm-table tr .btn.ghost {
-    width: 40px;
-    height: 40px;
-  }
-  .tm-table .tm-name.btn {
-    min-height: 38px;
-  }
-  .tm-name svg {
-    display: none;
+  .tm-kind small {
+    display: block;
   }
 }

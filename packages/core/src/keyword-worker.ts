@@ -1,16 +1,19 @@
 import { isDeepStrictEqual } from 'node:util'
-import { KeywordDelivery, RateCard } from '@crawlfoundry/contracts/keyword-orders'
-import { keywordWork as work, type Database } from '@crawlfoundry/database'
+import { KeywordDelivery, RateCard, type KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
+import { keywordWork as work, marketOrders, type Database } from '@crawlfoundry/database'
 import type { Transport } from './providers/provider-http.ts'
 import type { KeywordDataBatch, KeywordDataOutcome } from './providers/keyword-data.ts'
 import { decimal, units } from './amount.ts'
 import { keywordAccount, recoverKeywords } from './providers/dataforseo-keywords.ts'
+import { unbilledFault } from './providers/dataforseo-protocol.ts'
 import { cloudBinding, isCloudCard } from './cloud-metrics.ts'
 import { cloudReview } from './cloud-review.ts'
 import { batch, basis, pricedUnits, rateScope, validatePlan } from './keyword-quote.ts'
 import { resume, update } from './keyword-receipt.ts'
 import { connectOrder } from './connect-worker.ts'
 import { liveConnectSource, type ConnectClient } from './connect.ts'
+import { reportOutage } from './operator-notice.ts'
+import { purchasing, type Purchase } from './purchase-stop.ts'
 
 type DirectSource = {
   rates: RateCard
@@ -60,6 +63,7 @@ async function lookup(
   send: Transport,
   signal: AbortSignal,
   prior: KeywordDataBatch | null,
+  repeats = false,
 ) {
   if (!claim.tags || !claim.sentAt || signal.aborted) return prior
   const request = batch(claim.plan, claim.targets)
@@ -74,7 +78,9 @@ async function lookup(
       if (!raw) return prior
       receipt = request.recover(raw)
     } else {
-      receipt = await recoverKeywords(send, request, claim.sentAt)
+      // Through Connect the same request returns its first result, also the
+      // rows that a receipt alone cannot bring back.
+      receipt = repeats ? await request.submit(send) : await recoverKeywords(send, request, claim.sentAt)
     }
     if (receipt?.costUsd == null) return prior
     for (const observed of prior?.items ?? []) {
@@ -180,13 +186,7 @@ function matchesSource(job: KeywordDelivery, { plan }: work.Claim, rates: RateCa
   )
     return false
   if (isCloudCard(rates))
-    return (
-      q.kind === 'metrics' &&
-      !plan.rates.direct &&
-      !plan.rates.connectTest &&
-      q.externalUsd === null &&
-      q.maximumCents > 0
-    )
+    return !plan.rates.direct && !plan.rates.connectTest && q.externalUsd === null && q.maximumCents > 0
   const { direct } = rates
   return (
     !!direct &&
@@ -196,9 +196,18 @@ function matchesSource(job: KeywordDelivery, { plan }: work.Claim, rates: RateCa
   )
 }
 
-export async function processKeywordOrder(
+export function processKeywordOrder(
   db: Database,
   input: KeywordDelivery,
+  source?: KeywordSource,
+  stop?: AbortSignal,
+) {
+  return purchasing(db, (purchase) => runOrder(db, input, purchase, source, stop))
+}
+async function runOrder(
+  db: Database,
+  input: KeywordDelivery,
+  purchase: Purchase,
   source?: KeywordSource,
   stop?: AbortSignal,
 ) {
@@ -217,6 +226,9 @@ export async function processKeywordOrder(
   if (q.id !== job.id || q.organizationId !== job.organizationId || q.workspaceId !== job.workspaceId)
     throw new Error('Inconsistent keyword order')
   const signal = stop ? AbortSignal.any([stop, AbortSignal.timeout(45000)]) : AbortSignal.timeout(45000)
+  // The purchase gets its own time, however long the account check waited:
+  // 45 + 40 = 85 seconds, below the lease of 90.
+  let limit = signal
   const save = (value: KeywordDataBatch | null, at = claim.sentAt) =>
     work.save(db, job, generation, update(claim, at, value))
   if (
@@ -226,9 +238,14 @@ export async function processKeywordOrder(
     claim.sentAt !== null
   )
     return connectOrder(db, job, claim, provider.connect, signal)
-  if (!provider || !matchesSource(job, claim, provider.rates)) return save(null)
+  // Ends an order that was never sent. Nothing was bought.
+  const end = (reason: KeywordFailure) =>
+    work.save(db, job, generation, update(claim, null, null), undefined, reason)
+  const unsent = claim.sentAt === null
+  if (!provider || !matchesSource(job, claim, provider.rates)) return unsent ? end('tariff') : save(null)
   if (!allowed) {
-    if (claim.sentAt !== null && isCloudCard(provider.rates)) {
+    if (unsent) return end('revoked')
+    if (isCloudCard(provider.rates)) {
       const receipt = await cloudReview(db, job, claim, provider, signal)
       if (receipt) {
         const result = update(claim, claim.sentAt, receipt)
@@ -239,12 +256,18 @@ export async function processKeywordOrder(
     return save(null)
   }
   if (claim.sentAt !== null && now >= claim.sentAt + 86400000) return save(resume(claim))
+  const account = keywordAccount(provider, {
+    operation: job.id,
+    product: q.kind === 'metrics' ? 'keywordMetrics' : 'organic',
+  })
+  // An order on the operator's own account waits for its turn as long as that
+  // account is approved. The price it was approved with cannot change meanwhile.
+  const patient = !!plan.rates.direct
   const purchaseWindow = (at: number) =>
-    at < Math.min(q.expiresAt, provider.rates.validUntil) &&
-    Math.floor(at / 86400000) === Math.floor(q.createdAt / 86400000)
-  const account = keywordAccount(provider)
+    at < provider.rates.validUntil &&
+    (patient || (at < q.expiresAt && Math.floor(at / 86400000) === Math.floor(q.createdAt / 86400000)))
   const authorize = async () =>
-    !signal.aborted &&
+    !limit.aborted &&
     (claim.sentAt !== null || purchaseWindow(Date.now())) &&
     (await work.canPoll(db, job, generation))
   const reviewDispatched = async (sentAt: number) => {
@@ -258,7 +281,7 @@ export async function processKeywordOrder(
       (account || provider.lookup) &&
       (await work.canPoll(db, job, generation))
     ) {
-      reply = await lookup(claim, provider, send, signal, reply)
+      reply = await lookup(claim, provider, send, signal, reply, account?.repeats)
     }
     if (reply && !signal.aborted && now < sentAt + 86400000)
       await poll(db, job, claim, send, reply, signal)
@@ -266,8 +289,15 @@ export async function processKeywordOrder(
   }
   if (claim.sentAt !== null) return reviewDispatched(claim.sentAt)
   const submitOrder = async () => {
-    if (signal.aborted || now >= q.expiresAt || !isDeepStrictEqual(plan.rates, provider.rates))
-      return save(null)
+    const wait = async () => {
+      // A restart is no reason to close an order. Its price stays approved until it expires.
+      if (!patient && !stop?.aborted && !purchase.stop.aborted) return end('busy')
+      await work.requeue(db, job, generation)
+      return null
+    }
+    if (signal.aborted) return wait()
+    if (!purchaseWindow(now)) return end('expired')
+    if (!isDeepStrictEqual(plan.rates, provider.rates)) return end('tariff')
     const measured = new Map(
       q.items.flatMap((item) => (item.measuredAt === null ? [] : [[item.id, item.measuredAt] as const])),
     )
@@ -277,32 +307,53 @@ export async function processKeywordOrder(
     const approved = new Map(q.items.map((item) => [item.id, item.version]))
     const quoted = targets.map((term) => ({ ...term, version: approved.get(term.id) ?? term.version }))
     try {
-      validatePlan(plan, provider.rates, quoted, measured, now)
+      validatePlan(plan, provider.rates, quoted, measured, patient ? q.createdAt : now)
     } catch {
-      return save(null)
+      return end('revoked')
     }
-    if (provider.connect) return connectOrder(db, job, claim, provider.connect, signal)
+    if (provider.connect) {
+      if (!purchase.leave()) return wait()
+      return connectOrder(db, job, claim, provider.connect, signal)
+    }
     const request = batch(plan, targets)
     let submit: Transport | null | undefined = provider.simulate
     if (account) {
       const maximum = isCloudCard(provider.rates)
         ? basis(provider.rates, q.kind, q.depth, pricedUnits(q.items).length).purchase.total
         : q.externalUsd
-      if (!maximum || !purchaseWindow(now) || !purchaseWindow(Date.now())) return save(null)
-      submit = await bounded(signal, () =>
+      if (!maximum) return end('tariff')
+      const checked = await bounded(signal, () =>
         account.prepare(q.kind, maximum, authorize, () =>
           Promise.resolve(!signal.aborted && purchaseWindow(Date.now())),
         ),
-      )
-        .then((value) => (typeof value === 'function' ? value : null))
-        .catch(() => null)
-      if (signal.aborted || !purchaseWindow(Date.now())) return save(null)
+      ).catch(() => 'busy' as const)
+      // Our own time or speed limit says nothing about the supplier.
+      const slow = signal.aborted || account.limited()
+      if (checked !== 'busy' || account.limited()) await marketOrders.supplierUp(db)
+      if (!purchaseWindow(Date.now())) return end('expired')
+      if (checked === 'busy') {
+        if (!slow && patient) await reportOutage(db, job.id)
+        return wait()
+      }
+      if (typeof checked !== 'function') return end(checked)
+      if (signal.aborted) return wait()
+      submit = checked
     }
-    if (!submit) return save(null)
+    if (!submit) return end('tariff')
+    // From here on the order counts as sent. It is bought and stored even if the service stops.
+    if (!purchase.leave()) return wait()
     const sentAt = await work.dispatch(db, job, generation, provider.rates, request.tags)
-    if (!sentAt) return save(null)
+    if (!sentAt) return end('revoked')
     if (account && !purchaseWindow(sentAt)) return save(null, sentAt)
-    const response = await request.submit((input) => bounded(signal, () => submit(input)))
+    limit = AbortSignal.timeout(40000)
+    let unbilled = false
+    const response = await request.submit(async (input) => {
+      const raw = await bounded(limit, () => submit(input))
+      unbilled = unbilledFault(raw)
+      return raw
+    })
+    // The supplier failed and stated a cost of zero, so another try is not a second purchase.
+    if (unbilled && patient && (await work.retry(db, job, generation))) return null
     return save(response, sentAt)
   }
   return submitOrder()
@@ -323,6 +374,8 @@ export async function resumeAccountOrders(
   resolve: (job: KeywordDelivery) => Promise<KeywordSource | undefined>,
   stop?: AbortSignal,
 ) {
+  // Even an installation without a profile must settle expired orders.
+  if (!sources.length) return resumeKeywordOrders(db, undefined, stop)
   const seen = new Set<string>()
   for (const source of sources) {
     for (const job of await work.due(db, source.rates)) {

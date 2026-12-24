@@ -33,6 +33,10 @@ export function googleFixture() {
     challenge?: string
     redirect?: string
     grant?: string
+    // Further Search Console accounts by the suffix of their code, for example
+    // fixture-gsc-b. A number is the status of a refusal with an optional reason.
+    accounts?: Record<string, { sites: string[] } | { refuse: number; reason?: string }>
+    expired?: Set<string>
   } = { empty: false, badScope: false, down: false, noRefresh: false }
   const property = 'sc-domain:garten.example'
   const url = 'https://garten.example/rosen'
@@ -56,8 +60,11 @@ export function googleFixture() {
         state.redirect = params.get('redirect_uri') ?? ''
       }
       const value = begin ? params.get('code') : params.get('refresh_token')
-      const kind =
-        value === (begin ? 'fixture-ga4' : 'private-ga4')
+      const extra = /^(?:fixture|private)-gsc-([a-z]+)$/.exec(value ?? '')?.[1]
+      if (extra && !begin && state.expired?.has(extra)) throw new ProviderResponse(400)
+      const kind = extra
+        ? 'gsc'
+        : value === (begin ? 'fixture-ga4' : 'private-ga4')
           ? 'ga4'
           : value === (begin ? 'fixture-gsc' : 'private-gsc')
             ? 'gsc'
@@ -67,13 +74,28 @@ export function googleFixture() {
       return JSON.stringify({
         token_type: 'Bearer',
         scope: state.badScope ? 'https://www.googleapis.com/auth/drive' : scope[kind],
-        access_token: access,
+        access_token: access + (extra ? '-' + extra : ''),
         expires_in: 3600,
-        ...(begin && !state.noRefresh ? { refresh_token: 'private-' + kind } : {}),
+        ...(begin && !state.noRefresh
+          ? { refresh_token: 'private-' + kind + (extra ? '-' + extra : '') }
+          : {}),
       })
     }
-    if (headers?.authorization !== 'Bearer ' + access) throw new ProviderResponse(401)
     const path = endpoint.pathname
+    const named = /^Bearer fixture-access-([a-z]+)$/.exec(headers?.authorization ?? '')?.[1]
+    if (!named && headers?.authorization !== 'Bearer ' + access) throw new ProviderResponse(401)
+    if (named && path === '/webmasters/v3/sites') {
+      const account = state.accounts?.[named]
+      if (!account) return '{}'
+      if ('refuse' in account)
+        throw new ProviderResponse(
+          account.refuse,
+          JSON.stringify({ error: { code: account.refuse, errors: [{ reason: account.reason }] } }),
+        )
+      return JSON.stringify({
+        siteEntry: account.sites.map((siteUrl) => ({ siteUrl, permissionLevel: 'siteOwner' })),
+      })
+    }
     if (path === '/webmasters/v3/sites')
       return JSON.stringify({
         siteEntry: [

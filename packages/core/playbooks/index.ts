@@ -7,4 +7,4 @@ export { reviewer } from './reviewer.ts'
 export { specialists } from './specialists.ts'
 export { strategist } from './strategist.ts'
 export { watcher } from './watcher.ts'
-export const playbookRelease = 2
+export const playbookRelease = 3

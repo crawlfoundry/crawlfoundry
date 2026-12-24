@@ -68,7 +68,7 @@ await test('the quote excludes running lookups, confirms only the remainder and 
   await status('Rosen').getByText('In Bearbeitung oder Klärung', { exact: true }).waitFor()
   await status('Tulpen').getByText('Neu abrufen', { exact: true }).waitFor()
   await dialog.getByText(/1 neue Abfrage · 0 bereits aktuell · 1 in Bearbeitung/).waitFor()
-  await dialog.getByText(/0,015 USD/).waitFor()
+  await dialog.getByText(/0,02 USD/).waitFor()
   await dialog.getByText(/Du bestätigst nur die neuen Abfragen/).waitFor()
   assert.doesNotMatch(await dialog.innerText(), /Aktuell · kostenlos|Gleichwertige Abfragen/)
   assert.deepEqual(posts, [])
@@ -84,7 +84,6 @@ await test('the quote excludes running lookups, confirms only the remainder and 
   assert.deepEqual(posts, [confirmation(quote)])
 
   await page.goto(site.origin + '/#/keyword?site=' + workspace + '&term=' + roses)
-  await page.reload()
   await click('Sprache wechseln · EN')
   await click('Get data')
   await dialog.getByRole('checkbox', { name: /Refresh all/ }).check()

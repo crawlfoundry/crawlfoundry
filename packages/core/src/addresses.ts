@@ -83,19 +83,31 @@ export function appUrl(origin: string, path: string) {
 export const appPaths = {
   dashboard: () => '/',
   invitation: (token: string) => '/invite#' + token,
+  // A customer shares a GitHub project. The secret stays behind the #.
+  githubInvite: (secret?: string) => '/github/share' + (secret ? '#' + secret : ''),
   consent: (request: string) => '/oauth/consent#' + request,
   workspace: (org: string, ws: string, rest = '') => '/o/' + org + '/w/' + ws + rest,
+  organization: (org: string, rest = '') => '/o/' + org + rest,
+  funds: (org: string) => '/o/' + org + '/funds',
   job: (org: string, job: number) => '/o/' + org + '/jobs/' + job,
   run: (org: string, ws: string, run: number) => '/o/' + org + '/w/' + ws + '/audit/runs/' + run,
 }
 
 // Readable address of an authorized workspace, or the dashboard when it is not visible.
-export async function workspacePath(db: Database, actor: Principal, id: WorkspaceId, rest = '') {
+async function pathNames(db: Database, actor: Principal, id: WorkspaceId) {
   const target = WorkspaceId.parse(id)
-  const names = await db.read(actor, async (tx) => {
+  return db.read(actor, async (tx) => {
     const [scope] = await listScopes(tx, target)
     const slugs = await addresses.slugs(tx)
     return { org: scope && slugs.organizations[scope.org], ws: slugs.sites[target] }
   })
-  return names.org && names.ws ? appPaths.workspace(names.org, names.ws, rest) : appPaths.dashboard()
+}
+export async function workspacePath(db: Database, actor: Principal, id: WorkspaceId, rest = '') {
+  const { org, ws } = await pathNames(db, actor, id)
+  return org && ws ? appPaths.workspace(org, ws, rest) : appPaths.dashboard()
+}
+// The organization of an authorized workspace.
+export async function organizationPath(db: Database, actor: Principal, id: WorkspaceId, rest = '') {
+  const { org } = await pathNames(db, actor, id)
+  return org ? appPaths.organization(org, rest) : appPaths.dashboard()
 }

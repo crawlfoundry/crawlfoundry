@@ -4,7 +4,7 @@ import { AgentId, ModelName, WakeId } from '@crawlfoundry/contracts/agents'
 import { agents, type Database, type Principal } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { moduleCommand } from './modules.ts'
-import { platformModels, rateOf } from './providers/agent-models.ts'
+import { platformPrice } from './providers/agent-models.ts'
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
 const acceptance = z.strictObject({
@@ -57,15 +57,16 @@ export async function cloudInstruction(
   const parsed = InstructionRequest.parse(request)
   return moduleCommand('agents', db, actor, site, async (tx, s) => {
     const terms = await agents.instructionOffer(tx, s, task)
+    const price = terms && platformPrice(terms.model)
     if (
       !terms ||
       terms.organization !== s.org ||
       terms.workspace !== s.site ||
       terms.task !== task ||
-      !platformModels.some((m) => m.model === terms.model)
+      !price
     )
       throw new Fault('conflict')
-    const rates = rateOf(terms.model)
+    const rates = { inputUsdPer1M: price.inputUsdPer1M, outputUsdPer1M: price.outputUsdPer1M }
     const now = Date.now()
     const expiresAt = 'quote' in parsed ? Math.min(now + 300000, terms.validUntil) : parsed.expiresAt
     const { availableCents, ...binding } = terms

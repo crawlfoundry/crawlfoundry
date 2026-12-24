@@ -7,13 +7,13 @@ import {
   visibilityMaximumUsd,
 } from './visibility-limits.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { ModelId, VISIBILITY_MODEL_DEFAULTS, computeUsageUsd } from './visibility-models.ts'
+import { ModelId, modelSettings, computeUsageUsd } from './visibility-models.ts'
 import {
-  cleanFollowUps,
   cleanResponseText,
   dispatchJsonPost,
   extractBrands,
-  partitionLinks,
+  invalidAnswer,
+  normalizeAnswer,
   safePromptInstruction,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
@@ -110,29 +110,29 @@ function readContent(data: z.infer<typeof ResponseSchema>) {
 }
 
 function readUsage(
-  usage: z.infer<typeof ResponseSchema>['usage'],
+  usage: z.infer<typeof ResponseSchema>['usage'] = {},
   model: string,
   maxUses: number,
   maxTokens: number,
   searchToolCalls: number,
 ) {
-  const searchRequests = usage?.server_tool_use?.web_search_requests
-  const cachedInputTokens = usage?.cache_read_input_tokens ?? 0
-  const cacheWriteTokens = usage?.cache_creation_input_tokens ?? 0
+  const searchRequests = usage.server_tool_use?.web_search_requests
+  const cachedInputTokens = usage.cache_read_input_tokens ?? 0
+  const cacheWriteTokens = usage.cache_creation_input_tokens ?? 0
   // Anthropic reports ordinary, read and write tokens in disjoint buckets.
-  const inputTokens = (usage?.input_tokens ?? 0) + cachedInputTokens + cacheWriteTokens
+  const inputTokens = (usage.input_tokens ?? 0) + cachedInputTokens + cacheWriteTokens
   const limits = claudeTokenLimits(maxUses > 0, maxTokens)
   if (
     searchToolCalls > maxUses ||
     (searchRequests ?? 0) > maxUses ||
-    (usage?.cache_creation?.ephemeral_5m_input_tokens ?? cacheWriteTokens) !== cacheWriteTokens ||
+    (usage.cache_creation?.ephemeral_5m_input_tokens ?? cacheWriteTokens) !== cacheWriteTokens ||
     (!maxUses && cacheWriteTokens > 0) ||
     inputTokens > limits.inputTokens ||
-    (usage?.output_tokens ?? 0) > limits.outputTokens
+    (usage.output_tokens ?? 0) > limits.outputTokens
   )
     return null
   const costUsd =
-    usage?.input_tokens !== undefined &&
+    usage.input_tokens !== undefined &&
     inputTokens > 0 &&
     usage.output_tokens &&
     (searchRequests !== undefined || searchToolCalls === 0)
@@ -146,10 +146,10 @@ function readUsage(
       : null
   return {
     searchRequests,
-    inputTokens: usage?.input_tokens === undefined ? null : inputTokens,
+    inputTokens: usage.input_tokens === undefined ? null : inputTokens,
     cachedInputTokens,
     cacheWriteTokens,
-    outputTokens: usage?.output_tokens,
+    outputTokens: usage.output_tokens,
     costBasis: costUsd === null ? 'unknown' : 'estimate',
     costUsd,
   }
@@ -162,10 +162,7 @@ export async function askAnthropicVisibility(
   authorize: () => Promise<boolean>,
   send?: Transport,
 ): Promise<ProviderOutcome> {
-  const spec = VISIBILITY_MODEL_DEFAULTS.anthropic
-  const model = config.model ?? spec.defaultModel
-  const webSearch = config.webSearch ?? spec.webSearch
-  const maxTokens = config.maxOutputTokens ?? spec.outputTokens
+  const { spec, model, webSearch, outputTokens: maxTokens } = modelSettings('anthropic', config)
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
 
   if (config.simulated) {
@@ -223,66 +220,33 @@ export async function askAnthropicVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
-  const supplier = aiReceipt('anthropic', res.json)
+  const receipt = {
+    provider: 'anthropic',
+    requestId,
+    supplier: aiReceipt('anthropic', res.json),
+  } as const
   const parsed = ResponseSchema.safeParse(res.json)
-  if (!parsed.success) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'anthropic', requestId, supplier },
-    }
-  }
+  if (!parsed.success) return invalidAnswer(receipt)
   const data = parsed.data
-
-  const { joined, rawCitations, rawSources, rawQueries, searchToolCalls } = readContent(data)
-  const usage = readUsage(data.usage, model, maxUses, maxTokens, searchToolCalls)
+  const output = readContent(data)
+  const usage = readUsage(data.usage, model, maxUses, maxTokens, output.searchToolCalls)
   if (
-    !joined ||
-    !supplier.hash ||
+    !receipt.supplier.hash ||
     data.model !== model ||
     (data.stop_reason && data.stop_reason !== 'end_turn') ||
     data.content.some((block) => block.type === 'server_tool_use' && block.name !== 'web_search') ||
     !usage
-  ) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'anthropic', requestId, supplier },
-    }
-  }
+  )
+    return invalidAnswer(receipt)
 
-  let response: string
-  try {
-    response = cleanResponseText(joined)
-  } catch {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'anthropic', requestId, supplier },
-    }
-  }
-
-  const { citations, sources } = partitionLinks(rawCitations, rawSources)
-
+  const answer = normalizeAnswer(prompt.brand, output)
+  if (!answer) return invalidAnswer(receipt)
   return {
     kind: 'completed',
-    provider: 'anthropic',
+    provider: receipt.provider,
     model,
-    response,
-    citations,
-    sources,
-    followUps: cleanFollowUps(rawQueries),
-    brands: extractBrands(response, prompt.brand),
+    ...answer,
     actualUsd: usage.costUsd,
-    receipt: {
-      provider: 'anthropic',
-      requestId,
-      supplier,
-      rawModel: model,
-      ...usage,
-    },
+    receipt: { ...receipt, rawModel: model, ...usage },
   }
 }

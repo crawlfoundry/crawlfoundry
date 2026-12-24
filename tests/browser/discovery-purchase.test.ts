@@ -46,7 +46,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         })
   `
   await withComponent(component, async (page, mount, errors) => {
-    page.setDefaultTimeout(3500)
+    page.setDefaultTimeout(20_000)
     let cents = 3,
       index = 0,
       reads = 0,

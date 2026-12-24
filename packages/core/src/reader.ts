@@ -129,7 +129,7 @@ async function slice(
   const token = (offset: number) =>
     offset + '.' + digest(JSON.stringify([s.site, current, previous, rule ?? null, offset]))
   const offset = cursor ? Number.parseInt(cursor, 10) : 0
-  if (cursor && (offset > 2200 || cursor !== token(offset))) throw new Fault('invalid_request')
+  if (cursor && cursor !== token(offset)) throw new Fault('invalid_request')
   const rows = await evidence.slice(tx, s, current, previous, rule, offset, limit)
   const total = rows[0]?.total ?? 0
   if (offset && !total) throw new Fault('invalid_request')

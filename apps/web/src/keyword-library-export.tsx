@@ -1,125 +1,63 @@
-import { useEffect, useRef, useState } from 'react'
-import { Button, Dialog } from '@crawlfoundry/ui'
-import { pageSize, type Filter, type Library } from '@crawlfoundry/contracts/keywords'
+import { useMemo, useState } from 'react'
+import { Button } from '@crawlfoundry/ui'
+import {
+  largestPage,
+  type Filter,
+  type KeywordRow,
+  type Library,
+} from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { RequestError } from './api.ts'
-import { useMarketExport } from './market-export.tsx'
-import { keywordChecks } from './market-export-data.ts'
-import { exportRows } from './delimited.ts'
-import { originLabel, readingLabel, toEntry, type Entry } from './keyword-library-data.ts'
+import { ExportDialog } from './export-dialog.tsx'
+import { keywordArea } from './export-keywords.ts'
+import { toEntry } from './keyword-library-data.ts'
+import { selection } from './keyword-library-state.ts'
 
-function metricCells(metrics: Entry['metrics']) {
-  return [
-    metrics?.volume ?? null,
-    metrics?.difficulty ?? null,
-    metrics?.competition ?? null,
-    metrics?.intent ?? null,
-    metrics?.cpc ? metrics.cpc.minor / 100 : null,
-    metrics?.cpc?.currency ?? null,
-  ]
+// Sorting and paging do not narrow a list, every other field does.
+const narrowed = (filter: Filter) =>
+  Object.values(selection(filter)).some((value) => value !== undefined)
+
+// all: every match except the unticked ones. Otherwise the ticked rows.
+export type PickedKeywords = { rows: KeywordRow[]; all: boolean; except: readonly string[] }
+
+// The page head. An empty result has nothing to export.
+export function ExportButton(scope: { data: Library; filter: Filter; picked: PickedKeywords }) {
+  const { t } = usePage()
+  const [open, setOpen] = useState(false)
+  if (!scope.data.total) return null
+  return (
+    <>
+      <Button icon="download" onClick={() => setOpen(true)}>
+        {t('klExport')}
+      </Button>
+      {open && <ExportKeywords {...scope} close={() => setOpen(false)} />}
+    </>
+  )
 }
 
-const header = [
-  'keyword',
-  'source',
-  'source_at',
-  'topic',
-  'target_page',
-  'priority',
-  'lists',
-  'market',
-  'language',
-  'device',
-  'location',
-  'volume',
-  'difficulty',
-  'competition',
-  'intent',
-  'cpc',
-  'currency',
-  'metrics_source',
-  'metrics_at',
-  'position',
-  'change',
-  'url',
-  'depth',
-  'position_source',
-  'position_at',
-]
-type Props = {
-  rows: Entry[]
-  tracking: boolean
-  selection?: boolean
-  scope?: { data: Library; filter: Filter } | undefined
-  // From the selection bar: starts at once, all matches minus the unticked ones.
-  auto?: { except: ReadonlySet<string>; close: () => void } | undefined
-}
-export function ExportKeywords({ rows, tracking, selection = false, scope, auto }: Props) {
+export function ExportKeywords({
+  data,
+  filter,
+  picked,
+  fromSelection = false,
+  close,
+}: {
+  // The visible page with the size of the whole result.
+  data: Library
+  filter: Filter
+  picked: PickedKeywords
+  fromSelection?: boolean
+  close: () => void
+}) {
   const { client, feed, generation, site, t, locale } = usePage()
-  const [dialog, open] = useState(false)
-  const [progress, setProgress] = useState<number>()
-  const output = useMarketExport([scope?.data.revision, rows.map((r) => r.id), auto && [...auto.except]])
-  // Website and UTC day, e.g. garten.example-keywords-2026-12-19.
-  const name =
-    site.domain +
-    '-' +
-    (tracking ? 'rankings' : 'keywords') +
-    '-' +
-    new Date().toISOString().slice(0, 10)
-  function cells({ phrase, lists, saved, metrics, position, delta, url }: Entry) {
-    return [
-      phrase,
-      saved ? t(originLabel(saved.source)) : null,
-      saved?.adoptedAt ? new Date(saved.adoptedAt).toISOString() : null,
-      saved?.topic ?? null,
-      saved?.targetPage ?? null,
-      saved?.priority ?? null,
-      lists.join(' | '),
-      saved?.market ?? null,
-      saved?.language ?? null,
-      saved?.device ?? null,
-      saved?.location ?? null,
-      ...metricCells(metrics),
-      saved?.metrics ? t(readingLabel(saved.metrics.source)) : null,
-      saved?.metrics ? new Date(saved.metrics.observedAt).toISOString() : null,
-      position,
-      delta,
-      url,
-      saved?.position?.depth ?? null,
-      saved?.position ? t(readingLabel(saved.position.source)) : null,
-      saved?.position ? new Date(saved.position.observedAt).toISOString() : null,
-    ]
-  }
-  function close() {
-    output.cancel()
-    setProgress(undefined)
-    open(false)
-    auto?.close()
-  }
-  function downloadPage() {
-    if (!rows.length || rows.some((row) => !row.saved) || feed.getSnapshot().generation !== generation)
-      return
-    setProgress(undefined)
-    output.run({
-      checks: keywordChecks(rows.map((row) => row.id)),
-      write: () => {
-        exportRows(name, [header, ...rows.map(cells)])
-        close()
-      },
-    })
-  }
-  function downloadAll() {
-    if (!scope) return
-    const { data, filter } = scope
-    setProgress(0)
-    output.run((signal) => collect(data, filter, signal))
-  }
-  async function collect(data: Library, filter: Filter, signal: AbortSignal) {
-    const csv: (string | number | null)[][] = [header]
+  const area = useMemo(() => keywordArea({ t, locale, domain: site.domain }), [t, locale, site.domain])
+  // Reads every page of one unchanged result. A change in between must not
+  // drop or repeat a keyword, so it ends the export with a conflict.
+  async function collect(signal: AbortSignal, progress: (done: number) => void) {
+    const rows: KeywordRow[] = []
     const ids = new Set<string>()
-    const included: string[] = []
-    for (let page = 1; page <= Math.ceil(data.total / pageSize); page++) {
-      const result = await client.library({ ...filter, page }, signal)
+    for (let page = 1; page <= Math.ceil(data.total / largestPage); page++) {
+      const result = await client.library({ ...filter, page, size: largestPage }, signal)
       signal.throwIfAborted()
       if (feed.getSnapshot().generation !== generation || result.workspaceId !== site.workspaceId)
         throw new RequestError('forbidden')
@@ -133,70 +71,31 @@ export function ExportKeywords({ rows, tracking, selection = false, scope, auto 
       for (const row of result.items) {
         if (ids.has(row.id)) throw new RequestError('conflict')
         ids.add(row.id)
-        if (!auto?.except.has(row.id)) {
-          csv.push(cells(toEntry(row)))
-          included.push(row.id)
-        }
+        rows.push(row)
       }
-      setProgress(ids.size)
+      progress(ids.size)
     }
     if (ids.size !== data.total) throw new RequestError('conflict')
-    return {
-      checks: keywordChecks(included),
-      write: () => {
-        exportRows(name, csv)
-        close()
-      },
-    }
+    return rows.map(toEntry)
   }
-  const started = useRef(false)
-  useEffect(() => {
-    if (!auto || started.current) return
-    started.current = true
-    if (scope) {
-      open(true)
-      downloadAll()
-    } else downloadPage()
-  })
+  const unticked = new Set(picked.except)
   return (
-    <>
-      {!auto && (
-        <Button
-          icon="download"
-          disabled={output.pending}
-          onClick={() => (scope ? open(true) : downloadPage())}
-        >
-          {t(selection ? 'klExportSelected' : 'klExport')}
-        </Button>
-      )}
-      {(!dialog || !scope) && output.problem}
-      {dialog && scope && (
-        <Dialog title={t('klExport')} closeLabel={t('close')} close={close}>
-          <div className="stack">
-            {!auto && <p>{t('klExportHint')}</p>}
-            <div className="actions" hidden={!!auto}>
-              <Button icon="download" disabled={output.pending} onClick={downloadPage}>
-                {t('klExportPage', { count: rows.length })}
-              </Button>
-              <Button icon="download" disabled={output.pending} onClick={downloadAll}>
-                {t('klExportAll', { count: scope.data.total.toLocaleString(locale) })}
-              </Button>
-            </div>
-            {output.pending && progress !== undefined && (
-              <div role="status">
-                {t('klExportProgress', {
-                  done: progress.toLocaleString(locale),
-                  total: scope.data.total.toLocaleString(locale),
-                })}
-              </div>
-            )}
-            {output.problem}
-            <div className="actions end">
-              <Button onClick={close}>{t('cancel')}</Button>
-            </div>
-          </div>
-        </Dialog>
-      )}
-    </>
+    <ExportDialog
+      area={area}
+      initial={fromSelection ? 'picked' : 'all'}
+      filtered={narrowed(filter)}
+      close={close}
+      scopes={{
+        picked: picked.all
+          ? {
+              count: Math.max(0, data.total - unticked.size),
+              load: async (signal, progress) =>
+                (await collect(signal, progress)).filter((row) => !unticked.has(row.id)),
+            }
+          : { count: picked.rows.length, load: () => picked.rows.map(toEntry) },
+        page: { count: data.items.length, load: () => data.items.map(toEntry) },
+        all: { count: data.total, load: collect },
+      }}
+    />
   )
 }

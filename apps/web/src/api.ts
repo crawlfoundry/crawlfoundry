@@ -5,6 +5,7 @@ import {
   type SearchRowSyncRequest,
 } from '@crawlfoundry/contracts/analytics'
 import { OrderPage, type OrderQuery } from '@crawlfoundry/contracts/orders'
+import { OrderAttention, type AttentionQuery } from '@crawlfoundry/contracts/order-attention'
 import { type ConfirmMarket, MarketQuote, MarketOrder } from '@crawlfoundry/contracts/market-orders'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import {
@@ -51,11 +52,14 @@ import type { GoogleApi } from '@crawlfoundry/server/google'
 import {
   OAuthStart,
   AccountList,
+  GoogleFound,
   InspectionResult,
   InspectionHistory,
   SitemapResult,
   type HistoryRequest,
   type Inspect,
+  type GoogleChange,
+  type GoogleFind,
   type GoogleRequest,
   type GoogleProvider,
   type Forget,
@@ -69,6 +73,7 @@ import {
   type VisibilityAction,
   VisibilityState,
 } from '@crawlfoundry/contracts/visibility'
+import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { hc } from 'hono/client'
 import {
   AreaQuote,
@@ -142,7 +147,12 @@ import {
   RegisteredSite,
   type AccessRequest,
 } from '@crawlfoundry/contracts/settings'
-import { Modules, type Toggle } from '@crawlfoundry/contracts/modules'
+import {
+  ArrangedOverview,
+  Modules,
+  type ArrangeOverview,
+  type Toggle,
+} from '@crawlfoundry/contracts/modules'
 import {
   BulkResult,
   type BulkKeywords,
@@ -163,6 +173,7 @@ import {
   ContentRankings,
   type ListId,
   ListMutationResult,
+  ImportResult,
   MutationResult,
   type KeywordId,
   type Filter,
@@ -241,6 +252,8 @@ import type { AccountApi } from '@crawlfoundry/server/account'
 import {
   AccountState,
   AccountResult,
+  AccountSessions,
+  EmailConfirmed,
   quietPurchaseHeader,
   type AccountChange,
 } from '@crawlfoundry/contracts/account'
@@ -262,12 +275,18 @@ export function quietHeaders(total?: number): Record<string, string> {
 
 const audit = hc<AuditApi>('/').api.v1
 const sessions = hc<SessionApi>('/').api.v1
-const account = hc<AccountApi>('/').api.v1.account
+const { account, 'email-change': emailChange } = hc<AccountApi>('/').api.v1
 export const api = {
   account: (session: string, signal: AbortSignal) =>
     read(account.$get({}, { init: { signal }, headers: { 'X-Crawl-Session': session } }), AccountState),
+  sessions: (session: string, signal: AbortSignal) =>
+    read(
+      account.sessions.$get({}, { init: { signal }, headers: { 'X-Crawl-Session': session } }),
+      AccountSessions,
+    ),
   changeAccount: (session: string, json: AccountChange) =>
     read(account.$post({ json }, { headers: { 'X-Crawl-Session': session } }), AccountResult),
+  confirmEmail: (token: string) => read(emailChange.$post({ json: { token } }), EmailConfirmed),
   setup: (json: SetupInput) => read(sessions.setup.$post({ json }), SessionState),
   status: (session: string, signal: AbortSignal) =>
     read(
@@ -298,6 +317,14 @@ export const api = {
         { init: { signal }, headers: { 'X-Crawl-Session': session } },
       ),
       OrderPage,
+    ),
+  attention: (session: string, json: AttentionQuery, signal: AbortSignal) =>
+    read(
+      audit.dashboard.orders.attention.$post(
+        { json },
+        { init: { signal }, headers: { 'X-Crawl-Session': session } },
+      ),
+      OrderAttention,
     ),
   dashboard: (signal: AbortSignal) => read(audit.dashboard.$get({}, { init: { signal } }), Dashboard),
   organizationAudits: (session: string, organizationId: string, signal: AbortSignal) =>
@@ -397,6 +424,9 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         AccountList,
       ),
     googleBegin: (json: GoogleRequest) => read(google.begin.$post({ param, json }), OAuthStart),
+    googleFind: (json: GoogleFind, signal: AbortSignal) =>
+      read(google.find.$post({ param, json }, { init: { signal } }), GoogleFound),
+    googleChange: (json: GoogleChange) => read(google.change.$post({ param, json }), AccountList),
     googleForget: (json: Forget) => read(google.forget.$post({ param, json }), AccountList),
     inspectionHistory: async (json: HistoryRequest, signal: AbortSignal) => {
       const result = await read(
@@ -551,6 +581,11 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         records['visibility-runs'].$post({ param, json }, signal ? { init: { signal } } : {}),
         VisibilityState,
       ),
+    visibilitySchedule: (signal?: AbortSignal) =>
+      read(
+        records['visibility-schedule'].$post({ param, json: {} }, signal ? { init: { signal } } : {}),
+        VisibilitySchedulePage,
+      ),
     marketOffers: (json: MarketSelection, signal: AbortSignal) =>
       read(records['market-offers'].$post({ param, json }, { init: { signal } }), MarketOffers),
     quoteMarket: (json: QuoteMarket) =>
@@ -588,6 +623,8 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     modules: (signal: AbortSignal) =>
       read(settings.modules.$get({ param }, { init: { signal } }), Modules),
     toggleModule: (json: Toggle) => read(settings.modules.$post({ param, json }), Modules),
+    arrangeOverview: (json: ArrangeOverview) =>
+      read(settings.overview.$post({ param, json }), ArrangedOverview),
     compare: (json: ComparisonQuery, signal: AbortSignal) =>
       read(terms.compare.$post({ param, json }, { init: { signal } }), Comparison),
     contentRankings: (auditId: AuditId, urlId: UrlId, signal: AbortSignal) =>
@@ -662,7 +699,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(terms['serp-moves'].$post({ param, json: { id } }, { init: { signal } }), SerpMoves),
     keyword: (id: KeywordId, signal: AbortSignal) =>
       read(terms[':id'].$get({ param: { workspaceId, id } }, { init: { signal } }), Detail),
-    importKeywords: (json: ImportKeywords) => read(terms.import.$post({ param, json }), MutationResult),
+    importKeywords: (json: ImportKeywords) => read(terms.import.$post({ param, json }), ImportResult),
     modifyKeywords: (json: ModifyKeywords) => read(terms.modify.$post({ param, json }), MutationResult),
     bulkKeywords: (json: BulkKeywords) => read(terms.bulk.$post({ param, json }), BulkResult),
     addReading: (json: AddReading) => read(terms.readings.$post({ param, json }), MutationResult),

@@ -8,6 +8,7 @@ import {
   type ListRules,
 } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
+import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { compact } from './keyword-library-rail.tsx'
@@ -69,7 +70,7 @@ export function ListDialog({
   close: () => void
   changed: (event: ListChangeEvent) => void
 }) {
-  const { t, client, locale } = usePage()
+  const { t, client, locale, data: dashboard, site } = usePage()
   const n = (v: number) => v.toLocaleString(locale)
   const command = useCommand('kw-list')
   const [mode, setMode] = useState(list?.mode ?? start?.mode ?? 'manual')
@@ -263,7 +264,7 @@ export function ListDialog({
         {renderPreview()}
         {command.problem}
         <div className="kld-foot actions end">
-          {list && (
+          {list && managesSite(dashboard, site) && (
             <Button
               variant="ghost"
               icon="trash"

@@ -506,6 +506,24 @@ await test('a fresh non-sample database on the disposable cluster cannot spend a
   assert.equal(await w.call('has_qualified_payment', person, now), false)
   await assert.rejects(w.reserve(randomUUID(), person, 100, 100, now), restricted)
   await assert.rejects(w.gift(randomUUID(), person, now, now + 1000), restricted)
-  await assert.rejects(w.paid(randomUUID(), randomUUID(), person, 1000, now), restricted)
   assert.deepEqual(await w.current(now), state)
+  // Money that has arrived is always booked. It stays out of reach until the book is open.
+  await w.paid(randomUUID(), randomUUID(), person, 1000, now)
+  const arrived = await w.current(now)
+  assert.deepEqual(
+    [
+      arrived.matched,
+      arrived.balanceCents,
+      arrived.openingCents,
+      arrived.paidCents,
+      arrived.availableCents,
+    ],
+    [true, 2000, 1000, 1000, 0],
+  )
+  await assert.rejects(w.reserve(randomUUID(), person, 100, 100, now), restricted)
+  await assert.rejects(
+    w.call('wallet_reserve', org, 'audit', randomUUID(), person, 100, 100, 1, now),
+    restricted,
+  )
+  assert.deepEqual(await w.current(now), arrived)
 })

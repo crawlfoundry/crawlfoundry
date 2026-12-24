@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
-import { chromium } from 'playwright'
 import { Client } from 'pg'
 import { UrlWindow, UrlEvidence } from '@crawlfoundry/contracts/reader'
 import { openDatabase } from '@crawlfoundry/database'
@@ -9,6 +8,7 @@ import { getOperation, policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { sampleSource } from '@crawlfoundry/worker/sample'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 
 await test('10,000 stored URLs are filtered and sorted before paging, with one authorized evidence request and no new crawl', async (suite) => {
@@ -45,7 +45,7 @@ await test('10,000 stored URLs are filtered and sorted before paging, with one a
     'UPDATE data.audit SET pages_checked=10000,finding_count=finding_count+9 WHERE id=$1',
     [auditId],
   )
-  const browser = await chromium.launch()
+  const browser = await launch()
   close.defer(() => browser.close())
   const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
   const page = await context.newPage()

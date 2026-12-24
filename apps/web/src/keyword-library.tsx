@@ -31,8 +31,7 @@ import { SelectionActions } from './keyword-library-actions.tsx'
 import { useKeywordOrders } from './keyword-orders.tsx'
 import { PricedOrder } from './keyword-library-price.tsx'
 import { OrderStatus } from './keyword-library-orders.tsx'
-import { ExportKeywords } from './keyword-library-export.tsx'
-import { toEntry } from './keyword-library-data.ts'
+import { ExportButton } from './keyword-library-export.tsx'
 import { useKeywordViews } from './keyword-library-views.tsx'
 import {
   ListDialog,
@@ -243,7 +242,6 @@ function Contents({ base }: { base: Library }) {
     ) : (
       <EmptyState
         state="empty"
-        height={420}
         backdrop={
           <GhostTable
             label={t('klEmptyTitle')}
@@ -431,17 +429,7 @@ function Contents({ base }: { base: Library }) {
               title={t('klTagsManage')}
               onClick={() => open({ kind: 'tags' })}
             />
-            {total > 0 && (
-              <ExportKeywords
-                rows={rows.map(toEntry)}
-                tracking={false}
-                scope={
-                  data && total > rows.length
-                    ? { data, filter: { ...scope, order: filter.order, desc: filter.desc, page: 1 } }
-                    : undefined
-                }
-              />
-            )}
+            {exportScope && <ExportButton {...exportScope} picked={chosen} />}
             {canEdit && (
               <Button
                 {...(enrich || selectedCount || (base.total === 0 && !filtered && !filter.list)
@@ -460,6 +448,8 @@ function Contents({ base }: { base: Library }) {
   }
 
   function renderLayout() {
+    // Lists, tags and stages without a single keyword have nothing to narrow.
+    if (base.total === 0 && !lists.length && !tags.length && !filtered && !filter.list) return empty
     const volume = readRange(search.kbVolume)
     const difficulty = readRange(search.kbDifficulty)
     const values: FilterValues = {
@@ -513,7 +503,7 @@ function Contents({ base }: { base: Library }) {
           editList={(list) => open({ kind: 'list', list })}
         />
         <section
-          className="panel kl-main"
+          className={base.total === 0 ? 'kl-main' : 'panel kl-main'}
           aria-label={activeList?.name ?? t('klAllKeywords')}
           ref={mode === 'table' ? fit.ref : undefined}
         >
@@ -653,6 +643,10 @@ function Contents({ base }: { base: Library }) {
     )
   }
 
+  const exportScope = data && {
+    data,
+    filter: { ...scope, order: filter.order, desc: filter.desc, page: 1 },
+  }
   function renderSelection() {
     return (
       selectedCount > 0 &&
@@ -662,11 +656,7 @@ function Contents({ base }: { base: Library }) {
           all={chosen.all}
           except={chosen.except}
           total={total}
-          exportScope={
-            data
-              ? { data, filter: { ...scope, order: filter.order, desc: filter.desc, page: 1 } }
-              : undefined
-          }
+          exportScope={exportScope}
           filter={scope}
           list={filter.list}
           manualLists={manualLists}

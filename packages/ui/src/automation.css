@@ -206,6 +206,7 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 }
 .auto-toggle-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
@@ -215,6 +216,10 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 }
 .auto-toggle-row:last-child {
   border-bottom: 0;
+}
+.auto-toggles > small {
+  padding-block: 10px;
+  border-bottom: 1px solid var(--line);
 }
 .auto-toggle-row > .auto-form-pair {
   flex: 0 1 280px;
@@ -400,7 +405,7 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 /* Automation view inside a tool: three widgets side by side (final-3.png) */
 .auto-tool-grid {
   display: grid;
-  grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1.1fr);
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1fr);
   gap: 16px;
   align-items: stretch;
 }
@@ -493,8 +498,17 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   width: 15px;
   height: 15px;
 }
+/* The schedule table needs its full width before runs and messages fit beside it. */
+@media (max-width: 1680px) {
+  .auto-tool-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .auto-tool-grid > :first-child {
+    grid-column: 1 / -1;
+  }
+}
 @media (max-width: 1180px) {
   .auto-tool-grid {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 }

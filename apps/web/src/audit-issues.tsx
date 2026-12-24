@@ -30,7 +30,7 @@ import type { AuditId } from '@crawlfoundry/contracts/access'
 import { usePage } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { csvCell, downloadText } from './delimited.ts'
-import { auditTime } from './audit-runs.tsx'
+import { auditTime } from './audit-time.ts'
 import { RepeatedNote, useRepeatedLinks } from './audit-repeated-links.tsx'
 import { type Level, type IssueRow, auditRule } from './audit-rule.ts'
 

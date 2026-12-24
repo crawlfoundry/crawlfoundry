@@ -83,9 +83,30 @@ export const RuntimeRow = z.strictObject({
 })
 export type RuntimeRow = z.infer<typeof RuntimeRow>
 const runtimeRows = z.array(RuntimeRow)
-export function runtime(db: Database) {
-  return system(db, async (tx) =>
+export const runtime = (db: Database) =>
+  system(db, async (tx) =>
     runtimeRows.parse((await tx.execute(sql`SELECT app.provider_runtime() AS value`)).rows[0]?.value),
+  )
+// `resting` is the account that only finishes what was bought with it. The agent
+// login may not read it.
+export function accounts(db: Database) {
+  return system(db, async (tx) =>
+    z
+      .object({ rows: runtimeRows, resting: runtimeRows })
+      .parse(
+        (
+          await tx.execute(
+            sql`SELECT app.provider_runtime() AS rows,coalesce(jsonb_path_query_array(app.provider_former(),'$'),'[]') AS resting`,
+          )
+        ).rows[0],
+      ),
+  )
+}
+// Whether this order, or the open run of this schedule, was bought through Connect.
+export function boughtThroughLink(db: Database, id: string) {
+  return db.process(
+    async (tx) =>
+      (await tx.execute(sql`SELECT billing.connect_bought(${id}) AS value`)).rows[0]?.value === true,
   )
 }
 export const ScopeRow = z.strictObject({

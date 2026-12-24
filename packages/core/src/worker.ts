@@ -5,7 +5,7 @@ import {
   AuditSummary,
   CrawlMode,
   CrawlStop,
-  auditPageLimit,
+  ownedPageLimit,
   auditRunBudget,
   type AuditJobInput,
 } from '@crawlfoundry/contracts/audit'
@@ -79,7 +79,7 @@ const CrawlReport = z.strictObject({
         ])
         .nullable(),
     )
-    .max(auditPageLimit),
+    .max(ownedPageLimit),
   blocked: z.int().min(0).max(1_000_000),
   blockedPaths: z.array(CrawlPath).max(blockedExamples),
   // Pages that failed after their retries. Absent for older workers.
@@ -93,7 +93,7 @@ const CrawlReport = z.strictObject({
   sitemapUnchecked: z.int().min(0).max(1_000_000).optional(),
 })
 export type CrawlReport = z.infer<typeof CrawlReport>
-const Receipt = z.strictObject({
+export const Receipt = z.strictObject({
   id: z.uuid(),
   effectId: z.uuid(),
   charge: Cents,
@@ -312,6 +312,21 @@ async function publishInterim(
   }
 }
 
+// A site crawl keeps its place while the fetch service is away, within its own run
+// budget. A started one is checked again shortly, a new one after its short lease.
+async function waits(tx: Tx, lease: work.Lease, job: work.LeasedJob, now: number) {
+  if (
+    job.allowed ||
+    job.cancelRequested ||
+    !resumable(job) ||
+    now - job.started >= auditRunBudget(job.input) ||
+    !(await work.crawlWaiting(tx, lease))
+  )
+    return false
+  if (job.dispatch) await work.defer(tx, lease, now, now + 5000, false)
+  return true
+}
+
 export async function prepare(db: Database, lease: work.Lease, now: number) {
   return work.locked(db, lease, async (tx, job) => {
     // A metered intent still needs proof of acceptance or expiry.
@@ -319,12 +334,15 @@ export async function prepare(db: Database, lease: work.Lease, now: number) {
       await work.stop(tx, lease, now, 'cancelled', null)
       return null
     }
+    if (await waits(tx, lease, job, now)) return null
     if (job.dispatch) {
       const { effectId } = job.dispatch
       // A lost process or a controlled shutdown leaves the journal of a confirmed
       // public HTML audit. Continue the same effect within its own run budget.
+      // A run without a journal fetches nothing again (ADR 0001).
       if (
         resumable(job) &&
+        job.input.pageLimit > journalAbove &&
         job.allowed &&
         !job.cancelRequested &&
         now - job.started < auditRunBudget(job.input) &&
@@ -434,6 +452,8 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
     if (job.input.mode === 'http' && job.price === 0) {
       const result = FailedFetch.safeParse(value)
       if (result.success && intent.effectId === result.data.effectId) {
+        // The journal keeps the fetched pages for the next worker.
+        if (await waits(tx, lease, job, now)) return
         if (!job.allowed) {
           await work.stop(tx, lease, now, 'blocked', 'access_changed', result.data.id)
           return
@@ -707,6 +727,8 @@ export {
   checkedSource,
   type KeywordSource,
 } from './keyword-worker.ts'
+export { finishPurchases } from './purchase-stop.ts'
+export { reviewDiscoveryReceipt } from './keyword-discovery-review.ts'
 export { redeliverKeywordOrder } from './keyword-redelivery.ts'
 export { reconcileKeywordReceipt } from './keyword-reconciliation.ts'
 export { processAreaSchedule, redeliverAreaRun } from './area-dispatch.ts'
@@ -716,4 +738,11 @@ export {
   reconcileAutomationCompletions,
   runAutomationPlannerTick,
 } from './automation.ts'
-export { noticeOperator, operatorMail, operatorRemedies } from './operator-notice.ts'
+export {
+  noticeOperator,
+  reportOutage,
+  warnAgreements,
+  warnSupply,
+  operatorMail,
+  operatorRemedies,
+} from './operator-notice.ts'

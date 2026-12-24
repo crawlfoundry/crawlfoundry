@@ -255,9 +255,13 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 
+  // Adding needs the website's settings. A failed read says so and can be repeated.
+  await page.route('**/api/v1/workspaces/*/settings', (route) => route.abort(), { times: 1 })
   // Adding keywords: typed phrases, both devices, a tag, the price of one measurement.
   await main.locator('.page-actions').getByRole('button', { name: 'Keywords', exact: true }).click()
   await dialog.getByRole('heading', { name: 'Keywords hinzufügen' }).waitFor()
+  await dialog.getByRole('alert').getByRole('button', { name: 'Erneut versuchen' }).click()
+  await dialog.getByRole('alert').waitFor({ state: 'detached' })
   // Without input no amount, only the depth.
   await dialog.getByRole('button', { name: 'Top 10', exact: true }).waitFor()
   await dialog.getByRole('button', { name: 'Top 100', exact: true }).waitFor()

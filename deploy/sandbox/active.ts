@@ -15,7 +15,7 @@ const format = [
   key('io.crawlfoundry.repository'),
   '{{json .State.Running}}',
   '{{with (index .State "Health")}}{{json .Status}}{{else}}null{{end}}',
-  '"{{range .Mounts}}{{if or (eq .Destination "/run/cf-github") (eq .Destination "/run/cf-repository")}}+{{end}}{{end}}"',
+  '"{{range .Mounts}}{{if or (eq .Destination "/run/cf-github") (eq .Destination "/run/cf-repository")}}{{if eq .Type "volume"}}{{.Name}}{{else}}+{{end}}{{end}}{{end}}"',
 ].join(',')
 const service = z.enum(['app', 'github', 'agent'])
 type Service = z.infer<typeof service>
@@ -53,6 +53,9 @@ export function repositoryContainers(i: Installation) {
     const [id, name, dir, role, owner, running, health, mounted] = row.parse(JSON.parse(line))
     if (name !== i.id || !pending.delete(id)) throw new Error('Unexpected Compose project')
     if (!owner && role !== 'github' && !mounted) continue
+    // The regular GitHub service and its app share the volume of exactly this Compose
+    // project. This profile binds host folders. Everything else still needs a review.
+    if (!owner && ['app', 'github'].includes(role) && mounted === i.id + '_github-socket') continue
     const type = service.parse(role)
     if (!mounted || owner !== i.epoch || dir !== realpathSync(i.home) || found.has(type))
       throw new Error('Review the repository service binding before continuing')

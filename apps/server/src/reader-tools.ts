@@ -8,6 +8,7 @@ import {
   ListTarget,
 } from '@crawlfoundry/contracts/evidence'
 import {
+  WorkspaceBinding,
   WebsiteContext,
   FindingsInput,
   FindingPage,
@@ -41,6 +42,7 @@ import {
   getAuditDetails,
   getPackage,
   workList,
+  workspaceBinding,
   websiteContext,
   urlEvidence,
   auditFindings,
@@ -90,6 +92,14 @@ const auditTools = [
     PackageTarget,
     WorkPackage,
     getPackage,
+  ),
+  reading(
+    'workspace_binding',
+    'Identify the connected website',
+    'Read the one website approved for this connection. Check its domain and pass its workspaceId explicitly to website_context.',
+    z.strictObject({}),
+    WorkspaceBinding,
+    workspaceBinding,
   ),
   reading(
     'website_context',

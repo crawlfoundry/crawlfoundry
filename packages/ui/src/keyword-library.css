@@ -114,8 +114,7 @@
   margin-left: auto;
 }
 .kl-tools .segment .btn.ghost {
-  padding: 4px 11px;
-  min-height: 26px;
+  padding-inline: 11px;
 }
 .kl-pick {
   position: relative;
@@ -153,7 +152,6 @@
   max-width: 240px;
 }
 .kl-ranked .kl-tools .field.search input {
-  min-height: 32px;
   padding: 6px 10px;
 }
 .kl-ranked .field.search svg {
@@ -696,9 +694,6 @@
   .kl-chips .btn.ghost {
     min-height: 32px;
   }
-  .kl-tools .segment .btn.ghost {
-    min-height: 34px;
-  }
   .kl-tools .field.search {
     flex-grow: 1;
   }
@@ -801,7 +796,6 @@
   .kl-tools .segment .btn.ghost {
     flex: 1;
     padding: 5px;
-    min-height: 38px;
     white-space: normal;
     overflow-wrap: anywhere;
   }
@@ -830,7 +824,6 @@
     gap: 9px;
   }
   .kl-ranked .kl-tools .field.search input {
-    min-height: 37px;
   }
   .kl-ranked .kl-table th {
     height: 42px;

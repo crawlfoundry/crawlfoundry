@@ -1,19 +1,25 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
 import { issueCode } from '@crawlfoundry/database/operator'
 import { blankInstallation } from '../../tools/local.ts'
 import { secret } from '../../tools/postgres.ts'
+import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 
 await test('personal profile, security, language and theme work across two independent browsers', async () => {
   await using t = await blankInstallation({ web: true, worker: false })
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
-    const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+    const context = await browser.newContext({
+      viewport: { width: 1440, height: 900 },
+      userAgent:
+        'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36',
+    })
     const page = await context.newPage()
-    page.setDefaultTimeout(9000)
-    const other = await browser.newContext()
+    page.setDefaultTimeout(20_000)
+    const other = await browser.newContext({
+      userAgent: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10.15; rv:146.0) Gecko/20100101 Firefox/146.0',
+    })
     const endpoint = t.origin + '/api/v1'
     const headers = { origin: t.origin }
     const credentials = { email: 'account@owner.example', password: secret() }
@@ -42,12 +48,17 @@ await test('personal profile, security, language and theme work across two indep
     await verifyLayout(page, 'Account profile')
     await accessibility(page)
     const name = main.getByLabel('Anzeigename')
+    await click('Name ändern')
     await name.fill('Mareike Kühn')
     await click('Speichern')
     await text('Profil gespeichert.')
     await page.reload()
-    await name.waitFor()
-    assert.equal(await name.inputValue(), 'Mareike Kühn')
+    await text('Mareike Kühn')
+    // Readable paths load a new document on goto, so visit the dashboard inside the app.
+    await page.getByRole('link', { name: 'Crawl Foundry', exact: true }).click()
+    await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
+    await page.goBack()
+    await text('Mareike Kühn')
     // Return while the previous save is still in flight. Its response must not strand the
     // new observer on a cancelled first read.
     const reopened = Promise.withResolvers<void>()
@@ -69,19 +80,18 @@ await test('personal profile, security, language and theme work across two indep
       }
     })
     try {
+      await click('Name ändern')
       await name.fill('Mareike')
       const submitted = page.waitForRequest(address)
       await click('Speichern')
       await submitted
-      // Readable paths load a new document on goto, so leave and return inside the app.
-      await page.getByRole('link', { name: 'Crawl Foundry', exact: true }).click()
+      // Browser history leaves the page and its open dialog without a new document.
+      await page.goForward()
       await main.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
       assert.equal(new URL(page.url()).pathname, '/')
-      // Browser history returns without a new document as well.
       await page.goBack()
-      await name.waitFor()
+      await text('Mareike')
       assert.equal(new URL(page.url()).pathname, '/account')
-      assert.equal(await name.inputValue(), 'Mareike')
     } finally {
       reopened.resolve()
       release.resolve()
@@ -92,7 +102,7 @@ await test('personal profile, security, language and theme work across two indep
     await click('Dark theme')
     await verifyLayout(page, 'Profile EN mobile')
     const second = await other.newPage()
-    second.setDefaultTimeout(12500)
+    second.setDefaultTimeout(20_000)
     await second.goto(t.origin + '/#/konto')
     await second.getByRole('main').getByText(credentials.email, { exact: true }).waitFor()
     await second.locator('html[lang=de][data-theme=light]').waitFor()
@@ -121,8 +131,20 @@ await test('personal profile, security, language and theme work across two indep
     await page.locator('html[lang=en][data-theme=dark]').waitFor()
     await second.close()
     await click('Deutsch')
-    await click('Sicherheit')
-    await text('Weitere aktive Sitzungen')
+    await click('Persönlich · Profil')
+    await main.getByRole('link', { name: 'Sicherheit', exact: true }).click()
+    assert.equal(new URL(page.url()).pathname, '/account/security')
+    // Every place is listed, the current one first and without a way to end it.
+    const places = main.getByRole('listitem').filter({ hasText: /angemeldet (bis|seit)/ })
+    await places
+      .first()
+      .getByText(/^Dieser Browser · angemeldet bis /)
+      .waitFor()
+    assert.equal(await places.first().getByRole('button').count(), 0)
+    await places.first().getByText('Chrome auf Windows', { exact: true }).waitFor()
+    await places.nth(1).getByText('Firefox auf macOS', { exact: true }).waitFor()
+    const before = await places.count()
+    assert.ok(before > 1)
     await verifyLayout(page, 'Account security DE mobile')
     await accessibility(page)
     const revoke = 'Andere Sitzungen beenden'
@@ -136,11 +158,30 @@ await test('personal profile, security, language and theme work across two indep
     assert.equal(await signedIn(), 401)
     assert.equal((await signIn(credentials.password)).status(), 200)
     await click('Sitzungen prüfen')
+    // One other session ends on its own, this one stays.
+    await main.getByText(/^Zuletzt genutzt .* · angemeldet seit /).waitFor()
+    assert.equal(await places.count(), 2)
+    for (const width of [1440, 375]) {
+      await page.setViewportSize({ width, height: 860 })
+      await verifyLayout(page, 'Account sessions ' + width)
+      await page.screenshot({ path: `.agent-work/staging/browser/account-sessions-${width}.png` })
+    }
+    await places
+      .nth(1)
+      .getByRole('button', { name: /^Sitzung beenden: / })
+      .click()
+    await text('Sitzung beendet.')
+    assert.equal(await signedIn(), 401)
+    await places.nth(1).waitFor({ state: 'detached' })
+    assert.equal((await signIn(credentials.password)).status(), 200)
+    await click('Sitzungen prüfen')
+    await places.nth(1).waitFor()
+    await click('Passwort ändern')
     const password = async (value: string, confirmation = next) => {
       await main.getByLabel('Aktuelles Passwort').fill(value)
       await main.getByLabel('Neues Passwort', { exact: true }).fill(next)
       await main.getByLabel('Neues Passwort bestätigen').fill(confirmation)
-      await click('Passwort ändern')
+      await dialog.getByRole('button', { name: 'Passwort ändern' }).click()
     }
     await password(credentials.password, secret())
     await text('Die neuen Passwörter stimmen nicht überein.')

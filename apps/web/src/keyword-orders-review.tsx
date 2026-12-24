@@ -3,7 +3,8 @@ import type { KeywordQuote, Measurement, QuoteRequest } from '@crawlfoundry/cont
 import { Badge, Check, Segments, Select } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { readingLabel } from './keyword-library-data.ts'
-import { BudgetAmounts, decimal, euro, usd } from './order-money.tsx'
+import { BudgetAmounts, euro, unitPrice, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { channels, kinds, OrderLabel } from './keyword-orders-history.tsx'
 import { ObservedResults } from './ranking-evidence.tsx'
 
@@ -217,6 +218,12 @@ export function Coverage({ terms, scheduled = false }: { terms: Pricing; schedul
           <strong>{euro(availableCents, locale)}</strong>
         </div>
       )}
+      {(reason === 'balance' || reason === 'limit') && (
+        <OwnLimit
+          needed={terms.availability.budget?.maximumCents ?? terms.maximumCents}
+          available={availableCents}
+        />
+      )}
       {!reason && giftCents !== null && giftCents > 0 && (
         <div className="sub">
           {t('koGiftShare', {
@@ -233,11 +240,15 @@ export function Coverage({ terms, scheduled = false }: { terms: Pricing; schedul
 }
 
 export function PriceDetails({ terms, units }: { terms: Pricing; units: number }) {
-  const { t, locale, site } = usePage()
+  const { t, locale, site, linked } = usePage()
   const { breakdown, channel, maximumCents } = terms
   const external = channel === 'selfhost'
-  const payer = external ? t('koOwn') : channel === 'connect' ? t('koConnectedPayer') : site.organization
-  const amount = (value: string) => (external ? usd(value, locale) : decimal(value, locale) + ' €')
+  const payer = external
+    ? t(linked ? 'cnBalanceAt' : 'koOwn')
+    : channel === 'connect'
+      ? t('koConnectedPayer')
+      : site.organization
+  const price = (value: string) => unitPrice(value, locale, external ? 'USD' : '€')
   return (
     <>
       <div className="sub">{t('koPayer', { name: payer })}</div>
@@ -246,18 +257,18 @@ export function PriceDetails({ terms, units }: { terms: Pricing; units: number }
           {breakdown.request !== '0' && (
             <div className="feature-row split">
               <span>{t(external ? 'koEstimatedBase' : 'koBase')}</span>
-              <span>{amount(breakdown.request)}</span>
+              <span>{price(breakdown.request)}</span>
             </div>
           )}
           {(!external || units > 1 || breakdown.request !== '0') && (
             <div className="feature-row split">
               <span>{t(external ? 'koEstimatedLookup' : 'koLookup')}</span>
               <span>
-                {units} × {amount(breakdown.lookup)}
+                {units} × {price(breakdown.lookup)}
               </span>
             </div>
           )}
-          {!external && <div className="sub">{t('koRounding')}</div>}
+          <div className="sub">{t(external ? 'odRounding' : 'koRounding')}</div>
         </>
       )}
       {external && terms.depth !== null && <div className="sub">{t('koPageBilling')}</div>}
@@ -273,8 +284,9 @@ export function Bounds({
   quote: KeywordQuote
   counts: ReturnType<typeof quoteCounts>
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, linked } = usePage()
   const { units, cached, pending } = counts
+  const held = linked ? quote.availability?.budget?.maximumCents : undefined
   const external = quote.externalUsd
   return (
     <>
@@ -293,12 +305,16 @@ export function Bounds({
         <div className="ko-price">
           <PriceDetails terms={quote} units={units} />
           <div className="feature-row split">
-            <strong>{t(quote.channel === 'selfhost' ? 'koPlatformPrice' : 'koPrice')}</strong>
-            <strong className="ko-amount">{euro(quote.maximumCents, locale)}</strong>
+            <strong>
+              {t(quote.channel === 'selfhost' && held === undefined ? 'koPlatformPrice' : 'koPrice')}
+            </strong>
+            <strong className="ko-amount">{euro(held ?? quote.maximumCents, locale)}</strong>
           </div>
           {external !== null && (
             <>
-              <strong>{t('koExternal', { cost: usd(external, locale) })}</strong>
+              {held === undefined && (
+                <strong>{t('koExternal', { cost: usdCeiling(external, locale) })}</strong>
+              )}
               <div className="sub">{t('koOwnBilling')}</div>
             </>
           )}

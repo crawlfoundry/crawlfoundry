@@ -38,6 +38,7 @@ export function linkReportParams(
   domain: string,
   rows: number,
   day: string,
+  offset = 0,
 ): {
   body: Fields
   defaults: Fields
@@ -78,7 +79,7 @@ export function linkReportParams(
   const defaults = { ...live, offset: 0 }
   const order = type === 'linkPages' ? {} : { order_by: ['backlinks,desc'] }
   return {
-    body: { ...target, ...defaults, limit: rows, ...order },
+    body: { ...target, ...defaults, offset, limit: rows, ...order },
     defaults,
     optional: { ...optional, filters: null, ...(type === 'linkPages' && { order_by: null }) },
   }
@@ -143,7 +144,7 @@ const change = z.object({
 const list = z.object({
   items_count: count,
   total_count: count.optional(),
-  offset: z.literal(0).optional(),
+  offset: count.optional(),
   items: z.array(z.unknown()).max(1000).nullable(),
 })
 
@@ -175,6 +176,7 @@ export function readLinkReport(
   value: unknown,
   day: string,
   limit: number,
+  offset = 0,
 ): { report: LinkReport; total?: number; partial: boolean } {
   const { kind, domain, from, to, page: pageNumber } = MarketSelection.parse(selection)
   const { body } = linkReportParams(type, domain, limit, day)
@@ -230,7 +232,8 @@ export function readLinkReport(
   if (
     items.length !== data.items_count ||
     items.length > limit ||
-    (data.total_count !== undefined && data.total_count < items.length)
+    (data.offset ?? offset) !== offset ||
+    (data.total_count !== undefined && items.length > 0 && data.total_count < offset + items.length)
   )
     throw new Error('Invalid row count')
   if (type === 'linkHistory') {

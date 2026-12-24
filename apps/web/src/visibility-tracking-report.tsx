@@ -12,6 +12,7 @@ import { latestAnswers, byAssistant, sameModel, sourceDomains } from './visibili
 import { ReadAnswer, useAnswerReader } from './visibility-editor.tsx'
 import { modelTrends, measurements, differences } from './visibility-tracking-data.ts'
 import './visibility-tracking-report.css'
+import { VisibilitySchedule } from './visibility-schedule.tsx'
 
 type Open = (row: Observation) => void
 const terms = (value: string) =>
@@ -666,28 +667,16 @@ export function Tracking({
           {view === 'changes' && <Changes tools={tools} data={data} day={day?.day ?? ''} open={open} />}
           {view === 'runs' && (
             <>
-              <Panel title={t('vtDay')}>
-                <div className="feature-pad stack compact">
-                  <div className="feature-row split">
-                    {controls}
-                    <Button onClick={() => show('', 'matrix')}>{t('vtSetup')}</Button>
-                  </div>
-                  {days.map((d, i) => (
-                    <div key={d.day} className="feature-row split">
-                      <strong>
-                        {d.day} · {d.entries.length} {t('vtVolume')}
-                      </strong>
-                      <div className="feature-row">
-                        <Button onClick={() => show(d.day, 'matrix')}>{t('vtQuestions')}</Button>
-                        {i < days.length - 1 && (
-                          <Button onClick={() => show(d.day, 'changes')}>{t('vtChanges')}</Button>
-                        )}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              </Panel>
-              {children}
+              <VisibilitySchedule
+                setup={() => show('', 'matrix')}
+                answers={(day) => show(days.some((d) => d.day === day) ? day : '', 'matrix')}
+              />
+              {!!data.observations.length && (
+                <>
+                  {controls}
+                  {children}
+                </>
+              )}
             </>
           )}
         </>

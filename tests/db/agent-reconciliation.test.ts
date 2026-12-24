@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs'
 import { agentReceipt, matchAgentReceipt } from '../../deploy/agent-receipt.ts'
 import { test } from 'node:test'
-import { policy } from '@crawlfoundry/core'
+import { digest, policy } from '@crawlfoundry/core'
 import { operatorCents, runCents } from '@crawlfoundry/core/agent-loop'
 import { agents } from '@crawlfoundry/database'
 import { restore } from '@crawlfoundry/database/migrate'
@@ -70,6 +70,9 @@ await test('a verified operator receipt closes only its own held call and wallet
   }
   const { lease, reserve } = await begin(100)
   const first = await reserve(1, 0)
+  const proof = (id: string) => ({ provider: 'openrouter' as const, hash: digest(id), usd: '0.1' })
+  const firstId = 'generation-first-round'
+  assert.equal(await meter.record(lease, first, proof(firstId)), true)
   assert.equal(await meter.settle(first, 9), true)
   const ref = await reserve(2, 14)
   const receipt = {
@@ -84,6 +87,10 @@ await test('a verified operator receipt closes only its own held call and wallet
   const review = { action: 'agent-receipts', ...scope }
   await assert.rejects(exec(cmd))
   await worker.process((tx) => agents.holdRun(tx, lease))
+  // The same amount on two rounds is not evidence that the first invoice paid for both.
+  await assert.rejects(exec({ ...cmd, receipt: { ...receipt, externalId: firstId } }), {
+    code: '23505',
+  })
   await assert.rejects(meter.settle(ref, 0), { code: 'forbidden' })
   await assert.rejects(
     worker.process((tx) =>
@@ -238,6 +245,26 @@ await test('a verified operator receipt closes only its own held call and wallet
     evidenceSha256: createHash('sha256').update('receipt three').digest('hex'),
   }
   assert.equal(await worker.process((tx) => agents.recoverRuns(tx, third.at + 700_000)), 0)
+  const late = proof(operatorOnly.externalId)
+  const open = async () => {
+    const report = await exec(review)
+    assert.ok('pending' in report && Array.isArray(report.pending))
+    return report.pending.find((row) => row.ref === operatorOnly.ref)
+  }
+  // Recovery fenced the first worker. No other generation, run or previous invoice can bind here.
+  assert.equal(await meter.record({ ...third.lease, generation: 2 }, operatorOnly.ref, late), false)
+  assert.equal(await meter.record(lease, operatorOnly.ref, late), false)
+  await assert.rejects(meter.record(third.lease, operatorOnly.ref, proof(receipt.externalId)))
+  assert.equal((await open())?.externalIdSha256, null)
+  assert.equal(await meter.record(third.lease, operatorOnly.ref, late), false)
+  assert.equal(await meter.record(third.lease, operatorOnly.ref, proof('another-call')), false)
+  const held = await open()
+  assert.equal(held?.externalIdSha256, late.hash)
+  assert.equal(held?.reportedUsd, late.usd)
+  assert.equal(held?.operatorCents, null)
+  await assert.rejects(meter.settle(operatorOnly.ref, 9), { code: 'forbidden' })
+  for (const change of [{ externalId: 'another-call' }, { amountUsd: '0.09' }])
+    await assert.rejects(exec({ ...cmd, receipt: { ...operatorOnly, ...change } }))
   assert.deepEqual(await exec({ ...cmd, receipt: operatorOnly }), {
     status: 'reconciled',
     chargedCents: 0,
@@ -251,6 +278,23 @@ await test('a verified operator receipt closes only its own held call and wallet
     balance: 972,
     receipts: 3,
   })
+
+  // Two independent workers must not attach one supplier ID to two different dispatches.
+  const peer = await t.worker()
+  stack.defer(() => peer.close())
+  const parallel = []
+  for (const sender of [meter, agentMeter(peer)]) {
+    const active = await begin(0)
+    parallel.push({ sender, lease: active.lease, ref: await active.reserve(1, 0) })
+  }
+  const collision = await Promise.allSettled(
+    parallel.map((p) => p.sender.record(p.lease, p.ref, proof('one-invoice'))),
+  )
+  assert.deepEqual(collision.map((r) => r.status).sort(), ['fulfilled', 'rejected'])
+  const other = parallel[collision.findIndex((r) => r.status === 'rejected')]!
+  assert.equal(await other.sender.record(other.lease, other.ref, proof('separate-invoice')), true)
+  for (const p of parallel) assert.equal(await p.sender.settle(p.ref, 9), true)
+  assert.equal(await worker.process((tx) => agents.recoverRuns(tx, Date.now() + 700_000)), 2)
 
   // The backup caught this call before its lease expired or the worker reported a failure.
   const interrupted = await begin(100)

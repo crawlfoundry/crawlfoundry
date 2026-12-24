@@ -71,5 +71,8 @@ export async function authConnection(url: string, epoch: string, policy: string)
         sessionId,
       ])
     ).rowCount === 1
-  return { db, duringLogin, live, close }
+  // A blocked account keeps its password, so sign-in asks here before a session exists.
+  const open = async (userId: string) =>
+    (await db.query('SELECT 1 WHERE app.account_open($1)', [userId])).rowCount === 1
+  return { db, duringLogin, live, open, close }
 }

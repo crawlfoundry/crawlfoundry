@@ -1,7 +1,8 @@
 import { useId, useState, type ReactNode } from 'react'
-import { ChartFrame, Placed, Share } from '@crawlfoundry/ui'
+import { Button, ChartFrame, Placed, Share } from '@crawlfoundry/ui'
 import { useWidth } from './backlinks-charts.tsx'
 import { niceRange } from './competitors-chart.tsx'
+import { OpenList } from './keyword-window.tsx'
 
 // Charts of the domain overview. Every chart fills the height its card leaves,
 // keeps its text at the drawn size, scales its axis to the values and reads all
@@ -244,7 +245,14 @@ export function Columns({
   label,
   height = 150,
 }: {
-  items: { label: string; value: number; color: string; tip?: string }[]
+  // `open` shows the list behind the column.
+  items: {
+    label: string
+    value: number
+    color: string
+    tip?: string
+    open?: (() => void) | undefined
+  }[]
   format: (value: number) => string
   label: string
   height?: number
@@ -262,7 +270,7 @@ export function Columns({
   const bar = Math.min(48, slot * 0.66)
   const y = (v: number) => top + (h - top - bottom) * (1 - v / (high || 1))
   return (
-    <ChartFrame className="dv-fig" ref={ref} minHeight={height}>
+    <ChartFrame className="dv-fig kw-columns" ref={ref} minHeight={height}>
       <svg
         viewBox={`0 0 ${width} ${h}`}
         width={width}
@@ -303,6 +311,24 @@ export function Columns({
           )
         })}
       </svg>
+      {items.some((item) => item.open) && (
+        <div className="kw-column-hits">
+          {items.map((item, i) =>
+            item.open ? (
+              <Button
+                key={item.label}
+                variant="ghost"
+                aria-label={[item.label, item.tip, format(item.value)].filter(Boolean).join(' · ')}
+                onPointerEnter={() => setAt(i)}
+                onPointerLeave={() => setAt(undefined)}
+                onClick={item.open}
+              />
+            ) : (
+              <span key={item.label} />
+            ),
+          )}
+        </div>
+      )}
       {at !== undefined && items[at]?.tip && (
         <Tip
           x={left + slot * (at + 0.5)}
@@ -482,6 +508,8 @@ export type ListRow = {
   color?: string | undefined
   tone?: string | undefined
   title?: string | undefined
+  // Shows the list behind the row, then the whole row is its button.
+  open?: (() => void) | undefined
 }
 // `slots` keeps room for that many rows, so a switch never moves the card.
 export function BarList({ rows, max, slots = 0 }: { rows: ListRow[]; max?: number; slots?: number }) {
@@ -489,8 +517,16 @@ export function BarList({ rows, max, slots = 0 }: { rows: ListRow[]; max?: numbe
   return (
     <ul className="dv-bars">
       {rows.map((row) => (
-        <li key={row.key} title={row.title}>
-          <span className="dv-bars-label">{row.label}</span>
+        <li key={row.key} title={row.title} className={row.open && 'kw-row'}>
+          <span className="dv-bars-label">
+            {row.open ? (
+              <OpenList cover open={row.open}>
+                {row.label}
+              </OpenList>
+            ) : (
+              row.label
+            )}
+          </span>
           <svg className="dv-meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
             <rect className="dv-meter-track" width="100" height="6" rx="3" />
             <rect

@@ -8,7 +8,7 @@ import { expireLease, simulatedSupplier } from '../cloud-metrics.ts'
 import { installation } from '../connect-installation.ts'
 import { connectSettings } from '../connect-profile.ts'
 import { metricsSession, purchase } from '../metrics-session.ts'
-import { launch } from './metrics-process.ts'
+import { launch, launchInside } from './metrics-process.ts'
 import { httpsCall, listen, type Endpoint } from './metrics-tls.ts'
 
 export async function supplier(account: { login: string; password: string }, requests: string[]) {
@@ -73,7 +73,10 @@ export async function settled(db: Client, id: string, expected: string, generati
 type Installation = Pick<Awaited<ReturnType<typeof installation>>, 'epoch' | 'urls' | 'fixture'>
 export type Session = Awaited<ReturnType<typeof metricsSession>>
 
-export async function connectApps(resources: AsyncDisposableStack) {
+// Without separate processes only a worker that is killed on purpose gets its own.
+export async function connectApps(resources: AsyncDisposableStack, separate = true) {
+  const start: typeof launch = (stack, input) =>
+    separate || input.interrupt ? launch(stack, input) : launchInside(stack, input)
   const password = secret()
   const payerPassword = secret()
   const site = await installation(resources, 'connect-local', password)
@@ -87,7 +90,7 @@ export async function connectApps(resources: AsyncDisposableStack) {
   const requests: string[] = []
   const provider = resources.use(await supplier(relay.account, requests))
   function remoteApp(target: Installation, interrupt = false) {
-    return launch(resources, {
+    return start(resources, {
       role: 'app',
       serviceMode: 'connect-cloud',
       interrupt,
@@ -112,7 +115,7 @@ export async function connectApps(resources: AsyncDisposableStack) {
       config: { ...client, epoch: target.epoch, id, privateKey },
       target: remote.endpoint,
     } as const
-    const local = await launch(resources, {
+    const local = await start(resources, {
       ...common,
       role: 'app',
       url: target.urls.app,
@@ -120,7 +123,7 @@ export async function connectApps(resources: AsyncDisposableStack) {
     })
     const operator = await login(local.endpoint, target.fixture, credential, target.epoch === site.epoch)
     const worker = (interrupt: boolean) =>
-      launch(resources, { ...common, role: 'worker', url: target.urls.worker, interrupt })
+      start(resources, { ...common, role: 'worker', url: target.urls.worker, interrupt })
     return { local, remote, operator, worker }
   }
   async function apps(interruptRelay = false) {

@@ -31,8 +31,12 @@ const list = z.object({
     z.object({
       ...free,
       path: z.tuple([z.literal('v3'), z.string(), z.literal('id_list')]),
-      result_count: z.int().positive().lt(limit),
-      result: z.array(row).max(limit - 1),
+      result_count: z.int().nonnegative().lt(limit),
+      result: z
+        .array(row)
+        .max(limit - 1)
+        .nullable()
+        .transform((rows) => rows ?? []),
     }),
   ]),
 })
@@ -110,6 +114,7 @@ export async function findReceipts(
   tags: readonly string[],
   sentAt: number,
   purpose: 'delivery' | 'settlement' = 'delivery',
+  missing?: () => void,
 ): Promise<Receipt[] | null> {
   try {
     if (
@@ -133,16 +138,25 @@ export async function findReceipts(
       purpose === 'settlement' && expected.api === 'serp'
         ? utc(Math.min(now, sentAt + 86_400_000))
         : postedUntil
-    if (datetime_from >= datetime_to || !admit(expected.api, now)) return null
-    const task = list.parse(
-      invoiceJson(
-        await send({
-          method: 'POST',
-          url: receiptUrl(expected.api),
-          ...asJson([{ datetime_from, datetime_to, limit, include_metadata: true }]),
-        }),
-      ),
-    ).tasks[0]
+    if (datetime_from >= datetime_to) return null
+    // Distinguish an unavailable listing or no matching tag from an
+    // ambiguous or contradictory row. Only the former permits a later read.
+    if (!admit(expected.api, now)) {
+      missing?.()
+      return null
+    }
+    let raw: string
+    try {
+      raw = await send({
+        method: 'POST',
+        url: receiptUrl(expected.api),
+        ...asJson([{ datetime_from, datetime_to, limit, include_metadata: true }]),
+      })
+    } catch {
+      missing?.()
+      return null
+    }
+    const task = list.parse(invoiceJson(raw)).tasks[0]
     if (task.path[1] !== expected.api || task.result_count !== task.result.length) return null
     const ids = new Set<string>()
     const found = new Map<string, Receipt>()
@@ -163,6 +177,7 @@ export async function findReceipts(
         return null
       found.set(tag, { id, tag, status, costUsd: line.cost, metadata })
     }
+    if (!found.size) missing?.()
     if (found.size !== wanted.size) return null
     const ordered = tags.map((tag) => found.get(tag)!)
     for (const receipt of ordered) {

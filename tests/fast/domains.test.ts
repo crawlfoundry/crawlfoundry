@@ -46,14 +46,24 @@ await test('domains normalize without visiting URLs and reject nested scopes in 
   ]) {
     assert.equal(candidate(name, existing).error, 'dmDuplicate')
   }
-  for (const name of [
-    'https://me:password@shop.example/',
-    'https://shop.example/search?token=1',
-    'https://shop.example/path',
-    '127.0.0.1',
-    'localhost',
-  ]) {
-    assert.equal(candidate(name, existing).error, 'domainHint')
+  assert.deepEqual(
+    candidate('https://www.x-werk1.example/WERKSTATT_LEISTUNGEN/CMS_LDA_UMBAU_BEISPIEL', existing),
+    { domain: 'www.x-werk1.example' },
+  )
+  assert.deepEqual(candidate('https://shop.example/path', existing), { domain: 'shop.example' })
+  assert.deepEqual(candidate('https://shop.example/search?token=1', existing), {
+    domain: 'shop.example',
+  })
+  // An unclear text names the website the field asks about. Its sign-in never travels.
+  assert.deepEqual(candidate('https://me:password@shop.example/', existing), { domain: 'shop.example' })
+  // Without a website the reason is the message every website field shows.
+  for (const [name, error] of [
+    ['127.0.0.1', 'diPrivate'],
+    ['localhost', 'diPrivate'],
+    ['garten', 'diIncomplete'],
+    ['', 'diEmpty'],
+  ] as const) {
+    assert.deepEqual(candidate(name, existing), { error })
   }
 })
 

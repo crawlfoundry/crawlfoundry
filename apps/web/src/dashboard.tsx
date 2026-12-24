@@ -1,6 +1,7 @@
 import { SpanPicker } from './period-header.tsx'
 import { periodStep } from './period.ts'
 import { useOrders, OrderRows, OrderFilters } from './order-list.tsx'
+import { OrderAttentionPanel } from './order-attention.tsx'
 import { JobNavigation } from './job-list.tsx'
 import { NewSite } from './new-site.tsx'
 import { RefreshReports } from './report-refresh.tsx'
@@ -16,6 +17,8 @@ import {
   Select,
   SiteMark,
   PageHeader,
+  Loading,
+  Segments,
   type Column,
 } from '@crawlfoundry/ui'
 import {
@@ -41,8 +44,11 @@ import {
 import { type Service } from './dashboard-services.ts'
 import { states, StatusFilters, Summaries } from './dashboard-metrics.tsx'
 import { useDashboardPeriods } from './dashboard-periods.tsx'
+import { useClientList } from './dashboard-clients-list.ts'
 import { WebsiteGrid } from './dashboard-registry.tsx'
+import { OrganizationAudits } from './organization-audits.tsx'
 import { DashboardEmpty, JobsEmpty } from './dashboard-empty.tsx'
+import { RepositoryFailed } from './repository-connect.tsx'
 
 export function Status({ value }: { value: OperationState | undefined }) {
   const { t } = usePage()
@@ -120,10 +126,13 @@ export function Jobs({ rows, paged = false }: { rows: Row[]; paged?: boolean }) 
       }
       caption={t('jobs')}
       identify={(o) => o.operationId}
-      empty={<CardEmpty height={240} text={t('emptyJobs')} note={t('emptyJobsText')} />}
+      empty={<CardEmpty text={t('emptyJobs')} note={t('emptyJobsText')} />}
     />
   )
 }
+
+const listView = ({ ansicht }: Search) =>
+  ansicht === 'jobs' || ansicht === 'planned' || ansicht === 'services' ? ansicht : 'websites'
 
 export function DashboardPage({ organization = false }: { organization?: boolean }) {
   const page = usePage()
@@ -131,10 +140,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   const search = page.search
   const text = page.filterText
   const term = text.trim().toLowerCase()
-  const view =
-    search.ansicht === 'jobs' || search.ansicht === 'planned' || search.ansicht === 'services'
-      ? search.ansicht
-      : 'websites'
+  const view = listView(search)
   const jobs = view === 'jobs'
   const planned = view === 'planned'
   const websites = view === 'websites'
@@ -182,15 +188,26 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   const selected = rows.filter((row) => organization || !search.org || row.org === search.org)
   const mine = search.filter === 'mine' && !jobs
   const scope = selected.filter((row) => (mine ? row.mine : !search.filter || search.filter === row.id))
+  const organizations = groupsOf(rows)
+  const sites = useClientList(organization ? site.organizationId : undefined, {
+    t,
+    rows: selected,
+    search,
+    term,
+    websites,
+  })
   const visible = scope.filter(
     (row) =>
-      [row.domain, row.site?.displayName, row.organization].join(' ').toLowerCase().includes(term) &&
+      [row.domain, row.site?.displayName, row.organization, sites.clientName(row)]
+        .join(' ')
+        .toLowerCase()
+        .includes(term) &&
       (websites ||
         !search.status ||
         Object.entries(row.counts).some(([s, n]) => s === search.status && n)),
   )
   const list = useOrders(jobs)
-  const total = jobs ? list.total : visible.length
+  const total = jobs ? list.total : visible.length + (visible.length ? 0 : sites.hits.length)
   const activeStates: State[] = jobs
     ? ([...states, 'partial', 'waiting', 'checking'] as const).filter(
         (state) =>
@@ -210,6 +227,15 @@ export function DashboardPage({ organization = false }: { organization?: boolean
     ...activeStates.filter((s) => s !== 'running' && s !== 'queued'),
   ]
   const filtered = hasFilters()
+  // Before the first job there is nothing to count or filter.
+  function missing() {
+    if (!jobs) return null
+    const organizationId = organization ? site.organizationId : search.org
+    return <OrderAttentionPanel organizationId={organizationId} workspaceId={search.filter} />
+  }
+  function noJobs() {
+    return jobs && total === 0 && !filtered && !list.agentChosen
+  }
   function hasFilters() {
     return Boolean(
       text ||
@@ -249,7 +275,6 @@ export function DashboardPage({ organization = false }: { organization?: boolean
   }
   const changeSource = (quelle: Source) => change({ quelle })
   const ownerChoice = !jobs && selected.some((row) => row.mine) && selected.some((row) => !row.mine)
-  const organizations = groupsOf(rows)
   const control = (
     <Select
       label={t('filterSite')}
@@ -292,6 +317,11 @@ export function DashboardPage({ organization = false }: { organization?: boolean
       choose={(status) => change({ status })}
     />
   )
+  // The crawls of all websites of one organization, below the plain list.
+  function audits() {
+    if (!websites || preview || filtered || !sites.single) return null
+    return <OrganizationAudits page={{ ...page, view: sites.single }} />
+  }
   function registryRows() {
     return (
       <>
@@ -304,6 +334,8 @@ export function DashboardPage({ organization = false }: { organization?: boolean
             icon="search"
             action={<Button onClick={reset}>{t('clearFilters')}</Button>}
           />
+        ) : sites.pending ? (
+          <Loading label={t('loading')} />
         ) : total === 0 ? (
           <JobsEmpty jobs={jobs} />
         ) : jobs ? (
@@ -314,7 +346,8 @@ export function DashboardPage({ organization = false }: { organization?: boolean
         ) : (
           <WebsiteGrid
             key={view + source}
-            rows={visible}
+            blocks={sites.blocks(visible)}
+            note={sites.note}
             source={source}
             states={source === 'a' && websites ? columns : activeStates}
             matrix={!websites}
@@ -332,7 +365,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
       <div className="db-tools">
         {preview && <h2>{t('dbYours')}</h2>}
         <Field
-          label={t(jobs ? 'dbJobQuery' : 'searchSites')}
+          label={t(jobs ? 'dbJobQuery' : sites.clients ? 'dbSearchBoth' : 'searchSites')}
           value={text}
           autoComplete="off"
           change={(value) => {
@@ -340,6 +373,17 @@ export function DashboardPage({ organization = false }: { organization?: boolean
             if (search.position) change({ position: undefined })
           }}
         />
+        {sites.clients && (
+          <Segments
+            label={t('dbGrouping')}
+            value={search.liste ?? 'clients'}
+            options={[
+              { value: 'clients', label: t('dbClients') },
+              { value: 'all', label: t('allSites') },
+            ]}
+            change={(value) => change({ liste: value === 'all' ? value : undefined })}
+          />
+        )}
         {jobs && control}
         {jobs && <OrderFilters change={change} />}
         {websites && !preview && source !== 'a' && (
@@ -403,7 +447,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
         }}
         context={
           <>
-            {!organization && (
+            {!organization && organizations.length > 1 && (
               <Select
                 label={t('selectOrg')}
                 value={search.org ?? ''}
@@ -435,11 +479,20 @@ export function DashboardPage({ organization = false }: { organization?: boolean
       ) : (
         <>
           {search.google === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
-          {summary}
-          <section className="db-registry" aria-label={t(jobs ? 'jobs' : 'dbYours')}>
-            {registryTools()}
-            {registryRows()}
-          </section>
+          <RepositoryFailed />
+          {noJobs() ? (
+            <JobsEmpty jobs />
+          ) : (
+            <>
+              {missing()}
+              {summary}
+              <section className="db-registry" aria-label={t(jobs ? 'jobs' : 'dbYours')}>
+                {registryTools()}
+                {registryRows()}
+              </section>
+              {audits()}
+            </>
+          )}
         </>
       )}
     </div>

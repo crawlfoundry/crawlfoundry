@@ -71,6 +71,17 @@ export async function entry(tx: Tx, s: Scope, host: string) {
   return result.rows[0] ? Row.parse(result.rows[0]) : undefined
 }
 
+// Titles of a host on the newest saved result pages. Bounded, since every page is
+// read as a whole.
+export async function titles(tx: Tx, s: Scope, host: string) {
+  const result = await tx.execute(sql`SELECT DISTINCT left(item->>'title',200) AS title
+    FROM (SELECT items FROM data.rank_serp_page WHERE workspace_id=${s.site}
+      ORDER BY observed_at DESC,keyword_id,profile LIMIT 200) page
+    CROSS JOIN LATERAL jsonb_array_elements(page.items) item
+    WHERE item->>'host' IN (${host},${'www.' + host}) AND item->>'title'<>'' LIMIT 200`)
+  return result.rows.map((row) => z.object({ title: z.string() }).parse(row).title)
+}
+
 // Puts a host into a state and adds the source. Returns 'limit' when a new
 // confirmation finds the pool full. The limit trigger checks again in SQL.
 export async function change(

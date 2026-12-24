@@ -1,9 +1,20 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
-import { link, readFile, writeFile, unlink } from 'node:fs/promises'
+import { link, readFile, writeFile, unlink, mkdir, readdir, rmdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { Readable } from 'node:stream'
 import { test } from 'node:test'
 import { z } from 'zod'
+import { withoutService } from '../../deploy/optional-services.ts'
+import {
+  checkMarketFiles,
+  prepareAutocomplete,
+  prepareProviders,
+  providerServices,
+  providerTemplates,
+  readProviders,
+  removeProviderFiles,
+} from '../../deploy/providers.ts'
 import { cloudPreflight } from '../../deploy/cloud-metrics-lab.ts'
 import { labProfile, rehearse } from '../../tools/cloud-metrics-lab.ts'
 
@@ -64,6 +75,63 @@ await test('Cloud preflight compares both private files and rejects other modes,
   await link(supplierPath, twin)
   stack.defer(() => unlink(twin))
   await assert.rejects(check())
+})
+
+await test('the Cloud installer binds both files to the approved installation, rotates only active copies and can disable an expired profile', async () => {
+  await using stack = new AsyncDisposableStack()
+  const { directory, env, home, epoch } = await labProfile(stack)
+  const target = { home, epoch, origin: env.CF_ORIGIN, cloud: true as const }
+  const secrets = join(home, 'secrets')
+  await mkdir(secrets, { mode: 0o700 })
+  stack.defer(() => rmdir(secrets))
+  const parse = (input: string) => readProviders(Readable.from([Buffer.from(input)]))
+  for (const bad of ['{"external":true}', '{"marketLibrary":true}', '{"cloudMetrics":false}'])
+    await assert.rejects(parse('{"cloudMetrics":true,' + bad.slice(1)))
+  const input = await parse('{"cloudMetrics":true}')
+  for (const other of [
+    { ...target, cloud: undefined },
+    { ...target, epoch: randomUUID() },
+    { ...target, origin: 'https://other.example' },
+  ])
+    assert.throws(() => prepareProviders(other, input))
+  const original = join(directory, 'cloud-card')
+  const card = await readFile(original, 'utf8')
+  await writeFile(original, '{"origin":"https://other.example",' + card.slice(1))
+  assert.throws(() => prepareProviders(target, input))
+  assert.deepEqual(await readdir(secrets), [])
+  await writeFile(original, card)
+  const providers = prepareProviders(target, input)
+  stack.defer(() => removeProviderFiles(home, providers))
+  assert.deepEqual(providerServices(providers), ['market'])
+  assert.deepEqual(providerTemplates(providers), ['cloud-metrics.yaml', 'cloud-supplier.yaml'])
+  assert.equal(withoutService({ providers }, 'market').providers, undefined)
+  const check = () => checkMarketFiles({ ...target, providers })
+  check()
+  const active = join(secrets, 'cloud-card-' + providers.id)
+  assert.deepEqual(JSON.parse(await readFile(active, 'utf8')), JSON.parse(card))
+  assert.doesNotMatch(JSON.stringify(providers), /login|account|password/i)
+  await writeFile(original, '{}')
+  const enabled = prepareAutocomplete({ ...target, providers }, true)
+  assert.ok(enabled)
+  stack.defer(() => removeProviderFiles(home, enabled))
+  assert.notEqual(enabled.id, providers.id)
+  checkMarketFiles({ ...target, providers: enabled })
+  assert.deepEqual(providerServices(enabled), ['market', 'suggestions'])
+  assert.deepEqual(providerServices(withoutService({ providers: enabled }, 'market').providers), [
+    'suggestions',
+  ])
+  const rotated = prepareAutocomplete({ ...target, providers: enabled }, false)
+  assert.ok(rotated)
+  stack.defer(() => removeProviderFiles(home, rotated))
+  assert.deepEqual(providerServices(rotated), ['market'])
+  await unlink(active)
+  const old = z.record(z.string(), z.unknown()).parse(JSON.parse(card))
+  await writeFile(active, JSON.stringify({ ...old, validUntil: Date.now() - 1 }), { mode: 0o400 })
+  assert.throws(check)
+  removeProviderFiles(home, providers)
+  removeProviderFiles(home, enabled)
+  removeProviderFiles(home, rotated)
+  assert.deepEqual(await readdir(secrets), [])
 })
 
 await test('the disposable Cloud app and dedicated worker start with no credit, order or supplier call', async () => {

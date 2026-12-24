@@ -9,7 +9,7 @@ import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { marketOrders, openDatabase, organizations } from '@crawlfoundry/database'
 import { restore, type Connections } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 import { snapshotSelection } from '../contracts/market-snapshot.ts'
 
@@ -25,9 +25,9 @@ async function connect(resources: AsyncDisposableStack, urls: Connections, epoch
 }
 
 await test('market receipt recovery after restoring a pending invoice', async (suite) => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const source = await testDatabase(pg)
-  const { owner, editor, org, a, b, customerA, customerB } = await seed(
+  const { owner, editor, reader, org, a, b, customerA, customerB } = await seed(
     source.urls.migrate,
     source.epoch,
   )
@@ -97,11 +97,12 @@ await test('market receipt recovery after restoring a pending invoice', async (s
   assert.notEqual(epoch, source.epoch)
   const manager = { ...owner, sessionId: randomUUID() }
   const member = { ...editor, sessionId: randomUUID() }
+  const viewer = { ...reader, sessionId: randomUUID() }
   await using resources = new AsyncDisposableStack()
   const resume = new Client({ connectionString: copy.urls.migrate })
   await resume.connect()
   try {
-    for (const actor of [manager, member])
+    for (const actor of [manager, member, viewer])
       await resume.query(
         `INSERT INTO auth.session(id,token,"userId","expiresAt","createdAt","updatedAt")
          VALUES($1,$2,$3,now()+interval '10 minutes',now(),now())`,
@@ -114,8 +115,8 @@ await test('market receipt recovery after restoring a pending invoice', async (s
   const { app, worker, admin } = await connect(resources, copy.urls, epoch)
   assert.equal((await dashboard(app, manager)).sites.length, 0)
   await admin.query(
-    'UPDATE app.membership SET active=true WHERE organization_id=$1 AND user_id IN ($2,$3)',
-    [org, manager.subject, member.subject],
+    'UPDATE app.membership SET active=true WHERE organization_id=$1 AND user_id IN ($2,$3,$4)',
+    [org, manager.subject, member.subject, viewer.subject],
   )
   const assign = (customerId: string) =>
     app.write(manager, async (tx) => {
@@ -190,13 +191,43 @@ await test('market receipt recovery after restoring a pending invoice', async (s
       await assert.rejects(marketOrders.reconcile(worker, id, scope, { ...proof, chargedCents: 1 }), {
         code: 'forbidden',
       })
+      // The corrected receipt belongs to the closed month, even if a newer
+      // charge would cover the same amount in the current counter.
+      const { rows } = await admin.query<{ budget: string }>(
+        `SELECT budget FROM billing.market_hold WHERE order_id=$1 AND "window"='monthly'`,
+        [id],
+      )
+      const monthly = rows[0]!.budget
+      await admin.query(
+        `SELECT billing.roll_period(budget,billing.month_end(started_at,zone))
+         FROM billing.period_state WHERE budget=$1`,
+        [monthly],
+      )
+      await admin.query(`UPDATE billing.counter SET consumed=9 WHERE budget=$1 AND "window"='monthly'`, [
+        monthly,
+      ])
+      await assert.rejects(
+        admin.query("SELECT billing.correct_spend($1,'monthly',$2,4,1)", [
+          monthly,
+          settled.rows[0]!.settled_at,
+        ]),
+        { code: '23514' },
+      )
       assert.equal(await marketOrders.reconcile(worker, id, scope, proof), true)
       assert.equal(await marketOrders.reconcile(worker, id, scope, proof), false)
       assert.deepEqual(await budget(), [{ reserved: 0, consumed: 2 }])
+      const totals = await admin.query(
+        `SELECT c.consumed,p.consumed::int AS previous
+         FROM billing.counter c JOIN billing.period_close p USING (budget)
+         WHERE c.budget=$1 AND c."window"='monthly'`,
+        [monthly],
+      )
+      assert.deepEqual(totals.rows, [{ consumed: 9, previous: 2 }])
       assert.deepEqual(
         (
           await admin.query(
-            'SELECT epoch,settled_at,charged,document_id FROM jobs.market_order WHERE id=$1',
+            `SELECT epoch,settled_at,price,receipt->>'chargedCents' AS corrected,charged,document_id
+             FROM jobs.market_order WHERE id=$1`,
             [id],
           )
         ).rows,
@@ -204,6 +235,8 @@ await test('market receipt recovery after restoring a pending invoice', async (s
           {
             epoch: source.epoch,
             settled_at: settled.rows[0]?.settled_at,
+            price: maximumCents,
+            corrected: '2',
             charged: 0,
             document_id: null,
           },
@@ -242,7 +275,9 @@ await test('market receipt recovery after restoring a pending invoice', async (s
     ])
   })
   await suite.test('the invoice stays with the original customer and authorized members', async () => {
-    assert.equal((await marketOffers(app, member, a, selection)).order, undefined)
+    // Whoever may buy sees what was bought, so nothing is bought twice.
+    assert.equal((await marketOffers(app, member, a, selection)).order?.id, id)
+    await assert.rejects(marketOffers(app, viewer, a, selection), { code: 'forbidden' })
     assert.equal((await marketOffers(app, manager, b, selection)).order, undefined)
     assert.equal((await quoteMarket(app, manager, a, request, config)).pending, false)
     assert.deepEqual(await assign(customerB), { organizationId: org, workspaceId: a })

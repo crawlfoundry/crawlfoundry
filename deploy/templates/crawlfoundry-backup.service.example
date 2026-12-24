@@ -8,5 +8,8 @@ RequiresMountsFor=/mnt/backup/crawlfoundry
 Type=oneshot
 User=crawlfoundry
 UMask=0077
+# For signed installations, enable both lines for the package in ExecStart.
+#Environment=CF_RELEASE_PUBLIC_KEY=/srv/keys/crawlfoundry-release.pem
+#Environment=CF_RELEASE_EVIDENCE=/opt/crawlfoundry/evidence
 ExecStart=/usr/bin/node /opt/crawlfoundry/dist/cf.mjs snapshot --home /srv/crawlfoundry/site --directory /mnt/backup/crawlfoundry --key /srv/keys/crawlfoundry.key
 TimeoutStartSec=2h

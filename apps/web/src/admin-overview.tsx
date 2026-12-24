@@ -1,0 +1,139 @@
+import { Button, Icon, PageHeader, Panel, type SymbolName } from '@crawlfoundry/ui'
+import { linkedSource } from './admin-checks.ts'
+import type { AdminProblem, AdminSection, Check } from './admin-checks.ts'
+import { mailFailures } from './admin-mail.tsx'
+import { Refresh, StateText, Stamp, Two } from './admin-parts.tsx'
+import type { Admin } from './admin-state.ts'
+import { displayDate, useSessionPage } from './context.ts'
+import { providerNames } from './instance-providers.tsx'
+import { euro } from './order-money.tsx'
+
+function Problem({ problem, first, admin }: { problem: AdminProblem; first: boolean; admin: Admin }) {
+  const { t, locale, go, href } = useSessionPage()
+  const search = { s: problem.section }
+  const values = {
+    name: problem.provider ? t(providerNames[problem.provider]) : '',
+    at: displayDate(problem.at, locale),
+    used: euro(problem.used ?? 0, locale),
+    limit: euro(problem.limit ?? 0, locale),
+    reason: t(mailFailures[admin.mail?.test?.failure ?? 'unavailable']),
+  }
+  return (
+    <li>
+      <span className={'ad-mark-tone ' + problem.tone}>
+        <Icon name="error" />
+      </span>
+      <Two top={t(problem.title, values)} sub={t(problem.effect, values)} />
+      <span className="ad-end">
+        <Button
+          variant={first ? 'primary' : 'plain'}
+          href={href('/betreiber', search)}
+          onClick={() => go('/betreiber', search)}
+        >
+          {t(problem.section === 'providers' && problem.id !== 'market' ? 'adFixAccess' : 'adOpen')}
+        </Button>
+      </span>
+    </li>
+  )
+}
+
+export function AdminOverview({ admin }: { admin: Admin }) {
+  const { t, locale, go, href } = useSessionPage()
+  const { checks, status, providers } = admin
+  const count = providers
+    ? providers.items.length + providers.fallback.length + (linkedSource(admin.connect.view) ? 1 : 0)
+    : undefined
+  const lines: { icon: SymbolName; top: string; sub: string; check: Check; to: AdminSection }[] = [
+    {
+      icon: 'monitor',
+      top: t('adServices'),
+      sub: t('adServicesText'),
+      check: checks.services,
+      to: 'system',
+    },
+    {
+      icon: 'shield',
+      top: t('opBackup'),
+      sub: status?.backupAt
+        ? t('adLastBackup', { at: displayDate(status.backupAt, locale) })
+        : t('noBackup'),
+      check: checks.backup,
+      to: 'system',
+    },
+    {
+      icon: 'plug',
+      top: t('adProviders'),
+      sub: count === undefined ? t('adData') : t('adProvidersText', { count }),
+      check: checks.providers,
+      to: 'providers',
+    },
+    {
+      icon: 'mail',
+      top: t('mailTitle'),
+      sub: admin.mail?.host ?? t('adMailText'),
+      check: checks.mail,
+      to: 'providers',
+    },
+  ]
+  return (
+    <>
+      <PageHeader title={t('overview')} actions={<Refresh admin={admin} />} />
+      {checks.problems.length > 0 ? (
+        <Panel title={t('adTodo')}>
+          <ul className="ad-rows ad-problems">
+            {checks.problems.map((problem, index) => (
+              <Problem key={problem.id} problem={problem} first={index === 0} admin={admin} />
+            ))}
+          </ul>
+        </Panel>
+      ) : (
+        <Panel>
+          <div className="ad-calm" role="status">
+            <span className={'ad-mark-tone ' + (checks.complete ? 'teal' : 'amber')}>
+              <Icon name={checks.complete ? 'done' : 'error'} />
+            </span>
+            <Two
+              top={t(checks.complete ? 'adCalm' : 'adPartly')}
+              sub={t(checks.complete ? 'adCalmText' : 'adPartlyText')}
+            />
+          </div>
+        </Panel>
+      )}
+      <div className="ad-two">
+        <Panel title={t('adRunning')}>
+          <ul className="ad-rows ad-links">
+            {lines.map((line) => (
+              <li key={line.top}>
+                <Button
+                  variant="row"
+                  icon={line.icon}
+                  href={href('/betreiber', { s: line.to })}
+                  onClick={() => go('/betreiber', { s: line.to })}
+                >
+                  <Two top={line.top} sub={line.sub} />
+                  <span className="ad-end">
+                    <StateText check={line.check} />
+                  </span>
+                  <Icon name="next" />
+                </Button>
+              </li>
+            ))}
+          </ul>
+        </Panel>
+        <Panel title={t('adEvents')}>
+          <ul className="ad-rows">
+            {(status?.events ?? []).slice(0, 4).map((record, index) => (
+              <li key={index}>
+                <span>{t(record.event)}</span>
+                <span className="ad-end sub">
+                  <Stamp at={record.at} />
+                </span>
+              </li>
+            ))}
+            {!status?.events.length && <li className="sub">{t(status ? 'adNoEvents' : 'adUnread')}</li>}
+          </ul>
+        </Panel>
+      </div>
+    </>
+  )
+}

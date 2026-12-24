@@ -1,4 +1,4 @@
-import type { RateLookup } from '@crawlfoundry/core'
+import type { MarketLookup, RateLookup } from '@crawlfoundry/core'
 import {
   enqueueDueAutomationDeliveries,
   processAutomationDelivery,
@@ -12,6 +12,7 @@ export async function automationWorker(
   stop: AbortSignal,
   getRates?: RateLookup,
   onError: (error: unknown) => void = logged('automation.tick_failed'),
+  getMarket?: MarketLookup,
 ) {
   await workJobs(
     db,
@@ -20,7 +21,7 @@ export async function automationWorker(
     async (job) => {
       if (stop.aborted) return
       const delivery = automation.AutomationDelivery.parse(job.data)
-      await processAutomationDelivery(db, delivery, getRates)
+      await processAutomationDelivery(db, delivery, getRates, Date.now, getMarket)
     },
   )
 

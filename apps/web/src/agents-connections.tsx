@@ -3,7 +3,7 @@ import type { AgentsView, ModelProvider } from '@crawlfoundry/contracts/agents'
 import { Button, Icon, Panel } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { useAgents, useBasics } from './action-api.ts'
-import { EnvironmentDialog, environmentLabel } from './agents-dialogs.tsx'
+import { environmentLabel } from './agents-labels.ts'
 import { KnowledgeBasics } from './knowledge-basics.tsx'
 import type { Label } from './messages.ts'
 
@@ -101,7 +101,7 @@ export function AgentConnections() {
   const { t, site, openSite } = usePage()
   const agents = useAgents()
   const basics = useBasics()
-  const [dialog, show] = useState<'environment' | 'knowledge'>()
+  const [dialog, show] = useState<'knowledge'>()
   const view = agents.data?.view
   const active = view?.agents.filter((agent) => agent.state !== 'removed').length ?? 0
   const topics = basics.data?.basics?.topics
@@ -142,7 +142,9 @@ export function AgentConnections() {
               tone={view ? 'good' : 'quiet'}
               action={
                 view?.canManage ? (
-                  <Button onClick={() => show('environment')}>{t('agChange')}</Button>
+                  <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
+                    {t('agChange')}
+                  </Button>
                 ) : (
                   !view && (
                     <Button onClick={() => openSite(site, '/action', { action: 'einrichtung' })}>
@@ -179,9 +181,6 @@ export function AgentConnections() {
           </ul>
         </div>
       </Panel>
-      {dialog === 'environment' && view && (
-        <EnvironmentDialog view={view} close={() => show(undefined)} />
-      )}
       {dialog === 'knowledge' && <KnowledgeBasics close={() => show(undefined)} />}
     </div>
   )

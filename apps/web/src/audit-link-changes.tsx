@@ -3,7 +3,7 @@ import { LinkChangeState } from '@crawlfoundry/contracts/audit-insights'
 import { AuditSelection } from './audit-selection.tsx'
 import { Badge, Button, DataTable, Notice, Panel, Segments } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { auditTime } from './audit-runs.tsx'
+import { auditTime } from './audit-time.ts'
 import { AuditPages, AuditSearch, useAuditSearch, useInsights, type Insight } from './audit-state.tsx'
 
 type Change = Insight<'linkChanges'>['rows'][number]

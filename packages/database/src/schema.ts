@@ -10,6 +10,7 @@ export {
   accounts,
   verification,
   installation,
+  updateNotice,
   systemEvents,
   erasures,
   serviceChecks,

@@ -227,6 +227,9 @@ export const ImportKeywords = Market.extend({
     .refine((v) => new Set(v).size === v.length)
     .optional(),
   maximumCents: z.literal(0),
+  // Leaves out entries that cannot be saved and names them. Otherwise one such
+  // entry refuses the whole request.
+  skipRefused: z.literal(true).optional(),
   entries: z
     .array(KeywordInput.extend({ metrics: metrics.optional() }))
     .min(1)
@@ -658,6 +661,20 @@ export const MutationResult = z.strictObject({
   costCents: z.literal(0),
 })
 export type MutationResult = z.infer<typeof MutationResult>
+// conflict: other metrics are stored for that date, or newer ones fill the history.
+export const RefusedEntry = z.strictObject({
+  index: z
+    .int()
+    .min(0)
+    .max(importLimit - 1),
+  reason: z.enum(['conflict', 'limit_reached', 'invalid_request']),
+})
+export type RefusedEntry = z.infer<typeof RefusedEntry>
+// ids holds the saved entries in their order, without the refused ones.
+export const ImportResult = MutationResult.extend({
+  refused: z.array(RefusedEntry).max(importLimit).optional(),
+})
+export type ImportResult = z.infer<typeof ImportResult>
 export const Position = z.strictObject({
   organic: Result.shape.organic,
   absolute: Result.shape.absolute.nullable(),
@@ -688,15 +705,15 @@ export const KeywordRow = Keyword.extend({
 })
 export type KeywordRow = z.infer<typeof KeywordRow>
 export const pageSize = 20
-// Match the visible page without sending a query string or a complete library.
+// Match a page or one import without sending a query string or a complete library.
 // Preserve display order, including Console variants of one normalized term.
 export const KeywordLookup = Market.extend({
-  phrases: z.array(Phrase).min(1).max(pageSize),
+  phrases: z.array(Phrase).min(1).max(importLimit),
 })
 export type KeywordLookup = z.infer<typeof KeywordLookup>
 export const KeywordMatches = z.strictObject({
   workspaceId: WorkspaceId,
-  ids: z.array(KeywordId.nullable()).min(1).max(pageSize),
+  ids: z.array(KeywordId.nullable()).min(1).max(importLimit),
 })
 export const ContentRankings = z.strictObject({
   workspaceId: WorkspaceId,

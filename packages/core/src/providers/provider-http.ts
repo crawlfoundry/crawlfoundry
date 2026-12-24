@@ -1,8 +1,8 @@
 import { lookup } from 'node:dns/promises'
-import { request as secure } from 'node:https'
-import { request as plain, type IncomingMessage } from 'node:http'
+import type { IncomingMessage } from 'node:http'
 import { networkInterfaces } from 'node:os'
 import type { RequestOptions } from 'node:https'
+import type { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../fault.ts'
 import { isIP, BlockList } from 'node:net'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
@@ -16,10 +16,10 @@ export type ProviderRequest = {
   method?: 'GET' | 'POST' | 'DELETE'
 }
 export type Transport = (request: ProviderRequest) => Promise<string>
-export function transportFor(authorize?: () => Promise<boolean>) {
+export function transportFor(authorize?: () => Promise<boolean>, timeout = 10000) {
   return (send?: Transport, address?: string): Transport => {
-    if (!authorize) return send ?? providerHttp(address)
-    if (!send) return providerHttp(address, 10000, true, authorize)
+    if (!authorize) return send ?? providerHttp(address, timeout)
+    if (!send) return providerHttp(address, timeout, true, authorize)
     return async (input) => {
       if (!(await authorize())) throw new ProviderError('access')
       return send(input)
@@ -41,20 +41,47 @@ export async function result<T>(
 
 export class ProviderResponse extends ProviderError {
   readonly status: number
+  // Only known kinds. undefined also means that the answer could not be read.
+  readonly kind: 'invalid_request_error' | 'card_error' | 'idempotency_error' | undefined
   readonly diagnostic: ReturnType<typeof diagnostic>
   constructor(status: number, reply?: string) {
     super(
-      status === 401 || status === 403
-        ? 'access'
-        : status === 429
-          ? 'quota'
-          : status >= 500
-            ? 'unavailable'
-            : 'invalid',
+      status === 403
+        ? refusal(reply)
+        : status === 401
+          ? 'access'
+          : status === 429
+            ? 'quota'
+            : status >= 500
+              ? 'unavailable'
+              : 'invalid',
     )
     this.status = status
+    this.kind = kindOf(reply)
     this.diagnostic = diagnostic(reply)
   }
+}
+
+// Google answers 403 for a used-up quota and for an API the operator has not
+// switched on. Neither means that a person lost access.
+function refusal(raw?: string): SourceFailure {
+  if (!raw) return 'access'
+  try {
+    type Reason = { reason?: string }
+    const { error } = JSON.parse(raw) as {
+      error?: { status?: string; errors?: Reason[]; details?: Reason[] }
+    }
+    const reasons = [...(error?.errors ?? []), ...(error?.details ?? [])].map((row) => row.reason)
+    if (reasons.some((v) => v === 'accessNotConfigured' || v === 'SERVICE_DISABLED')) return 'setup'
+    if (
+      error?.status === 'RESOURCE_EXHAUSTED' ||
+      reasons.some((v) => /^(?:rate|userRate|dailyLimit|quota)(?:Limit)?Exceeded$/.test(v ?? ''))
+    )
+      return 'quota'
+  } catch {
+    /* An unreadable refusal stays a refusal. */
+  }
+  return 'access'
 }
 
 // A remote error may echo a credential, customer input or an entire URL.
@@ -97,6 +124,16 @@ const parameters = new Set([
   'tool_choice',
   'prompt_cache_options',
 ])
+function kindOf(raw?: string): ProviderResponse['kind'] {
+  try {
+    const { error } = JSON.parse(raw ?? '') as { error?: { type?: string } }
+    return (['invalid_request_error', 'card_error', 'idempotency_error'] as const).find(
+      (kind) => kind === error?.type,
+    )
+  } catch {
+    return undefined
+  }
+}
 function diagnostic(raw?: string): { errorCode?: string; invalidParameter?: string } {
   if (!raw) return {}
   try {
@@ -157,6 +194,7 @@ export function providerHttp(
   timeout = 10000,
   bounded = true,
   authorize?: () => Promise<boolean>,
+  maximumBytes = 4 * 1024 * 1024,
 ): Transport {
   const own = new Set(
     Object.values(networkInterfaces()).flatMap((items) => items?.map((v) => v.address) ?? []),
@@ -216,8 +254,9 @@ export function providerHttp(
     if (authorize && !(await beforeTimeout(authorize(), signal))) throw new ProviderError('access')
     signal.throwIfAborted()
     return new Promise((ok, fail) => {
-      const send = local ? plain : secure
-      const req = send(options, (response) => {
+      // A static import would load the network stack into every command of the installer.
+      const { request } = process.getBuiltinModule(local ? 'node:http' : 'node:https')
+      const req = request(options, (response) => {
         response.on('error', () => fail(new ProviderError('unavailable')))
         const status = response.statusCode ?? 500
         if (status < 200 || status >= 300) {
@@ -232,7 +271,7 @@ export function providerHttp(
           response.destroy()
           return
         }
-        collect(response, 4 * 1024 * 1024, (raw) =>
+        collect(response, maximumBytes, (raw) =>
           raw === undefined ? fail(new ProviderError('invalid')) : ok(raw),
         )
       })

@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
-import { randomUUID } from 'node:crypto'
+import { recoveryReview } from '../recovery-review.ts'
+import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -11,13 +12,7 @@ import { prepareBankCommand } from '../../deploy/bank.ts'
 import { recoveryProofs } from '../../deploy/recovery-roles.ts'
 import { secret } from '../../tools/postgres.ts'
 import { expectProblem } from '../client.ts'
-import {
-  connectDeposit,
-  connectPayment,
-  fund,
-  installation,
-  licenseConnect,
-} from '../connect-installation.ts'
+import { connectDeposit, connectPayment, installation, licenseConnect } from '../connect-installation.ts'
 import {
   connectApps,
   interruptedOrder,
@@ -41,7 +36,7 @@ await test('only an exact Connect book from the retired source can be handed off
     call: source,
   } = await installation(resources, 'connect-cloud', secret())
   await sql.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
-  const stale = await copy('cf_stale')
+  const stale = await copy()
   const before = await stale.roles()
   const cash = new Client({ connectionString: urls.migrate })
   await cash.connect()
@@ -77,8 +72,8 @@ await test('only an exact Connect book from the retired source can be handed off
     /Purchase journal mismatch/,
   )
 
-  const copyOfBook = await copy('cf_successor')
-  const lost = await copy('cf_lost')
+  const copyOfBook = await copy()
+  const lost = await copy()
   const { resume, retire: command } = await copyOfBook.prepare(secret())
   await assert.rejects(copyOfBook.call(resume), /Connect retirement required/)
   const result = await source(command)
@@ -120,7 +115,12 @@ await test('only an exact Connect book from the retired source can be handed off
     hash: resume.hash,
     reconciled: true,
     backupAt: resume.backupAt,
-    ...recoveryProofs({ mode: 'manual' }, org, owner.subject, org + ':' + owner.subject),
+    ...recoveryProofs(
+      { mode: 'manual', review: recoveryReview(lost.epoch, resume.backupAt, owner.subject, org) },
+      org,
+      owner.subject,
+      org + ':' + owner.subject,
+    ),
   } as const
   await assert.rejects(lost.call({ ...manual, retiredConnect }), /Manual recovery/)
   await lost.call(manual)
@@ -129,8 +129,10 @@ await test('only an exact Connect book from the retired source can be handed off
 
 await test('Connect over TLS continues the retired payer book and refreshes the true balance after local restore', async () => {
   await using resources = new AsyncDisposableStack()
-  const { site, cloud, requests, relay, payerPassword, remoteApp, localApp, apps } =
-    await connectApps(resources)
+  const { site, cloud, requests, relay, payerPassword, remoteApp, localApp, apps } = await connectApps(
+    resources,
+    false,
+  )
   const { org: organization, a: workspace } = cloud.fixture
   const agreement = relay.agreement.reference
   const ledger = async (cash: Client) =>
@@ -149,11 +151,95 @@ await test('Connect over TLS continues the retired payer book and refreshes the 
     assert.equal((await order.detail()).metrics?.value.volume, 40)
     assert.equal(await balance(running.operator), cents)
   }
+  const directory = mkdtempSync(join(tmpdir(), 'cf-connect-book-'))
+  resources.defer(() => rmSync(directory, { recursive: true }))
+  const scope = {
+    organization,
+    workspace,
+    channel: 'connect',
+    currency: 'EUR',
+    mode: 'live',
+    accountHash: relay.approvedLoginHash,
+  }
+  const prepare = (
+    action: 'credit-connect-payment' | 'continue-connect-book' | 'record-payment',
+    epoch: string,
+    body: object,
+    grant?: string,
+  ) => {
+    const file = join(directory, action + '.json')
+    const bytes = JSON.stringify({ ...scope, epoch, ...body })
+    writeFileSync(file, bytes, { mode: 0o600 })
+    const { command } = prepareBankCommand(action, {
+      organization,
+      workspace,
+      email,
+      receipt: [file],
+      confirm: true,
+      grant,
+    })
+    return { command, evidenceHash: createHash('sha256').update(bytes).digest('hex') }
+  }
   const first = await apps()
   const buyer = await login(first.remote.endpoint, cloud.fixture, payerPassword)
   const original = await pair(buyer, first.operator, site.epoch)
-  const payment = connectPayment()
-  await fund(cloud.sql, cloud, original, agreement, payment)
+  const receipt = connectPayment()
+  const transfer = { ...receipt, evidenceHash: undefined, agreement, linked: null, basis: 'payment' }
+  const { command, evidenceHash } = prepare('credit-connect-payment', cloud.epoch, transfer, original)
+  assert.equal(command.action, 'credit-connect-payment')
+  await assert.rejects(
+    cloud.call({ ...command, email: 'other@demo.example' }),
+    /Active installation owner/,
+  )
+  await assert.rejects(cloud.call({ ...command, grant: randomUUID() }), /Current Connect pairing/)
+  for (const change of [
+    { agreement: randomUUID() },
+    { accountHash: secret() },
+    { organization: randomUUID() },
+    { epoch: randomUUID() },
+  ]) {
+    await assert.rejects(
+      cloud.call({ ...command, entry: { ...command.entry, ...change } }),
+      /Current Connect pairing|Payment scope mismatch/,
+    )
+  }
+  // The bank settled while the old grant was valid. A replacement cannot
+  // accept that original retroactively, even for the same payer and contract.
+  const at = Date.now() - 2 * 3600000
+  await cloud.sql.query("SELECT set_config('cf.epoch',$1,false),set_config('cf.policy',$2,false)", [
+    cloud.epoch,
+    policy,
+  ])
+  const expired = await connectDeposit(cloud.sql, {
+    org: organization,
+    epoch: cloud.epoch,
+    actor: cloud.fixture.owner.subject,
+    accountHash: scope.accountHash,
+    agreement,
+    at,
+  })
+  const earlier = {
+    ...transfer,
+    id: expired.paymentId,
+    paymentId: expired.paymentId,
+    reference: randomUUID(),
+    bookedAtMs: at + 1000,
+  }
+  for (const id of [expired.grant, original]) {
+    const late = prepare('credit-connect-payment', cloud.epoch, earlier, id)
+    assert.deepEqual(await cloud.call(late.command), {
+      status: 'reconciliation_required',
+      evidenceSha256: late.evidenceHash,
+    })
+  }
+  assert.deepEqual(await ledger(cloud.sql), [])
+  assert.deepEqual(await cloud.call(command), { status: 'credited', evidenceSha256: evidenceHash })
+  assert.deepEqual(await cloud.call(command), { status: 'same', evidenceSha256: evidenceHash })
+  await assert.rejects(cloud.call({ ...command, entry: { ...command.entry, evidenceHash: secret() } }), {
+    code: '23505',
+  })
+  const payment = { ...receipt, evidenceHash }
+  await licenseConnect(cloud.sql, cloud, original, agreement)
   await charge(first, 'Tulpen', 98)
   const before = await ledger(cloud.sql)
   await first.local.stop()
@@ -180,30 +266,11 @@ await test('Connect over TLS continues the retired payer book and refreshes the 
   const grant = await pair(owner, current.operator, site.epoch)
   assert.notEqual(grant, original)
   assert.equal(await balance(current.operator), null)
-  const directory = mkdtempSync(join(tmpdir(), 'cf-connect-book-'))
-  resources.defer(() => rmSync(directory, { recursive: true }))
-  const scope = {
-    organization,
-    workspace,
-    channel: 'connect',
-    currency: 'EUR',
-    mode: 'live',
-    epoch: target.epoch,
-    accountHash: relay.approvedLoginHash,
-  }
-  const submit = (action: 'continue-connect-book' | 'record-payment', body: object) => {
-    const file = join(directory, action + '.json')
-    writeFileSync(file, JSON.stringify({ ...scope, ...body }), { mode: 0o600 })
-    const prepared = prepareBankCommand(action, {
-      organization,
-      workspace,
-      email,
-      receipt: [file],
-      confirm: true,
-      ...(action === 'continue-connect-book' && { grant }),
-    })
-    return target.call(prepared.command)
-  }
+  const submit = (action: 'continue-connect-book' | 'record-payment', body: object) =>
+    target.call(
+      prepare(action, target.epoch, body, action === 'continue-connect-book' ? grant : undefined)
+        .command,
+    )
   const book = {
     sourceEpoch: cloud.epoch,
     agreement,

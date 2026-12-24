@@ -3,7 +3,6 @@ import {
   Button,
   Dialog,
   EmptyState,
-  Field,
   GhostChart,
   GhostGrid,
   GhostKpis,
@@ -17,9 +16,12 @@ import {
 } from '@crawlfoundry/ui'
 import { LoadProblem } from './evidence.tsx'
 import { Market } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { usePage, type Search } from './context.ts'
+import { DomainField } from './domain-field.tsx'
 import { candidate } from './domains-data.ts'
+import { DomainWindow } from './domain-view-window.tsx'
 import { MarketPicker } from './market-picker.tsx'
 import { RivalGroup } from './domains-rival-group.tsx'
 import { ImportedKeywords } from './domain-overview-transfer.tsx'
@@ -40,6 +42,7 @@ import { Measured, OverviewTab } from './domain-view-overview.tsx'
 import { OpportunitiesTab } from './domain-view-opportunities.tsx'
 import { Row, blockLabel, useStateText } from './domain-view-parts.tsx'
 import { useLocked, useProviderBlock } from './empty-state-owner.tsx'
+import { blockNote, fetchBlock, ofSelection } from './fetch-block.ts'
 import { MarketSeriesPanel } from './market-series.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { RankingsTab } from './domain-view-rankings.tsx'
@@ -67,7 +70,6 @@ function DomainDialog({
   const { t, site, locale } = usePage()
   const [text, setText] = useState(domain)
   const [selection, select] = useState(market)
-  const [invalid, warn] = useState(false)
   const countries = new Intl.DisplayNames(locale, { type: 'region' })
   const languages = new Intl.DisplayNames(locale, { type: 'language' })
   const markets = Market.shape.market.options.flatMap((m) =>
@@ -79,26 +81,17 @@ function DomainDialog({
     })),
   )
   const target = candidate(text, []).domain
+  const home = marketDomain(site.domain)
   return (
     <Dialog title={t('dvOtherDomain')} close={close} closeLabel={t('close')}>
       <form
         className="dv-domain-form"
         onSubmit={(event) => {
           event.preventDefault()
-          if (!target) return warn(true)
-          apply(target, selection)
+          if (target) apply(target, selection)
         }}
       >
-        <Field
-          label={t('doDomain')}
-          value={text}
-          autoComplete="off"
-          maxLength={262}
-          change={(value) => {
-            setText(value)
-            warn(false)
-          }}
-        />
+        <DomainField t={t} label={t('doDomain')} value={text} change={setText} />
         <Select
           label={t('krMarket')}
           value={selection.market + '-' + selection.language}
@@ -123,16 +116,15 @@ function DomainDialog({
           }))}
           change={(device) => select({ ...selection, device })}
         />
-        {invalid && <Notice alert title={t('domainHint')} tone="amber" />}
         <div className="dv-buy-foot">
-          {domain !== site.domain && (
-            <Button variant="link" onClick={() => apply(site.domain, selection)}>
+          {domain !== home && (
+            <Button variant="link" onClick={() => apply(home, selection)}>
               {t('doOwn', { domain: site.domain })}
             </Button>
           )}
           <span className="dv-grow" />
           <Button onClick={close}>{t('cancel')}</Button>
-          <Button type="submit" variant="primary">
+          <Button type="submit" variant="primary" disabled={!target}>
             {t('dmAnalyze')}
           </Button>
         </div>
@@ -175,7 +167,7 @@ function View({ settings }: { settings: Settings }) {
   const { site, search, t } = usePage()
   const head = useHead()
   const { domain } = candidate(search.term ?? site.domain, [])
-  const target = domain ?? site.domain
+  const target = marketDomain(domain ?? site.domain)
   const market: Market = {
     market: search.kwMarket ?? settings.market,
     language: search.kwLanguage ?? settings.language,
@@ -216,7 +208,7 @@ function Profile({ target, market }: { target: string; market: Market }) {
     ask(false)
     go(path, {
       site: site.workspaceId,
-      term: value === site.domain ? undefined : value,
+      term: marketDomain(value) === marketDomain(site.domain) ? undefined : value,
       ...regionParams(next),
       kwLocation: next.location ?? undefined,
       zeit: search.zeit,
@@ -280,15 +272,17 @@ function Profile({ target, market }: { target: string; market: Market }) {
       ) : shared.loading ? (
         <div className="dv-loading" aria-busy="true" />
       ) : empty ? (
-        <Empty shared={shared} tab={tab} />
+        <Empty shared={shared} tab={tab} choose={() => ask(true)} />
       ) : (
-        <div className="dv-body" key={tab}>
-          {tab === 'overview' && <OverviewTab shared={shared} />}
-          {tab === 'opportunities' && <OpportunitiesTab shared={shared} />}
-          {tab === 'rankings' && <RankingsTab shared={shared} />}
-          {tab === 'market' && <MarketTab shared={shared} />}
-          {tab === 'history' && <HistoryTab shared={shared} />}
-        </div>
+        <DomainWindow shared={shared} key={tab}>
+          <div className="dv-body">
+            {tab === 'overview' && <OverviewTab shared={shared} />}
+            {tab === 'opportunities' && <OpportunitiesTab shared={shared} />}
+            {tab === 'rankings' && <RankingsTab shared={shared} />}
+            {tab === 'market' && <MarketTab shared={shared} />}
+            {tab === 'history' && <HistoryTab shared={shared} />}
+          </div>
+        </DomainWindow>
       )}
       {asking && <DomainDialog domain={target} market={market} apply={apply} close={() => ask(false)} />}
       {shared.order && (
@@ -321,21 +315,43 @@ const reasonFamily = {
   no_competitors: 'user',
   unreadable: 'internal',
   oversized: 'internal',
+  undelivered: 'internal',
+  expired: 'transient',
+  revoked: 'user',
+  declined: 'transient',
   unconfirmed: 'internal',
   unknown: 'internal',
 } as const satisfies Record<ModuleReason, FailureFamily>
 
+// The one step that makes a refused selection available.
+function SelectionFix({ reason, choose }: { reason: keyof typeof blockNote; choose: () => void }) {
+  const { t, go, path, search } = usePage()
+  const [label, apply] =
+    reason === 'device'
+      ? (['dvUseDesktop', () => go(path, { ...search, kwDevice: undefined })] as const)
+      : reason === 'area'
+        ? (['dvUseCountry', () => go(path, { ...search, kwLocation: undefined })] as const)
+        : (['dvOtherDomain', choose] as const)
+  return (
+    <Button variant="primary" onClick={apply}>
+      {t(label)}
+    </Button>
+  )
+}
+
 // No own fetch for this domain and market yet. Every tab shows the same state
 // before the shape of its own content: what is present, what a fetch brings
 // and costs, and its progress or failure in place.
-function Empty({ shared, tab }: { shared: Shared; tab: Tab }) {
+function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () => void }) {
   const { t, locale, client } = usePage()
   const [settled, setSettled] = useState<Cancellation[]>()
   const [sent, setSent] = useState(false)
   const { run, pending, problem } = useCommand('domain-view-open')
   const text = useStateText()
   const provider = useProviderBlock(shared.blocked, shared.refresh)
-  const lock = useLocked(!shared.canBuy && !shared.busy && !provider)
+  // Saved parts open without a purchase, so nothing is missing then.
+  const reason = shared.busy || shared.parts.length > 0 ? undefined : fetchBlock(shared)
+  const lock = useLocked(reason === 'rights')
   const all = blockNames.filter((block) => block !== 'daily')
   const failed = all.find((block) => shared.status(block).state === 'failed')
   const ready = all.filter((block) => shared.status(block).state === 'ready')
@@ -344,7 +360,7 @@ function Empty({ shared, tab }: { shared: Shared; tab: Tab }) {
     ? 'running'
     : failed
       ? 'failed'
-      : !shared.canBuy && shared.parts.length === 0 && !provider
+      : reason === 'rights' || (reason === 'provider' && !provider?.action)
         ? 'locked'
         : shared.parts.length > 0
           ? 'parts'
@@ -421,22 +437,27 @@ function Empty({ shared, tab }: { shared: Shared; tab: Tab }) {
   const stopped = shared.busy ? (sent ? t('esAlreadySent') : undefined) : stoppedText(settled, t, locale)
   function action() {
     if (shared.busy) return undefined
+    // Only link data has a price here. The button says so, the step to all data comes first.
+    const partial = !failed && ofSelection(reason)
     if (buy)
       return (
-        <Button
-          variant="primary"
-          icon={failed ? 'refresh' : 'download'}
-          onClick={() => {
-            setSettled(undefined)
-            if (failed) shared.buy(retry)
-            else shared.buyAll()
-          }}
-        >
-          {t('esPrice', {
-            label: t(failed ? 'dvEsRetry' : 'dvFetchAll'),
-            price: retryCents === 0 ? t('esFree') : euro(retryCents ?? shared.dueCents, locale),
-          })}
-        </Button>
+        <>
+          {partial && <SelectionFix reason={reason} choose={choose} />}
+          <Button
+            variant={partial ? 'plain' : 'primary'}
+            icon={failed ? 'refresh' : 'download'}
+            onClick={() => {
+              setSettled(undefined)
+              if (failed) shared.buy(retry)
+              else shared.buyAll()
+            }}
+          >
+            {t('esPrice', {
+              label: t(failed ? 'dvEsRetry' : partial ? 'dvFetchLinks' : 'dvFetchAll'),
+              price: retryCents === 0 ? t('esFree') : euro(retryCents ?? shared.dueCents, locale),
+            })}
+          </Button>
+        </>
       )
     if (shared.parts.length)
       return (
@@ -449,7 +470,7 @@ function Empty({ shared, tab }: { shared: Shared; tab: Tab }) {
           {t('esPrice', { label: t('dvOpenView'), price: t('esFree') })}
         </Button>
       )
-    return provider?.action
+    return ofSelection(reason) ? <SelectionFix reason={reason} choose={choose} /> : provider?.action
   }
   function costNote() {
     return (
@@ -473,20 +494,25 @@ function Empty({ shared, tab }: { shared: Shared; tab: Tab }) {
       )}
       <EmptyState
         state={state}
-        height={440}
         backdrop={<DomainBackdrop tab={tab} />}
         title={
           state === 'running'
             ? t('dvEsRunning')
             : state === 'failed'
               ? t('dvEsFailed')
-              : provider && shared.parts.length === 0
+              : provider && reason === 'provider'
                 ? provider.title
                 : state === 'locked'
                   ? t('dvEsLocked')
                   : t('dvEmptyTitle', { domain: shared.domain })
         }
-        note={state === 'failed' && failed ? text(shared.status(failed)) : undefined}
+        note={
+          state === 'failed' && failed
+            ? text(shared.status(failed))
+            : ofSelection(reason)
+              ? t(blockNote[reason])
+              : undefined
+        }
         ask={provider?.ask ?? lock.ask}
         cancel={
           state === 'running' && stoppable.length > 0 ? (

@@ -2,7 +2,8 @@ import { createPublicKey, verify, type KeyObject } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { z } from 'zod'
-import type { Release } from './manifest.ts'
+import { ImageRef, type Release } from './manifest.ts'
+export { ImageRef }
 import { sourceDigest } from './hash.ts'
 
 const digest = z.string().regex(/^[0-9a-f]{64}$/)
@@ -15,9 +16,6 @@ export function checkChannelSignature(bytes: Buffer, signature: Buffer, publicKe
     throw new Error('Invalid stable index signature')
 }
 
-export const ImageRef = z
-  .string()
-  .regex(/^[a-z0-9][a-z0-9._-]*(?:\/[a-z0-9][a-z0-9._-]*)+@sha256:[a-f0-9]{64}$/)
 const proxy = z.strictObject({
   freshInstall: z.literal(true),
   upgrade: z.literal(true),

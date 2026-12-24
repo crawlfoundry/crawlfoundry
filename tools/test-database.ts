@@ -2,11 +2,16 @@ import { Client } from 'pg'
 import { migrate, restore } from '@crawlfoundry/database/migrate'
 import { policy } from '@crawlfoundry/core'
 import type { disposablePostgres } from './postgres.ts'
+import type { sharedPostgres } from './shared-postgres.ts'
+
+type Server = Awaited<ReturnType<typeof disposablePostgres | typeof sharedPostgres>>
 
 // Only this helper may unpause an empty, disposable predecessor automatically.
-export async function testDatabase(pg: Awaited<ReturnType<typeof disposablePostgres>>) {
+export async function testDatabase(pg: Server) {
+  const upgrade = process.env.CF_TEST_UPGRADE === '1'
+  if (!upgrade && 'installed' in pg) return pg.installed()
   const db = await pg.create()
-  if (process.env.CF_TEST_UPGRADE !== '1') {
+  if (!upgrade) {
     await migrate(db.urls.migrate, db.epoch, policy)
     return db
   }

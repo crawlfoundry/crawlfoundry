@@ -1,5 +1,6 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { ownerOf } from '@crawlfoundry/contracts/documents'
+import { ownerOf, sameMarket } from '@crawlfoundry/contracts/documents'
+import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import {
   MarketSeriesCommand,
   MarketSeriesPage,
@@ -41,6 +42,27 @@ function profile(c: MarketSupplier) {
   )
 }
 
+// A live series under the www name of the target already buys the same data. Its own key
+// would let a second one start beside it.
+async function runsUnderWww(tx: Tx, s: Scope, { domain, market }: QuoteMarketSeries['selection']) {
+  const earlier = marketNames(domain)[1]
+  for (let page = 1, seen = 0; earlier; page++) {
+    const { items, total } = await marketSeries.list(tx, s, page, null)
+    if (
+      items.some(
+        (item) =>
+          ['active', 'paused', 'blocked'].includes(item.state) &&
+          item.selection.domain === earlier &&
+          sameMarket(item.selection.market, market),
+      )
+    )
+      return true
+    seen += items.length
+    if (!items.length || seen >= total) return false
+  }
+  return false
+}
+
 export function marketSeriesService(db: Database, source?: SupplierSource) {
   async function available(tx: Tx, s: Scope) {
     if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
@@ -69,6 +91,7 @@ export function marketSeriesService(db: Database, source?: SupplierSource) {
     return moduleCommand(feature, db, actor, site, async (tx, s) => {
       const c = await available(tx, s)
       if (!c || unavailable(request.selection, c)) throw new Fault('unavailable')
+      if (await runsUnderWww(tx, s, request.selection)) throw new Fault('conflict')
       const plan = terms(
         {
           selection: request.selection,

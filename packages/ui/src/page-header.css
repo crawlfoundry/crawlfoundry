@@ -208,7 +208,6 @@
 }
 .page-actions .btn,
 .page-actions .select select {
-  min-height: 34px;
   white-space: nowrap;
 }
 .page-actions .select {
@@ -218,7 +217,7 @@
   max-width: 15rem;
 }
 .btn.icon-only {
-  width: 34px;
+  width: var(--control-height);
   padding: 0;
   justify-content: center;
 }
@@ -304,8 +303,8 @@
 .page-bar[data-fit='wrap'] .head-short {
   display: inline;
 }
-/* Dialogs opened from the head keep normal text flow. */
-.page-bar dialog {
+/* Dialogs opened from the head and notices in it keep normal text flow. */
+.page-bar :is(dialog, .notice) {
   white-space: normal;
 }
 .page-status {

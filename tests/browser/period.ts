@@ -59,11 +59,20 @@ export function periodLoads(page: Page) {
 }
 
 // Background loads of a dashboard are over: no loading mark for a moment longer
-// than the delay before a load starts.
+// than the delay of 400 ms before a load starts (dashboard-periods.tsx).
 export async function periodsSettled(page: Page) {
-  const mark = page.locator('[data-mark="loading"]')
-  await page.waitForTimeout(700)
-  await mark.first().waitFor({ state: 'detached' })
-  await page.waitForTimeout(700)
-  await mark.first().waitFor({ state: 'detached' })
+  await page.waitForFunction(
+    ({ quiet }) => {
+      const now = performance.now()
+      const root = document.documentElement
+      if (document.querySelector('[data-mark="loading"], .loading')) delete root.dataset.quietSince
+      else root.dataset.quietSince ??= String(now)
+      const since = Number(root.dataset.quietSince ?? now)
+      if (now - since < quiet) return false
+      delete root.dataset.quietSince
+      return true
+    },
+    { quiet: 700 },
+    { polling: 50 },
+  )
 }

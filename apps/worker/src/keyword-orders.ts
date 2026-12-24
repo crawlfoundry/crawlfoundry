@@ -18,7 +18,8 @@ export async function keywordWorker(
   const provider = options ? checkedSource(options) : undefined
   const reconcile = async () => {
     await resumeKeywordOrders(db, provider, stop)
-    if (provider?.rates.direct) await reconcileKeywordReceipt(db, provider, stop)
+    if (provider && (provider.rates.direct || db.serviceMode === 'cloud'))
+      await reconcileKeywordReceipt(db, provider, stop)
   }
   if (startup === 'reconcile') await reconcile()
   if (!provider) return reconcile

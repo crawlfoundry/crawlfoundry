@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 
 await test('slow loads reserve a status, the user can retry a proxy or network failure, and a new release clears the old view', async () => {
   await using demo = await local({ web: true, worker: false })
-  const browser = await chromium.launch()
+  const browser = await launch()
   const resume = Promise.withResolvers<void>()
   try {
     const page = await browser.newPage({ viewport: { width: 375, height: 820 } })
-    page.setDefaultTimeout(7500)
+    page.setDefaultTimeout(20_000)
     let mode: 'paused' | 'invalid' | 'network' | 'normal' | 'upgrade' = 'paused'
     let commands = 0
     page.on('request', (req) => {
@@ -60,10 +60,10 @@ await test('slow loads reserve a status, the user can retry a proxy or network f
 
 await test('an expired module for a previously unopened tab gives one explicit reload and never repeats a command', async () => {
   await using demo = await local({ web: true, worker: false })
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const tab = await browser.newPage({ viewport: { width: 1440, height: 940 } })
-    tab.setDefaultTimeout(11000)
+    tab.setDefaultTimeout(20_000)
     let attempts = 0
     let commands = 0
     let navigation = 0

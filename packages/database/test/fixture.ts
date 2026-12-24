@@ -124,6 +124,8 @@ export async function seed(
         ],
       )
     }
+    // Seeded people are existing members, so they may spend. New ones start at zero.
+    await db.query(`UPDATE billing.budget SET maximum=2147483647 WHERE kind='member'`)
     await db.query(
       'INSERT INTO app.assignment(user_id,organization_id,target) VALUES($1,$2,$3),($4,$2,$5)',
       [editor.subject, org, customerA, reader.subject, a],

@@ -1,15 +1,11 @@
-.ov-label,
-.ov-compare,
 .ov-stat,
 .ov-tile-heading,
-.ov-total,
 .ov-tile li {
   display: flex;
   align-items: center;
   gap: 8px;
 }
 .ov-stat,
-.ov-compare,
 .ov-tile-heading {
   flex-wrap: wrap;
   row-gap: 4px;
@@ -19,97 +15,29 @@
   container: overview / inline-size;
   font-variant-numeric: tabular-nums;
 }
-.ov-metrics,
-.ov-tiles {
+/* Full rows for every number of cards: one, two, three or four side by side. */
+.ov-tiles,
+.ov-trends {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(12, minmax(0, 1fr));
   gap: 16px;
 }
-.ov-metrics:has(> :last-child:nth-child(3)) {
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+.ov-tiles > * {
+  grid-column: span 4;
 }
-.ov-metrics:has(> :last-child:nth-child(2)),
-.ov-tiles:has(> :last-child:nth-child(2)) {
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+.ov-trends > *,
+.ov-tiles[data-count='2'] > *,
+.ov-tiles[data-count='5'] > :nth-child(n + 4) {
+  grid-column: span 6;
 }
-.ov-metrics > :only-child,
+.ov-tiles[data-count='4'] > *,
+.ov-tiles[data-count='7'] > :nth-child(-n + 4),
+.ov-tiles[data-count='8'] > * {
+  grid-column: span 3;
+}
+.ov-trends > :only-child,
 .ov-tiles > :only-child {
-  grid-column: 1/-1;
-}
-.btn.ov-metric {
-  display: grid;
-  border-radius: var(--radius);
-  font-weight: 400;
-  line-height: 1.5;
-  align-content: space-between;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 9px;
-  padding: 18px 19px;
-  text-align: left;
-  color: var(--fg);
-  position: relative;
-}
-.btn.ov-metric:hover {
-  background: var(--inset);
-  border-color: var(--strong);
-}
-.ov-team {
-  --ov-color: var(--viz-source-visitors);
-  --ov-bg: var(--viz-source-visitors-soft);
-}
-.ov-search {
-  --ov-color: var(--viz-source-search-clicks);
-  --ov-bg: var(--viz-source-search-clicks-soft);
-}
-.ov-trend {
-  --ov-color: var(--viz-source-rankings);
-  --ov-bg: var(--viz-source-rankings-soft);
-}
-.ov-audit {
-  --ov-color: var(--viz-source-audit);
-  --ov-bg: var(--viz-source-audit-soft);
-}
-.ov-label {
-  font-size: 14px;
-  font-weight: 520;
-  color: var(--fg);
-  gap: 9px;
-}
-.ov-label > span {
-  display: grid;
-  place-items: center;
-  width: 30px;
-  height: 30px;
-  flex: none;
-  color: var(--ov-color);
-  background: var(--ov-bg);
-  border-radius: 8px;
-}
-.ov-total {
-  justify-content: space-between;
-}
-.ov-total strong,
-.ov-stat strong {
-  font-size: 30px;
-  line-height: 1.16;
-  font-weight: 640;
-  letter-spacing: -0.045em;
-  overflow-wrap: anywhere;
-}
-.ov-total > svg {
-  width: 42%;
-  min-width: 0;
-  flex-shrink: 1;
-  height: 43px;
-  margin-block: -4px;
-  color: var(--ov-color);
-  overflow: visible;
-}
-.ov-compare,
-.ov-tile-heading > span {
-  min-height: 21px;
-  color: var(--sub);
-  font-size: 12px;
+  grid-column: 1 / -1;
 }
 .ov-delta {
   display: inline-flex;
@@ -140,22 +68,28 @@
 .ov-tile {
   display: flex;
   flex-direction: column;
+  min-width: 0;
   min-height: 238px;
   font-size: 13px;
-}
-.ov-tile:has(> p) {
-  min-height: 150px;
-  background: transparent;
-  box-shadow: none;
-  border-style: dashed;
 }
 .ov-tile-heading {
   justify-content: space-between;
   padding: 18px 16px 0;
 }
+.ov-tile-heading:has(.segment) {
+  padding-top: 11px;
+}
 .ov-tile-heading h2 {
   font-size: 15px;
   letter-spacing: -0.02em;
+}
+.ov-tile-heading > span {
+  line-height: 21px;
+  color: var(--sub);
+  font-size: 12px;
+}
+.ov-tile-heading > .segment {
+  margin-left: auto;
 }
 .ov-stat {
   padding: 13px 16px 0;
@@ -165,12 +99,13 @@
 .ov-stat strong {
   color: var(--fg);
   font-size: 23px;
+  font-weight: 640;
   line-height: 30px;
   letter-spacing: -0.035em;
+  overflow-wrap: anywhere;
 }
-.ov-tile ul,
-.ov-tile p {
-  margin: auto 0;
+.ov-tile ul {
+  margin: 0 0 auto;
   padding: 12px 16px;
   list-style: none;
 }
@@ -181,7 +116,7 @@
 .ov-tile li + li {
   border-top: 1px solid var(--line);
 }
-.ov-tile li > :last-child {
+.ov-tile li > :last-child:not(:only-child) {
   color: var(--sub);
   max-width: 55%;
   overflow-wrap: anywhere;
@@ -210,6 +145,7 @@
 }
 .ov-tile .btn.ov-link {
   min-height: 40px;
+  margin-top: auto;
   padding: 7px 16px;
   border-top: 1px solid var(--line);
   border-radius: 0 0 var(--radius) var(--radius);
@@ -225,101 +161,223 @@
   width: 14px;
   height: 14px;
 }
+.ov-plot {
+  min-width: 0;
+  padding: 10px 16px 0;
+}
+/* A failed read or a card without a reading fills the frame it stands in. */
+.ov-tile > .es-card {
+  flex: 1;
+}
+.ov-problem {
+  flex: 1;
+  display: grid;
+  align-items: center;
+}
+.ov-problem > .panel {
+  border: 0;
+  background: none;
+  box-shadow: none;
+}
+/* A single card that only names its state needs no more room than that. */
+.ov-tiles > .ov-tile:only-child:not(.ov-wide) {
+  min-height: 168px;
+}
+/* With one or two cards there is room for a second list of the same source. */
+.ov-split {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 14rem), 1fr));
+}
+.ov-lead {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Three rows share the height of the list beside them, a single one stays on top. */
+.ov-lead > ul:has(> :nth-child(3)) {
+  flex: 1;
+  display: grid;
+  grid-auto-rows: minmax(auto, 1fr);
+  margin: 0;
+}
+.ov-split > .ov-plot {
+  grid-column: span 2;
+}
+.ov-list {
+  --share: var(--tone);
+  min-width: 0;
+  padding: 14px 16px 12px;
+}
+.ov-list h3 {
+  margin: 0 0 6px;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.ov-list .mv-list {
+  font-size: 13px;
+  /* The hidden heading row takes no part in a fixed layout, so the cells set the widths. */
+  table-layout: auto;
+}
+.ov-list .mv-list tbody :is(td, th) {
+  height: auto;
+  padding: 6px 0;
+}
+.ov-list .mv-list tbody th {
+  width: 66%;
+  max-width: 0;
+  padding-inline-end: 10px;
+  color: var(--fg);
+}
+.ov-list .mv-list :is(td, thead th):last-child {
+  width: 34%;
+}
+.ov-list .mv-bar {
+  display: flex;
+}
+.ov-list .mv-bar-track {
+  flex: 1;
+}
+.ov-list .mv-bar > :last-child {
+  min-width: 2.6rem;
+  text-align: end;
+}
+.ov-setup > ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ov-setup li {
+  display: grid;
+  grid-template-columns: 31px 9rem minmax(0, 1fr) auto 18.5rem;
+  align-items: center;
+  gap: 6px 14px;
+  min-height: 58px;
+  padding: 8px var(--pad);
+}
+.ov-setup li + li {
+  border-top: 1px solid var(--line);
+}
+.ov-setup li > strong {
+  font-size: 14px;
+  font-weight: 600;
+}
+.ov-why,
+.ov-price {
+  color: var(--sub);
+  font-size: 13px;
+  line-height: 1.45;
+}
+.ov-price {
+  text-align: end;
+}
+.ov-start {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.ov-start > :first-child {
+  flex: 1;
+}
+.ov-setup > ul:focus {
+  outline: none;
+}
+.ov-setup .btn.ov-hide {
+  flex: none;
+  justify-content: center;
+  width: 34px;
+  min-height: 34px;
+  padding: 0;
+  color: var(--sub);
+}
+/* Lines instead of holes: the last row shares the width among its areas. */
+.ov-setup > .compact {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px;
+  background: var(--line);
+  border-radius: 0 0 var(--radius) var(--radius);
+  overflow: hidden;
+}
+.ov-setup > .compact li {
+  flex: 1 1 15rem;
+  grid-template-columns: 31px minmax(0, 1fr) auto;
+  gap: 0 14px;
+  border: 0;
+  background: var(--surface);
+}
+.ov-setup .compact :is(.tile, .ov-hide) {
+  grid-row: 1 / 3;
+}
+.ov-setup .compact .ov-hide {
+  grid-column: 3;
+}
+.ov-setup .compact .btn.link {
+  justify-self: start;
+  min-height: 24px;
+  padding: 0;
+  font-size: 13px;
+}
 @container overview (max-width: 1030px) {
-  .ov-tiles {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .ov-board .ov-tiles > *,
+  .ov-board .ov-trends > * {
+    grid-column: span 6;
   }
-  .btn.ov-metric {
-    padding: 15px;
+  .ov-board :is(.ov-tiles, .ov-trends) > :last-child:nth-child(odd) {
+    grid-column: 1 / -1;
   }
-  .ov-metrics {
-    gap: 12px;
+  .ov-setup > ul:not(.compact) > li {
+    grid-template-columns: 31px minmax(0, 1fr) auto 18.5rem;
   }
-  .ov-total strong {
-    font-size: 27px;
+  .ov-setup > ul:not(.compact) > li > :is(.tile, .ov-price, .ov-start) {
+    grid-row: 1 / 3;
   }
-  .ov-label {
-    font-size: 13px;
-    gap: 6px;
+  .ov-why {
+    grid-column: 2;
+    grid-row: 2;
   }
-  .ov-total > svg {
-    height: 35px;
+  .ov-price {
+    grid-column: 3;
   }
-}
-@container overview (max-width: 885px) {
-  .ov-compare > span:last-child:not(:only-child) {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-  }
-  .ov-metric:has(.ov-delta) .ov-total > svg {
-    position: absolute;
-    bottom: 20px;
-    right: 13px;
-    width: 33%;
-  }
-  .btn.ov-metric {
-    padding: 13px;
-  }
-  .ov-label > span {
-    width: 25px;
-    height: 25px;
-  }
-  .ov-total strong {
-    font-size: 25px;
+  .ov-start {
+    grid-column: 4;
   }
 }
-@container overview (max-width: 718px) {
-  .ov-board .ov-metrics,
-  .ov-board .ov-metrics:has(> :last-child:nth-child(3)) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
-  }
-}
-@container overview (max-width: 540px) {
-  .ov-board .ov-tiles,
-  .ov-board .ov-tiles:has(> :last-child:nth-child(2)) {
-    grid-template-columns: minmax(0, 1fr);
+@container overview (max-width: 700px) {
+  .ov-board .ov-tiles > *,
+  .ov-board .ov-trends > * {
+    grid-column: 1 / -1;
   }
   .ov-tile {
-    min-height: 224px;
+    min-height: 0;
   }
-  .btn.ov-metric {
-    padding: 12px;
-    gap: 7px;
+  .ov-split {
+    grid-template-columns: minmax(0, 1fr);
   }
-  .ov-total > svg {
-    height: 28px;
+  .ov-split > .ov-plot {
+    grid-column: 1;
   }
-  .ov-label {
-    font-size: 12px;
+  .ov-setup > ul:not(.compact) > li {
+    grid-template-columns: 31px minmax(0, 1fr) auto;
+    padding-block: 12px;
   }
-  .ov-label > span {
-    width: 23px;
-    height: 23px;
-    border-radius: 6px;
+  .ov-setup > ul:not(.compact) > li > :is(.tile, .ov-price) {
+    grid-row: 1;
   }
-  .ov-label svg {
-    width: 15px;
-    height: 15px;
+  .ov-why {
+    grid-column: 2 / -1;
   }
-  .ov-total strong {
-    font-size: 24px;
+  .ov-setup > ul:not(.compact) > li > .ov-start {
+    grid-column: 2 / -1;
+    grid-row: 3;
+  }
+  .ov-setup li:not(:first-child) > .ov-why {
+    display: none;
   }
 }
 
 /* Overview rework: charts on the page, dense cards in equal rows. */
-.ov-trends {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 26rem), 1fr));
-  gap: var(--space);
-}
-.ov-trend-card .time-chart,
-.ov-trend-card > :not(.panel-title) {
-  min-width: 0;
-}
 .mv-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 19rem), 1fr));

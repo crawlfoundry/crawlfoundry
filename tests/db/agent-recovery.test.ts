@@ -1,12 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { agentQueue, agents, enqueueAgentRun, type Tx } from '@crawlfoundry/database'
+import { policy } from '@crawlfoundry/core'
+import { restore } from '@crawlfoundry/database/migrate'
+import { maintain } from '@crawlfoundry/database/operator'
+import { requireRecoveryReady } from '../../deploy/backup-readiness.ts'
+import { secret } from '../../tools/postgres.ts'
 import { setup } from '../setup.ts'
 import { admission, agent, org, task } from './action-agent-fixture.ts'
 
 await test('an uncertain model call fences the current lease and keeps the full hold', async () => {
-  await using t = await setup()
+  await using t = await setup({ passwordHash: secret() })
   const { owner, org: team, a } = t.fixture
+  await t.admin.query('UPDATE app.installation SET operator_id=$1', [owner.subject])
   const worker = await t.worker()
   await using stack = new AsyncDisposableStack()
   stack.defer(() => worker.close())
@@ -36,6 +42,30 @@ await test('an uncertain model call fences the current lease and keeps the full 
   assert.deepEqual(result.rows, [
     { failure: 'acceptance_unknown', charged_cents: null, reserved: 100, balance: 1000 },
   ])
+  const check = async (epoch: string, paused: boolean) => {
+    const state = await maintain(t.urls.migrate, epoch, { action: 'status', recovery: true })
+    assert.partialDeepStrictEqual(state, {
+      installed: !paused,
+      paused,
+      pending: 0,
+      reserved: '100',
+      recovery: 'agent',
+    })
+    assert.ok('recovery' in state && state.recovery === 'agent')
+    const { recovery } = state
+    assert.throws(() => requireRecoveryReady(recovery), /agent/)
+  }
+  await check(t.epoch, false)
+  const epoch = await restore(t.urls.migrate, policy)
+  await check(epoch, true)
+  await assert.rejects(
+    maintain(t.urls.migrate, epoch, {
+      action: 'preflight',
+      email: 'owner@demo.example',
+      operatorProof: { userId: owner.subject, organization: null },
+    }),
+    /Reconciliation required/,
+  )
 })
 
 await test('an abandoned agent run closes once without replaying an uncertain model call', async () => {

@@ -5,7 +5,7 @@ export const siteTransferMessages = {
   ],
   stReadOnly: [
     'Die Website ist schreibgeschützt. Die Kundenzuordnung bleibt bestehen.',
-    'This website is read-only. The current customer assignment stays in place.',
+    'This website is read-only. The current client assignment stays in place.',
   ],
   stStatus: ['Übergabe ansehen', 'View transfer'],
   stSend: ['Website übergeben', 'Transfer website'],
@@ -50,7 +50,7 @@ export const siteTransferMessages = {
   ],
   stConditions: [
     'Website-ID und Vorgaben bleiben erhalten. Kundenzuordnung und Anzeigename entfallen. Prüfungen starten per HTML-Export.',
-    'Site ID and settings stay. The customer assignment and display name are cleared. Audits start from HTML exports.',
+    'Site ID and settings stay. The client assignment and display name are cleared. Audits start from HTML exports.',
   ],
   stAccess: [
     'Mit Annahme verfallen bisherige Zugriffe, Einladungen und Leseschlüssel der Website. Es gelten die Teamrollen der Zielorganisation.',
@@ -120,8 +120,8 @@ export const siteTransferMessages = {
     'Open reservations, custom budgets or a different billing rate prevent the transfer.',
   ],
   stConnections: [
-    'Für diese Website bestehen Messdaten, Verbindungen oder eine Prüffreigabe.',
-    'This website has measurement data, connections or an audit authorization.',
+    'Für diese Website bestehen Messdaten, Verbindungen, ein GitHub-Projekt oder eine Prüffreigabe.',
+    'This website has measurement data, connections, a GitHub project or an audit authorization.',
   ],
   stSchedules: [
     'Ranking-Kampagnen, KI-Zeitpläne oder frühere KI-Läufe sind an die bisherige Organisation gebunden.',
@@ -141,7 +141,7 @@ export const siteTransferMessages = {
   ],
   stAudits: [
     'Die Historie kann nur vollständig übergeben werden, wenn alle Prüfungen eigene, abgeschlossene HTML-Exporte für die aktuelle Kundenzuordnung sind und die Details noch vorliegen.',
-    'The entire history can only be transferred if every audit is your own completed HTML export for the current customer and its details are still available.',
+    'The entire history can only be transferred if every audit is your own completed HTML export for the current client and its details are still available.',
   ],
   stAuditHistory: [
     '{count, plural, one {# statische HTML-Prüfung} other {# statische HTML-Prüfungen}} mit {pages, plural, one {# geprüften Seite} other {# geprüften Seiten}} einschließlich URLs, Seitentexten, Links und Befunden',
@@ -149,7 +149,7 @@ export const siteTransferMessages = {
   ],
   stAuditAccess: [
     'Nur das angemeldete Website-Team kann die Prüfungen bis zum Kundenwechsel lesen. HTML-Dateien, alte Aufträge und Abrechnungen bleiben ausgeschlossen.',
-    'Only the signed-in site team can read these audits until the customer changes. HTML files, old jobs and billing data are excluded.',
+    'Only the signed-in site team can read these audits until the client changes. HTML files, old jobs and billing data are excluded.',
   ],
   stReceiptChange: [
     'Beim Kundenwechsel verliert das gesamte Team dauerhaft den Zugriff auf die übernommenen HTML-Prüfungen und die daraus erstellten Arbeitspakete.',

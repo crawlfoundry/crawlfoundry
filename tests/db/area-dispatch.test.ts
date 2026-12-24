@@ -11,9 +11,10 @@ import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import { areaDispatch } from '@crawlfoundry/database'
 import { maintain } from '@crawlfoundry/database/operator'
+import { noon, stopAtNoon } from '../area-clock.ts'
 import { setup, type TestSystem } from '../setup.ts'
 import { priceReply } from '../dataforseo-rates.ts'
-import { areaOperator } from './area-redelivery-operator.ts'
+import { redeliveryOperator } from './area-redelivery-operator.ts'
 
 const config = AreaGridConfig.parse({
   location: 'Berlin Mitte',
@@ -37,7 +38,7 @@ function areaInstallation(t: TestSystem, reply: (req: ProviderRequest) => string
     customerId: customerA,
     grantId: randomUUID(),
     keepCopy: true,
-    validUntil: Date.now() + 3600000,
+    validUntil: noon + 3600000,
     priceVersion: 1,
     dailyBudgetCents: 17,
     eurPerUsd: '1',
@@ -92,6 +93,7 @@ await test('area recovery verifies the original center ticket and supplements on
   const worker = await t.worker()
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(() => worker.close())
+  await stopAtNoon(cleanup, t.admin)
   const rows = new Map<string, Record<string, unknown>>()
   let mode = 'initial'
   let posts = 0
@@ -184,13 +186,13 @@ await test('area recovery verifies the original center ticket and supplements on
       )
     ).rows[0] as unknown
   const receipt = await invoice()
-  const inspect = (workspace: string, area = true) =>
+  const inspect = (workspace: string, area = true, order: string = job.id) =>
     maintain(t.urls.migrate, t.epoch, {
       action: 'check-redelivery',
       email: 'owner@demo.example',
       organization: org,
       workspace,
-      order: job.id,
+      order,
       ...(area && { area: true as const }),
     })
   await assert.rejects(inspect(a))
@@ -198,7 +200,13 @@ await test('area recovery verifies the original center ticket and supplements on
   assert.deepEqual(await inspect(a), { eligible: true })
   assert.deepEqual(await inspect(a, false), { eligible: false })
   assert.deepEqual(await inspect(b), { eligible: false })
-  const cli = await areaOperator(ctx, t)
+  const { cli, ref } = await redeliveryOperator(ctx, t, 'area', job.id)
+  assert.deepEqual(await inspect(a, false, ref), { eligible: false })
+  assert.deepEqual(await inspect(b, true, ref), { eligible: false })
+  assert.deepEqual(cli(ref, false), [])
+  const [byRef, args] = cli(ref, true, '--confirm')
+  assert.ok(Array.isArray(args) && args.includes('CF_ORDER_REF=' + ref))
+  assert.ok(!JSON.stringify(args).includes(job.id))
   assert.deepEqual(cli(job.id, false), [])
   assert.deepEqual(cli(job.id, false, '--review-all', '--confirm'), [])
   const request = {
@@ -212,6 +220,7 @@ await test('area recovery verifies the original center ticket and supplements on
   assert.deepEqual(cli(schedule, false, '--confirm'), [{ ...request, order: schedule }])
   const [preflight, workerArgs] = cli(job.id, true, '--confirm')
   assert.deepEqual(preflight, request)
+  assert.deepEqual(byRef, { ...request, order: ref })
   assert.ok(Array.isArray(workerArgs))
   for (const flag of [
     'run',
@@ -269,6 +278,7 @@ await test('area recovery verifies the original center ticket and supplements on
   assert.equal(await recover(), null)
   assert.deepEqual(await inspect(a), { eligible: false })
   assert.deepEqual(cli(job.id, false, '--confirm'), [request])
+  assert.deepEqual(cli(ref, false, '--confirm'), [{ ...request, order: ref }])
   const after = await view()
   assert.deepEqual(after, {
     ...before,
@@ -371,6 +381,7 @@ await test('area timeout preserves exposure until positive final receipts reconc
   await using close = new AsyncDisposableStack()
   const worker = await t.worker()
   close.defer(() => worker.close())
+  await stopAtNoon(close, t.admin)
   const ids: string[] = []
   const rows: Record<string, unknown>[] = []
   const observed = Date.now() - 86_401_000
@@ -515,6 +526,8 @@ await test('area timeout preserves exposure until positive final receipts reconc
 await test('one authorized area slot saves partial evidence, resumes receipts and accounts for each task once', async () => {
   await using t = await setup()
   const { a, b, org, foreignOrg, owner, reader } = t.fixture
+  await using clock = new AsyncDisposableStack()
+  await stopAtNoon(clock, t.admin)
   const envelope = (tasks: unknown[]) =>
     JSON.stringify({
       tasks,

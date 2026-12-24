@@ -14,16 +14,18 @@ import type {
   VisibilityProvider,
 } from '@crawlfoundry/contracts/visibility'
 import { displayDate, usePage, useSessionPage } from './context.ts'
-import { translator } from './messages.ts'
+import { available, language, loadLanguage, useLanguage } from './language.ts'
 import { marketNames } from './keyword-dialogs.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { useExpired } from './evidence.tsx'
 import { useSiteOptions } from './site-options.ts'
-import { decimal, euro, usd } from './order-money.tsx'
+import { decimal, euro, unitPrice, usd } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { RequestError, workspaceApi } from './api.ts'
 import { summary } from './visibility-data.ts'
 import { AddPrompt } from './visibility-editor.tsx'
 import { useVisibility } from './visibility-query.ts'
+import { directPayer } from './visibility-payer.ts'
 
 type LocaleChoice = Pick<Prompt, 'market' | 'language'>
 type Choose = (value: string, locale?: LocaleChoice) => void
@@ -72,9 +74,11 @@ function Idea({ text, choose, children }: { text: string; choose: () => void; ch
 const ideas = { order: 'volume', desc: true, page: 1 } as const
 function Suggestions({ choose }: { choose: Choose }) {
   const { t, client, site } = usePage()
-  const terms = useSiteQuery(['library', ideas], async (signal) => {
+  const terms = useSiteQuery(['library', 'ideas', ideas], async (signal) => {
     const report = await client.library(ideas, signal)
     if (report.workspaceId !== site.workspaceId) throw new RequestError('proxy')
+    // Without its file an idea is phrased in a language that is here.
+    await Promise.allSettled(report.items.map((row) => loadLanguage(row.language)))
     return report
   })
   return (
@@ -86,7 +90,7 @@ function Suggestions({ choose }: { choose: Choose }) {
               {data.items.slice(0, 3).map((row) => {
                 const text = row.phrase.endsWith('?')
                   ? row.phrase
-                  : translator(row.language)('visExampleFrom', { topic: row.phrase })
+                  : language(available(row.language))('visExampleFrom', { topic: row.phrase })
                 const rank = row.position?.organic
                 return (
                   <Idea
@@ -254,7 +258,7 @@ function Explorer({
   const [activeExploration, setActiveExploration] = useState<Exploration | null>(null)
   const command = useCommand()
 
-  const phrasing = choice ? translator(choice.language) : t
+  const phrasing = useLanguage(choice?.language) ?? t
   const choose: Choose = (text, settings) => {
     setValue(text)
     if (settings && !global) change(settings)
@@ -368,16 +372,16 @@ function Explorer({
     const checkable = row.results.some(
       (r) =>
         r.state === 'unresolved' &&
-        (r.provider === 'google_ai_overview' || r.provider === 'google_ai_mode'),
+        (r.via === 'connect' || r.provider === 'google_ai_overview' || r.provider === 'google_ai_mode'),
     )
     return (
       <>
         {direct
-          ? t('visOperatorPays')
+          ? t(directPayer(row.results))
           : row.chargedCents === null
             ? t('visPendingAmount', { amount: euro(row.maximumCents, locale) })
             : euro(row.chargedCents, locale)}{' '}
-        {statusQuery.data?.canManage && checkable && (
+        {statusQuery.data?.canBuy && checkable && (
           <Button variant="link" disabled={busy} onClick={() => reconcile(row)}>
             {t('visReconcile')}
           </Button>
@@ -493,7 +497,7 @@ function Explorer({
                         aria-pressed={selected}
                         onClick={() => toggleProvider(item.provider)}
                       >
-                        {modelTitle(item)} · {item.payer && c.operator} max.{' '}
+                        {modelTitle(item)} · {item.payer && t(directPayer([item]))} max.{' '}
                         {euro(item.externalMaximumCents ?? item.maximumCents, locale)}
                       </Button>
                     )
@@ -587,7 +591,7 @@ function Explorer({
                     1 × {modelTitle(line)}{' '}
                     {line.unitFeeUsd && (
                       <span>
-                        {c.fee} {usd(line.unitFeeUsd, locale)}
+                        {c.fee} {unitPrice(line.unitFeeUsd, locale)}
                       </span>
                     )}{' '}
                     <Badge tone={line.webSearch ? 'teal' : 'amber'}>
@@ -596,7 +600,7 @@ function Explorer({
                   </dt>
                   <dd>
                     {line.externalMaximumCents
-                      ? c.operator + ' · max. ' + euro(line.externalMaximumCents, locale)
+                      ? t(directPayer([line])) + ' · max. ' + euro(line.externalMaximumCents, locale)
                       : line.paid
                         ? `max. ${euro(line.maximumCents, locale)}`
                         : euro(0, locale)}
@@ -620,7 +624,7 @@ function Explorer({
               )}
               {direct > 0 && (
                 <>
-                  <dt>{c.operator}</dt>
+                  <dt>{t(directPayer(quote.lines))}</dt>
                   <dd>max. {euro(direct, locale)}</dd>
                 </>
               )}
@@ -633,36 +637,45 @@ function Explorer({
               </dd>
               <dt>{t('visAvailableBalance')}</dt>
               <dd>{euro(quote.availableCents, locale)}</dd>
-              {quote.dailyRemainingCents !== null && (
+              {quote.limitRemainingCents !== null && (
                 <>
-                  <dt>{t('visDailyCapRemaining')}</dt>
-                  <dd>{euro(quote.dailyRemainingCents, locale)}</dd>
+                  <dt>{t('visLimitRemaining')}</dt>
+                  <dd>{euro(quote.limitRemainingCents, locale)}</dd>
                 </>
               )}
             </dl>
             <span className="sub">{t('visRunLimits')}</span>
             {expired && <Notice tone="amber" title={t('visQuoteExpired')} />}
             {!quote.affordable && (
-              <Notice
-                tone="amber"
-                title={t(
-                  quote.availableCents < quote.totalMaximumCents ? 'visRunBalance' : 'visRunBudgetLimit',
-                )}
-              />
-            )}
-            {command.problem}
-            <div className="actions end">
-              <Button
-                variant="primary"
-                icon={command.pending ? 'loading' : 'check'}
-                disabled={busy || !quote.affordable || expired}
-                onClick={confirmExploration}
+              <OwnLimit
+                needed={quote.totalMaximumCents + direct}
+                available={Math.min(quote.availableCents, quote.limitRemainingCents ?? Infinity)}
               >
-                {quote.totalMaximumCents + direct > 0
-                  ? t('visRunConfirmPaid', { amount: euro(quote.totalMaximumCents + direct, locale) })
-                  : t('visRunConfirm')}
-              </Button>
-            </div>
+                <Notice
+                  tone="amber"
+                  title={t(
+                    quote.availableCents < quote.totalMaximumCents
+                      ? 'visRunBalance'
+                      : 'visRunBudgetLimit',
+                  )}
+                />
+              </OwnLimit>
+            )}
+            {command.problemIn(() => setQuote(null))}
+            {!command.saleClosed && (
+              <div className="actions end">
+                <Button
+                  variant="primary"
+                  icon={command.pending ? 'loading' : 'check'}
+                  disabled={busy || !quote.affordable || expired}
+                  onClick={confirmExploration}
+                >
+                  {quote.totalMaximumCents + direct > 0
+                    ? t('visRunConfirmPaid', { amount: euro(quote.totalMaximumCents + direct, locale) })
+                    : t('visRunConfirm')}
+                </Button>
+              </div>
+            )}
           </div>
         </Dialog>
       )
@@ -739,7 +752,7 @@ function Explorer({
           </div>
         </section>
         <div className="vx-main stack">
-          {command.problem}
+          {!quote && command.problem}
           {current ? (
             <>
               <div className="vx-question">

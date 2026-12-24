@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { setTimeout as wait } from 'node:timers/promises'
-import { defaultAgentModel, type ModelGateway } from '@crawlfoundry/core/agent-loop'
+import { defaultAgentModel, platformPrice, type ModelGateway } from '@crawlfoundry/core/agent-loop'
 import { agents, agentQueue } from '@crawlfoundry/database'
 import { agentMeter, agentWorker, knowledgePort } from '@crawlfoundry/worker/agent'
 import { setup } from '../setup.ts'
@@ -53,6 +53,7 @@ await test('two isolated worker slots run three scheduled agents and charge each
     ],
     open: () => ({
       eurPerUsd: '1',
+      price: platformPrice(defaultAgentModel)!,
       client: {
         async chat(_request, authorize) {
           if (!(await authorize())) return { ok: false, confirmedUnbilled: true }

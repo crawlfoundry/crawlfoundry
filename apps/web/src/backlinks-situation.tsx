@@ -6,15 +6,18 @@ import type {
   BacklinkTableName,
   BacklinkView,
 } from '@crawlfoundry/contracts/backlinks'
-import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
-import { Button, Dialog, Field, Icon, Loading, PageHeader, Select } from '@crawlfoundry/ui'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import { DomainField } from './domain-field.tsx'
+import { Button, Dialog, Icon, Loading, PageHeader, Select } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { reportNames } from './market-report-data.ts'
 import { CourseCard, LinkMap, RivalsCard, ScoreCard } from './backlinks-charts.tsx'
+import { ExportSituation } from './backlinks-export.tsx'
 import { BacklinkList, DomainDetail, LinkDetail } from './backlinks-tables.tsx'
 import {
+  backlinkDomain,
   backlinkSearch,
   longDay,
   number,
@@ -113,7 +116,7 @@ function EmptyStart({
       </div>
       <footer className="bl2-foot bl2-empty-action">
         <Icon name="wallet" />
-        <span>{t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
+        <span>{fetch.reason ?? t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
         {newest && (
           <span className="sub">
             {t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}
@@ -134,7 +137,8 @@ function DomainChoice({
   other: () => void
 }) {
   const { t, site, search, go } = usePage()
-  const list = [...new Set([site.domain, ...(target.own ? [] : [target.domain]), ...rivals])]
+  const home = marketDomain(site.domain)
+  const list = [...new Set([home, ...(target.own ? [] : [target.domain]), ...rivals])]
   return (
     <Select
       label={t('b2DomainChoice')}
@@ -143,7 +147,7 @@ function DomainChoice({
       options={[
         ...list.map((domain) => ({
           value: domain,
-          label: domain === site.domain ? t('b2OwnSite', { domain }) : domain,
+          label: domain === home ? t('b2OwnSite', { domain }) : domain,
         })),
         { value: '+', label: t('b2OtherDomainMenu') },
       ]}
@@ -165,43 +169,29 @@ function DomainChoice({
 function OtherDomain({ close }: { close: () => void }) {
   const { t, search, go } = usePage()
   const [value, setValue] = useState('')
-  const parsed = WebsiteDomain.safeParse(
-    value
-      .trim()
-      .toLowerCase()
-      .replace(/^https?:\/\//u, '')
-      .replace(/\/.*$/u, '')
-      .replace(/^www\./u, ''),
-  )
+  const domain = backlinkDomain(value)
   return (
     <Dialog title={t('b2OtherDomain')} close={close} closeLabel={t('close')} dismissible>
       <form
         className="bl2-other"
         onSubmit={(e) => {
           e.preventDefault()
-          if (!parsed.success) return
+          if (!domain) return
           go(
             '/backlinks',
             backlinkSearch(search, {
-              blDomain: parsed.data,
+              blDomain: domain,
               blAt: undefined,
             }),
           )
           close()
         }}
       >
-        <Field
-          type="text"
-          label={t('b2DomainInput')}
-          placeholder="example.com"
-          value={value}
-          change={setValue}
-          maxLength={253}
-        />
+        <DomainField t={t} label={t('b2DomainInput')} value={value} change={setValue} />
         <p className="sub">{t('b2OtherHint')}</p>
         <div className="bl2-detail-actions">
           <Button onClick={close}>{t('cancel')}</Button>
-          <Button type="submit" variant="primary" disabled={!parsed.success}>
+          <Button type="submit" variant="primary" disabled={!domain}>
             {t('b2Check')}
           </Button>
         </div>
@@ -257,7 +247,7 @@ export function BacklinkSituation() {
   )
   const fetch = useFetch(target, prices.data, refresh, undefined, view.data)
   const data = view.data
-  const [dialog, setDialog] = useState<'other' | 'history'>()
+  const [dialog, setDialog] = useState<'other' | 'history' | 'export'>()
   const [domain, setDomain] = useState<string>()
   const [link, setLink] = useState<BacklinkLinkRow>()
   const table = search.blTable
@@ -267,7 +257,7 @@ export function BacklinkSituation() {
   const rivals = data?.rivals.filter((r) => !r.own).map((r) => r.domain) ?? []
   // Parts other areas brought in stay a hint until this page fetched on its own.
   const empty = data && (Object.keys(data.modules).length === 0 || data.opened === null)
-  const header = (
+  const header = (output: ReactNode = null) => (
     <PageHeader
       lead={
         <Button
@@ -304,13 +294,19 @@ export function BacklinkSituation() {
           )}
         </>
       }
-      actions={<FetchButton fetch={fetch} />}
+      actions={
+        <>
+          {output}
+          <FetchButton fetch={fetch} />
+        </>
+      }
     />
   )
   const overlays = (
     <>
       <ReviewDialog fetch={fetch} />
       {dialog === 'other' && <OtherDomain close={() => setDialog(undefined)} />}
+      {dialog === 'export' && <ExportSituation target={target} close={() => setDialog(undefined)} />}
       {dialog === 'history' && data && <HistoryDialog view={data} close={() => setDialog(undefined)} />}
       {domain && (
         <DomainDetail
@@ -342,9 +338,9 @@ export function BacklinkSituation() {
   if (table)
     return (
       <div className="stack bl2">
-        {header}
         <BacklinkList
           key={table}
+          header={header}
           target={target}
           table={table}
           openDomain={setDomain}
@@ -356,14 +352,14 @@ export function BacklinkSituation() {
   if (view.isError)
     return (
       <div className="stack bl2">
-        {header}
+        {header()}
         <LoadProblem query={view} />
       </div>
     )
   if (!data)
     return (
       <div className="stack bl2">
-        {header}
+        {header()}
         <Loading label={t('loading')} />
       </div>
     )
@@ -380,7 +376,7 @@ export function BacklinkSituation() {
   if (empty)
     return (
       <div className="stack bl2">
-        {header}
+        {header()}
         <Row wide>
           {[
             <EmptyStart
@@ -398,7 +394,13 @@ export function BacklinkSituation() {
     )
   return (
     <div className="stack bl2">
-      {header}
+      {header(
+        data.modules.referrers && (
+          <Button icon="download" onClick={() => setDialog('export')}>
+            {t('klExport')}
+          </Button>
+        ),
+      )}
       <SituationSections target={target} data={data} fetch={fetch} prices={prices.data} side={sources} />
       {overlays}
     </div>

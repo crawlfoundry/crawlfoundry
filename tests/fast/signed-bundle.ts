@@ -1,17 +1,34 @@
 import { generateKeyPairSync, sign } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import type { TestContext } from 'node:test'
 import { signedTarget } from '../../deploy/attestation.ts'
-
 import { sourceDigest } from '../../deploy/hash.ts'
+import { externalAgentPackage } from '../../tools/external-agent-package.ts'
+
+export function signedSuccessor(
+  ...[t, version, previous, keys, notes, setup]: Parameters<typeof signedBundle>
+) {
+  const lists = { features: [], security: [], breaking: [], steps: [] }
+  const complete = {
+    downtimeMinutes: 0,
+    de: { ...lists, fixes: ['Bericht korrigiert'] },
+    en: { ...lists, fixes: ['Corrected report'] },
+    ...notes,
+  }
+  return signedBundle(t, version, previous, keys, complete, (bundle) => {
+    externalAgentPackage(join(bundle, 'external-agent'), 'write')
+    cpSync('docs/public', join(bundle, 'docs'), { recursive: true })
+    setup?.(bundle)
+  })
+}
 
 export function signedBundle(
   t: TestContext,
   version = '1.0.10',
   previousVersion = '1.0.9',
   keys = generateKeyPairSync('ed25519'),
-  extra = {},
+  extra: object | null = {},
   setup?: (bundle: string) => void,
 ) {
   const stage = resolve('.agent-work/staging')
@@ -71,7 +88,7 @@ export function signedBundle(
   }
   Object.assign(notes, extra)
   const file = join(templates, 'release-notes.json')
-  writeFileSync(file, JSON.stringify(notes))
+  if (extra !== null) writeFileSync(file, JSON.stringify(notes))
   const ref = (name: string) => 'example.test/' + name + '@sha256:' + hash
   const proxy = { freshInstall: true, upgrade: true, openTab: true, revocation: true, stream: true }
   const record = {

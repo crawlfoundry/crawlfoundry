@@ -11,6 +11,8 @@ import {
 import type { Label } from './messages.ts'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
+import { DomainField } from './domain-field.tsx'
+import { foundDomain } from './domain-input.ts'
 import { LoadProblem } from './evidence.tsx'
 import { Pages } from './documents.tsx'
 import { competitorPoolApi } from './competitor-pool-api.ts'
@@ -306,24 +308,17 @@ function AddHost({
   const { t } = usePage()
   const [domain, setDomain] = useState('')
   const [label, setLabel] = useState('')
+  const found = foundDomain(domain)
   return (
     <Dialog title={t('cpAdd')} close={close} closeLabel={t('close')}>
       <form
         className="stack"
         onSubmit={(e) => {
           e.preventDefault()
-          const host = poolHost(domain.trim())
-          if (host) add(host, label.trim() || null)
+          if (found && !busy) add(poolHost(found), label.trim() || null)
         }}
       >
-        <Field
-          type="text"
-          label={t('rkFixedDomain')}
-          placeholder="beispiel.de"
-          value={domain}
-          change={setDomain}
-          maxLength={253}
-        />
+        <DomainField t={t} label={t('rkFixedDomain')} value={domain} change={setDomain} />
         <Field
           type="text"
           label={t('rkFixedLabel')}
@@ -334,7 +329,7 @@ function AddHost({
         />
         <div className="actions end">
           <Button onClick={close}>{t('cancel')}</Button>
-          <Button type="submit" variant="primary" icon="plus" disabled={busy || !domain.trim()}>
+          <Button type="submit" variant="primary" icon="plus" disabled={busy || !found}>
             {t('rkFixedAdd')}
           </Button>
         </div>

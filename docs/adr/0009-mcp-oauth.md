@@ -1,6 +1,6 @@
 # ADR 0009: OAuth 2.1 for MCP Access
 
-Status: Accepted
+Status: Accepted. The consent page follows [ADR 0010](0010-addresses.md) and opens at `/oauth/consent`.
 
 ## English
 

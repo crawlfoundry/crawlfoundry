@@ -1,10 +1,13 @@
 import { z } from 'zod'
 import { Provider, SourceFailure } from './sources.ts'
+import { LabPages } from './audit-performance.ts'
 import { StoredAppearance } from './account.ts'
 import { Directory } from './organization.ts'
 import { TrafficReport, GoogleReport, SavedPeriods } from './monitoring.ts'
 import {
   auditPageLimit,
+  CrawlDefaults,
+  ownedPageLimit,
   unverifiedPageLimit,
   defaultPageLimit,
   pageLimitChoices,
@@ -30,7 +33,7 @@ import {
 
 export const AuditInput = z.strictObject({ workspaceId: WorkspaceId, auditId: AuditId })
 export type AuditInput = z.infer<typeof AuditInput>
-export { auditPageLimit, unverifiedPageLimit, defaultPageLimit, pageLimitChoices }
+export { auditPageLimit, ownedPageLimit, unverifiedPageLimit, defaultPageLimit, pageLimitChoices }
 // A fully rendered audit renders every page through the renderer, which may take the
 // full renderer time limit plus script requests per page. Site crawls render within
 // their own budget instead (rendering, see RenderMode) and are not bound by this.
@@ -43,17 +46,21 @@ export function auditRunBudget(input: { pageLimit: number; render?: true | undef
   return input.render ? 30_000 + 30_000 * input.pageLimit : 300_000 + 3_000 * input.pageLimit
 }
 const PageLimit = z.int().min(1).max(auditPageLimit)
+const OwnedPageLimit = z.int().min(1).max(ownedPageLimit)
 export const StartInput = z.strictObject({
   mode: z.enum(['sample', 'http', 'export']),
   packageId: PackageId.optional(),
   pageLimit: z.int().min(1).max(unverifiedPageLimit),
 })
 export type StartInput = z.infer<typeof StartInput>
-// The start request of POST /audits. priceVersion is the crawl price version the
-// person saw (crawlPriceVersion of the overview), like SiteCrawl. Another current
-// version refuses the start with conflict. Absent: the current one. It is not
-// part of the stored run input.
-export const AuditStart = StartInput.extend({ priceVersion: z.int().positive().optional() })
+// Omitted fields retain the original start contract. An explicit null accepts
+// only a free crawl. A quoted start confirms the version, total and sample together.
+const crawlConfirmation = {
+  priceVersion: z.int().positive().nullable().optional(),
+  maximumCents: z.int().nonnegative().optional(),
+  lighthouseUrls: z.int().nonnegative().optional(),
+}
+export const AuditStart = StartInput.extend(crawlConfirmation)
 export type AuditStart = z.infer<typeof AuditStart>
 // How a single public HTML run chooses its pages. Without a choice it follows
 // internal links from the homepage. 'sitemap' checks the homepage and the URLs of
@@ -99,6 +106,8 @@ function withinScope(input: {
   urls?: string[] | undefined
 }) {
   return (
+    (input.pageLimit <= auditPageLimit ||
+      ((input.rendering === 'off' || input.rendering === 'all') && !input.assets && !input.urls)) &&
     (!input.render || input.pageLimit <= renderPageLimit) &&
     (!input.rendering || (!input.render && !input.packageId)) &&
     (!(input.sitemap || input.scope) || (!input.packageId && input.pageLimit > 1)) &&
@@ -110,7 +119,7 @@ function withinScope(input: {
     (!input.urls || (!input.scope && input.urls.length <= input.pageLimit))
   )
 }
-export const AuditJobInput = StartInput.extend({ pageLimit: PageLimit, ...publicOptions }).refine(
+export const AuditJobInput = StartInput.extend({ pageLimit: OwnedPageLimit, ...publicOptions }).refine(
   (input) =>
     (!(input.render || input.rendering || input.sitemap || input.scope || input.assets || input.crawl) ||
       input.mode === 'http') &&
@@ -129,9 +138,7 @@ export const SiteCrawl = z
     // Plan 13a. Follow links to subdomains of the website (subdomainOf). Absent: the
     // workspace host and its www twin only. Only a crawl that follows links uses it.
     subdomains: z.literal(true).optional(),
-    // The crawl price version the person saw (crawlPriceVersion of the overview).
-    // Another current version refuses the start with conflict. Absent: the current one.
-    priceVersion: z.int().positive().optional(),
+    ...crawlConfirmation,
   })
   .refine((input) => withinScope(input) && (!input.subdomains || !input.crawl))
 export type SiteCrawl = z.infer<typeof SiteCrawl>
@@ -143,6 +150,8 @@ export const SiteCrawlStatus = z.strictObject({
   origin: PublicHttpsOrigin.nullable(),
   online: z.boolean(),
   ownerConfirmed: z.boolean(),
+  // The website settings a new crawl starts with.
+  defaults: CrawlDefaults.extend({ pageLimit: PageLimit }),
   // A local renderer is enabled, so a crawl may render pages (rule set 11).
   rendering: z.literal(true).optional(),
 })
@@ -158,7 +167,9 @@ const PublicRequest = PublicApproval.extend({
   packageId: PackageId.optional(),
   confirmed: z.literal(true),
 })
-export const PublicAudit = PublicRequest.extend(publicOptions).refine(withinScope)
+export const PublicAudit = PublicRequest.extend({ ...publicOptions, pageLimit: OwnedPageLimit }).refine(
+  withinScope,
+)
 export type PublicAudit = z.infer<typeof PublicAudit>
 // A series stores its own selection. Rendering and rechecks stay single-run only.
 // Series keep their earlier page limit until schedules get their own package.
@@ -290,12 +301,15 @@ export const Operation = z.strictObject({
   crawlCharge: z
     .strictObject({
       priceVersion: z.int().positive(),
+      // A single maximum for pages, rendering and the Lighthouse sample.
+      // Without this marker older runs reserved their sample separately.
+      combined: z.literal(true).optional(),
       maximumCents: z.int().positive(),
       chargedCents: z.int().nonnegative().nullable(),
       pages: z.int().nonnegative().nullable(),
       renderedPages: z.int().nonnegative().nullable(),
-      // The Lighthouse share (lab_charge.sql), reserved when the measurement
-      // starts after publication. Null when the crawl includes none.
+      // A combined run includes this upper bound in its maximum and charges
+      // only the difference to the page share. Null without a priced sample.
       lighthouse: z
         .strictObject({
           maximumCents: z.int().positive(),
@@ -303,7 +317,7 @@ export const Operation = z.strictObject({
           chargedCents: z.int().nonnegative().nullable(),
           // URLs this run measured, without reused measurements.
           urls: z.int().nonnegative().nullable(),
-          // The measurement was queued and its share reserved.
+          // Covered by a confirmed reservation. A combined run may owe zero extra.
           reserved: z.boolean(),
           // The balance could not hold the share, so the measurement was left out.
           // Absent or false while the reservation is still to come.
@@ -318,8 +332,8 @@ export const Operation = z.strictObject({
   // Running crawl only: pages checked so far and pages known to the bounded queue.
   progress: z
     .strictObject({
-      checked: z.int().nonnegative().max(auditPageLimit),
-      planned: z.int().nonnegative().max(auditPageLimit),
+      checked: z.int().nonnegative().max(ownedPageLimit),
+      planned: z.int().nonnegative().max(ownedPageLimit),
     })
     .nullable()
     .optional(),
@@ -399,7 +413,7 @@ export type RunEnd = z.infer<typeof RunEnd>
 // links and weak, orphan and unlinked pages describe the whole website only
 // when linkMetrics is 'assessable': a complete links run without a selection.
 export const CrawlExtent = z.strictObject({
-  pageLimit: PageLimit,
+  pageLimit: OwnedPageLimit,
   pagesChecked: z.int().nonnegative(),
   end: z.strictObject({ code: RunEnd, value: z.int().nonnegative().optional() }),
   linkMetrics: z.enum(['assessable', 'not_assessable']),
@@ -421,7 +435,7 @@ export const AuditSummary = z.strictObject({
     })
     .optional(),
   checkedAt: z.int().positive(),
-  pageLimit: PageLimit,
+  pageLimit: OwnedPageLimit,
   pagesChecked: z.int().nonnegative(),
   findingCount: z.int().nonnegative(),
   warningCount: z.int().nonnegative(),
@@ -440,7 +454,7 @@ export const AuditSummary = z.strictObject({
   nextAction: z.enum(['review_findings', 'repeat_audit']),
 })
 export type AuditSummary = z.infer<typeof AuditSummary>
-import { Feature } from './modules.ts'
+import { Feature, OverviewAreas } from './modules.ts'
 import { RenderSummary } from './render.ts'
 import { DeviceSummary } from './devices.ts'
 const captured = z.strictObject({
@@ -477,6 +491,10 @@ export const WorkspaceOverview = Site.extend({
   indicators: SiteIndicators.optional(),
   receivedAudits: z.array(AuditId).min(1).optional(),
   modules: z.array(Feature).optional(),
+  // Areas without data the team no longer wants to be offered on the overview.
+  overviewHidden: OverviewAreas.optional(),
+  // May change the settings of the website, for example the areas above.
+  canManage: z.literal(true).optional(),
   origin: z.url().max(280).nullable(),
   httpReady: z.boolean(),
   offline: z.literal(true).optional(),
@@ -490,15 +508,64 @@ export const WorkspaceOverview = Site.extend({
   lighthouseCentsPer100Urls: z.int().nonnegative().nullable().optional(),
   // The price version a start refers to. Null: free.
   crawlPriceVersion: z.int().positive().nullable().optional(),
+  lighthousePageLimit: LabPages.optional(),
+  crawlRendering: z.literal(true).optional(),
   latest: AuditSummary.nullable(),
   operations: z.array(Operation),
   counts: JobCounts.optional(),
   canAddSite: z.literal(true).optional(),
 })
 export type WorkspaceOverview = z.infer<typeof WorkspaceOverview>
+
+// The preview and admission use integer thousandths of a cent. Rendering
+// replaces the plain page rate. Round only the sum (0082_audit_total.sql).
+export function crawlMaximum(
+  rates: { version: number; pagesPer1000: number; renderedPer1000: number; lighthousePer100: number },
+  pageLimit: number,
+  render: boolean,
+  sample: number,
+) {
+  const lighthouseUrls = Math.min(pageLimit, sample)
+  const pages = pageLimit * (render ? rates.renderedPer1000 : rates.pagesPer1000)
+  const maximumCents = Math.ceil((pages + 10 * lighthouseUrls * rates.lighthousePer100) / 1000)
+  return { priceVersion: rates.version, maximumCents, lighthouseUrls }
+}
+
+// Null is a free offer. Incomplete prices cannot authorize a paid run.
+export function crawlOffer(
+  site: WorkspaceOverview,
+  pageLimit: number,
+  rendering: 'auto' | 'all' | 'off' = 'auto',
+) {
+  const {
+    crawlPriceVersion: version,
+    crawlCentsPer1000Pages: pagesPer1000,
+    renderedCentsPer1000Pages: renderedPer1000,
+    lighthouseCentsPer100Urls: lighthousePer100,
+    lighthousePageLimit: sample,
+  } = site
+  if (version === null && pagesPer1000 == null && renderedPer1000 == null && lighthousePer100 == null)
+    return null
+  if (
+    version == null ||
+    pagesPer1000 == null ||
+    renderedPer1000 == null ||
+    lighthousePer100 == null ||
+    sample === undefined
+  )
+    return undefined
+  return crawlMaximum(
+    { version, pagesPer1000, renderedPer1000, lighthousePer100 },
+    pageLimit,
+    rendering === 'all' || (rendering !== 'off' && !!site.crawlRendering),
+    sample,
+  )
+}
+
 export const Dashboard = z.strictObject({
   directory: Directory.optional(),
   appearance: StoredAppearance.optional(),
+  balanceHidden: z.literal(true).optional(),
   orgAccess: Site.shape.accessRevision.optional(),
   orgRevision: Site.shape.accessRevision.optional(),
   identity: Identity,

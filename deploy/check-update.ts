@@ -1,30 +1,36 @@
-import { existsSync, readFileSync, statfsSync } from 'node:fs'
+import { existsSync, lstatSync, readFileSync, realpathSync, statfsSync } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 import { z } from 'zod'
 import { backupHealth } from '@crawlfoundry/contracts/session'
+import { Notes, StableNotes, type updateBlock } from '@crawlfoundry/contracts/update-notice'
 import { signedRelease } from './attestation.ts'
 import type { Installation } from './config.ts'
-import { Release } from './manifest.ts'
+import { Release, upgradeFrom } from './manifest.ts'
+import { updateEvidence } from './update-index.ts'
+import { capturing, stopFirst } from './wal-session.ts'
 
 import { signedPredecessor } from './release-predecessor.ts'
+import { matchesSource, sourceInstructions, type SourceProbe } from './source-release.ts'
 import { optionalFiles, type OptionalServices } from './optional-services.ts'
 
-const lines = z.array(z.string().trim().min(1).max(500)).max(50)
-const notes = z.strictObject({
-  features: lines,
-  steps: lines,
-  fixes: lines.optional(),
-  security: lines.optional(),
-  breaking: lines.optional(),
-})
-export const Notes = z.strictObject({
-  version: Release.shape.version,
-  automation: z.enum(['manual', 'patch', 'feature']).optional(),
-  downtimeMinutes: z.int().nonnegative().optional(),
-  published: z.iso.date(),
-  de: notes,
-  en: notes,
-})
+export { Notes }
+
+function completeNotes(info: z.infer<typeof Notes> | null): info is z.infer<typeof StableNotes> {
+  return StableNotes.safeParse(info).success
+}
+
+export function readStableNotes(bundle: string) {
+  try {
+    const file = join(bundle, 'templates/release-notes.json')
+    return StableNotes.parse(JSON.parse(readFileSync(file, 'utf8')))
+  } catch {
+    throw new Error(
+      'Check the release notes for the date, update class, downtime and all five lists in German and English.',
+    )
+  }
+}
+
 const timestamp = z.string().regex(/^\d+$/).transform(Number).pipe(z.int().positive()).nullable()
 const Status = z.object({
   installed: z.boolean(),
@@ -37,12 +43,24 @@ const Status = z.object({
   failedAt: timestamp,
 })
 
-export function updateBlocker(status: Record<string, unknown>, schema: number) {
-  if (!status.installed || status.paused) return 'Complete setup or recovery before updating.'
-  if (status.schema !== schema) return 'Check the installed schema against the required predecessor.'
+function blocker(status: Record<string, unknown>, schema: number) {
+  if (!status.installed || status.paused)
+    return { reason: 'setup', next: 'Complete setup or recovery before updating.' } as const
+  if (status.schema !== schema)
+    return {
+      reason: 'schema',
+      next: 'Check the installed schema against the required predecessor.',
+    } as const
   if (status.pending !== 0 || status.reserved !== '0')
-    return 'Finish outstanding work and reconcile reservations before updating.'
+    return {
+      reason: 'orders',
+      next: 'Finish outstanding work and reconcile reservations before updating.',
+    } as const
   return null
+}
+
+export function updateBlocker(status: Record<string, unknown>, schema: number) {
+  return blocker(status, schema)?.next ?? null
 }
 
 type Services = OptionalServices & Pick<Installation, 'home' | 'mode' | 'siteCrawl'>
@@ -63,9 +81,8 @@ type Local = Services & {
 
 export function releaseAutomation(previousVersion: string, info: z.infer<typeof Notes>, now: number) {
   if (
-    !info.automation ||
+    !completeNotes(info) ||
     info.automation === 'manual' ||
-    info.downtimeMinutes === undefined ||
     Date.parse(info.published) > now ||
     info.version.localeCompare(previousVersion, 'en', { numeric: true }) <= 0
   )
@@ -77,14 +94,63 @@ export function releaseAutomation(previousVersion: string, info: z.infer<typeof 
   for (const n of [info.en, info.de]) {
     if (
       n.steps.length ||
-      n.breaking?.length !== 0 ||
-      !n.fixes ||
-      !n.security ||
+      n.breaking.length ||
       (patch ? n.features.length || !(n.fixes.length || n.security.length) : !n.features.length)
     )
       return 'manual'
   }
   return info.automation
+}
+
+function installed(i: Local, record: ReturnType<typeof signedRelease>) {
+  const { images } = i
+  return (
+    record.version === i.version &&
+    record.images.app === images.CF_APP_IMAGE &&
+    record.images.worker === images.CF_WORKER_IMAGE &&
+    record.images.browser === images.CF_BROWSER_IMAGE &&
+    record.images.postgres === images.CF_POSTGRES_IMAGE &&
+    record.images.valkey === images.CF_VALKEY_IMAGE &&
+    (i.mode !== 'caddy' || record.images.proxy === images.CF_CADDY_IMAGE)
+  )
+}
+
+// Pin the successful installation, independently of newer offers accepted for preview.
+export const installedBundle = (home: string) => join(home, 'installed-bundle')
+
+export function activeController(i: Installation, starter: z.infer<typeof Release>) {
+  try {
+    const key = process.env.CF_RELEASE_PUBLIC_KEY
+    if (!key || i.version.localeCompare(starter.version, 'en', { numeric: true }) <= 0)
+      throw new Error('Require a newer signed installation')
+    const root = join(realpathSync(i.home), 'updates', i.version)
+    const bundle = join(root, 'dist')
+    const proof = join(root, 'evidence')
+    const metadata = join(bundle, 'images/release.json')
+    const controller = join(bundle, 'cf.mjs')
+    if (
+      realpathSync(bundle) !== bundle ||
+      realpathSync(proof) !== proof ||
+      realpathSync(metadata) !== metadata ||
+      updateEvidence.some((name) => !lstatSync(join(proof, name)).isFile()) ||
+      !lstatSync(installedBundle(i.home)).isFile() ||
+      !lstatSync(controller).isFile()
+    )
+      throw new Error('Expected the local installed controller')
+    const manifest = Release.parse(JSON.parse(readFileSync(metadata, 'utf8')))
+    const record = signedRelease(proof, key, bundle, manifest)
+    if (
+      readFileSync(installedBundle(i.home), 'utf8') !== record.bundle ||
+      !installed(i, record) ||
+      manifest.schema !== starter.schema ||
+      !isDeepStrictEqual(manifest.migrations, starter.migrations) ||
+      !sameServices(i, join(bundle, 'templates'))
+    )
+      throw new Error('Unexpected installed package')
+    return { controller, evidence: proof }
+  } catch {
+    throw new Error('Use the verified controller matching the installed version')
+  }
 }
 
 function eligible(
@@ -100,17 +166,7 @@ function eligible(
     return false
   try {
     const old = signedPredecessor(bundle, proof, key, release.version, release.migrations)
-    const images = i.images
-    return (
-      old.version === i.version &&
-      old.schema === release.schema &&
-      old.images.app === images.CF_APP_IMAGE &&
-      old.images.worker === images.CF_WORKER_IMAGE &&
-      old.images.browser === images.CF_BROWSER_IMAGE &&
-      old.images.postgres === images.CF_POSTGRES_IMAGE &&
-      old.images.valkey === images.CF_VALKEY_IMAGE &&
-      (i.mode !== 'caddy' || old.images.proxy === images.CF_CADDY_IMAGE)
-    )
+    return old.schema === release.schema && installed(i, old)
   } catch {
     return false
   }
@@ -122,14 +178,39 @@ type Preview = {
   matchesPolicy?: boolean
   current: string
   compatibility: 'unknown' | 'blocked' | 'compatible'
+  reason?: z.infer<typeof updateBlock>
   next: string
   target?: string
   targetSchema?: number
+  requiredVersion?: string
+  fromSource?: true
   notes?: z.infer<typeof Notes> | null
+  notesStatus?: 'unknown'
   schema?: number
   backup?: ReturnType<typeof backupHealth>['status']
   backupAt?: number | null
   verifiedAt?: number | null
+}
+
+function automationFor(
+  i: Local,
+  state: Pick<Preview, 'notes' | 'fromSource' | 'backup' | 'verifiedAt' | 'schema'>,
+  release: z.infer<typeof Release>,
+  key: string,
+  env: NodeJS.ProcessEnv,
+) {
+  const choice = env.CF_UPDATE_POLICY
+  const policy = choice === 'patch' || choice === 'feature' ? choice : 'manual'
+  const automation =
+    !state.fromSource &&
+    state.backup === 'verified' &&
+    state.verifiedAt != null &&
+    state.verifiedAt <= Date.now() &&
+    state.schema === release.schema &&
+    eligible(i, state.notes ?? null, release, key, env)
+      ? (state.notes?.automation ?? 'manual')
+      : 'manual'
+  return { policy, automation, matchesPolicy: automation !== 'manual' && policy === automation } as const
 }
 
 // Only the installed controller may run. Treat the candidate as data, including its notes.
@@ -140,6 +221,7 @@ export function checkUpdate(
   key: string | undefined,
   readStatus: () => Record<string, unknown>,
   env: NodeJS.ProcessEnv = process.env,
+  probe?: SourceProbe,
 ): Preview {
   const current = i.version
   if (!proof || !key)
@@ -166,57 +248,75 @@ export function checkUpdate(
       next: 'Verify the package, release evidence and public key.',
     }
   }
-  const target = { current, target: release.version, targetSchema: release.schema, notes: info }
-  const source = release.predecessors.find((p) => p.version === current)
-  if (
-    evidence.previousVersion !== current ||
-    !source?.webCompatible ||
-    source.fixture ||
-    source.schema > release.schema ||
-    release.version.localeCompare(current, 'en', { numeric: true }) <= 0
-  )
+  const target = {
+    current,
+    target: release.version,
+    targetSchema: release.schema,
+    notes: info,
+    ...(!completeNotes(info) && { notesStatus: 'unknown' as const }),
+  }
+  const previous = evidence.previousVersion
+  if (previous.localeCompare(current, 'en', { numeric: true }) > 0 && upgradeFrom(release, previous))
+    return {
+      ...target,
+      requiredVersion: previous,
+      reason: 'intermediate',
+      compatibility: 'blocked',
+      next:
+        'Preview the signed intermediate package ' +
+        previous +
+        ' with check-update and install it manually first. Keep the latest channel state.',
+    }
+  const source = upgradeFrom(release, current)
+  if (previous !== current || !source)
     return {
       ...target,
       compatibility: 'blocked',
+      reason: 'predecessor',
       next: 'Choose a newer release that supports this installation.',
     }
-  if (i.images.CF_POSTGRES_IMAGE !== evidence.images.postgres)
+  const local = i.images.CF_APP_IMAGE?.startsWith('crawlfoundry.local/')
+  if (local && !matchesSource(i, release, evidence.images.postgres, key, env, probe))
+    return { ...target, compatibility: 'blocked', reason: 'source', next: sourceInstructions }
+  if (!local && i.images.CF_POSTGRES_IMAGE !== evidence.images.postgres)
     return {
       ...target,
       compatibility: 'blocked',
+      reason: 'postgres',
       next: 'Review the PostgreSQL image transition separately.',
     }
   try {
     if (!sameServices(i, templates))
-      return { ...target, compatibility: 'blocked', next: 'Review changed service definitions.' }
+      return {
+        ...target,
+        compatibility: 'blocked',
+        reason: 'services',
+        next: 'Review changed service definitions.',
+      }
     const space = statfsSync(i.home)
     if (space.bavail * space.bsize < release.minimumFreeMiB * 1048576)
-      return { ...target, compatibility: 'blocked', next: 'Free space in the installation directory.' }
+      return {
+        ...target,
+        compatibility: 'blocked',
+        reason: 'space',
+        next: 'Free space in the installation directory.',
+      }
     const db = Status.parse(readStatus())
     const state = {
       ...target,
+      ...(local && { fromSource: true as const }),
       schema: db.schema,
       backup: backupHealth(db, Date.now()).status,
       backupAt: db.backupAt,
       verifiedAt: db.verifiedAt,
     }
-    const next = updateBlocker(db, source.schema)
-    if (next) return { ...state, compatibility: 'blocked', next }
-    const choice = env.CF_UPDATE_POLICY
-    const policy = choice === 'patch' || choice === 'feature' ? choice : 'manual'
-    const automation =
-      state.backup === 'verified' &&
-      db.verifiedAt !== null &&
-      db.verifiedAt <= Date.now() &&
-      db.schema === release.schema &&
-      eligible(i, info, release, key, env)
-        ? (info?.automation ?? 'manual')
-        : 'manual'
+    const hold =
+      blocker(db, source.schema) ??
+      (capturing(i.home) ? ({ reason: 'wal', next: stopFirst } as const) : null)
+    if (hold) return { ...state, compatibility: 'blocked', ...hold }
     return {
       ...state,
-      policy,
-      automation,
-      matchesPolicy: automation !== 'manual' && policy === automation,
+      ...automationFor(i, state, release, key, env),
       compatibility: 'compatible',
       next: 'Review the release steps and reserve a new backup path before a manual update.',
     }

@@ -1,27 +1,39 @@
 import { useState } from 'react'
-import { Panel, Segments, TimeChart, type ChartSource } from '@crawlfoundry/ui'
+import { CardEmpty, Segments, TimeChart, type ChartSource } from '@crawlfoundry/ui'
 import { shiftDay, windowDays, type ReportData } from '@crawlfoundry/contracts/monitoring'
 import { usePage } from './context.ts'
 import type { Measure } from './analytics-data.ts'
 import { formatDay, isRate, metrics, metricValue, range } from './analytics-labels.ts'
-import { comparison, measuredWindow, readings, undelivered } from './monitor-report-data.ts'
-import { reports, type OverviewData } from './overview-data.ts'
+import { change, comparison, measuredWindow, readings, undelivered } from './monitor-report-data.ts'
+import { AreaCard, BarList, Delta, Rows } from './overview-parts.tsx'
+import { reports, type OverviewData, type Tile, type Tiles } from './overview-data.ts'
 
 type Hover = { index: number | undefined; change: (index: number | undefined) => void }
+type SourceArea = 'monitoring' | 'googleSearch'
+const measures = {
+  monitoring: ['visitors', 'visits', 'views'],
+  googleSearch: ['clicks', 'impressions', 'position'],
+} as const satisfies Record<SourceArea, Measure[]>
+const sources = { monitoring: 'visitors', googleSearch: 'search' } as const satisfies Record<
+  SourceArea,
+  ChartSource
+>
 
-function TrendCard({
-  title,
-  source,
+// One connected source: the chosen figure, its days and its largest rows. Alone
+// on the board it takes the full width and adds a second list.
+function SourceCard({
+  area,
   report,
-  options,
+  tile,
+  wide,
   from,
   length,
   hover,
 }: {
-  title: string
-  source: ChartSource
+  area: SourceArea
   report: ReportData
-  options: Measure[]
+  tile: Tile | undefined
+  wide: boolean
   from: string
   length: number
   hover: Hover
@@ -29,9 +41,10 @@ function TrendCard({
   const { t, locale } = usePage()
   const [selected, select] = useState<Measure>()
   const totals = readings(report.current.values)
+  const options: Measure[] = [...measures[area]]
   const available = options.filter((key) => totals[key] != null)
-  const metric = selected && available.includes(selected) ? selected : (available[0] ?? options[0])
-  if (!metric) return null
+  const metric =
+    selected && available.includes(selected) ? selected : (available[0] ?? measures[area][0])
   const prior = comparison(report)
   const size = windowDays(report.current.period)
   const now = new Map(report.current.days.map((day) => [day.date, readings(day)[metric] ?? null]))
@@ -44,84 +57,126 @@ function TrendCard({
     ...(undelivered(report.current, date) ? { note: pending } : {}),
   }))
   const earlier = dates.map((date) => ({ date, value: before.get(shiftDay(date, -size)) ?? null }))
+  const title = t(area)
+  const figure = (
+    <div className="ov-stat">
+      <strong>{metricValue(metric, totals[metric], locale, t)}</strong>
+      <span>{t(metrics[metric])}</span>
+      <Delta
+        value={prior && change(metric, totals[metric], readings(prior.values)[metric])}
+        percent={metric !== 'position'}
+      />
+    </div>
+  )
+  // A single day is a figure, not a course. A source without days says so in the chart's place.
+  const measured = points.some((point) => point.value !== null)
+  const chart = !measured ? (
+    <div className="ov-plot">
+      <CardEmpty shape="line" text={t('msNoDays')} />
+    </div>
+  ) : (
+    report.current.days.length > 1 && (
+      <div className="ov-plot">
+        <TimeChart
+          key={metric}
+          source={metric === 'position' ? 'rankings' : sources[area]}
+          title={title + ' · ' + t(metrics[metric])}
+          height={168}
+          hover={hover}
+          series={{ label: range(t, locale, measuredWindow(report.current)), points }}
+          previous={
+            prior && earlier.some((point) => point.value !== null)
+              ? { label: range(t, locale, prior.period), points: earlier }
+              : undefined
+          }
+          tick={(day) => formatDay(day, locale, false)}
+          date={(day) => formatDay(day, locale)}
+          unavailable={t('msUnavailable')}
+          reverse={metric === 'position'}
+          fractional={isRate(metric)}
+          display={(value) => metricValue(metric, value, locale, t)}
+        />
+      </div>
+    )
+  )
+  const rows = tile && <Rows rows={tile.rows.slice(0, 3)} />
   return (
-    <Panel
-      className="ov-trend-card"
-      title={title}
+    <AreaCard
+      area={area}
+      note={tile?.note}
+      wide={wide}
       tools={
-        available.length > 1 ? (
+        available.length > 1 && (
           <Segments
             label={t('ovTrendMetric')}
             value={metric}
             options={available.map((value) => ({ value, label: t(metrics[value]) }))}
             change={select}
           />
-        ) : null
+        )
       }
     >
-      <TimeChart
-        key={metric}
-        source={metric === 'position' ? 'rankings' : source}
-        title={title + ' · ' + t(metrics[metric])}
-        height={188}
-        hover={hover}
-        series={{ label: range(t, locale, measuredWindow(report.current)), points }}
-        previous={
-          prior && earlier.some((point) => point.value !== null)
-            ? { label: range(t, locale, prior.period), points: earlier }
-            : undefined
-        }
-        tick={(day) => formatDay(day, locale, false)}
-        date={(day) => formatDay(day, locale)}
-        unavailable={t('msUnavailable')}
-        reverse={metric === 'position'}
-        fractional={isRate(metric)}
-        display={(value) => metricValue(metric, value, locale, t)}
-      />
-    </Panel>
+      {wide ? (
+        <div className="ov-split">
+          <div className="ov-lead">
+            {figure}
+            {rows}
+          </div>
+          {chart}
+          {tile?.list && <BarList title={tile.list.title} rows={tile.list.rows} />}
+        </div>
+      ) : (
+        <>
+          {figure}
+          {chart}
+          {rows}
+        </>
+      )}
+    </AreaCard>
   )
 }
 
 // Visitors and Google Search by day, side by side on one shared time axis.
-export function OverviewTrends({ data }: { data: OverviewData }) {
-  const { t } = usePage()
+export function OverviewTrends({
+  data,
+  tiles,
+  areas,
+}: {
+  data: OverviewData
+  tiles: Tiles
+  areas: SourceArea[]
+}) {
   const [index, change] = useState<number>()
   const { search, traffic } = reports(data)
-  const shown = [traffic, search].filter(
-    (report) => report !== undefined && report.current.days.length > 1,
-  )
-  if (!shown.length) return null
-  const from = shown.map((report) => report!.current.period.from).sort()[0]!
-  const to = shown
-    .map((report) => report!.current.period.to)
+  const shown = areas.flatMap((area) => {
+    const report = area === 'monitoring' ? traffic : search
+    return report ? [{ area, report }] : []
+  })
+  const periods = shown.map(({ report }) => report.current.period)
+  const from = periods.map((period) => period.from).sort()[0]
+  const to = periods
+    .map((period) => period.to)
     .sort()
-    .at(-1)!
-  const length = windowDays({ from, to })
+    .at(-1)
+  if (!from || !to) return null
   const hover = { index, change }
   return (
     <div className="ov-trends">
-      {traffic && shown.includes(traffic) && (
-        <TrendCard
-          title={t('ovTrendVisitors')}
-          source="visitors"
-          report={traffic}
-          options={['visitors', 'visits', 'views']}
-          from={from}
-          length={length}
-          hover={hover}
-        />
-      )}
-      {search && shown.includes(search) && (
-        <TrendCard
-          title={t('ovTrendSearch')}
-          source="search"
-          report={search}
-          options={['clicks', 'impressions', 'position']}
-          from={from}
-          length={length}
-          hover={hover}
-        />
-      )}
+      {shown.map(({ area, report }) => {
+        const tile = tiles[area]
+        return (
+          <SourceCard
+            key={area}
+            area={area}
+            report={report}
+            tile={tile && typeof tile !== 'string' ? tile : undefined}
+            wide={shown.length === 1}
+            from={from}
+            length={windowDays({ from, to })}
+            hover={hover}
+          />
+        )
+      })}
     </div>
   )
 }

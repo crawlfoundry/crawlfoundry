@@ -1,10 +1,20 @@
 import { resolve, join } from 'node:path'
-import { existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+import { chmodSync, copyFileSync, existsSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs'
 import { ensureKey } from './archive.ts'
+import { previewRecovery } from './backup-readiness.ts'
 import { lockInstallation } from './lock.ts'
+import { exportWal, maintainWal } from './wal.ts'
+import { requireWalIdle } from './wal-session.ts'
+import { stopCapture } from './wal-host.ts'
 import { update, updating } from './update.ts'
-import { checkUpdate } from './check-update.ts'
-import { updateChannel } from './update-channel.ts'
+import { activeController, checkUpdate } from './check-update.ts'
+import {
+  commandProtocol,
+  supportsCommand,
+  updateChannel,
+  withReleaseEvidence,
+} from './update-channel.ts'
 import {
   backup,
   defaultKey,
@@ -16,19 +26,24 @@ import {
 } from './recovery.ts'
 import { previewSettings } from './preview.ts'
 import { atomicFile } from './files.ts'
-import { supplierCommand } from './supplier-contract.ts'
+import { agreementActions, agreementCommand, supplierCommand } from './supplier-contract.ts'
 import { agentSellerCommand } from './agent-contract.ts'
-import { recoveryReceipts } from './receipts.ts'
+import { reviewWelcomeOwner } from './welcome-owner.ts'
+import { recoveryReceipts, reviewedReceipts } from './receipts.ts'
 import { agentReceipt, matchAgentReceipt } from './agent-receipt.ts'
 import { checkInvoice } from './invoice.ts'
 import { redeliver } from './redeliver.ts'
 import { prepareBankCommand, compareStatement } from './bank.ts'
 import { isolateAgent, startAgent, stopAgent } from './agent.ts'
-import { checkRepository, requireRepositoryHost } from './sandbox/check.ts'
+import { checkRepository } from './sandbox/check.ts'
 import { repositoryPhase, requireRepositoryIdle } from './sandbox/prepare.ts'
 import { startRepository, stopRepository } from './sandbox/runtime.ts'
-import { organizationProof, readRoles, requireActiveSource } from './recovery-roles.ts'
-import { parseArgs } from 'node:util'
+import {
+  organizationProof,
+  readRecoveryReview,
+  readRoles,
+  requireActiveSource,
+} from './recovery-roles.ts'
 import { createInterface } from 'node:readline/promises'
 import { z } from 'zod'
 import {
@@ -40,98 +55,54 @@ import {
   verificationPath,
 } from '@crawlfoundry/contracts/fetch'
 import { localEngine, release } from './docker.ts'
+import { requireKeptTarget } from './kept-path.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
-import { Mode, open, prepare } from './config.ts'
+import { ConnectTicket, Mode, open, prepare } from './config.ts'
+import { requireOwnPort, requirePort } from './port.ts'
 import { readProviders } from './providers.ts'
+import { changingProviders } from './provider-change.ts'
 import { setTracking } from './tracking-control.ts'
-import { rendererSelection } from './renderer.ts'
 import {
   control,
   automaticUpdateReady,
+  inspectSource,
   firstDatabase,
+  secureDatabase,
   up,
   down,
   diagnose,
   capacity,
   databaseOnly,
   stopPreview,
+  remove,
   setProviders,
+  releaseConnect,
+  resumeProviders,
   setAutocomplete,
   setRenderer,
   setMapProfile,
+  setCrawler,
+  setGithub,
 } from './control.ts'
+import {
+  argumentsForCommand,
+  help,
+  localOrigin,
+  place,
+  validateOptions,
+  type Options,
+} from './cf-options.ts'
 
-const help =
-  'Crawl Foundry ' +
-  release.version +
-  '\n' +
-  '  node cf.mjs install --home DIR --origin URL --mode caddy|nginx [--upstream 3110] [--offline]\n' +
-  '  node cf.mjs start|stop|status|code --home DIR\n' +
-  '  node cf.mjs agent-isolate --home DIR --confirm   (stopped installation)\n' +
-  '  node cf.mjs agent-start --home DIR --confirm     (eligible jobs can spend money)\n' +
-  '  node cf.mjs agent-stop --home DIR               (keeps isolated keys)\n' +
-  '  node cf.mjs repository-check --home DIR         (read-only local preflight, no jobs)\n' +
-  '  node cf.mjs repository-start --home DIR --confirm (eligible jobs can spend money)\n' +
-  '  node cf.mjs repository-stop --home DIR          (restore the regular app profile)\n' +
-  '  node cf.mjs redeliver --home DIR --email OPERATOR --organization ID --workspace ID --order ID [--area|--review-all] --confirm\n' +
-  '  node cf.mjs check-invoice --home DIR --email OPERATOR --organization ID --workspace ID --receipt FILE\n' +
-  '  node cf.mjs check-statement --home DIR --email OPERATOR --organization ID --workspace ID --receipt FILE\n' +
-  '  node cf.mjs record-payment --home DIR --email OPERATOR --organization ID --workspace ID --receipt FILE --confirm\n' +
-  '  node cf.mjs approve-cloud-funding --home DIR --email OPERATOR --organization ID --workspace ID --receipt FILE --confirm\n' +
-  '  node cf.mjs credit-cloud-payment --home DIR --email OPERATOR --organization ID --workspace ID --grant ID --receipt FILE --confirm\n' +
-  '  node cf.mjs continue-connect-book --home DIR --email OPERATOR --organization ID --workspace ID --grant ID --receipt FILE --confirm\n' +
-  '  node cf.mjs revoke-cloud-funding --home DIR --email OPERATOR --organization ID --workspace ID --grant ID --confirm\n' +
-  '  node cf.mjs approve-agent-seller --home DIR --email OPERATOR --organization ID --workspace ID --receipt SELLER --receipt MODEL --receipt DISCLOSURE --confirm < terms.json\n' +
-  '  node cf.mjs revoke-agent-seller --home DIR --email OPERATOR --organization ID --workspace ID --grant ID --confirm\n' +
-  '  node cf.mjs agent-receipts --home DIR --email OPERATOR --organization ID --workspace ID [--receipt FILE --confirm]\n' +
-  '  node cf.mjs reconcile-agent --home DIR --email OPERATOR --organization ID --workspace ID --receipt FILE --confirm < match.json\n' +
-  '  node cf.mjs maps --home DIR < map-profile.json\n' +
-  '  node cf.mjs renderer --home DIR (--image sha256:<64 hex digits> | --disable)\n' +
-  '    Enable a locally built renderer on a running installation. No download. Check with status.\n' +
-  '  node cf.mjs autocomplete --home DIR (--direct google-web | --disable)\n' +
-  '    Only change suggestions. Each confirmed request sends terms to Google.\n' +
-  '  node cf.mjs providers --home DIR [--confirm] < private-provider-config.json\n' +
-  '  node cf.mjs providers --home DIR --disable\n' +
-  '    Replace optional data sources. See templates/providers.md for the private JSON format.\n' +
-  '  node cf.mjs tracking --home DIR [--offline | --disable]\n' +
-  '    Configure internal website analytics. See templates/tracking.md.\n' +
-  '  node cf.mjs site --home DIR --origin http://site.example --directory PUBLIC_HTML --email OWNER --organization ID\n' +
-  '  node cf.mjs approve-https-lab --home DIR --email OWNER --organization ID --workspace ID --origin https://site.example --slot N --minutes N --confirm\n' +
-  '    Approve the exact isolated test site for up to 1440 minutes and print the browser profile. No public traffic.\n' +
-  '  node cf.mjs revoke-https-lab --home DIR --email OWNER --organization ID --workspace ID --grant ID\n' +
-  '  node cf.mjs approve-public-https --home DIR --email OWNER --organization ID --workspace ID --origin HTTPS_ORIGIN --minutes N [--verification-directory DIR] [--repeat hourly|daily|weekly] --confirm\n' +
-  '    Single runs allow up to 1440 minutes. A schedule needs a separate confirmation in the app. Hourly, daily and weekly profiles expire within 1, 7 and 28 days. Configure isolated egress separately.\n' +
-  '  node cf.mjs revoke-public-https --home DIR --email OWNER --organization ID --workspace ID --grant ID\n' +
-  '  node cf.mjs erase --home DIR --email OWNER --organization ID --workspace ID --package ID --confirm\n' +
-  '  node cf.mjs reset --home DIR --email EMAIL < password-file\n' +
-  '  node cf.mjs reader --home DIR --email EMAIL --workspace ID < password-file\n' +
-  '  node cf.mjs grant --home DIR --kind mcp|api --email EMAIL --workspace ID --client NAME\n' +
-  '  node cf.mjs revoke --home DIR --grant ID\n' +
-  '  node cf.mjs approve-supplier --home DIR --receipt FILE --confirm < scope.json\n' +
-  '  node cf.mjs revoke-supplier --home DIR --grant ID --confirm\n' +
-  '  node cf.mjs check-update --home DIR --package DIST\n' +
-  '    Preview a local signed release without installing it. Use the current controller.\n' +
-  '  node cf.mjs check-channel --home DIR --source DIR_OR_HTTPS [--offline] [--notify | --trust-key SHA256 --confirm]\n' +
-  '  node cf.mjs apply-channel --home DIR --source DIR_OR_HTTPS --archive FILE [--key FILE] [--offline]\n' +
-  '    Choose --sequence N --confirm after preview, or --automatic with an explicit policy and UTC window.\n' +
-  '  node cf.mjs update --home DIR --archive FILE [--key FILE] [--offline]\n' +
-  '  node cf.mjs backup --home DIR --archive FILE [--key FILE]\n' +
-  '  node cf.mjs snapshot --home DIR --directory DIR [--key FILE]\n' +
-  '  node cf.mjs restore --home NEW_DIR --archive FILE --key FILE --origin URL --mode caddy|nginx [--offline]\n' +
-  '  node cf.mjs verify-backup --home DIR --archive FILE [--key FILE]\n' +
-  '  node cf.mjs candidates --home NEW_DIR --email EMAIL\n' +
-  '  node cf.mjs resume --home NEW_DIR (--from OLD_DIR | --source-lost) --email OPERATOR [--organization ID] --reconciled [--receipt HASH] < new-password-file\n' +
-  '  node cf.mjs recover-organization --home NEW_DIR --email OWNER --organization ID --reconciled [--new-password < new-password-file]\n' +
-  '    When the source is lost, independently confirm --verified-operator ACCOUNT_ID on resume\n' +
-  '    and --verified-owner ORGANIZATION_ID:ACCOUNT_ID for each selected organization.'
-const string = { type: 'string' } as const
-const flag = { type: 'boolean' } as const
-async function required(label: string, value: string | undefined) {
+async function required(label: string, value: string | undefined, fallback?: string) {
   if (value) return value
-  if (!process.stdin.isTTY) throw new Error('Provide ' + label)
+  if (!process.stdin.isTTY) {
+    if (fallback) return fallback
+    throw new Error('Provide ' + label)
+  }
   const prompt = createInterface({ input: process.stdin, output: process.stdout })
   try {
-    return (await prompt.question(label + ' ')).trim()
+    const answer = await prompt.question(label + (fallback ? ' [' + fallback + '] ' : ' '))
+    return answer.trim() || (fallback ?? '')
   } finally {
     prompt.close()
   }
@@ -156,95 +127,10 @@ async function readPassword() {
     .regex(/^[^\n\r]+$/)
     .parse(input.replace(/\r?\n$/, ''))
 }
-function argumentsForCommand() {
-  return parseArgs({
-    options: {
-      home: string,
-      origin: string,
-      mode: string,
-      upstream: string,
-      key: string,
-      archive: string,
-      directory: string,
-      'verification-directory': string,
-      organization: string,
-      reconciled: flag,
-      from: string,
-      'source-lost': flag,
-      'verified-operator': string,
-      'verified-owner': string,
-      'new-password': flag,
-      receipt: { type: 'string', multiple: true },
-      offline: flag,
-      disable: flag,
-      image: string,
-      direct: string,
-      email: string,
-      workspace: string,
-      order: string,
-      'review-all': flag,
-      area: flag,
-      slot: string,
-      minutes: string,
-      repeat: string,
-      package: string,
-      source: string,
-      sequence: string,
-      automatic: flag,
-      notify: flag,
-      'trust-key': string,
-      confirm: flag,
-      client: string,
-      grant: string,
-      kind: string,
-      help: flag,
-    },
-    allowPositionals: true,
-  })
-}
-type Options = ReturnType<typeof argumentsForCommand>['values']
-
-function validateOptions(action: string, v: Options, positionals: string[]) {
-  if (action !== 'redeliver' && (v.order !== undefined || v['review-all'] || v.area))
-    throw new Error('Use --order, --area and --review-all only for redeliver')
-  if (positionals.length !== 1) throw new Error('Use one command at a time')
-  if (['repository-check', 'repository-start', 'repository-stop'].includes(action)) {
-    const start = action === 'repository-start'
-    if (!v.home || !!v.confirm !== start || Object.keys(v).some((k) => k !== 'home' && k !== 'confirm'))
-      throw new Error('Use --home DIR and add --confirm only for repository-start')
-    requireRepositoryHost(action !== 'repository-stop')
-  }
-  if (
-    action !== 'check-channel' &&
-    action !== 'apply-channel' &&
-    (v.source !== undefined ||
-      v.sequence !== undefined ||
-      v.automatic ||
-      v.notify ||
-      v['trust-key'] !== undefined)
-  )
-    throw new Error('Use channel options only with check-channel or apply-channel')
-  if (['agent-isolate', 'agent-start', 'agent-stop'].includes(action)) {
-    const confirm = action !== 'agent-stop'
-    if (Object.keys(v).some((k) => k !== 'home' && k !== 'confirm') || !!v.confirm !== confirm)
-      throw new Error('Use --confirm only for agent-isolate and agent-start. See --help.')
-  }
-  if (v.image !== undefined && action !== 'renderer') throw new Error('Use --image with renderer only')
-  const renderer = action === 'renderer' ? rendererSelection(v) : undefined
-  if (v.direct !== undefined && action !== 'autocomplete')
-    throw new Error('Use --direct with autocomplete only')
-  if (
-    action === 'autocomplete' &&
-    (Object.keys(v).some((k) => !['direct', 'home', 'disable'].includes(k)) ||
-      (v.disable ? v.direct !== undefined : v.direct !== 'google-web'))
-  )
-    throw new Error('Choose exactly one of --direct google-web or --disable')
-  return renderer
-}
-
 async function provision(action: 'install' | 'restore', home: string, v: Options) {
-  const origin = await required('Public origin', v.origin)
-  const mode = Mode.parse(await required('Proxy (caddy/nginx)', v.mode))
+  const fresh = action === 'install'
+  const origin = await required('Public origin', v.origin, fresh ? localOrigin : undefined)
+  const mode = Mode.parse(await required('Proxy (caddy/nginx)', v.mode, fresh ? 'caddy' : undefined))
   const port = z.coerce
     .number()
     .int()
@@ -260,21 +146,35 @@ async function provision(action: 'install' | 'restore', home: string, v: Options
     return
   }
   const marker = join(home, 'initializing')
-  const i = existsSync(marker) ? open(home) : prepare(home, origin, mode, port, Boolean(v.offline), true)
+  const resumed = existsSync(marker)
+  if (!resumed) {
+    if (existsSync(join(home, 'instance.json')))
+      throw new Error('Already installed in ' + home + '. Use start, or choose another ' + place + '.')
+    await requirePort(origin, mode, port)
+  }
+  const cloud = v.cloud ? true : undefined
+  const connectTicket = v.connect === undefined ? undefined : ConnectTicket.parse(v.connect)
+  const i = resumed
+    ? open(home)
+    : prepare(home, origin, mode, port, Boolean(v.offline), true, { cloud, connectTicket })
   if (
     readFileSync(marker, 'utf8') !== i.id ||
+    i.cloud !== cloud ||
+    i.connectTicket !== connectTicket ||
     i.origin !== origin ||
     i.mode !== mode ||
     i.port !== port ||
     i.version !== release.version
   )
     throw new Error('Resume installation with the same package and settings')
+  if (resumed) await requireOwnPort(i)
   await ensureKey(v.key ? resolve(v.key) : defaultKey(i))
   console.log(JSON.stringify(capacity(i)))
   console.log('Starting isolated database')
   firstDatabase(i)
   console.log('Installing schema')
   control(i, { action: 'migrate' })
+  secureDatabase(i)
   console.log('Starting services')
   up(i)
   if (i.mode === 'nginx') console.log('Install the generated nginx-location.conf in your HTTPS server.')
@@ -282,7 +182,7 @@ async function provision(action: 'install' | 'restore', home: string, v: Options
   unlinkSync(marker)
   console.log('Open ' + origin + ' and enter the one-time setup code (15 minutes).')
   console.log(
-    'After setup, optional services: tracking for internal analytics, autocomplete for web suggestions. See --help.',
+    'After setup, optional services: crawler for website crawls, tracking for internal analytics, autocomplete for web suggestions. See --help.',
   )
   console.log(ticket)
 }
@@ -290,12 +190,16 @@ async function provision(action: 'install' | 'restore', home: string, v: Options
 const recoveryPending =
   'Restore awaits reconciliation. Review candidates, changes and revocations, then use resume.'
 function installationFor(action: string, home: string) {
+  if (!existsSync(join(home, 'instance.json')))
+    throw new Error('No installation in ' + home + '. Check ' + place + ' or run install first.')
   const i = open(home)
   // Only a full stop guarantees that the regular app will not be restored.
-  const stopping = action === 'stop'
+  const stopping = action === 'stop' || action === 'remove'
   if (existsSync(join(home, 'initializing')) && !stopping)
     throw new Error('Repeat the install command to finish setup')
   if (!stopping) requireActiveSource(home)
+  if (!stopping && action !== 'start' && changingProviders(home))
+    throw new Error('Run start to finish the interrupted provider change first')
   if (updating(i) && !stopping && !['update', 'status'].includes(action))
     throw new Error('Resume the interrupted update first')
   const recovered = existsSync(join(home, 'restored.json'))
@@ -314,15 +218,20 @@ function installationFor(action: string, home: string) {
       'agent-isolate',
       'agent-start',
       'providers',
+      'release-connect',
       'autocomplete',
       'tracking',
       'renderer',
+      'crawler',
+      'github',
       'maps',
       'site',
       'resume',
     ].includes(action)
   )
     requireRepositoryIdle(i)
+  if (['providers', 'release-connect', 'tracking', 'agent-isolate'].includes(action))
+    requireWalIdle(i.home)
   return { i, recovered, marker, approved }
 }
 
@@ -334,7 +243,7 @@ type Handler = (context: Context) => void | Promise<void>
 const commands = new Map<string, Handler>()
 
 function register<A extends string>(
-  actions: A[],
+  actions: readonly A[],
   run: (context: Context, action: A) => void | Promise<void>,
 ) {
   for (const action of actions) {
@@ -343,7 +252,7 @@ function register<A extends string>(
   }
 }
 
-async function main() {
+export async function main() {
   const { values: v, positionals } = argumentsForCommand()
   const [action] = positionals
   if (!action || v.help) {
@@ -352,7 +261,14 @@ async function main() {
   }
   const renderer = validateOptions(action, v, positionals)
   const home = resolve(v.home ?? '.local/crawlfoundry')
+  requireKeptTarget(action, v)
   localEngine()
+  if (action === 'wal-export') {
+    await using vault = await lockInstallation(resolve(z.string().min(1).parse(v.vault)))
+    void vault
+    console.log(JSON.stringify(await exportWal(v)))
+    return
+  }
   await using lock = await lockInstallation(home)
   void lock
   if (action === 'install' || action === 'restore') {
@@ -367,6 +283,18 @@ async function main() {
 }
 
 // Written approvals, payments and receipts
+register(['welcome-owner'], async ({ i, v }, action) => {
+  if (!i.cloud) throw new Error('A dedicated Cloud installation is required')
+  const result = await reviewWelcomeOwner(v, (home, command) => {
+    if (command.action === 'welcome-owner') return control(i, command)
+    const peer = installationFor(action, resolve(home)).i
+    if (peer.providers?.connect?.side !== command.side)
+      throw new Error('Select an active Connect installation')
+    return control(peer, { ...command, organization: peer.providers.connect.organizationId })
+  })
+  console.log(JSON.stringify(result))
+})
+
 register(['approve-agent-seller', 'revoke-agent-seller'], async ({ i, v }, action) => {
   const { command, result } = agentSellerCommand(
     action,
@@ -387,11 +315,24 @@ register(['approve-supplier', 'revoke-supplier'], async ({ i, v }, action) => {
   console.log(JSON.stringify(control(i, request)))
 })
 
+register(agreementActions, async ({ i, v }, action) => {
+  const request = agreementCommand(
+    action,
+    v,
+    i.epoch,
+    action === 'record-agreement' ? await readInput(4096) : undefined,
+  )
+  console.log(JSON.stringify(control(i, request)))
+})
+
 register(
   [
     'check-statement',
     'approve-cloud-funding',
     'credit-cloud-payment',
+    'credit-connect-payment',
+    'reconcile-cloud',
+    'reconcile-connect',
     'continue-connect-book',
     'revoke-cloud-funding',
     'record-payment',
@@ -399,8 +340,10 @@ register(
   ({ i, v }, action) => {
     const bank = prepareBankCommand(action, v)
     const result = control(i, bank.command)
-    if (bank.action !== 'check-statement') console.log(JSON.stringify(result))
-    else {
+    if (bank.action !== 'check-statement') {
+      console.log(JSON.stringify(result))
+      if (result.status === 'reconciliation_required') process.exitCode = 2
+    } else {
       const report = compareStatement(bank, result)
       console.log(JSON.stringify(report))
       if (!report.matched) process.exitCode = 2
@@ -477,6 +420,26 @@ register(['renderer'], ({ i, renderer }) => {
   console.log(renderer ? 'Isolated renderer enabled.' : 'Renderer disabled.')
 })
 
+register(['crawler'], ({ i, v }) => {
+  setCrawler(i, v.contact)
+  console.log(v.contact ? 'Website crawls enabled.' : 'Website crawls disabled.')
+})
+
+register(['github'], ({ i, v }) => {
+  const running = setGithub(i, !v.disable)
+  if (v.disable) {
+    console.log('GitHub disabled. Its keys and connections stay here for the next time.')
+    return
+  }
+  console.log(
+    'GitHub service enabled. ' +
+      (running ? '' : 'Run start, then open the app. ') +
+      'The operator account connects GitHub in ' +
+      i.origin +
+      ' under Action Center, Agents.',
+  )
+})
+
 register(['tracking'], ({ i, v }) => {
   if (v.disable && v.offline) throw new Error('Select either --disable or --offline')
   if (!v.disable) {
@@ -512,6 +475,11 @@ register(['providers'], async ({ i, v }) => {
   }
 })
 
+register(['release-connect'], ({ i, v }) => {
+  releaseConnect(i, v.confirm)
+  console.log('The former Connect profile is gone. Connect again under Admin area, Providers.')
+})
+
 // Sites and HTTPS access
 register(['approve-public-https', 'approve-https-lab'], ({ i, v }, action) => {
   const lab = action === 'approve-https-lab'
@@ -532,6 +500,7 @@ register(['approve-public-https', 'approve-https-lab'], ({ i, v }, action) => {
     workspace: v.workspace,
     origin,
     ...(path ? { verification: 'file' } : {}),
+    ...(v['max-pages'] && { maxPages: Number(v['max-pages']) }),
     ...(v.repeat !== undefined ? { cadence: PublicCadence.parse(v.repeat) } : {}),
     ...(lab
       ? {
@@ -616,18 +585,64 @@ register(['site'], ({ i, v }) => {
 })
 
 // Updates, backups and recovery
-register(['check-channel', 'apply-channel'], async ({ i, v }, action) => {
+export async function lockedChannel({ i, v }: Context, action: 'check-channel' | 'apply-channel') {
+  if (i.version !== release.version) throw new Error('Require the installed channel controller')
   if (action === 'apply-channel' && !v.automatic) requireRepositoryIdle(i)
+  // Share one local probe with --notify, including a failed probe.
+  let status: Record<string, unknown> | null | undefined
+  const readStatus = () => {
+    if (status === undefined) {
+      status = null
+      status = control(i, { action: 'status' })
+    }
+    if (!status) throw new Error('Operator status unavailable')
+    return status
+  }
   const result = await updateChannel(
     i,
     { action, ...v },
     defaultKey(i),
-    () => control(i, { action: 'status' }),
+    readStatus,
     () => automaticUpdateReady(i),
+    inspectSource(i),
+    (notice) => {
+      try {
+        const state = readStatus()
+        if (state.updateNotice !== true)
+          return console.warn('This installation has no operator preview. Use the host notification.')
+        if (
+          state.installed !== true ||
+          state.paused !== false ||
+          control(i, { action: 'update-notice', notice }).ok !== true
+        )
+          throw new Error('Operator preview unavailable')
+      } catch {
+        console.warn('Operator preview unavailable. Check the installation status and repeat --notify.')
+      }
+    },
   )
   if (v.notify && (result.status === 'current' || result.status === 'announced')) return
   console.log(JSON.stringify(result, null, 2))
   if (result.status === 'unavailable' || result.status === 'deferred') process.exitCode = 2
+}
+lockedChannel.protocol = commandProtocol
+
+// Keep the original host command's lock while the verified installed release runs.
+async function installedCommands(i: Context['i']) {
+  const { controller, evidence } = activeController(i, release)
+  const active = (await import(pathToFileURL(controller).href)) as {
+    lockedChannel: typeof lockedChannel
+    lockedBackup: typeof lockedBackup
+  }
+  if (!supportsCommand(active.lockedChannel))
+    throw new Error('Switch to the installed channel controller')
+  return { active, evidence }
+}
+
+register(['check-channel', 'apply-channel'], async (context, action) => {
+  if (context.i.version === release.version) return lockedChannel(context, action)
+  const { active } = await installedCommands(context.i)
+  await active.lockedChannel(context, action)
 })
 
 register(['check-update'], ({ i, v }) => {
@@ -637,6 +652,8 @@ register(['check-update'], ({ i, v }) => {
     process.env.CF_RELEASE_EVIDENCE,
     process.env.CF_RELEASE_PUBLIC_KEY,
     () => control(i, { action: 'status' }),
+    process.env,
+    inspectSource(i),
   )
   console.log(JSON.stringify(report, null, 2))
   if (report.compatibility !== 'compatible') process.exitCode = 2
@@ -655,7 +672,18 @@ register(['candidates'], ({ i, v }, action) => {
   console.log(JSON.stringify(control(i, { action, email: v.email })))
 })
 
-register(['verify-backup', 'snapshot', 'backup'], async ({ i, v }, action) => {
+register(['wal-start', 'wal-stop', 'wal-status', 'wal-point'], async ({ i, v }, action) => {
+  const { home, ...args } = v
+  if (!home) throw new Error('Specify the original installation')
+  await using vault = await lockInstallation(resolve(z.string().min(1).parse(v.vault)))
+  void vault
+  const result = await maintainWal(i, { action, ...args })
+  console.log(JSON.stringify(result))
+  if ('overdue' in result && result.overdue) process.exitCode = 2
+})
+
+export async function lockedBackup({ i, v }: Context, action: 'verify-backup' | 'snapshot' | 'backup') {
+  if (i.version !== release.version) throw new Error('Require the installed backup controller')
   const path =
     action === 'snapshot'
       ? join(resolve(z.string().min(1).parse(v.directory)), i.id + '-' + Date.now() + '.cfb')
@@ -673,6 +701,14 @@ register(['verify-backup', 'snapshot', 'backup'], async ({ i, v }, action) => {
     }
     throw error
   }
+}
+lockedBackup.protocol = commandProtocol
+
+register(['verify-backup', 'snapshot', 'backup'], async (context, action) => {
+  if (context.i.version === release.version) return lockedBackup(context, action)
+  const { active, evidence } = await installedCommands(context.i)
+  if (!supportsCommand(active.lockedBackup)) throw new Error('Switch to the installed backup controller')
+  await withReleaseEvidence(evidence, () => active.lockedBackup(context, action))
 })
 
 register(['resume'], async ({ i, v, approved, marker }, action) => {
@@ -681,6 +717,7 @@ register(['resume'], async ({ i, v, approved, marker }, action) => {
   if (Boolean(v.from) === Boolean(v['source-lost']))
     throw new Error('Select exactly one prior source option')
   if (!v.reconciled) throw new Error('Confirm reconciliation explicitly')
+  await requireOwnPort(i)
   const password = await readPassword()
   const email = z.email().toLowerCase().parse(v.email)
   const organization = z.uuid().toLowerCase().optional().parse(v.organization)
@@ -692,27 +729,32 @@ register(['resume'], async ({ i, v, approved, marker }, action) => {
     )
   await using sourceLock = v.from ? await lockInstallation(resolve(v.from)) : null
   void sourceLock
-  if (v.from) requireRepositoryIdle(open(resolve(v.from)))
-  const supplied = z.array(z.string().regex(/^[0-9a-f]{64}$/)).parse(v.receipt ?? [])
-  const retired = retirePrevious(i, v.from, Boolean(v['source-lost']), {
+  if (v.from) {
+    const prior = open(resolve(v.from))
+    requireRepositoryIdle(prior)
+    requireWalIdle(prior.home)
+  }
+  const request = {
     email,
     organization,
     verifiedOperator: v['verified-operator'],
     verifiedOwner: v['verified-owner'],
-  })
+    reviewFile: v['recovery-review'],
+  }
+  const retired = retirePrevious(i, v.from, Boolean(v['source-lost']), request, v)
   inactive(source)
   const { receipts: previous, admission } = retired
-  const receipts = recoveryReceipts(i.home, i.epoch, [...previous, ...supplied])
-  for (let start = 0; start < receipts.length; start += 32) {
-    control(i, {
-      action: 'replay',
-      ...admission,
-      receipts: receipts.slice(start, start + 32),
-    })
+  const receipts = recoveryReceipts(i.home, i.epoch, previous)
+  // Only a stopped source uses the original multi-command replay. A lost
+  // source needs an atomic check of the reviewed list before approval.
+  if (!admission.review) {
+    for (let start = 0; start < receipts.length; start += 32)
+      control(i, { action: 'replay', ...admission, receipts: receipts.slice(start, start + 32) })
   }
   control(i, {
     action,
     ...admission,
+    ...(admission.review && { erasureReceipts: receipts }),
     ...('retiredConnect' in retired && { retiredConnect: retired.retiredConnect }),
     backupAt: at,
     reconciled: true,
@@ -726,15 +768,23 @@ register(['resume'], async ({ i, v, approved, marker }, action) => {
 register(['recover-organization'], async ({ i, v, approved }, action) => {
   if (!approved || !v.reconciled || v.from || v['source-lost'] || v['verified-operator'] !== undefined)
     throw new Error('Resume recovery first and verify one organization explicitly')
-  const { source } = recoveryInfo(i)
+  const info = recoveryInfo(i)
+  const { source } = info
   inactive(source)
   const organization = z.uuid().toLowerCase().parse(v.organization)
-  const ownerProof = organizationProof(readRoles(i, source), organization, v['verified-owner'])
+  const state = readRoles(i, source)
+  const ownerProof = organizationProof(state, organization, v['verified-owner'])
+  if (state.mode === 'source' && v['recovery-review'] !== undefined)
+    throw new Error('Use the owner verified by the stopped source')
+  const review =
+    state.mode === 'manual' ? readRecoveryReview(v['recovery-review'], info, state) : undefined
   const result = control(i, {
     action,
     email: z.email().toLowerCase().parse(v.email),
     organization,
     ownerProof,
+    review,
+    ...(review && { erasureReceipts: reviewedReceipts(i.home, i.epoch, v, review) }),
     reconciled: true,
     ...(v['new-password'] ? { password: await readPassword() } : {}),
   })
@@ -743,7 +793,8 @@ register(['recover-organization'], async ({ i, v, approved }, action) => {
 })
 
 // Service lifecycle
-register(['start'], ({ i, recovered, approved, marker }) => {
+register(['start'], async ({ i, recovered, approved, marker }) => {
+  await requireOwnPort(i)
   if (recovered) {
     const { source, at } = recoveryInfo(i)
     inactive(source)
@@ -759,13 +810,39 @@ register(['start'], ({ i, recovered, approved, marker }) => {
       atomicFile(marker, i.epoch)
     }
   }
-  if (!up(i)) process.exitCode = 2
+  if (!up(resumeProviders(i))) process.exitCode = 2
   console.log(i.origin)
 })
 
 register(['stop'], async ({ i }) => {
   if (i.agentKeyMode || repositoryPhase(i) !== 'idle') await stopRepository(i, false)
-  down(i)
+  try {
+    stopCapture(i)
+  } finally {
+    down(i)
+  }
+})
+
+register(['check-recovery'], ({ i }) => {
+  const report = previewRecovery(release.schema, () =>
+    i.version === release.version ? control(i, { action: 'status', recovery: true }) : undefined,
+  )
+  console.log(JSON.stringify(report))
+  if (report.status !== 'clear') process.exitCode = 2
+})
+
+register(['remove'], ({ i, v }) => {
+  if (!v.confirm) throw new Error('This deletes the database. Take a backup first, then add --confirm.')
+  remove(i)
+  console.log('Removed ' + i.id + '. The recovery key remains at ' + defaultKey(i))
+})
+
+register(['recovery-key'], ({ i, v }) => {
+  const target = join(resolve(z.string().min(1).parse(v.directory)), i.id + '.key')
+  if (existsSync(target)) throw new Error('The key already exists in that directory')
+  copyFileSync(defaultKey(i), target)
+  if (process.platform !== 'win32') chmodSync(target, 0o600)
+  console.log('Recovery key copied to ' + target + '. Keep it apart from the backups.')
 })
 
 register(['status'], ({ i }) => {
@@ -826,12 +903,12 @@ register(['erase'], ({ i, v }, action) => {
 
 // A verified successor runs under the installed controller's existing installation lock.
 export { update }
-if (import.meta.main)
-  main().catch((e: unknown) => {
-    console.error(
-      e instanceof Error && e.constructor === Error
-        ? e.message
-        : 'Check the private configuration and command arguments.',
-    )
-    process.exitCode = 1
-  })
+export function failed(e: unknown) {
+  console.error(
+    e instanceof Error && e.constructor === Error
+      ? e.message
+      : 'Check the private configuration and command arguments.',
+  )
+  process.exitCode = 1
+}
+if (import.meta.main) main().catch(failed)

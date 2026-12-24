@@ -3,13 +3,16 @@
   "version": "0.0.2",
   "private": true,
   "type": "module",
+  "sideEffects": false,
   "license": "AGPL-3.0-only",
   "exports": {
     "./repository": "./src/repository.ts",
     ".": "./src/index.ts",
     "./runtime": "./src/runtime.ts",
+    "./market-wait": "./src/market-wait.ts",
     "./migrate": "./src/migrate.ts",
     "./operator": "./src/operator.ts",
+    "./recovery-check": "./src/recovery-check.ts",
     "./testing": "./test/fixture.ts"
   },
   "scripts": {

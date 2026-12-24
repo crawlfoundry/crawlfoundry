@@ -201,4 +201,4 @@ export const auditStatisticsMessages = {
   asWithFindingsShort: ['mit Befund', 'with findings'],
   asPriorityOne: ['Priorität 1', 'Priority 1'],
   asCheckNow: ['Jetzt prüfen', 'Check now'],
-} as const
+} satisfies Record<string, readonly [string, string]>

@@ -204,49 +204,50 @@ export function fieldChecks(nodes: ProfileNode[], incomplete: boolean): FieldChe
     return limited
   }
 
-  for (const entity of new Set(index.values())) {
-    const { data, classes, certain } = entity
-    root = data
-    for (const profile of profiles) {
-      if (!classes.has(profile)) continue
-      const hints = new Set<FieldHint>()
-      let limited = false
-      try {
-        if (incomplete || !certain || (entity.named && !described(data))) throw deferred
-        if (profile !== 'BreadcrumbList' && !named(data.name)) hints.add(`${profile}.name`)
-        switch (profile) {
-          case 'Product':
-            limited = inspectProduct(data, hints)
-            break
-          case 'BreadcrumbList':
-            inspectTrail(data.itemListElement, hints)
-            break
-          case 'Event':
-            if (!date(data.startDate)) hints.add('Event.startDate')
-            if (!exists(data.location)) hints.add('Event.location')
-            if (
-              typeof data.eventStatus === 'string' &&
-              /^(?:https?:\/\/schema\.org\/|schema:)?EventRescheduled$/u.test(data.eventStatus) &&
-              !date(data.previousStartDate)
-            )
-              hints.add('Event.previousStartDate')
-            break
-          case 'Recipe':
-            if (!image(data.image)) hints.add('Recipe.image')
-            break
-          case 'LocalBusiness':
-            if (!exists(data.address)) hints.add('LocalBusiness.address')
-            break
-          case 'VideoObject':
-            if (!list(data.thumbnailUrl).some(text)) hints.add('VideoObject.thumbnailUrl')
-            if (!date(data.uploadDate, true)) hints.add('VideoObject.uploadDate')
-        }
-      } catch (error) {
-        if (error !== deferred) throw error
-        limited = true
+  function inspectProfile(entity: Entity, profile: (typeof profiles)[number], hints: Set<FieldHint>) {
+    const { data } = entity
+    if (incomplete || !entity.certain || (entity.named && !described(data))) return 'limited'
+    try {
+      if (profile !== 'BreadcrumbList' && !named(data.name)) hints.add(`${profile}.name`)
+      switch (profile) {
+        case 'Product':
+          return inspectProduct(data, hints) ? 'limited' : 'checked'
+        case 'BreadcrumbList':
+          inspectTrail(data.itemListElement, hints)
+          break
+        case 'Event':
+          if (!date(data.startDate)) hints.add('Event.startDate')
+          if (!exists(data.location)) hints.add('Event.location')
+          if (
+            typeof data.eventStatus === 'string' &&
+            /^(?:https?:\/\/schema\.org\/|schema:)?EventRescheduled$/u.test(data.eventStatus) &&
+            !date(data.previousStartDate)
+          )
+            hints.add('Event.previousStartDate')
+          break
+        case 'Recipe':
+          if (!image(data.image)) hints.add('Recipe.image')
+          break
+        case 'LocalBusiness':
+          if (!exists(data.address)) hints.add('LocalBusiness.address')
+          break
+        case 'VideoObject':
+          if (!list(data.thumbnailUrl).some(text)) hints.add('VideoObject.thumbnailUrl')
+          if (!date(data.uploadDate, true)) hints.add('VideoObject.uploadDate')
       }
-      if (limited) result.limited++
-      else result.checked++
+      return 'checked'
+    } catch (error) {
+      if (error !== deferred) throw error
+      return 'limited'
+    }
+  }
+
+  for (const entity of new Set(index.values())) {
+    root = entity.data
+    for (const profile of profiles) {
+      if (!entity.classes.has(profile)) continue
+      const hints = new Set<FieldHint>()
+      result[inspectProfile(entity, profile, hints)]++
       if (hints.size) result.affected++
       for (const hint of hints) result.hints[hint] = (result.hints[hint] ?? 0) + 1
     }

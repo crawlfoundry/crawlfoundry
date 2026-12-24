@@ -2,6 +2,7 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import type { Job } from 'pg-boss'
 import { FailureFamily } from '@crawlfoundry/contracts/errors'
+import { ImpactReason } from '@crawlfoundry/contracts/agents'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { ModuleReason } from '@crawlfoundry/contracts/domain-profile'
 import { SourceFailure } from '@crawlfoundry/contracts/sources'
@@ -11,6 +12,7 @@ import { FetchFailure } from '@crawlfoundry/contracts/fetch'
 import { RenderFailure } from '@crawlfoundry/contracts/render'
 import { LabFailure } from '@crawlfoundry/contracts/audit-performance'
 import { DiscoveryIssue, SourceIssue } from '@crawlfoundry/contracts/keyword-discovery'
+import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
 import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
 import { BlockedReason } from '@crawlfoundry/contracts/cancellation'
 import {
@@ -27,6 +29,7 @@ import { logged, RetryLater, runJob } from '../../apps/worker/src/job.ts'
 
 const enums = {
   market: MarketFailure,
+  keyword: KeywordFailure,
   module: ModuleReason,
   source: SourceFailure,
   mail: MailFailure,
@@ -37,6 +40,7 @@ const enums = {
   discoverySource: SourceIssue,
   visibility: VisibilityFailure,
   blocked: BlockedReason,
+  impact: ImpactReason,
 } satisfies Record<ReasonArea, { options: readonly string[] }>
 
 function capture() {
@@ -64,6 +68,10 @@ await test('every reason enum is its family map, and every value has a family', 
     'rates',
     'account',
     'busy',
+    'expired',
+    'revoked',
+    'undelivered',
+    'declined',
   ])
   assert.equal(SearchRowFailure, SourceFailure)
   assert.deepEqual(ModuleReason.options.slice(0, MarketFailure.options.length), MarketFailure.options)

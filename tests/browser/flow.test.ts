@@ -1,11 +1,12 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { mkdir } from 'node:fs/promises'
-import { chromium, type Page } from 'playwright'
+import type { Page } from 'playwright'
 import { Accepted, Operation } from '@crawlfoundry/contracts/audit'
 import { startAudit } from '@crawlfoundry/core'
 import { standard } from '../setup.ts'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 
 const navigate = (page: Page, name: string) =>
   page.getByRole('link', { name, exact: true }).first().click()
@@ -32,10 +33,10 @@ await test('large histories preserve the current page and filters through a run 
     created.push(
       await startAudit(demo.db, owner, a, crypto.randomUUID(), standard, undefined, () => start + n),
     )
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const page = await browser.newPage({ viewport: { width: 1440, height: 940 } })
-    page.setDefaultTimeout(9500)
+    page.setDefaultTimeout(20_000)
     const click = (name: string) => page.getByRole('button', { name, exact: true }).first().click()
     await page.goto(demo.origin)
     await click('Demo öffnen')
@@ -80,12 +81,12 @@ async function shot(page: Page, name: string) {
 
 await test('sign in, check a website and reopen the same result from the live jobs list', async () => {
   await using demo = await local({ web: true })
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     await mkdir(snapshots, { recursive: true })
     const page = await browser.newPage({ viewport: { width: 1440, height: 940 } })
     const issues: string[] = []
-    page.setDefaultTimeout(7500)
+    page.setDefaultTimeout(20_000)
     page.on('pageerror', (e) => issues.push(e.message))
     page.on('request', (req) => {
       if (!req.url().startsWith(demo.origin + '/')) issues.push('Non-local request')
@@ -102,8 +103,12 @@ await test('sign in, check a website and reopen the same result from the live jo
       await page.getByRole('heading', { name: 'Übersicht' }).waitFor()
       await shot(page, 'overview')
       const navigation = await page.evaluate(() => performance.timeOrigin)
-      await click('Zum Site Audit')
-      await click('Beispiel prüfen')
+      // The overview starts the first check itself. The Site Audit offers the same start.
+      const start = page.getByRole('main').getByRole('button', { name: 'Beispiel prüfen', exact: true })
+      await start.waitFor()
+      await navigate(page, 'Site Audit')
+      await page.locator('.audit-screen').waitFor()
+      await start.click()
       const [created] = await Promise.all([
         page.waitForResponse(demo.origin + '/api/v1/workspaces/' + demo.fixture.a + '/audits'),
         click('Prüfung starten'),

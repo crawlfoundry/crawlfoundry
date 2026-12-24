@@ -126,10 +126,11 @@ await test('an invitation cannot replace an existing password and only one match
     organization: 'Studio Nord',
     email,
     expiresAt: invitation.expiresAt,
-    mode: 'login',
+    mode: 'guest',
     permission: { role: 'member', scope: 'site', level: 'read', billing: false },
   })
-  await expectProblem(await register(t, token, secret()), 403)
+  // The answer to a sign-up never says that the address has an account.
+  await expectProblem(await register(t, token, secret()), 404)
   await expectProblem(await accept(t, token), 403)
   await expectProblem(await preview(t, token, { cookie: owner }), 403)
   await expectProblem(await preview(t, token, readHeaders(t.fixture.apiKey)), 403)
@@ -183,7 +184,7 @@ await test('registration creates one credential for the invited address, limits 
   const { token, id } = await invite(t, owner, email, site(t, 'customer'))
   const digest = createHash('sha256').update(token).digest('hex')
   const previewed = InvitationPreview.parse(await json(await preview(t, token)))
-  assert.equal(previewed.mode, 'register')
+  assert.equal(previewed.mode, 'guest')
   assert.equal(previewed.permission.level, 'customer')
   assert.equal(InvitationPreview.parse(await json(await preview(t, token, active))).mode, 'switch')
   const stored = await client.query<{ token_hash: string; row: string }>(
@@ -342,8 +343,7 @@ await test('two organizations inviting the same new address cannot race to creat
   const declined = attempts.find((a) => !a.response.ok)
   assert.ok(accepted && declined)
   assert.deepEqual(await accepted.response.json(), { organizationId: accepted.org })
-  // A losing request can see an existing account before hashing or lose the insert once hashing is complete.
-  await expectProblem(declined.response, declined.response.status === 403 ? 403 : 404)
+  await expectProblem(declined.response, 404)
   assert.equal(declined.response.headers.getSetCookie().length, 0)
   await expectProblem(await post(t, 'login', { email, password: declined.password }), 401)
   const cookie = cookies(accepted.response)
@@ -352,7 +352,7 @@ await test('two organizations inviting the same new address cannot race to creat
     dashboard.directory?.organizations.map((o) => o.organizationId),
     [accepted.org],
   )
-  assert.equal(InvitationPreview.parse(await json(await preview(t, declined.token))).mode, 'login')
+  assert.equal(InvitationPreview.parse(await json(await preview(t, declined.token))).mode, 'guest')
   assert.equal(
     InvitationPreview.parse(await json(await preview(t, declined.token, headers))).mode,
     'accept',

@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
 import { Issued, Settings } from '@crawlfoundry/contracts/settings'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { readHeaders } from '../client.ts'
 
 await test('settings save individual sections, drive the audit dialog and revoke a single read key without persisting it in the browser', async () => {
   await using t = await local({ web: true, worker: false })
-  const browser = await chromium.launch()
+  const browser = await launch()
   try {
     const context = await browser.newContext({ viewport: { width: 1440, height: 940 } })
     const page = await context.newPage()
-    page.setDefaultTimeout(7500)
+    page.setDefaultTimeout(20_000)
     const errors: string[] = []
     const requests: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
@@ -23,17 +23,20 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await page.goto(t.origin)
     await click('Demo öffnen')
     await navigate('Einstellungen')
+    const dialog = page.getByRole('dialog')
     const name = page.getByLabel('Name der Website')
-    await name.waitFor()
+    await button('Angaben ändern').waitFor()
     await verifyLayout(page, 'Settings general')
     await accessibility(page)
     await page.screenshot({ path: '.agent-work/staging/browser/website.png', fullPage: true })
     const first = page.url()
     const tab = await context.newPage()
-    tab.setDefaultTimeout(7500)
+    tab.setDefaultTimeout(20_000)
     tab.on('pageerror', (error) => errors.push(error.message))
     await tab.goto(first)
+    await tab.getByRole('button', { name: 'Angaben ändern' }).click()
     await tab.getByLabel('Name der Website').fill('Parallel')
+    await click('Angaben ändern')
     await name.fill('Garten Nord')
     await page.getByRole('combobox', { name: 'Markt', exact: true }).selectOption('AT')
     await click('Speichern')
@@ -44,12 +47,14 @@ await test('settings save individual sections, drive the audit dialog and revoke
     assert.equal(await tab.getByLabel('Name der Website').inputValue(), 'Garten Nord')
     await tab.close()
     await page.reload()
-    await name.waitFor()
+    await click('Angaben ändern')
     assert.equal(await name.inputValue(), 'Garten Nord')
     assert.equal(await page.getByRole('combobox', { name: 'Markt', exact: true }).inputValue(), 'AT')
+    await click('Abbrechen')
     await navigate('Crawler')
     const pageLimit = 50
-    await page.getByRole('combobox', { name: 'Seiten je Prüfung' }).selectOption(String(pageLimit))
+    await click('Seiten je Crawl: Ändern')
+    await page.getByRole('combobox', { name: 'Seiten je Crawl' }).selectOption(String(pageLimit))
     // A recent settings response is shared between routes. Verify the saved
     // value and the subsequent dialog, independent of an extra navigation GET.
     const update = page.waitForResponse(
@@ -62,14 +67,13 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await page.getByText('Einstellungen gespeichert').waitFor()
     await navigate('Site Audit')
     await click('Beispiel prüfen')
-    const dialog = page.getByRole('dialog')
     await dialog.getByText(String(pageLimit), { exact: true }).waitFor()
     await dialog.getByRole('button', { name: 'Abbrechen' }).click()
     await navigate('Einstellungen')
     await navigate('Zugriff')
+    await click('Leseschlüssel erstellen')
     await page.getByRole('combobox', { name: 'Schnittstelle' }).selectOption('api')
     await page.getByLabel('Client-Name').fill('external-reader')
-    await click('Leseschlüssel erstellen')
     await dialog.getByText('garten.example', { exact: true }).waitFor()
     const received = page.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/readers'),
@@ -111,7 +115,8 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await page.getByText('Zugriff widerrufen', { exact: true }).waitFor()
     assert.equal((await read()).status(), 401)
     assert.equal((await read(t.fixture.apiKey)).status(), 200)
-    await navigate('Konto')
+    await button('Website · Zugriff').click()
+    await navigate('Profil')
     await click('English')
     await click('Dark theme')
     await verifyLayout(page, 'Account EN mobile')

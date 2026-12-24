@@ -218,6 +218,40 @@
 .ac-measures .btn.ac-measure-title:hover strong {
   text-decoration: underline;
 }
+.ac-measure-task {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.ac-measures li {
+  align-items: start;
+}
+.ac-measure-task summary {
+  width: fit-content;
+  min-height: 28px;
+  padding: 2px 0;
+  color: var(--primary);
+  cursor: pointer;
+}
+.ac-measure-task dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  margin: 6px 0 0;
+}
+.ac-measure-task dl > div {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: baseline;
+  gap: 16px;
+}
+.ac-measure-task dt {
+  color: var(--sub);
+}
+.ac-measure-task dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
 .ac-measure-bar {
   display: grid;
   gap: 4px;

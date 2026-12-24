@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { aiReceipt } from './receipt.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { ModelId, VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
+import { ModelId, modelSettings } from './visibility-models.ts'
 import { contextLimit, visibilityMaximumUsd } from './visibility-limits.ts'
 import { units } from '../amount.ts'
 import {
@@ -9,6 +9,7 @@ import {
   dispatchJsonPost,
   extractBrands,
   partitionLinks,
+  invalidAnswer,
   safePromptInstruction,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
@@ -110,10 +111,7 @@ export async function askPerplexityVisibility(
   authorize: () => Promise<boolean>,
   send?: Transport,
 ): Promise<ProviderOutcome> {
-  const spec = VISIBILITY_MODEL_DEFAULTS.perplexity
-  const model = config.model ?? spec.defaultModel
-  const webSearch = config.webSearch ?? spec.webSearch
-  const maxOutputTokens = config.maxOutputTokens ?? spec.outputTokens
+  const { spec, model, webSearch, outputTokens: maxOutputTokens } = modelSettings('perplexity', config)
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
 
   if (config.simulated) {
@@ -162,15 +160,9 @@ export async function askPerplexityVisibility(
   if (!res.ok) return { kind: 'failed', ...res }
 
   const supplier = aiReceipt('perplexity', res.json)
+  const receipt = { provider: 'perplexity', requestId, supplier } as const
   const parsed = ResponseSchema.safeParse(res.json)
-  if (!parsed.success) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'perplexity', requestId, supplier },
-    }
-  }
+  if (!parsed.success) return invalidAnswer(receipt)
   const data = parsed.data
   if (
     data.status !== 'completed' ||
@@ -183,25 +175,14 @@ export async function askPerplexityVisibility(
     (data.usage.output_tokens ?? 0) > maxOutputTokens ||
     data.search_results?.length ||
     data.output?.some((item) => item.type !== 'message' && item.type !== 'reasoning')
-  ) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'perplexity', requestId, supplier, status: data.status },
-    }
-  }
+  )
+    return invalidAnswer({ ...receipt, status: data.status })
 
   let output
   try {
     output = readPerplexityOutput(data)
   } catch {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'perplexity', requestId, supplier },
-    }
+    return invalidAnswer(receipt)
   }
 
   return {
@@ -213,9 +194,7 @@ export async function askPerplexityVisibility(
     brands: extractBrands(output.response, prompt.brand),
     actualUsd: supplier.usd,
     receipt: {
-      provider: 'perplexity',
-      requestId,
-      supplier,
+      ...receipt,
       rawModel: model,
       inputTokens: data.usage.input_tokens,
       outputTokens: data.usage.output_tokens,

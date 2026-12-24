@@ -10,7 +10,7 @@ import {
   PagePath,
   PageResponse,
   ProofPath,
-  auditPageLimit,
+  ownedPageLimit,
   pageHtmlBytes,
 } from './fetch.ts'
 import { siteHostLimit } from './site-hosts.ts'
@@ -271,7 +271,7 @@ export type RepeatedLinkState = z.infer<typeof RepeatedLinkState>
 // A problem target of a repeated link and the number of pages that carry it.
 export const RepeatedLink = z.strictObject({
   path: ProofPath,
-  pages: z.int().min(2).max(auditPageLimit),
+  pages: z.int().min(2).max(ownedPageLimit),
   states: z
     .array(RepeatedLinkState)
     .min(1)
@@ -296,7 +296,7 @@ export const LinkFacts = z.strictObject({
   redirected: linkCount.optional(),
   noindex: linkCount.optional(),
   canonical: linkCount.optional(),
-  incoming: z.int().min(0).max(auditPageLimit).optional(),
+  incoming: z.int().min(0).max(ownedPageLimit).optional(),
   repeated: z.array(RepeatedLink).min(1).max(repeatedLinkLimit).optional(),
   // Rule set 9. The complete link list of an unscoped run holds no link to another page.
   none: z.literal(true).optional(),
@@ -354,11 +354,11 @@ export const SitemapAudit = z.strictObject({
   errors: z
     .int()
     .min(0)
-    .max(auditPageLimit * 2),
+    .max(ownedPageLimit * 2),
   blocked: z
     .int()
     .min(0)
-    .max(auditPageLimit * 2),
+    .max(ownedPageLimit * 2),
   files: z.int().min(0).max(1000),
   errorPaths: z.array(ProofPath).max(proofLimit).optional(),
   blockedPaths: z.array(ProofPath).max(proofLimit).optional(),
@@ -468,7 +468,7 @@ export const Observations = z.strictObject({
   listedRedirects: z
     .int()
     .positive()
-    .max(auditPageLimit * 2)
+    .max(ownedPageLimit * 2)
     .optional(),
   listing: SitemapAudit.optional(),
   external: ExternalFacts.optional(),
@@ -554,7 +554,7 @@ export const CrawlData = z
       .min(1)
       .max(siteHostLimit - 1)
       .optional(),
-    pages: z.array(PageRecord).min(1).max(auditPageLimit),
+    pages: z.array(PageRecord).min(1).max(ownedPageLimit),
     links: z.array(Edge).max(runLinkLimit),
   })
   .refine(

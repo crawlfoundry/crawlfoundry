@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { UrlId } from './access.ts'
+import { ownedPageLimit } from './fetch.ts'
 import { DeviceSummary, pageCount } from './devices.ts'
 import { DeviceFacts, Rule } from './evidence.ts'
 
@@ -18,6 +19,6 @@ export const AuditDevices = z.strictObject({
   rules: z.array(DeviceRuleDelta).max(Rule.options.length),
   pages: z
     .array(z.strictObject({ urlId: UrlId, path: z.string().min(1).max(2048), device: DeviceFacts }))
-    .max(5000),
+    .max(ownedPageLimit),
 })
 export type AuditDevices = z.infer<typeof AuditDevices>

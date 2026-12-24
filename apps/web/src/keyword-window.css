@@ -1,0 +1,429 @@
+/* The keyword window, its selection bar and the links that open it. */
+
+/* Opens a list: green with an arrow. */
+.kw-open.btn.link {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 3px;
+  min-width: 0;
+  max-width: 100%;
+  min-height: 0;
+  padding: 0;
+  font-size: inherit;
+  text-align: start;
+}
+.kw-open > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kw-open > svg {
+  flex: none;
+  width: 13px;
+  height: 13px;
+}
+.kw-open:hover > span,
+.kw-row:hover .kw-open > span,
+tr:hover .kw-cover > span {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.dv-bars-label:has(.kw-open) {
+  display: flex;
+  min-width: 0;
+}
+/* The whole row is the button. */
+.kw-row,
+tr:has(.kw-cover) {
+  position: relative;
+}
+.kw-cover::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+.kw-row .kw-cover::after {
+  inset: -3px 0;
+}
+.kw-row {
+  border-radius: 6px;
+}
+.kw-row:hover {
+  background: var(--inset);
+  box-shadow: 0 0 0 5px var(--inset);
+}
+/* Other controls of the row stay above it. */
+tr:has(.kw-cover) :is(.check-control, .kw-outside, .btn:not(.kw-cover)) {
+  position: relative;
+  z-index: 1;
+}
+/* Each column of a chart is a button over its drawing. */
+.kw-columns {
+  position: relative;
+}
+/* The same edge and equal slots as the drawing. */
+.kw-column-hits {
+  position: absolute;
+  inset: 0 4px;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+}
+.kw-column-hits > .btn {
+  min-width: 0;
+  height: 100%;
+  min-height: 0;
+  padding: 0;
+  background: none;
+  border-radius: 6px;
+}
+.kw-column-hits > .btn:hover {
+  background: color-mix(in srgb, var(--fg) 5%, transparent);
+}
+
+/* A keyword with its mark and its page, cut instead of wrapped. */
+.dv-table td:has(> .kw-page),
+.dv-table td:has(> .kw-open.kw-cover) {
+  width: 100%;
+  max-width: 0;
+}
+.kw-rows td:has(> .kw-phrase),
+.kw-rows td:has(> .kw-page) {
+  width: 50%;
+  max-width: 0;
+}
+.kw-rival {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--sub);
+  white-space: nowrap;
+}
+.kw-phrase {
+  display: grid;
+  min-width: 0;
+}
+.kw-phrase-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.kw-phrase-line > .dv-kw {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kw-saved {
+  display: inline-flex;
+  flex: none;
+  color: var(--sub);
+}
+.kw-saved svg {
+  width: 14px;
+  height: 14px;
+  fill: currentColor;
+}
+.kw-under {
+  display: none;
+  min-width: 0;
+  font-size: 0.8rem;
+}
+.kw-page {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  max-width: 100%;
+}
+.kw-cut {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--sub);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kw-outside {
+  display: inline-flex;
+  flex: none;
+  padding: 4px;
+  color: var(--sub);
+}
+.kw-outside svg {
+  width: 13px;
+  height: 13px;
+}
+
+/* The window: only its rows scroll. Search, head and result stay in place. */
+dialog[open]:has(.kw-window) {
+  display: flex;
+  flex-direction: column;
+  width: min(68rem, calc(100vw - 2 * var(--gap)));
+  max-width: none;
+  height: min(47rem, 88dvh);
+  overflow: hidden;
+}
+dialog:has(.kw-window) > .dialog-content {
+  display: flex;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+dialog:has(.kw-window) > .dialog-heading {
+  justify-content: flex-start;
+}
+dialog:has(.kw-window) > .dialog-heading h2 {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+dialog:has(.kw-window) > .dialog-heading .btn {
+  flex: none;
+}
+/* The way back stands left of the title. */
+.kw-back.btn {
+  order: -1;
+  min-height: 34px;
+}
+.kw-window {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.kw-window:focus {
+  outline: none;
+}
+.kw-body {
+  position: relative;
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+/* Without a result below, the list reaches the edge of the window. */
+.kw-body:last-child {
+  margin-bottom: calc(-1 * var(--pad));
+}
+.kw-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+.kw-tools > .field {
+  width: 17rem;
+}
+.kw-tools > .segment {
+  max-width: 100%;
+}
+.kw-side {
+  margin-inline-start: auto;
+  font-size: 0.88rem;
+  font-variant-numeric: tabular-nums;
+}
+.kw-loaded {
+  font-weight: 560;
+}
+.kw-address {
+  max-width: 24rem;
+}
+.dv-table.kw-rows {
+  flex: 1 1 0;
+  min-height: 8rem;
+  margin: 0;
+  overflow: hidden auto;
+  border-block: 1px solid var(--line);
+  scrollbar-width: thin;
+}
+.kw-body:last-child > .kw-rows {
+  border-bottom: 0;
+}
+.kw-rows .table-wrap {
+  overflow: visible;
+}
+.kw-rows thead th {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--surface);
+  box-shadow: inset 0 -1px 0 var(--line);
+}
+.kw-rows .dv-quiet {
+  margin: 0;
+  padding: 20px var(--pad);
+}
+/* The bar floats inside the window. The last row scrolls above it. */
+.kw-window .floating-selection {
+  position: absolute;
+  bottom: 12px;
+  left: 50%;
+  max-width: calc(100% - 12px);
+}
+.kw-chosen > .kw-rows::after {
+  content: '';
+  display: block;
+  height: 68px;
+}
+
+/* The choice of a list right above the bar. */
+.kw-above {
+  position: fixed;
+  z-index: 30;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  box-sizing: border-box;
+  width: min(20rem, calc(100vw - 40px));
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--strong);
+  border-radius: var(--radius);
+  box-shadow: 0 10px 34px #15243b29;
+}
+.kw-above:focus {
+  outline: none;
+}
+.kw-above > strong {
+  padding-inline: 4px;
+  font-size: 0.9rem;
+  font-weight: 560;
+}
+.kw-lists {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  max-height: min(16rem, 40dvh);
+  overflow: auto;
+}
+.kw-lists .btn {
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 38px;
+  padding-inline: 8px;
+  text-align: start;
+}
+.kw-lists .btn > :first-child {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kw-lists small {
+  flex: none;
+  color: var(--sub);
+  font-size: 0.8rem;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.kw-new-list {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: end;
+  gap: 8px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.kw-new-list .field {
+  flex: 1 1 0;
+  width: auto;
+  min-width: 0;
+}
+.kw-new-list .btn {
+  flex: none;
+}
+.kw-new-list p {
+  flex: 1 0 100%;
+  margin: 0;
+}
+
+/* The result of a change with its undo. */
+.kw-note {
+  display: flex;
+  align-items: center;
+  gap: 6px 10px;
+  padding: 6px 6px 6px 12px;
+  background: var(--inset);
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+:is(.kw-note, .kw-toast) > span {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.4;
+}
+:is(.kw-note, .kw-toast) > svg {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--viz-good-text);
+}
+:is(.kw-note, .kw-toast) .btn.link {
+  flex: none;
+  min-height: 0;
+  padding: 0;
+}
+.kw-note .icon-only {
+  min-height: 32px;
+}
+body:has(.floating-selection) .kw-toast {
+  bottom: 76px;
+}
+
+/* Below this width the cards stack, and a table without a height of its own
+   would fold to nothing. */
+@media (max-width: 1100px) {
+  .dv-fit {
+    flex: none;
+  }
+}
+@media (max-width: 1030px) {
+  .kw-toast {
+    inset-inline: 12px;
+    bottom: 80px;
+    max-width: none;
+  }
+  body:has(.floating-selection) .kw-toast {
+    bottom: 140px;
+  }
+}
+@media (max-width: 767px) {
+  .kw-under {
+    display: flex;
+  }
+  .kw-rows td:has(> .kw-phrase),
+  .kw-rows td:has(> .kw-page) {
+    width: 100%;
+  }
+  .kw-tools > :is(.field, .segment, .select) {
+    width: 100%;
+  }
+  .kw-tools > .segment {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .kw-tools > .segment button {
+    flex: none;
+  }
+  .kw-side {
+    margin: 0;
+  }
+  .dv-bars .kw-row {
+    min-height: 2rem;
+  }
+}
+/* The bar keeps its main action in reach. The box in the head chooses all. */
+@media (max-width: 639px) {
+  .kw-window .floating-selection-count .btn.link {
+    display: none;
+  }
+}

@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceId, Revision, Site, OrganizationId } from './access.ts'
-import { auditPageLimit } from './fetch.ts'
+import { auditPageLimit, CrawlDefaults } from './fetch.ts'
 
 // A label for a static export. It never authorizes DNS or an HTTP request.
 export const WebsiteDomain = z
@@ -36,8 +36,9 @@ export const Preferences = z.strictObject({
   // Measurement markets. Every value needs a supplier location code in core.
   market: z.enum(['DE', 'AT', 'CH', 'GB', 'US', 'CA', 'AU', 'IE', 'FR', 'ES', 'IT', 'NL', 'BE', 'PT']),
   language: z.enum(['de', 'en']),
-  // The default page limit of new audits. Starts without an owner check stay capped.
+  // The defaults of new crawls. Starts without an owner check stay capped.
   pageLimit: z.int().min(1).max(auditPageLimit),
+  crawl: CrawlDefaults,
   revision: Revision,
 })
 export type Preferences = z.infer<typeof Preferences>
@@ -46,6 +47,8 @@ export const Settings = Preferences.extend({
   owner: z.boolean(),
   operator: z.boolean(),
   canManage: z.boolean(),
+  // Edit buys single data requests within the member's allowance.
+  canBuy: z.boolean(),
   offline: z.boolean(),
 })
 export type Settings = z.infer<typeof Settings>

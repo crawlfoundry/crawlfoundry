@@ -1,10 +1,13 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
+import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import {
   ConnectOverview,
   type Challenge,
   type Consent,
+  type ConnectAgentCall,
+  type ConnectAgentProfile,
   type RelayRequest,
 } from '@crawlfoundry/contracts/connect'
 import { sqlState, StorageError, type Tx } from './connection.ts'
@@ -78,9 +81,20 @@ export async function manage(
   return result.rows[0]?.ok === true
 }
 
-export async function control(tx: Tx, request: RelayRequest, keyHash: string) {
+export async function control(
+  tx: Tx,
+  request: RelayRequest,
+  keyHash: string,
+  tariff?: Pick<RateCard, 'priceVersion' | 'eurPerUsd' | 'metricsBase' | 'metricsEach'> & {
+    payer: string
+    reference: string
+    validUntil: number
+    accountHash: string
+  },
+) {
+  const call = request.call.action === 'redeem' && tariff ? { ...request.call, tariff } : request.call
   const result = await tx.execute(
-    sql`SELECT billing.connect_control(${request.grant},${request.installation},${keyHash},${JSON.stringify(request.call)}::jsonb) AS reply`,
+    sql`SELECT billing.connect_control(${request.grant},${request.installation},${keyHash},${JSON.stringify(call)}::jsonb) AS reply`,
   )
   return result.rows[0]?.reply
 }
@@ -121,6 +135,52 @@ export async function start(
   return z.uuid().nullable().parse(result.rows[0]?.sale)
 }
 
+// Agent runs. The profile hash binds every round to the opened order.
+type AgentOrder = { request: RelayRequest; keyHash: string; operation: string }
+const pairing = ({ request, keyHash }: AgentOrder) =>
+  sql`${request.grant},${request.installation},${keyHash}`
+export async function agentOpen(
+  tx: Tx,
+  order: AgentOrder,
+  call: Extract<ConnectAgentCall, { action: 'agent-open' }>,
+  hash: { body: string; profile: string },
+  model: Pick<ConnectAgentProfile, 'model'> & { eurPerUsd: string },
+) {
+  const result =
+    await tx.execute(sql`SELECT billing.connect_agent_open(${pairing(order)},${order.operation},
+    ${hash.body},${call.maximumCents}::integer,${hash.profile},${model.model},${model.eurPerUsd}) AS reply`)
+  return result.rows[0]?.reply
+}
+export async function agentBegin(
+  tx: Tx,
+  order: AgentOrder,
+  round: number,
+  hash: { body: string; profile: string },
+  maximumUsd: string,
+) {
+  const result =
+    await tx.execute(sql`SELECT billing.connect_agent_begin(${pairing(order)},${order.operation},
+    ${round}::integer,${hash.body},${hash.profile},${maximumUsd}::numeric) AS started`)
+  return result.rows[0]?.started === true
+}
+export async function agentEnd(
+  tx: Tx,
+  order: AgentOrder,
+  round: number,
+  outcome:
+    | { state: 'failed' | 'lost' }
+    | { state: 'ready'; usd: string; inputTokens: number; outputTokens: number; reply: unknown },
+) {
+  await tx.execute(sql`SELECT billing.connect_agent_end(${order.request.grant},${order.operation},
+    ${round}::integer,${JSON.stringify(outcome)}::jsonb)`)
+}
+export async function agentControl(tx: Tx, order: AgentOrder, round: number | null, close = false) {
+  const result =
+    await tx.execute(sql`SELECT billing.connect_agent_control(${pairing(order)},${order.operation},
+    ${round}::integer,${close}) AS reply`)
+  return result.rows[0]?.reply
+}
+
 export async function allowed(tx: Tx, sale: string, grant: string) {
   const result = await tx.execute(sql`SELECT billing.connect_dispatch(${sale},${grant}) AS allowed`)
   return result.rows[0]?.allowed === true
@@ -149,8 +209,23 @@ const pending = z.strictObject({
   tag: z.string(),
   metadata: z.string(),
   sentAt: z.int().positive(),
+  eurPerUsd: RateCard.shape.eurPerUsd.nullable(),
 })
 export type Pending = z.infer<typeof pending>
+export async function reviewAllowed(
+  tx: Tx,
+  sale: string,
+  payer: string,
+  agreement: string,
+  account: string,
+  version: number,
+) {
+  const result = await tx.execute(
+    sql`SELECT billing.connect_review_allowed(${sale},${payer},${agreement},${account},${version}) AS ok`,
+  )
+  return result.rows[0]?.ok === true
+}
+
 export async function review(
   tx: Tx,
   payer: string,

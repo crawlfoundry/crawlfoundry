@@ -106,6 +106,9 @@ await test('A fixed HTTPS ownership file authorizes one operation without Google
       assert.equal(refused.status, 503)
       assert.deepEqual(redirected.received, ['/robots.txt', verificationPath])
       const withdrawn = await fileGrant()
+      // The answer arrives only after the approval was revoked.
+      const revoked = Promise.withResolvers<void>()
+      withdrawn.contents.robots = revoked.promise
       const pending = start(withdrawn.profile.approvalId, info.version + 4)
       const check = withdrawn.check()
       const end = Date.now() + 4000
@@ -114,6 +117,7 @@ await test('A fixed HTTPS ownership file authorizes one operation without Google
         await new Promise((r) => setTimeout(r, 25))
       }
       await revoke(withdrawn.profile.approvalId)
+      revoked.resolve()
       await check
       assert.equal((await pending).status, 403)
       assert.deepEqual(withdrawn.received, ['/robots.txt'])

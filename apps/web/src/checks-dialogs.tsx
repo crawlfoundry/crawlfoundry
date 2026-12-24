@@ -1,0 +1,462 @@
+import { useState, type ReactNode } from 'react'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { aiEngines } from '@crawlfoundry/contracts/ai-tools'
+import {
+  partCents,
+  roundUp,
+  type CheckEntry,
+  type CheckRequest,
+  type CheckTerms,
+} from '@crawlfoundry/contracts/domain-checks'
+import type { Organization } from '@crawlfoundry/contracts/organization'
+import { Button, ChoiceCard, Dialog, Loading, Select, Table } from '@crawlfoundry/ui'
+import { api } from './api.ts'
+import { adoptCheck } from './checks-api.ts'
+import { leadOf, linkAmounts, partAmount, partLabel, payerLabel } from './checks-data.ts'
+import { useChecksApi } from './checks-query.ts'
+import { competitorPoolApi } from './competitor-pool-api.ts'
+import { useSessionPage } from './context.ts'
+import { bareDomain } from './domain-input.ts'
+import { useExpired, LoadProblem } from './evidence.tsx'
+import { RequestError } from './api.ts'
+import { useCommand } from './feature-state.tsx'
+import { administered, SiteDialog } from './new-site.tsx'
+import { euro } from './order-money.tsx'
+import { useEngineName } from './tools-parts.tsx'
+
+export const day = (date: string, locale: string) =>
+  new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.parse(date))
+
+export function usePartName() {
+  const { t } = useSessionPage()
+  const engineName = useEngineName()
+  return (id: string) => {
+    const label = partLabel(id)
+    const engine = aiEngines.find((name) => name === id)
+    return label ? t(label) : engine ? engineName(engine) : id
+  }
+}
+
+// The last step before money leaves: every part with its price, one sum, one button.
+// Opening it asks the server for a price that stays valid for five minutes.
+export function OfferDialog({
+  title,
+  request,
+  team,
+  terms,
+  open,
+  close,
+  children,
+}: {
+  title: string
+  request: CheckRequest
+  team: Organization
+  terms: CheckTerms
+  // Shows the check of this number, a stored one or the one just bought.
+  open: (number: number) => void
+  close: () => void
+  children?: ReactNode
+}) {
+  const { t, locale, go, generation } = useSessionPage()
+  const service = useChecksApi(team)
+  const partName = usePartName()
+  const command = useCommand('check-buy')
+  const queries = useQueryClient()
+  const [again, setAgain] = useState(false)
+  const wanted: CheckRequest = again ? { ...request, fresh: true } : request
+  const query = useQuery({
+    queryKey: ['check-offer', generation, team.organizationId, team.accessRevision, wanted],
+    queryFn: ({ signal }) => service.offer(wanted, signal),
+    staleTime: Infinity,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+    retry: false,
+    gcTime: 0,
+  })
+  const offer = query.data?.state === 'offer' ? query.data : undefined
+  const expired = useExpired(offer?.quote.expiresAt ?? Number.MAX_SAFE_INTEGER)
+  const show = (number: number) => {
+    close()
+    open(number)
+  }
+  const dismiss = () => {
+    if (!command.pending) close()
+  }
+  const available = offer?.quote.availableCents ?? terms.availableCents
+  const wallet = offer?.payer === 'wallet'
+  const missing = offer && wallet ? Math.max(0, offer.cents - (available ?? 0)) : 0
+  // The limit of the own supplier account is used up. No top-up helps here.
+  const short = !!offer && !wallet && !offer.quote.affordable
+  const nothing = query.error instanceof RequestError && query.error.code === 'conflict'
+  return (
+    <Dialog title={title} close={dismiss} closeLabel={t('close')}>
+      <div className="dc-dialog">
+        {children}
+        {nothing ? (
+          <p className="sub">{t('ckNothing')}</p>
+        ) : query.isError ? (
+          <LoadProblem query={query} />
+        ) : !query.data || query.isFetching ? (
+          <Loading label={t('loading')} />
+        ) : query.data.state === 'current' ? (
+          <>
+            <div>
+              <strong>{t('ckCurrent', { date: day(query.data.day, locale) })}</strong>
+              <p className="sub">{t('ckCurrentHint')}</p>
+            </div>
+            <div className="dc-actions">
+              <Button onClick={() => setAgain(true)}>{t('ckBuyFresh')}</Button>
+              <Button
+                variant="primary"
+                onClick={() => query.data.state === 'current' && show(query.data.number)}
+              >
+                {t('ckOpenFree')}
+              </Button>
+            </div>
+          </>
+        ) : (
+          offer && (
+            <>
+              <div className="dc-table">
+                <Table caption={title}>
+                  <thead>
+                    <tr>
+                      <th>{t('ckPart')}</th>
+                      <th>{t('ckQuantity')}</th>
+                      <th className="num">{t('ckMaximum')}</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {offer.lines.map((line) => (
+                      <tr key={line.id}>
+                        <td>{partName(line.id)}</td>
+                        <td>{t(...partAmount(line.id, line.rows))}</td>
+                        <td className="num">{euro(line.cents, locale)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              </div>
+              <dl className="dc-sum">
+                <div className="big">
+                  <dt>{t('ckSum')}</dt>
+                  <dd>{euro(offer.cents, locale)}</dd>
+                </div>
+                <div>
+                  <dt>{t(payerLabel(offer.payer))}</dt>
+                  <dd>{team.name}</dd>
+                </div>
+                {offer.free.length > 0 && (
+                  <div>
+                    <dt>{t('ckReused')}</dt>
+                    <dd>{offer.free.map((part) => partName(part.id)).join(', ')}</dd>
+                  </div>
+                )}
+                <div>
+                  <dt>{t('ckValidUntil')}</dt>
+                  <dd>
+                    {new Intl.DateTimeFormat(locale, { timeStyle: 'short' }).format(
+                      offer.quote.expiresAt,
+                    )}
+                  </dd>
+                </div>
+                {available !== null && (
+                  <div>
+                    <dt>{wallet ? t('ckBalance', { name: team.name }) : t('ckLimitLeft')}</dt>
+                    <dd className={missing || short ? 'tl-bad' : ''}>{euro(available, locale)}</dd>
+                  </div>
+                )}
+              </dl>
+              <p className="sub">
+                {t(terms.simulated ? 'ckSimulated' : wallet ? 'ckBilled' : 'ckOperatorPays')}
+              </p>
+              {missing > 0 && (
+                <p role="alert" className="tl-bad">
+                  {t('ckMissing', { price: euro(missing, locale) })}
+                </p>
+              )}
+              {short && (
+                <p role="alert" className="tl-bad">
+                  {t('ckLimitShort')}
+                </p>
+              )}
+              {command.problem}
+              <div className="dc-actions">
+                <Button onClick={dismiss}>{t(missing || short ? 'ckSmaller' : 'cancel')}</Button>
+                {missing ? (
+                  <Button
+                    variant="primary"
+                    icon="wallet"
+                    onClick={() => go('/org/guthaben', { org: team.organizationId })}
+                  >
+                    {t('ckTopUp')}
+                  </Button>
+                ) : expired || (command.error && !command.pending) ? (
+                  <Button
+                    variant="primary"
+                    onClick={() => {
+                      command.clear()
+                      query.refetch().catch(() => undefined)
+                    }}
+                  >
+                    {t('ckRenew')}
+                  </Button>
+                ) : (
+                  <Button
+                    variant="primary"
+                    icon={command.pending ? 'loading' : undefined}
+                    disabled={command.pending || short || offer.quote.blocked !== null}
+                    onClick={() => {
+                      const { id, maximumCents, priceVersion } = offer.quote
+                      command.run(
+                        () => service.buy({ id, maximumCents, priceVersion }),
+                        ({ number }) => {
+                          // More of a check that is open already keeps its address.
+                          queries.invalidateQueries({ queryKey: ['checks'] }).catch(() => undefined)
+                          if (number) show(number)
+                          else close()
+                        },
+                      )
+                    }}
+                  >
+                    {t('ckConfirm', { price: euro(offer.cents, locale) })}
+                  </Button>
+                )}
+              </div>
+            </>
+          )
+        )}
+      </div>
+    </Dialog>
+  )
+}
+
+// A longer list of the same links. What is there stays and costs nothing.
+export function MoreDialog({
+  entry,
+  team,
+  terms,
+  have,
+  open,
+  close,
+}: {
+  entry: CheckEntry
+  team: Organization
+  terms: CheckTerms
+  have: number
+  open: (number: number) => void
+  close: () => void
+}) {
+  const { t, locale } = useSessionPage()
+  const options = linkAmounts.filter((amount) => amount > have)
+  const [amount, setAmount] = useState<number>(options[0] ?? linkAmounts[0])
+  if (!entry.domain) return null
+  const modules = ['referrers', 'links'].map((module) => ({ module, rows: amount }))
+  const cost = (rows: number) =>
+    roundUp(
+      ['referrers', 'links'].reduce((sum, module) => {
+        const held = entry.modules?.[module]
+        const rest = Math.max(0, Math.min(rows, held?.total ?? rows) - (held?.rows ?? 0))
+        return sum + (rest ? partCents(terms.prices, module, rest) : 0)
+      }, 0),
+    )
+  return (
+    <OfferDialog
+      title={t('ckMore')}
+      team={team}
+      terms={terms}
+      open={open}
+      close={close}
+      request={{
+        check: { kind: 'links', domain: entry.domain, modules } as CheckRequest['check'],
+        extends: entry.number,
+      }}
+    >
+      <fieldset className="dc-choices">
+        <legend className="sr">{t('ckAmount')}</legend>
+        {options.map((rows) => (
+          <ChoiceCard
+            key={rows}
+            name="amount"
+            title={t('ckUpToBoth', { count: rows.toLocaleString(locale) })}
+            description={t('ckAtMost', { price: euro(cost(rows), locale) })}
+            checked={rows === amount}
+            change={() => setAmount(rows)}
+          />
+        ))}
+      </fieldset>
+    </OfferDialog>
+  )
+}
+
+export function RemoveDialog({
+  entry,
+  team,
+  close,
+  removed,
+}: {
+  entry: CheckEntry
+  team: Organization
+  close: () => void
+  removed: () => void
+}) {
+  const { t } = useSessionPage()
+  const service = useChecksApi(team)
+  const command = useCommand('check-remove')
+  return (
+    <Dialog
+      title={t('ckRemove')}
+      close={() => {
+        if (!command.pending) close()
+      }}
+      closeLabel={t('close')}
+    >
+      <div className="dc-dialog">
+        <p>{t('ckRemoveAsk', { name: leadOf(entry), team: team.name })}</p>
+        {command.problem}
+        <div className="dc-actions">
+          <Button onClick={close}>{t('cancel')}</Button>
+          <Button
+            variant="primary"
+            icon="trash"
+            disabled={command.pending}
+            onClick={() => command.run(() => service.remove(entry.number), removed)}
+          >
+            {t('ckRemove')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+// Takes the domain along: as a competitor, into a website that exists or as a new one.
+// The lists of a link check come with it, so nothing is bought twice.
+type Way = 'rival' | 'own' | 'new'
+export function useAdoption(entry: CheckEntry, team: Organization) {
+  const page = useSessionPage()
+  const name = entry.domain && bareDomain(entry.domain)
+  const mine = page.data.sites.filter((s) => s.organizationId === team.organizationId && s.canStart)
+  const own = mine.find((s) => bareDomain(s.domain) === name)
+  const rivals = mine.filter((s) => s !== own && s.modules?.includes('competition'))
+  const mayAdd = !own && administered(page).some((org) => org.organizationId === team.organizationId)
+  // Only the lists of a link check can move into a website that exists.
+  const copies = entry.kind === 'links' && own?.modules?.includes('backlinks')
+  const ways: Way[] = [
+    ...(!own && rivals.length ? ['rival' as const] : []),
+    ...(copies ? ['own' as const] : []),
+    ...(mayAdd ? ['new' as const] : []),
+  ]
+  return { own, rivals, ways: name && entry.kind !== 'prompt' ? ways : [] }
+}
+export function AdoptDialog({
+  entry,
+  domain,
+  team,
+  close,
+}: {
+  entry: CheckEntry
+  domain: string
+  team: Organization
+  close: () => void
+}) {
+  const page = useSessionPage()
+  const { t, data, openSite } = page
+  const { session } = data.identity
+  const { own, rivals, ways } = useAdoption(entry, team)
+  const command = useCommand('check-adopt')
+  const [way, setWay] = useState<Way | undefined>(ways[0])
+  const [chosen, choose] = useState<string>(rivals[0]?.workspaceId ?? '')
+  const [adding, add] = useState(false)
+  const links = entry.kind === 'links'
+  const site = rivals.find((s) => s.workspaceId === chosen)
+  const texts = {
+    rival: ['ckAdoptRival', 'ckAdoptRivalHint', 'ckAdoptSaveRival', 'compare'],
+    own: ['ckAdoptOwn', 'ckAdoptOwnHint', 'ckAdoptSaveOwn', 'globe'],
+    new: ['ckAdoptNew', 'ckAdoptNewHint', 'ckAdoptSaveNew', 'plus'],
+  } as const
+  if (adding)
+    return (
+      <SiteDialog
+        page={page}
+        organizationId={team.organizationId}
+        fixed
+        domain={domain}
+        {...(links && {
+          // The new website has its own access mark, which only a fresh list knows.
+          added: async (workspaceId) => {
+            const fresh = await api.dashboard(new AbortController().signal)
+            const made = fresh.sites.find((s) => s.workspaceId === workspaceId)
+            if (made?.modules?.includes('backlinks')) await adoptCheck(session, made, entry.number)
+          },
+        })}
+        close={close}
+      />
+    )
+  const save = () => {
+    if (way === 'new') return add(true)
+    if (way === 'own' && own)
+      return command.run(
+        () => adoptCheck(session, own, entry.number),
+        () => openSite(own, '/backlinks'),
+      )
+    if (site)
+      command.run(
+        async () => {
+          await competitorPoolApi(session, site).change({ domain, state: 'confirmed' })
+          if (links && site.modules?.includes('backlinks')) await adoptCheck(session, site, entry.number)
+        },
+        () => openSite(site, '/domains'),
+      )
+  }
+  return (
+    <Dialog
+      title={t('ckAdoptTitle', { name: domain })}
+      close={() => {
+        if (!command.pending) close()
+      }}
+      closeLabel={t('close')}
+    >
+      <div className="dc-dialog">
+        <fieldset className="dc-choices">
+          <legend className="sr">{t('ckAdoptAs')}</legend>
+          {ways.map((id) => (
+            <ChoiceCard
+              key={id}
+              name="adopt"
+              icon={texts[id][3]}
+              title={t(texts[id][0])}
+              description={t(texts[id][1], { name: domain })}
+              checked={way === id}
+              change={() => setWay(id)}
+            />
+          ))}
+        </fieldset>
+        {way === 'rival' && rivals.length > 1 && (
+          <div className="dc-label">
+            <span aria-hidden="true">{t('ckRivalOf')}</span>
+            <Select
+              label={t('ckRivalOf')}
+              value={chosen}
+              options={rivals.map((s) => ({ value: s.workspaceId, label: s.domain }))}
+              change={choose}
+            />
+          </div>
+        )}
+        {links && <p className="sub">{t('ckAdoptFree')}</p>}
+        {command.problem}
+        <div className="dc-actions">
+          <Button onClick={close}>{t('cancel')}</Button>
+          <Button
+            variant="primary"
+            icon={command.pending ? 'loading' : undefined}
+            disabled={command.pending || !way}
+            onClick={save}
+          >
+            {t(way ? texts[way][2] : 'ckAdopt')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}

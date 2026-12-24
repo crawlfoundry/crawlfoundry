@@ -115,7 +115,7 @@ await test('two disposable installations approve one test relay, pay only in the
   assert.throws(() => connectTestClient('https://outside.example', server.publicKey))
   await using site = await local({ worker: false, connectTest: client })
   assert.notEqual(site.epoch, cloud.epoch)
-  assert.notEqual(new URL(site.urls.migrate).port, new URL(cloud.urls.migrate).port)
+  assert.notEqual(new URL(site.urls.migrate).pathname, new URL(cloud.urls.migrate).pathname)
   await using t = await orderFixture(client.rates, site)
   const cash = new Client({ connectionString: cloud.urls.migrate })
   await cash.connect()

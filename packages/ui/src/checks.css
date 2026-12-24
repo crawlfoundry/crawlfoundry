@@ -1,0 +1,280 @@
+/* Checks of any domain under Tools (docs/domain-checks.md). */
+.dc-query.panel {
+  display: grid;
+  gap: 14px;
+  padding: 14px var(--pad);
+}
+/* Field and button share one row, so the empty state keeps its height. */
+.dc-lead {
+  display: flex;
+  flex: 1 1 auto;
+  gap: 8px;
+  align-items: flex-end;
+  width: 100%;
+  min-width: 0;
+}
+.dc-lead .field {
+  flex: 1 1 0;
+  min-width: 0;
+}
+.dc-lead .field input,
+.dc-options .field,
+.dc-options .field input {
+  width: 100%;
+}
+.dc-lead .btn,
+.dc-result-row > .btn {
+  flex: none;
+}
+.dc-lead .field > span {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.es-action:has(.dc-lead) {
+  width: min(560px, 100%);
+}
+.es-front:has(.dc-lead) {
+  width: 100%;
+}
+.dc-price {
+  margin-inline-start: 5px;
+  font-weight: 450;
+  font-variant-numeric: tabular-nums;
+}
+.dc-short {
+  display: none;
+}
+.dc-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+  gap: 10px;
+  align-items: end;
+}
+.dc-options .field:not(.search) {
+  display: grid;
+  gap: 5px;
+}
+.dc-options .field:not(.search) > span {
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+  font-weight: 400;
+}
+.dc-label {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.dc-label .select {
+  width: 100%;
+  color: var(--fg);
+}
+.dc-tiles {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}
+.dc-tiles.engines {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+.dc-tiles.engines.seven {
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+}
+.dc-tile {
+  display: grid;
+  gap: 4px;
+  align-content: start;
+  min-width: 0;
+  padding: 11px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.dc-tile.on {
+  border-color: var(--teal);
+  background: color-mix(in srgb, var(--teal) 5%, transparent);
+}
+.dc-tile .head {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  justify-content: space-between;
+}
+.dc-tile b {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dc-tile input {
+  width: 17px;
+  height: 17px;
+  margin: 0;
+  accent-color: var(--teal);
+}
+.dc-tile .sub {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+.dc-back {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.dc-back .btn.link {
+  padding: 0;
+}
+.dc-result-row {
+  display: flex;
+  gap: 8px;
+}
+.dc-table {
+  overflow-x: auto;
+}
+.dc-table table {
+  width: 100%;
+  min-width: 0;
+  table-layout: auto;
+}
+.dc-table :is(td, th) {
+  position: static;
+  width: auto;
+  min-width: 0;
+  max-width: none;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+.dc-table :is(td, th).num {
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.dc-table td .btn.link {
+  padding: 0;
+  text-align: start;
+  white-space: normal;
+}
+.dc-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 14px 20px;
+  align-items: center;
+  padding: 16px var(--pad);
+}
+.dc-verdict > div {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.dc-verdict h2 {
+  margin: 0 0 3px;
+  color: var(--viz-warn-text);
+  font-size: 1.15rem;
+}
+.dc-verdict p {
+  margin: 0;
+  color: var(--sub);
+}
+.dc-stand {
+  margin: 0;
+  color: var(--sub);
+  font-size: 13px;
+}
+.dc-dialog {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 16px;
+}
+.dc-dialog p {
+  margin: 0;
+}
+.dc-dialog .dc-table :is(td, th) {
+  height: auto;
+  padding: 8px 6px;
+}
+.dc-sum {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  margin: 0;
+}
+.dc-sum div {
+  display: flex;
+  gap: 16px;
+  justify-content: space-between;
+}
+.dc-sum dd {
+  margin: 0;
+  text-align: end;
+  font-variant-numeric: tabular-nums;
+}
+.dc-sum .big {
+  font-size: 1.1rem;
+  font-weight: 640;
+}
+.dc-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.dc-choices {
+  display: grid;
+  gap: 10px;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+@media (max-width: 1100px) {
+  .dc-tiles.engines,
+  .dc-tiles.engines.seven {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+@media (max-width: 800px) {
+  .dc-long {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .dc-short {
+    display: inline;
+  }
+  .dc-options {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* A name has to stay readable, so the buttons move below it. */
+  .dc-lead {
+    flex-wrap: wrap;
+  }
+  .dc-lead > :first-child {
+    flex-basis: 100%;
+  }
+  .dc-lead > .btn {
+    flex: 1 1 auto;
+  }
+  .dc-tiles,
+  .dc-tiles.engines,
+  .dc-tiles.engines.seven {
+    grid-template-columns: 1fr 1fr;
+  }
+  .dc-result-row {
+    flex-wrap: wrap;
+  }
+  .dc-result-row > .btn {
+    flex: 1 1 100%;
+    justify-content: center;
+  }
+  .dc-hide,
+  .dc-table :is(td, th).dc-hide {
+    display: none;
+  }
+  .dc-table :is(td, th):not(:first-child) {
+    padding-inline: 8px;
+  }
+}

@@ -3,6 +3,7 @@ import { Cents, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Intent, ListName, Phrase, Statistics } from './keywords.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
+import { MarketDomain } from './market-domain.ts'
 import { reasonEnum } from './errors.ts'
 
 // Keyword discovery: one saved research run per workspace with candidate rows,
@@ -423,10 +424,11 @@ export const QuoteDiscovery = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('competitor'),
-    domain: WebsiteDomain,
+    domain: MarketDomain,
     // Only keywords the competitor ranks for and the own domain does not.
     gapOnly: z.boolean().default(false),
-    limit: z.int().min(10).max(1000).default(500),
+    // Without a value up to 500 rows, at most what the operator allows.
+    limit: z.int().min(10).max(1000).optional(),
   }),
   z.strictObject({
     kind: z.literal('fanout'),
@@ -446,7 +448,7 @@ export type QuoteDiscovery = z.input<typeof QuoteDiscovery>
 export const PriceDiscovery = z.strictObject({
   kind: z.literal('competitor'),
   gapOnly: z.boolean().default(false),
-  limit: z.int().min(10).max(1000).default(500),
+  limit: z.int().min(10).max(1000).optional(),
 })
 export type PriceDiscovery = z.input<typeof PriceDiscovery>
 export const DiscoveryKind = z.enum(['metrics', 'related', 'competitor', 'fanout'])
@@ -458,7 +460,7 @@ export type DiscoveryKind = z.infer<typeof DiscoveryKind>
 // daily limit, owners and admins for the monthly one). resetsAt: start of the
 // next window, null for lifetime limits.
 export const DiscoveryLimit = z.strictObject({
-  scope: z.enum(['installation', 'person', 'organization', 'customer', 'workspace', 'host']),
+  scope: z.enum(['installation', 'person', 'organization', 'customer', 'workspace', 'host', 'member']),
   period: z.enum(['daily', 'monthly', 'lifetime']),
   maximumCents: count,
   usedCents: count,
@@ -496,16 +498,19 @@ export const DiscoveryQuote = z.strictObject({
     .max(40),
   // Binding maximum in EUR cents, counted against the registered limits.
   maximumCents: Cents,
-  // The operator's account pays the provider. No wallet charge.
-  payer: z.literal('operator'),
-  walletCents: z.literal(0),
+  // operator: the installation's own account pays the provider, no wallet charge.
+  // wallet: the balance pays at most walletCents and our purchase price stays out.
+  payer: z.enum(['operator', 'wallet']),
+  walletCents: Cents,
   externalUsd: DecimalAmount.nullable(),
   eurPerUsd: DecimalAmount.nullable(),
   priceVersion: z.int().min(1),
   createdAt: instant,
   expiresAt: instant,
   budget: DiscoveryBudget,
-  blocked: z.enum(['budget', 'unavailable']).nullable(),
+  // unavailable: the operator has not enabled this purchase.
+  // balance: the balance does not cover the maximum.
+  blocked: z.enum(['budget', 'balance', 'unavailable']).nullable(),
   // The limit with the smallest rest that the maximum exceeds, else null.
   blocking: DiscoveryLimit.nullable(),
 })
@@ -517,11 +522,11 @@ export const DiscoveryPrice = z.strictObject({
   kind: z.literal('competitor'),
   maximumCents: Cents,
   lines: DiscoveryQuote.shape.lines,
-  externalUsd: DecimalAmount,
-  eurPerUsd: DecimalAmount,
+  externalUsd: DecimalAmount.nullable(),
+  eurPerUsd: DecimalAmount.nullable(),
   priceVersion: z.int().min(1),
   budget: DiscoveryBudget,
-  blocked: z.enum(['budget']).nullable(),
+  blocked: DiscoveryQuote.shape.blocked,
   blocking: DiscoveryLimit.nullable(),
 })
 export type DiscoveryPrice = z.infer<typeof DiscoveryPrice>

@@ -1,6 +1,7 @@
 // First of all: no module may build a schema before dynamic code is ruled out.
 import './validation.ts'
 import { invitationLink } from './invitation-link.ts'
+import { emailLink, resetLink } from './link-token.ts'
 import { oauthConsentLink, OAuthConsentPage } from './oauth-consent.tsx'
 import { createRoot } from 'react-dom/client'
 import {
@@ -9,6 +10,7 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
+  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -41,78 +43,37 @@ import {
 } from './context.ts'
 import { liveDashboard } from './live.ts'
 import { reloadPage } from './draft.ts'
+import type { EmailConfirmationPage } from './email-confirmation.tsx'
+import type { ConnectRequestPage } from './connect-request.tsx'
 import type { InvitationPage } from './invitation.tsx'
+import type { PasswordResetPage } from './password-reset.tsx'
 import { Login } from './login.tsx'
+import { useAppReturn } from './admin-return.ts'
 import { Layout, AccountLayout } from './navigation.tsx'
-import { translator, type Locale } from './messages.ts'
-import { currentAddress, fromPath, pendingView, readLegacyHash, toPath } from './paths.ts'
+import {
+  available,
+  chosenLocale,
+  language,
+  loadAnyLanguage,
+  loadLanguage,
+  stored,
+} from './language.ts'
+import { LanguageMissing } from './language-missing.tsx'
+import type { Locale } from './messages.ts'
+import { currentPlace } from './organization-places.ts'
+import {
+  connectRequest,
+  currentAddress,
+  fromPath,
+  pendingView,
+  readLegacyHash,
+  routeAt,
+  toPath,
+} from './paths.ts'
 import { pageSearch } from './period.ts'
+import { screenModule } from './screen-module.tsx'
 import { addressBook, addressStore, load } from './address-book.ts'
 
-function MissingModule({ t }: Pick<Shell, 't'>) {
-  return (
-    <Notice title={t('moduleMissing')} action={<Button onClick={reloadPage}>{t('reload')}</Button>} />
-  )
-}
-// All deferred screens share the same recovery path after an update. A screen whose
-// code has not arrived suspends, and the fallback then replaces the whole page, head
-// included, for at least React's 300 ms reveal throttle. So every screen is fetched in
-// the background once a session runs (usePreloadScreens), and a screen whose code is
-// already here renders at once.
-const screenLoads: (() => Promise<unknown>)[] = []
-function screenModule<P extends object = object>(
-  load: () => Promise<React.ComponentType<P & Pick<Shell, 't'>>>,
-) {
-  type Screen = React.ComponentType<P & Pick<Shell, 't'>>
-  let ready: Screen | undefined
-  let loading: Promise<Screen> | undefined
-  const start = () =>
-    (loading ??= load()
-      .catch((): Screen => MissingModule)
-      .then((screen) => (ready = screen)))
-  screenLoads.push(start)
-  const Deferred = lazy(() => start().then((screen) => ({ default: screen })))
-  return function ScreenModule(props: P & Pick<Shell, 't'>) {
-    // Chosen once per mount: code arriving later never remounts a shown screen.
-    const [Ready] = useState(() => ready)
-    return Ready ? <Ready {...props} /> : <Deferred {...props} />
-  }
-}
-// On the first hover or focus of a navigation link, else once the first screen has
-// fetched what it needs and the browser is idle: its own requests never queue
-// behind this code.
-function usePreloadScreens() {
-  useEffect(() => {
-    const done = new AbortController()
-    let timer = 0
-    const start = () => {
-      if (done.signal.aborted) return
-      done.abort()
-      window.clearTimeout(timer)
-      for (const load of screenLoads) load().catch(() => undefined)
-    }
-    const intent = (event: Event) => {
-      if (event.target instanceof Element && event.target.closest('aside a[href], .bottom a[href]'))
-        start()
-    }
-    document.addEventListener('pointerover', intent, { signal: done.signal, passive: true })
-    document.addEventListener('focusin', intent, { signal: done.signal })
-    const busy = () => queries.isFetching() > 0 || !!document.querySelector('main .loading')
-    const later = () => {
-      timer = window.setTimeout(() => {
-        if (busy()) later()
-        // Safari has no idle callback.
-        else if ('requestIdleCallback' in window) window.requestIdleCallback(start)
-        else setTimeout(start)
-      }, 250)
-    }
-    later()
-    return () => {
-      done.abort()
-      window.clearTimeout(timer)
-    }
-  }, [])
-}
 const DashboardPage = screenModule<{ organization?: boolean }>(() =>
   import('./dashboard.tsx').then((m) => m.DashboardPage),
 )
@@ -133,38 +94,122 @@ const Content = screenModule(() => import('./content.tsx').then((m) => m.Content
 const Reports = screenModule(() => import('./reports.tsx').then((m) => m.Reports))
 const DomainOverview = screenModule(() => import('./domain-overview.tsx').then((m) => m.DomainOverview))
 const Domains = screenModule(() => import('./domains.tsx').then((m) => m.Domains))
-const Research = screenModule(() => import('./research.tsx').then((m) => m.Research))
+const PromptExplorer = screenModule(() =>
+  import('./visibility-explorer.tsx').then((m) => m.PromptExplorer),
+)
+const KeywordDiscovery = screenModule(() =>
+  import('./keyword-discovery.tsx').then((m) => m.KeywordDiscovery),
+)
+const KeywordLibrary = screenModule(() => import('./keyword-library.tsx').then((m) => m.KeywordLibrary))
+const KeywordDetail = screenModule(() => import('./keyword-detail.tsx').then((m) => m.KeywordDetail))
+const Rankings = screenModule(() => import('./rankings.tsx').then((m) => m.Rankings))
+const Tools = screenModule(() => import('./tools.tsx').then((m) => m.Tools))
 const AreaTracking = screenModule(() => import('./area-tracking.tsx').then((m) => m.AreaTracking))
 const Account = screenModule(() => import('./account.tsx').then((m) => m.Account))
 const Settings = screenModule(() => import('./settings.tsx').then((m) => m.Settings))
-const Instance = screenModule(() => import('./instance.tsx').then((m) => m.Instance))
 const OrganizationHub = screenModule<{ organization: Organization }>(() =>
   import('./organization.tsx').then((m) => m.OrganizationHub),
 )
-const Operator = screenModule(() => import('./organization-settings.tsx').then((m) => m.Operator))
-const CreateGroup = screenModule(() => import('./organization-settings.tsx').then((m) => m.CreateGroup))
+const AdminArea = screenModule(() => import('./admin.tsx').then((m) => m.AdminArea))
+const DashboardStart = screenModule(() => import('./dashboard-start.tsx').then((m) => m.DashboardStart))
 const Invitation = screenModule<React.ComponentProps<typeof InvitationPage>>(() =>
   import('./invitation.tsx').then((m) => m.InvitationPage),
 )
+const PasswordReset = screenModule<React.ComponentProps<typeof PasswordResetPage>>(() =>
+  import('./password-reset.tsx').then((m) => m.PasswordResetPage),
+)
+const EmailConfirmation = screenModule<React.ComponentProps<typeof EmailConfirmationPage>>(() =>
+  import('./email-confirmation.tsx').then((m) => m.EmailConfirmationPage),
+)
+
+const ConnectRequest = screenModule<React.ComponentProps<typeof ConnectRequestPage>>(() =>
+  import('./connect-request.tsx').then((m) => m.ConnectRequestPage),
+)
+
+const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
+  '/': DashboardPage,
+  '/dashboard': DashboardPage,
+  '/organisation': DashboardPage,
+  '/organisation/neu': DashboardPage,
+  '/org': OrganizationHub,
+  '/org/kunden': OrganizationHub,
+  '/org/aktivitaet': OrganizationHub,
+  '/org/team': OrganizationHub,
+  '/org/guthaben': OrganizationHub,
+  '/org/berichte': OrganizationHub,
+  '/org/einstellungen': OrganizationHub,
+  '/betreiber': AdminArea,
+  '/einladung': Invitation,
+  '/passwort': PasswordReset,
+  '/adresse': EmailConfirmation,
+  '/oauth/authorize': { fetch: () => undefined },
+  '/verbinden': ConnectRequest,
+  '/konto': Account,
+  '/uebersicht': Overview,
+  '/audit': AuditPage,
+  '/action': ActionCenter,
+  '/lauf': RunPage,
+  '/einstellungen': Settings,
+  '/keywords': KeywordDiscovery,
+  '/datenbank': KeywordLibrary,
+  '/keyword': KeywordDetail,
+  '/rankings': Rankings,
+  '/tools': Tools,
+  '/gebiet': AreaTracking,
+  '/backlinks': Backlinks,
+  '/wissen': Knowledge,
+  '/content': Content,
+  '/berichte': Reports,
+  '/domain': DomainOverview,
+  '/domains': Domains,
+  '/ki/prompts': Visibility,
+  '/ki/explorer': PromptExplorer,
+  '/ki/tracking': Visibility,
+  '/ki/checker': VisibilityChecker,
+}
+// The schedule of the Site Audit is a screen of its own.
+const screenOf = (route: Route, view?: string) =>
+  route === '/audit' && view === 'automation' ? AuditAutomationScreen : screens[route]
+function loadScreen(pathname: string) {
+  const route = routeAt(pathname)
+  if (route) screens[route].fetch()?.catch(() => undefined)
+}
+// The first hover, touch or focus of a link fetches the code of its screen.
+function useScreenIntent() {
+  useEffect(() => {
+    const done = new AbortController()
+    const intent = (event: Event) => {
+      const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[href]')
+      if (link && link.origin === location.origin) loadScreen(link.pathname)
+    }
+    document.addEventListener('pointerover', intent, { signal: done.signal, passive: true })
+    document.addEventListener('focusin', intent, { signal: done.signal })
+    return () => done.abort()
+  }, [])
+}
+// A navigation keeps the current screen until the code of the next one is here. Without
+// an answer the next screen shows its own loading state.
+const patience = 400
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
 })
 const feed = liveDashboard(queries)
 function useShell(data?: Dashboard): Shell {
+  const linked = data?.directory?.linked ?? false
   const appearance = data?.appearance?.choice
   const suffix = data ? '.' + data.identity.subject : ''
   const scope = (data?.identity.session ?? 'login') + ':' + (data?.appearance?.version ?? 'local')
   const [preview, setPreview] = useState<{ scope: string; locale: Locale; dark: boolean }>()
-  const defaults = useMemo(() => {
-    const read = (name: string) => localStorage.getItem(name + suffix) ?? localStorage.getItem(name)
-    return {
-      locale: appearance?.locale ?? (read('cf.lang') === 'en' ? 'en' : 'de'),
-      dark: (appearance?.theme ?? read('cf.theme')) === 'dark',
-    } as const
-  }, [appearance, suffix])
+  const defaults = useMemo(
+    () => ({
+      locale: available(chosenLocale(data)),
+      dark: (appearance?.theme ?? stored('cf.theme', data)) === 'dark',
+    }),
+    [appearance, data],
+  )
   const { locale, dark } = preview?.scope === scope ? preview : defaults
-  const t = useMemo(() => translator(locale), [locale])
+  const t = language(locale, linked)
   useLayoutEffect(() => {
     document.documentElement.lang = locale
     document.documentElement.dataset.theme = dark ? 'dark' : 'light'
@@ -175,17 +220,40 @@ function useShell(data?: Dashboard): Shell {
   }, [locale, dark, appearance, preview, scope, suffix])
   return {
     t,
+    linked,
     locale,
     dark,
-    toggleLocale: () => setPreview({ scope, locale: locale === 'de' ? 'en' : 'de', dark }),
+    toggleLocale: () => {
+      const next = locale === 'de' ? 'en' : 'de'
+      loadLanguage(next)
+        .then(() =>
+          setPreview((now) => ({ scope, locale: next, dark: now?.scope === scope ? now.dark : dark })),
+        )
+        // Its file is gone, as after an update. Only a new page brings it back.
+        .catch(() => feed.fail(new RequestError('update')))
+    },
     toggleTheme: () => setPreview({ scope, locale, dark: !dark }),
   }
 }
 
-function Screen({ path, t, automation }: { path: Route; t: Shell['t']; automation?: boolean }) {
+function Screen({ path, ...rest }: { path: Route; t: Shell['t']; automation?: boolean }) {
+  if (isHandledBefore(path)) return <Notice title={rest.t('notAvailable')} />
+  return <SiteScreen path={path} {...rest} />
+}
+function SiteScreen({
+  path,
+  t,
+  automation,
+}: {
+  path: Exclude<Route, HandledBefore>
+  t: Shell['t']
+  automation?: boolean
+}) {
   switch (path) {
-    case '/':
+    // The dialog for a further organization opens over the dashboard (navigation.tsx).
+    case '/organisation/neu':
     case '/dashboard':
+    case '/':
       return <DashboardPage t={t} />
     case '/organisation':
       return <DashboardPage t={t} organization />
@@ -212,36 +280,48 @@ function Screen({ path, t, automation }: { path: Route; t: Shell['t']; automatio
     case '/gebiet':
       return <AreaTracking t={t} />
     case '/ki/prompts':
-    case '/ki/explorer':
     case '/ki/tracking':
       return <Visibility t={t} />
+    case '/ki/explorer':
+      return <PromptExplorer t={t} />
     case '/ki/checker':
       return <VisibilityChecker t={t} />
     case '/keywords':
+      return <KeywordDiscovery t={t} />
     case '/datenbank':
+      return <KeywordLibrary t={t} />
     case '/keyword':
+      return <KeywordDetail t={t} />
     case '/rankings':
+      return <Rankings t={t} />
     case '/tools':
-      return <Research t={t} />
+      return <Tools t={t} />
     case '/konto':
       return <Account t={t} />
     case '/einstellungen':
       return <Settings t={t} />
-    // Handled by the session, invitation or organization view before Screen.
-    case '/betreiber':
-    case '/einladung':
-    case '/oauth/authorize':
-    case '/organisation/neu':
-    case '/org':
-    case '/org/kunden':
-    case '/org/aktivitaet':
-    case '/org/berichte':
-    case '/org/einstellungen':
-    case '/org/guthaben':
-    case '/org/team':
-      return <Notice title={t('notAvailable')} />
   }
 }
+
+// Handled by the session, invitation or organization view before Screen.
+const handledBefore = [
+  '/betreiber',
+  '/einladung',
+  '/passwort',
+  '/adresse',
+  '/oauth/authorize',
+  '/verbinden',
+  '/org',
+  '/org/kunden',
+  '/org/aktivitaet',
+  '/org/berichte',
+  '/org/einstellungen',
+  '/org/guthaben',
+  '/org/team',
+] as const satisfies Route[]
+type HandledBefore = (typeof handledBefore)[number]
+const isHandledBefore = (path: Route): path is HandledBefore =>
+  handledBefore.some((route) => route === path)
 
 function personalDestination(data: Dashboard, candidate: Route | undefined) {
   const initial = !candidate || candidate === '/' ? '/dashboard' : candidate
@@ -254,7 +334,7 @@ function personalDestination(data: Dashboard, candidate: Route | undefined) {
       ? '/org/berichte'
       : first.scope === 'none' && first.billing
         ? '/org/guthaben'
-        : '/org'
+        : initial
     : initial
   return { path, organizations, first }
 }
@@ -294,7 +374,18 @@ function Personal({
 }) {
   const { t } = shell
   const location = useLocation()
-  usePreloadScreens()
+  useScreenIntent()
+  const visits = useRef(0)
+  // Going back or forward cancels a visit that still waits for its code, and so does the end
+  // of this session.
+  useEffect(() => {
+    const cancel = () => void visits.current++
+    window.addEventListener('popstate', cancel)
+    return () => {
+      cancel()
+      window.removeEventListener('popstate', cancel)
+    }
+  }, [])
   // The version changes whenever a number table or a slug lookup arrives.
   const addresses = useSyncExternalStore(
     (listener) => addressStore.subscribe(listener),
@@ -309,10 +400,14 @@ function Personal({
     () => fromPath(location.pathname, new URLSearchParams(location.searchStr), book),
     [location.pathname, location.searchStr, book],
   )
-  const candidate = reading.state?.route
+  const place = useMemo(
+    () => reading.state && currentPlace(reading.state, data.directory?.organizations ?? [], data.sites),
+    [reading.state, data],
+  )
+  const candidate = place?.route
   const destination = personalDestination(data, candidate)
   const { path } = destination
-  const address = reading.state?.search
+  const address = place?.search
   // An address of an older version reads as the nearest of the six steps.
   const search = useMemo(() => pageSearch(address ?? {}), [address])
   const capabilities = useQuery({
@@ -334,7 +429,19 @@ function Personal({
   function visit(target: Route, next: Search, replace: boolean) {
     const fallback = { site: chosen?.workspaceId, org: chosen?.organizationId }
     const attempt = () => toPath(target, next, book, fallback)
-    const commit = (href: string) => (replace ? router.history.replace(href) : router.history.push(href))
+    const visit = replace ? visits.current : ++visits.current
+    const commit = (href: string) => {
+      const show = () => {
+        // A later navigation wins.
+        if (visit !== visits.current) return
+        if (replace) router.history.replace(href)
+        else router.history.push(href)
+      }
+      const code = screenOf(target, next.ansicht).fetch()
+      if (!code) return show()
+      const late = new Promise((resolve) => setTimeout(resolve, patience))
+      Promise.race([code, late]).then(show).catch(feed.fail)
+    }
     const first = attempt()
     if (!first.missing.length) return commit(first.href)
     load(data, first.missing)
@@ -363,6 +470,7 @@ function Personal({
   const standalone =
     (path === '/tools' && !!data.directory?.tools?.length) ||
     (creating && data.directory?.canCreate) ||
+    (path === '/dashboard' && !data.sites.length) ||
     path === '/konto' ||
     (path === '/betreiber' && data.directory?.operator) ||
     Boolean(organization)
@@ -395,7 +503,8 @@ function Personal({
   // non-canonical form all replace the address without a new history entry.
   useEffect(() => {
     if (pending) {
-      const next = toPath(pending.route, pending.search, book, {
+      const target = currentPlace(pending, data.directory?.organizations ?? [], data.sites)
+      const next = toPath(target.route, target.search, book, {
         site: chosen?.workspaceId,
         org: chosen?.organizationId,
       })
@@ -403,7 +512,7 @@ function Personal({
         load(data, next.missing)
           .then(() => {
             pendingView.clear()
-            router.history.replace(toPath(pending.route, pending.search, book).href)
+            router.history.replace(toPath(target.route, target.search, book).href)
           })
           .catch(feed.fail)
         return undefined
@@ -411,12 +520,7 @@ function Personal({
       // A target of a session that is still loading (an accepted invitation, a new
       // organization) gets a short grace period before the view falls back to /.
       const waiting = pendingView.age()
-      if (
-        next.href === '/' &&
-        pending.route !== '/dashboard' &&
-        pending.route !== '/' &&
-        waiting < 4000
-      ) {
+      if (next.href === '/' && target.route !== '/dashboard' && target.route !== '/' && waiting < 4000) {
         const timer = setTimeout(() => pendingView.retry(), 4000 - waiting)
         return () => clearTimeout(timer)
       }
@@ -431,12 +535,12 @@ function Personal({
       router.history.replace(parts.join('/') + location.searchStr)
       return undefined
     }
-    if (!reading.state || reading.missing.length) return undefined
-    const canonical = toPath(reading.state.route, reading.state.search, book)
+    if (!place || reading.missing.length) return undefined
+    const canonical = toPath(place.route, place.search, book)
     if (!canonical.missing.length && canonical.href !== currentAddress())
       router.history.replace(canonical.href)
     return undefined
-  }, [pending, reading, book, data, chosen, location.pathname, location.searchStr])
+  }, [pending, reading, place, book, data, chosen, location.pathname, location.searchStr])
   useLayoutEffect(() => {
     if (!chosen || forbidden) return
     const previous = (sessionStorage.getItem(key + '.recent') ?? '')
@@ -466,18 +570,19 @@ function Personal({
     connected,
     openSite,
     demo: capabilities.data?.demo ?? false,
+    sellsConnect: capabilities.data?.connect ?? false,
+    formerConnect: capabilities.data?.formerConnect ?? false,
     href,
   }
+  useAppReturn(common)
   const screen = (
     <Suspense fallback={<Loading label={t('loading')} />}>
       {organization ? (
         <OrganizationHub key={organization.organizationId} organization={organization} t={t} />
-      ) : creating ? (
-        <div className="org-new">
-          <CreateGroup t={t} />
-        </div>
       ) : path === '/betreiber' ? (
-        <Operator t={t} />
+        <AdminArea t={t} />
+      ) : !chosen && (creating || path === '/dashboard') ? (
+        <DashboardStart t={t} />
       ) : (
         <Screen
           key={[chosen?.workspaceId, path, search.task, search.tab, search.entry].join('-')}
@@ -497,7 +602,7 @@ function Personal({
   if (!chosen && standalone && !forbidden)
     return (
       <SessionContext.Provider value={common}>
-        <AccountLayout>{screen}</AccountLayout>
+        {path === '/betreiber' ? screen : <AccountLayout>{screen}</AccountLayout>}
       </SessionContext.Provider>
     )
   if (!chosen || forbidden) return unavailable()
@@ -513,9 +618,12 @@ function Personal({
               description={t(empty ? 'noAccess' : 'wrongTarget')}
             />
             <div className="toolbar">
-              {!empty && (
-                <Button variant="primary" icon="dashboard" onClick={() => go('/dashboard')}>
-                  {t('dashboard')}
+              <Button variant="primary" icon="dashboard" onClick={() => go('/dashboard')}>
+                {t('dashboard')}
+              </Button>
+              {empty && data.directory?.operator && capabilities.data && !capabilities.data.demo && (
+                <Button icon="monitor" href={href('/betreiber')} onClick={() => go('/betreiber')}>
+                  {t('adArea')}
                 </Button>
               )}
               {empty && data.directory?.tools?.length ? (
@@ -532,20 +640,6 @@ function Personal({
               </Button>
             </div>
           </Panel>
-          {empty && data.directory?.canCreate && !data.directory.organizations.length && (
-            <SessionContext.Provider value={common}>
-              <Suspense fallback={<Loading label={t('loading')} />}>
-                <CreateGroup t={t} />
-              </Suspense>
-            </SessionContext.Provider>
-          )}
-          {empty && data.directory?.operator && capabilities.data && !capabilities.data.demo && (
-            <SessionContext.Provider value={common}>
-              <Suspense fallback={<Loading label={t('loading')} />}>
-                <Instance t={t} />
-              </Suspense>
-            </SessionContext.Provider>
-          )}
         </div>
       </main>
     )
@@ -560,7 +654,7 @@ function Personal({
   }
   return (
     <PageContext.Provider value={value}>
-      <Layout>{screen}</Layout>
+      {path === '/betreiber' ? screen : <Layout>{screen}</Layout>}
     </PageContext.Provider>
   )
 }
@@ -573,12 +667,19 @@ function App() {
     if (state.phase !== 'ready') addressStore.clear()
   }, [state.phase])
   const version = useSyncExternalStore(invitationLink.subscribe, invitationLink.getVersion)
+  const resetVersion = useSyncExternalStore(resetLink.subscribe, resetLink.getVersion)
+  const emailVersion = useSyncExternalStore(emailLink.subscribe, emailLink.getVersion)
   const oauthVersion = useSyncExternalStore(oauthConsentLink.subscribe, oauthConsentLink.getVersion)
   useLayoutEffect(() => {
     if (path !== '/invite') invitationLink.clear()
+    if (path !== '/reset') resetLink.clear()
+    if (path !== '/email') emailLink.clear()
     if (path !== '/oauth/consent') oauthConsentLink.clear()
     if (path === '/invite') document.title = t('orgInvitation') + ' · Crawl Foundry'
+    else if (path === '/reset') document.title = t('rsTitle') + ' · Crawl Foundry'
+    else if (path === '/email') document.title = t('emTitle') + ' · Crawl Foundry'
     else if (path === '/oauth/consent') document.title = t('oauthTitle') + ' · Crawl Foundry'
+    else if (connectRequest(path)) document.title = t('cnAsk') + ' · Crawl Foundry'
   }, [path, t])
   if (path === '/oauth/consent' && state.phase === 'ready')
     return (
@@ -592,6 +693,13 @@ function App() {
         generation={state.generation}
       />
     )
+  const asked = connectRequest(path)
+  if (asked && state.phase === 'ready')
+    return (
+      <Suspense fallback={<Loading label={t('loading')} />}>
+        <ConnectRequest key={asked} id={asked} shell={shell} t={t} feed={feed} data={state.data} />
+      </Suspense>
+    )
   if (path === '/invite' && (state.phase === 'login' || state.phase === 'ready'))
     return (
       <Suspense fallback={<Loading label={t('loading')} />}>
@@ -604,6 +712,25 @@ function App() {
           feed={feed}
           session={state.phase === 'ready' ? state.data.identity.session : undefined}
           generation={state.generation}
+        />
+      </Suspense>
+    )
+  if (path === '/reset' && (state.phase === 'login' || state.phase === 'ready'))
+    return (
+      <Suspense fallback={<Loading label={t('loading')} />}>
+        <PasswordReset key={resetVersion} shell={shell} token={resetLink.read()} t={t} feed={feed} />
+      </Suspense>
+    )
+  if (path === '/email' && (state.phase === 'login' || state.phase === 'ready'))
+    return (
+      <Suspense fallback={<Loading label={t('loading')} />}>
+        <EmailConfirmation
+          key={emailVersion}
+          shell={shell}
+          token={emailLink.read()}
+          t={t}
+          feed={feed}
+          session={state.phase === 'ready'}
         />
       </Suspense>
     )
@@ -669,17 +796,39 @@ translateLegacyHash()
 window.addEventListener('hashchange', translateLegacyHash)
 const router = createRouter({ routeTree, history: createBrowserHistory(), defaultPreload: false })
 const root = document.getElementById('root')
-// A public report link renders on its own: no session, no router, no live data.
+// Public links render on their own: no session, no router, no live data.
 const PublicReport = lazy(() => import('./public-report.tsx').then((m) => ({ default: m.PublicReport })))
-if (root && /^\/r\/[A-Za-z0-9_-]{12}$/.test(window.location.pathname))
-  createRoot(root).render(
-    <Suspense fallback={null}>
-      <PublicReport />
-    </Suspense>,
+const GithubShare = lazy(() => import('./github-share.tsx').then((m) => ({ default: m.GithubShare })))
+const Public = /^\/r\/[A-Za-z0-9_-]{12}$/.test(window.location.pathname)
+  ? PublicReport
+  : window.location.pathname === '/github/share'
+    ? GithubShare
+    : null
+function start() {
+  if (!root) return
+  if (Public) {
+    createRoot(root).render(
+      <Suspense fallback={null}>
+        <Public />
+      </Suspense>,
+    )
+    return
+  }
+  loadScreen(window.location.pathname)
+  // Before the first text, so a head is measured in its own font.
+  document.fonts.load('1em Geist').catch(() => undefined)
+  const page = createRoot(root)
+  loadAnyLanguage(chosenLocale()).then(
+    () =>
+      page.render(
+        <QueryClientProvider client={queries}>
+          <RouterProvider router={router} />
+        </QueryClientProvider>,
+      ),
+    (error: unknown) => {
+      page.render(<LanguageMissing />)
+      reportError(error)
+    },
   )
-else if (root)
-  createRoot(root).render(
-    <QueryClientProvider client={queries}>
-      <RouterProvider router={router} />
-    </QueryClientProvider>,
-  )
+}
+start()

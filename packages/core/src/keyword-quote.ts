@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import { locationName } from './providers/keyword-data.ts'
 import { Cents } from '@crawlfoundry/contracts/access'
-import { type Keyword, type KeywordId, normalize } from '@crawlfoundry/contracts/keywords'
+import type { Keyword, KeywordId } from '@crawlfoundry/contracts/keywords'
 import {
   type OrderId,
   type QuoteItem,
@@ -11,35 +11,15 @@ import {
   RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
 import type { Scope } from '@crawlfoundry/database'
-import { digest, Fault } from './access.ts'
+import { purchaseKey } from './keyword-key.ts'
+import { Fault } from './access.ts'
 import { prepareKeywordData } from './providers/keyword-data.ts'
 import { ceilingCents, quotedUnitPrice, quotePrice } from './pricing.ts'
 
+import { rateScope } from './providers/dataforseo-config.ts'
+export { rateScope, purchaseKey }
+
 const day = 86400000
-export const rateScope = (rates: RateCard) =>
-  digest(JSON.stringify(['keyword-data/v1', rates.accountId.toLowerCase(), rates.simulated]))
-
-// The overview endpoint has no device option. Ranking and SERP jobs submit
-// the same device-specific search, even after deleting and re-importing a row.
-export function purchaseKey(
-  site: Scope['site'],
-  kind: QuoteRequest['kind'],
-  term: Pick<Keyword, 'engine' | 'market' | 'language' | 'device' | 'location' | 'phrase'>,
-) {
-  return digest(
-    JSON.stringify([
-      site,
-      term.engine,
-      term.market,
-      term.language,
-      kind === 'metrics' ? null : term.device,
-      normalize(term.phrase),
-      // Local searches are separate purchases. National keys stay unchanged.
-      ...(kind !== 'metrics' && term.location !== null ? [term.location.toLowerCase()] : []),
-    ]),
-  )
-}
-
 export function pricedUnits(items: QuoteItem[]) {
   return items.filter((item) => item.unit === item.id).map((item) => item.id)
 }

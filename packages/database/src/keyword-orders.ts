@@ -18,7 +18,13 @@ import { keywordQueue } from './queue.ts'
 
 // Both the payer and the license recipient come from the bound workspace.
 // The supplied card is the server's current tariff for this installation.
-export async function cloudEnabled(tx: Tx, scope: Scope, rates: RateCard, profile: string) {
+export async function cloudEnabled(
+  tx: Tx,
+  scope: Scope,
+  rates: RateCard,
+  profile: string,
+  product: 'keywordMetrics' | 'organic' | 'area',
+) {
   if (
     rates.channel !== 'cloud' ||
     rates.simulated ||
@@ -28,8 +34,8 @@ export async function cloudEnabled(tx: Tx, scope: Scope, rates: RateCard, profil
     rates.validUntil <= Date.now()
   )
     return false
-  const result = await tx.execute(sql`SELECT billing.cloud_metrics_enabled(
-    ${scope.site},${scope.org},${rates.accountId},${rates.priceVersion},${profile}) AS ok`)
+  const result = await tx.execute(sql`SELECT billing.cloud_keyword_enabled(
+    ${scope.site},${scope.org},${rates.accountId},${rates.priceVersion},${profile},${product}) AS ok`)
   return result.rows[0]?.ok === true
 }
 

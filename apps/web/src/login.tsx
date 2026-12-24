@@ -3,6 +3,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Setup, type DemoProfile } from '@crawlfoundry/contracts/session'
 import { Badge, Brand, Button, Field, Loading, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
+import { DomainField } from './domain-field.tsx'
+import { foundDomain } from './domain-input.ts'
 import type { Shell } from './context.ts'
 
 export function Appearance({ t, dark, toggleLocale, toggleTheme, locale }: Shell) {
@@ -51,7 +53,7 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
       email: email.trim(),
       password,
       organization,
-      ...(source === 'export' ? { domain } : {}),
+      ...(source === 'export' ? { domain: foundDomain(domain) ?? '' } : {}),
     })
     if (data.setup && !setup.success) {
       setError(new RequestError('invalid_request'))
@@ -125,7 +127,7 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
                     name="organization"
                     autoComplete="organization"
                     value={organization}
-                    label={t('organization')}
+                    label={t('orgSetupName')}
                     change={setOrganization}
                   />
                 </>
@@ -182,16 +184,8 @@ export function Login({ shell, success }: { shell: Shell; success: () => void })
                   </div>
                   {source === 'export' ? (
                     <>
-                      <Field
-                        label={t('siteDomain')}
-                        type="text"
-                        autoComplete="off"
-                        value={domain}
-                        change={setDomain}
-                      />
-                      <p>
-                        {t('domainHint')} {t('addInfo')}
-                      </p>
+                      <DomainField t={t} label={t('siteDomain')} value={domain} change={setDomain} />
+                      <p>{t('addInfo')}</p>
                     </>
                   ) : (
                     <p>{t('setupExample')}</p>

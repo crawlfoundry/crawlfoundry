@@ -17,7 +17,6 @@
 }
 .audit-filterbar > .select select,
 .audit-filterbar .audit-search input {
-  min-height: 34px;
   padding-block: 6px;
 }
 .audit-filterbar > .audit-search {
@@ -26,13 +25,6 @@
 }
 .audit-filterbar .audit-search .field.search {
   flex: 1 1 auto;
-}
-.audit-filterbar .btn {
-  min-height: 34px;
-}
-.audit-filterbar .segment .btn {
-  min-height: 26px;
-  padding-block: 2px;
 }
 .audit-filterbar > .audit-folder {
   padding: 0;
@@ -149,10 +141,6 @@
 }
 .ax-status .btn.ghost.ax-count.amber {
   color: var(--viz-warn-text);
-}
-.ax-status .segment .btn {
-  min-height: 26px;
-  padding-block: 2px;
 }
 /* Six check groups in three balanced columns: long and short groups are
    paired so the columns end at nearly the same height. */
@@ -411,9 +399,6 @@
 /* Images, resources and hreflang of one page. */
 .ax-assets .ax-figures {
   grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr));
-}
-.ax-asset-panel .panel-title .segment .btn {
-  min-height: 28px;
 }
 .ax-asset-list {
   list-style: none;

@@ -59,7 +59,7 @@ await test('a failed pages report leaves three saved sections usable and retries
   const quotes: string[] = []
   let attempts = 0
   let unresolvedGap = false
-  let cents: number | undefined
+  const prices = new Map<string, number | undefined>()
   await page.route(api + '/documents/buy-market', async (route) => {
     attempts++
     await route.abort()
@@ -82,7 +82,8 @@ await test('a failed pages report leaves three saved sections usable and retries
     }
     for (const m of status.modules) {
       if (m.module !== 'pages' || status.domain === noPages) continue
-      cents = m.price?.maximumCents
+      const cents = m.price?.maximumCents
+      prices.set(status.domain, cents)
       m.state = 'failed'
       m.reason = 'unreadable'
       m.since = Date.now() - 60000
@@ -91,6 +92,16 @@ await test('a failed pages report leaves three saved sections usable and retries
     await route.fulfill({ response, json: status })
   })
   const open = async (term: string) => {
+    const host = term.split('&')[0]!
+    // A new hash keeps the document, so its network may count as idle before the
+    // status is even asked. Wait for the answer that carries this domain's price.
+    const answered = prices.has(host)
+      ? undefined
+      : page.waitForResponse((r) => {
+          if (r.url() !== api + '/domain-profile/status') return false
+          const { domain, group } = r.request().postDataJSON() as { domain: string; group: string }
+          return domain === host && group === 'keywords'
+        })
     await page.goto(
       site.origin +
         '/#/domain?site=' +
@@ -98,7 +109,10 @@ await test('a failed pages report leaves three saved sections usable and retries
         '&kwMarket=DE&kwLanguage=de&kwDevice=desktop&zeit=365&term=' +
         term,
     )
+    await answered
     await page.waitForLoadState('networkidle')
+    if (host === noPages) return ''
+    const cents = prices.get(host)
     assert.ok(cents)
     return new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(cents / 100)
   }
@@ -157,7 +171,7 @@ await test('a failed pages report leaves three saved sections usable and retries
 })
 
 await test('domain overview: tabs as addresses, full lists, steady switchers, own fetch before the full view, card states', async () => {
-  await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
+  await using p = await product(undefined, undefined, undefined, { marketPurchases: true, open: false })
   const { site, page, visible } = p
   await mkdir(shots, { recursive: true })
   const ws = site.fixture.a
@@ -272,12 +286,16 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
   await page.locator('.dv-body .dv-card').first().waitFor()
   await page.screenshot({ path: shots + 'overview-7t-hell.png', fullPage: true })
 
-  // Lists: the card shows what fits, "All" opens the full list with a pager.
+  // Lists: the card shows what fits, "All" opens the keyword window in place.
   await open('')
   await card('Top-Keywords')
     .getByRole('button', { name: /^Alle / })
     .click()
-  await page.waitForURL(/rankings/)
+  await page.getByRole('dialog', { name: /^Alle rankenden Keywords · / }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'hidden' })
+  // The rankings tab holds the full list with a pager.
+  await open('&doTab=rankings')
   const full = page.getByRole('table', { name: 'Alle rankenden Keywords' })
   await full.waitFor()
   assert.equal(await full.locator('tbody tr').count(), 20)

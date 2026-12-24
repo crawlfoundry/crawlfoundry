@@ -7,7 +7,7 @@ import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
 await test('domain activity opens the matching inventory, exact anchor and referrer evidence, and comparable domains', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, visible, click } = p
   const owner = await featureClient(site, 'owner')
   const now = Date.now()
@@ -60,7 +60,6 @@ await test('domain activity opens the matching inventory, exact anchor and refer
     '&term=shop.example&kwMarket=DE&kwLanguage=de&kwDevice=mobile&kwLocation=Berlin&zeit=7&linkDoc=' +
     id
   await page.goto(domain)
-  await page.reload()
   const counts = page.locator('.bl-counts')
   await counts.getByRole('button', { name: /Zuerst gesehen.*1$/ }).click()
   await visible('1 von 3 Links')

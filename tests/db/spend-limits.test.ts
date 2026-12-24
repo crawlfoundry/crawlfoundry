@@ -1,13 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { organizationService, policy } from '@crawlfoundry/core'
+import { organizationService } from '@crawlfoundry/core'
 import { organizations, spendLimits, type Principal } from '@crawlfoundry/database'
-import { Client } from 'pg'
-import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
-import { seed } from '@crawlfoundry/database/testing'
 import { setup } from '../setup.ts'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { beforeMigration } from './before-migration.ts'
 
 type System = Awaited<ReturnType<typeof setup>>
 function people(t: System) {
@@ -141,21 +138,13 @@ await test('a new month closes the old one and starts from open reservations onl
 })
 
 await test('the monthly limit upgrade keeps stored limits and adds the default once', async () => {
-  await using pg = await disposablePostgres()
-  const { epoch, urls } = await pg.create()
-  await migrate(urls.migrate, epoch, policy, { baseline: true })
-  const f = await seed(urls.migrate, epoch)
-  const db = new Client({ connectionString: urls.migrate })
-  await db.connect()
+  const resources = new AsyncDisposableStack()
   try {
-    const { pending } = await validateHistory(db)
-    const cut = pending.findIndex(({ source }) => source.includes("'daily','monthly','lifetime'"))
-    assert.ok(cut > 0)
-    await db.query('BEGIN')
-    for (const { id, source, digest } of pending.slice(0, cut)) {
-      await db.query(source)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
-    }
+    const { db, f, upgrade } = await beforeMigration(
+      resources,
+      '0055_budget_monthly.sql',
+      "'daily','monthly','lifetime'",
+    )
     const daily = randomUUID()
     await db.query(
       `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum) VALUES ($1,'organization',$2,'cents','daily',700)`,
@@ -166,13 +155,7 @@ await test('the monthly limit upgrade keeps stored limits and adds the default o
       [daily, String(Math.floor(Date.now() / 86400000))],
     )
     await db.query('COMMIT')
-    const { pending: rest } = await validateHistory(db)
-    await db.query('BEGIN')
-    for (const { id, source, digest } of rest) {
-      await db.query(source)
-      await db.query('INSERT INTO cf_schema.change(id,digest) VALUES ($1,$2)', [id, digest])
-    }
-    await db.query('COMMIT')
+    await upgrade('all')
     const budgets = await db.query<{ period: string; maximum: number; state: boolean }>(
       `SELECT b.period,b.maximum,p.budget IS NOT NULL AS state FROM billing.budget b
        LEFT JOIN billing.period_state p ON p.budget=b.id
@@ -193,7 +176,6 @@ await test('the monthly limit upgrade keeps stored limits and adds the default o
     )
     assert.equal(orgs.rows[0]?.missing, 0)
   } finally {
-    await db.query('ROLLBACK').catch(() => undefined)
-    await db.end()
+    await resources.disposeAsync()
   }
 })

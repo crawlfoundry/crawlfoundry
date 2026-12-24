@@ -1,5 +1,6 @@
 import type {
   Filter,
+  Intent,
   KeywordRow,
   Library,
   Origin,
@@ -24,6 +25,12 @@ const originLabels = {
 export function originLabel(origin: Origin) {
   return originLabels[origin]
 }
+export const intentKey = {
+  informational: 'klInfo',
+  navigational: 'klBrand',
+  commercial: 'kwIntentCommercial',
+  transactional: 'kwIntentTransactional',
+} as const satisfies Record<Intent, string>
 
 export type Entry = {
   id: string

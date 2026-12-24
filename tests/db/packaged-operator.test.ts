@@ -16,15 +16,17 @@ import {
 import { join, dirname } from 'node:path'
 import { test } from 'node:test'
 import { build } from 'esbuild'
+import { operatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
 import { seed } from '@crawlfoundry/database/testing'
 import { files } from '../../packages/database/src/history.ts'
 import { compactFile } from '../../packages/database/src/compact.ts'
 import { databasePackage } from '../../tools/package-database.ts'
-import { disposablePostgres, root } from '../../tools/postgres.ts'
+import { root } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { sourceDigest } from '../../deploy/hash.ts'
 
 await test('packaged operator verifies the full Docker migration plan and quarantines a database copy', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const fresh = await pg.create()
   const staging = await realpath(join(root, '.agent-work/staging'))
   const home = await mkdtemp(join(staging, 'operator-'))
@@ -73,7 +75,11 @@ await test('packaged operator verifies the full Docker migration plan and quaran
           },
         ],
       })
-      return (action: string, other: Record<string, unknown> = {}, refused = false) => {
+      return (
+        action: string,
+        other: Record<string, unknown> = {},
+        refused?: keyof typeof operatorRefusal,
+      ) => {
         const child = spawnSync(process.execPath, ['src/operator.mjs'], {
           cwd: image,
           windowsHide: true,
@@ -84,7 +90,7 @@ await test('packaged operator verifies the full Docker migration plan and quaran
         })
         assert.equal(child.status, refused ? 1 : 0, child.stderr)
         if (refused) {
-          assert.match(child.stderr, /Local operation refused/)
+          assert.equal(child.stderr, operatorRefusal[refused])
           assert.equal(child.stdout, '')
           return {}
         }
@@ -96,22 +102,23 @@ await test('packaged operator verifies the full Docker migration plan and quaran
     const extra = join(image, 'migrations', 'unregistered.sql')
     await writeFile(extra, 'SELECT 1;')
     assert.notEqual(sourceDigest(image), expected)
-    run('migrate', {}, true)
+    run('migrate', {}, 'unknown')
     await unlink(extra)
     const last = join(image, 'migrations', files.at(-1)!)
     const original = await readFile(last)
     await appendFile(last, '\n-- changed after packaging')
-    run('migrate', {}, true)
+    run('migrate', {}, 'unknown')
     await writeFile(last, original)
     assert.equal(sourceDigest(image), expected)
     assert.equal(run('migrate').ok, true)
+    run('private-unknown-command', {}, 'unknown')
     assert.equal(run('status').schema, files.length)
     const snapshot = join(image, 'migrations', compactFile)
     const trusted = await readFile(snapshot)
     await appendFile(snapshot, '\n-- changed after install')
-    run('migrate', {}, true)
+    run('migrate', {}, 'unknown')
     await unlink(snapshot)
-    run('migrate', {}, true)
+    run('migrate', {}, 'unknown')
     await writeFile(snapshot, trusted)
     assert.equal(sourceDigest(image), expected)
     const seedData = await seed(fresh.urls.migrate, fresh.epoch)
@@ -151,7 +158,7 @@ await test('packaged operator verifies the full Docker migration plan and quaran
     assert.equal(state.schema, files.length)
     assert.equal(state.paused, true)
     assert.equal(state.backupAt, null)
-    restore(approval.action, approval, true)
+    restore(approval.action, approval, 'recovery')
   } finally {
     if (dirname(home) === staging && (await realpath(home)) === home)
       await rm(home, { recursive: true, maxRetries: 4 })

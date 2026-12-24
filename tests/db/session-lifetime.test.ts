@@ -157,3 +157,36 @@ await test('a session slides with use, ends after seven idle days and never outl
     await auth.close()
   }
 })
+
+await test('switching accounts preserves the other session and rechecks its site grant', async () => {
+  const first = secret(),
+    second = secret()
+  await using t = await setup({ passwordHash: await hashPassword(first) })
+  const { reader, other, a, c, org } = t.fixture
+  await t.admin.query('UPDATE auth.account SET password=$1 WHERE "userId"=$2', [
+    await hashPassword(second),
+    other.subject,
+  ])
+  const auth = await sessions(t.urls.auth, origin, secret(), t.epoch)
+  const login = async (name: string, password: string, headers = new Headers({ origin })) => {
+    const cookies = await auth.login({ email: name + '@demo.example', password }, headers)
+    return new Headers({ origin, cookie: cookieOf(cookies) })
+  }
+  const sites = async (headers: Headers) =>
+    (await dashboard(t.app, await auth.actor(headers))).sites.map((site) => site.workspaceId)
+  try {
+    const old = await login('reader', first)
+    const independent = await login('reader', first)
+    await assert.rejects(login('other', first), { code: 'unauthorized' })
+    const switched = await login('other', second, old)
+    await assert.rejects(auth.actor(old), { code: 'unauthorized' })
+    assert.deepEqual(await Promise.all([sites(independent), sites(switched)]), [[a], [c]])
+    await t.admin.query(
+      'DELETE FROM app.assignment WHERE user_id=$1 AND organization_id=$2 AND target=$3',
+      [reader.subject, org, a],
+    )
+    assert.deepEqual(await Promise.all([sites(independent), sites(switched)]), [[], [c]])
+  } finally {
+    await auth.close()
+  }
+})

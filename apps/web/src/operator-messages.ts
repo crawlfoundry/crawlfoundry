@@ -1,4 +1,9 @@
+import { adminMessages } from './admin-messages.ts'
+import { adminPeopleMessages } from './admin-people-messages.ts'
+
 export const operatorMessages = {
+  ...adminMessages,
+  ...adminPeopleMessages,
   opReload: ['Status aktualisieren', 'Refresh status'],
   opRelease: ['Version', 'Version'],
   opUpdated: ['Status abgefragt', 'Status checked'],

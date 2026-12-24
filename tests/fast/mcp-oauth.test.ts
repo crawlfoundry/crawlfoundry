@@ -44,6 +44,7 @@ await test('OAuth scope parser and registration/consent contracts enforce bounda
 
   assert.equal(
     OAuthClientRegistrationRequest.safeParse({
+      application_type: 'web',
       client_name: 'Claude Desktop',
       redirect_uris: ['https://claude.ai/api/mcp/auth_callback'],
       token_endpoint_auth_method: 'none',
@@ -52,12 +53,20 @@ await test('OAuth scope parser and registration/consent contracts enforce bounda
   )
   assert.equal(
     OAuthClientRegistrationRequest.safeParse({
+      application_type: 'native',
       client_name: 'Bad',
       redirect_uris: ['http://evil.example/cb'],
     }).success,
     false,
   )
 
+  assert.equal(
+    OAuthClientRegistrationRequest.safeParse({
+      application_type: 'desktop',
+      redirect_uris: ['https://client.example/oauth'],
+    }).success,
+    false,
+  )
   assert.equal(
     OAuthRequestDecision.safeParse({
       request: 'A'.repeat(43),

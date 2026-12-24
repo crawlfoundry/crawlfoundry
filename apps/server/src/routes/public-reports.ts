@@ -26,7 +26,7 @@ import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
 // The connecting address only feeds the in-memory rate limit. It is never stored.
-function address(c: Context) {
+export function address(c: Context) {
   const env = c.env as { incoming?: { socket?: { remoteAddress?: string } } } | undefined
   return env?.incoming?.socket?.remoteAddress ?? 'local'
 }

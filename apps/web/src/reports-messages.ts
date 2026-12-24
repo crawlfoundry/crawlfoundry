@@ -66,16 +66,16 @@ export const reportsMessages = {
   rpIsShared: ['Freigegeben', 'Shared'],
 
   rpEvidence: ['Belege im Action Center öffnen', 'Open evidence in the Action Center'],
-  rpRelease: ['Für Kunden freigeben', 'Share with customers'],
-  rpReleased: ['Für Kunden freigegeben', 'Shared with customers'],
+  rpRelease: ['Für Kunden freigeben', 'Share with clients'],
+  rpReleased: ['Für Kunden freigegeben', 'Shared with clients'],
   rpReleaseConfirm: ['Diese Version freigeben', 'Share this version'],
   rpReleaseScope: [
     '{count, plural, =0 {Derzeit hat niemand über die Kunden-Sicht Zugriff auf diese Website.} one {Derzeit ist eine Person für die Kunden-Sicht dieser Website zugelassen.} other {Derzeit sind # Personen für die Kunden-Sicht dieser Website zugelassen.}} Auch später zugewiesene Kunden können diese Version lesen, solange die Freigabe gilt.',
-    '{count, plural, =0 {Nobody currently has customer access to this website.} one {One person currently has customer access to this website.} other {# people currently have customer access to this website.}} Customers assigned later can also read this version while it is shared.',
+    '{count, plural, =0 {Nobody currently has client access to this website.} one {One person currently has client access to this website.} other {# people currently have client access to this website.}} Clients assigned later can also read this version while it is shared.',
   ],
   rpReleaseFields: [
     'Freigegeben werden Titel, Website, Zeitraum, Einleitung, Kennzahlen und die Abschnitte mit Datum. Quellenangaben bleiben intern. Es entsteht kein öffentlicher Link.',
-    'Customers can see the title, website, period, introduction, metrics and dated sections. Source details stay private. No public link is created.',
+    'Clients can see the title, website, period, introduction, metrics and dated sections. Source details stay private. No public link is created.',
   ],
   rpReviewed: [
     'Ich habe den Bericht geprüft. Er enthält keine vertraulichen Angaben, Kosten oder Rohdaten.',
@@ -89,15 +89,15 @@ export const reportsMessages = {
   rpWithdrawConfirm: ['Zugriff beenden', 'End access'],
   rpWithdrawHelp: [
     'Kunden können diesen Bericht danach nicht mehr in Crawl Foundry öffnen. Bereits gespeicherte Kopien bleiben erhalten.',
-    'Customers will no longer be able to open this report in Crawl Foundry. Copies they already saved will remain.',
+    'Clients will no longer be able to open this report in Crawl Foundry. Copies they already saved will remain.',
   ],
   rpReleaseSince: ['Freigegeben seit {date}.', 'Shared since {date}.'],
   rpSharedTitle: ['Freigegebene Berichte', 'Shared reports'],
   rpSharedBack: ['Alle freigegebenen Berichte', 'All shared reports'],
-  rpCustomerView: ['Kundenfassung ansehen', 'View customer copy'],
+  rpCustomerView: ['Kundenfassung ansehen', 'View client copy'],
   rpInternalView: ['Zur internen Fassung', 'Back to internal copy'],
   rpPrintInternal: ['Mit internen Quellen drucken', 'Print with internal sources'],
-  rpPrintCustomer: ['Kundenfassung drucken', 'Print customer copy'],
+  rpPrintCustomer: ['Kundenfassung drucken', 'Print client copy'],
   rpCheckAccess: ['Freigabe wird geprüft …', 'Checking access…'],
   rpPrintChanged: [
     'Die Freigabe oder der Bericht hat sich geändert. Öffne den Bericht erneut.',
@@ -297,4 +297,4 @@ export const reportsMessages = {
   rpEditionPending: ['Wird erstellt', 'Being created'],
   rpEditionEmpty: ['Keine gespeicherten Daten', 'No stored data'],
   rpEditionSkipped: ['Ausgelassen', 'Skipped'],
-} as const
+} satisfies Record<string, readonly [string, string]>

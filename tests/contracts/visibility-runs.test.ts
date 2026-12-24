@@ -106,11 +106,16 @@ await test('private model responses and dispatch receipts stay separate', async 
       await expectProblem(await owner.call(path, { ...once(), profile: 'b'.repeat(64) }), 409)
       await expectProblem(await owner.call(path, read, t.fixture.b), 404)
       await expectProblem(await owner.call(path, once(), t.fixture.b), 409)
-      for (const user of [editor, reader]) {
-        assert.equal(VisibilityState.parse(await ok(await user.call(path, read))).canManage, false)
-        await expectProblem(await user.call(path, once()), 403)
+      // The edit level buys one answer (edit-level.test.ts). It does not plan repeated ones.
+      for (const [user, canBuy] of [
+        [editor, true],
+        [reader, false],
+      ] as const) {
+        const seen = VisibilityState.parse(await ok(await user.call(path, read)))
+        assert.deepEqual([seen.canBuy, seen.canManage], [canBuy, false])
         await expectProblem(await user.call(path, schedule), 403)
       }
+      await expectProblem(await reader.call(path, once()), 403)
       assert.equal(calls.length, 0)
     },
   )

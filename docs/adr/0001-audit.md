@@ -14,7 +14,7 @@ Only a confirmed free public HTML audit keeps an interim state. This covers sing
 
 ### Large public runs
 
-A public HTML audit of the workspace website accepts up to 5,000 pages with or without owner proof (ADR 0008). The form preselects 500. Exports and authorized series stay at 25 and rendering at 10 pages. The queue never holds more paths than the page limit. Without a chosen depth the crawler stops 100 clicks from the homepage. It also skips paths with a segment repeated more than twice, more than 24 segments or a shared pattern of several numbers beyond max(50, limit / 20) variants. Query strings stay excluded. robots.txt stays binding.
+A public HTML audit of the workspace website accepts up to 5,000 pages with or without owner proof (ADR 0008). The form preselects 500. Exports and authorized series stay at 25 and rendering at 50 pages (`renderPageLimit`). The queue never holds more paths than the page limit. Without a chosen depth the crawler stops 100 clicks from the homepage. It also skips paths with a segment repeated more than twice, more than 24 segments or a shared pattern of several numbers beyond max(50, limit / 20) variants. Query strings stay excluded. robots.txt stays binding.
 
 ### Throughput and fallbacks
 
@@ -56,7 +56,7 @@ Nur eine bestätigte kostenlose öffentliche HTML-Prüfung behält einen Zwische
 
 ### Große öffentliche Läufe
 
-Eine öffentliche HTML-Prüfung der Workspace-Website prüft mit oder ohne Inhabernachweis bis zu 5.000 Seiten (ADR 0008). Das Formular schlägt 500 vor. Exporte und freigegebene Serien bleiben bei 25 Seiten, Rendering bei 10 Seiten. Die Warteschlange hält nie mehr Pfade als das Seitenlimit. Ohne gewählte Tiefe endet der Crawler 100 Klicks nach der Startseite. Er überspringt auch Pfade mit einem mehr als zweimal wiederholten Abschnitt, mit mehr als 24 Abschnitten oder mit einem gemeinsamen Muster aus mehreren Zahlen jenseits von max(50, Limit / 20) Varianten. Parameter bleiben ausgeschlossen. robots.txt bleibt verbindlich.
+Eine öffentliche HTML-Prüfung der Workspace-Website prüft mit oder ohne Inhabernachweis bis zu 5.000 Seiten (ADR 0008). Das Formular schlägt 500 vor. Exporte und freigegebene Serien bleiben bei 25 Seiten, Rendering bei 50 Seiten. Die Warteschlange hält nie mehr Pfade als das Seitenlimit. Ohne gewählte Tiefe endet der Crawler 100 Klicks nach der Startseite. Er überspringt auch Pfade mit einem mehr als zweimal wiederholten Abschnitt, mit mehr als 24 Abschnitten oder mit einem gemeinsamen Muster aus mehreren Zahlen jenseits von max(50, Limit / 20) Varianten. Parameter bleiben ausgeschlossen. robots.txt bleibt verbindlich.
 
 ### Durchsatz und Ausweichwege
 

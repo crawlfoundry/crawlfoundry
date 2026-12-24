@@ -1,6 +1,7 @@
 import { setTimeout as wait } from 'node:timers/promises'
 import type { PulledTask } from '@crawlfoundry/contracts/agents'
-import { infer, operations, Refused, settings, take } from './client.ts'
+import { infer, operations, Refused, settings, take, unreachable } from './client.ts'
+import { localLock } from './local-lock.ts'
 
 type Settings = NonNullable<ReturnType<typeof settings>>
 
@@ -60,7 +61,19 @@ function output(result: object) {
   process.stdout.write(JSON.stringify(result) + '\n')
 }
 
-async function run(stop: AbortSignal) {
+async function attempt(config: Settings, stop: AbortSignal, watch: boolean) {
+  const lock = config.slot ? await localLock('agent-slot', config.slot) : undefined
+  if (typeof lock === 'string') return { status: lock === 'busy' ? 'slot_busy' : 'slot_unavailable' }
+  try {
+    const { task, status } = await take(config, stop, watch)
+    // Keep the slot until the hand-back completes. Never hold it while polling.
+    return task ? await execute(config, task, stop) : { status }
+  } finally {
+    await lock?.[Symbol.asyncDispose]()
+  }
+}
+
+async function run(interrupt: AbortSignal) {
   const config = settings(process.env)
   if (!config) {
     output({ status: 'invalid_configuration' })
@@ -71,19 +84,26 @@ async function run(stop: AbortSignal) {
     output({ status: 'invalid_arguments' })
     return 2
   }
+  const hours = watch ? config.hours : 1
+  const stop = AbortSignal.any([interrupt, AbortSignal.timeout(hours * 3_600_000)])
   let completed = 0
   while (completed < config.runs && !stop.aborted) {
-    const result = await take(config, stop, watch)
-    if (result.task) {
-      const state = await execute(config, result.task, stop)
-      output(state)
+    // A long connection survives a restart or an outage of the server. A
+    // refusal, an ended key or a revoked key still ends the program.
+    const state = await attempt(config, stop, watch).catch((error: unknown) => {
+      if (stop.aborted) return { status: 'stopped' }
+      if (hours > 1 && unreachable(error)) return { status: 'unreachable' }
+      throw error
+    })
+    output(state)
+    if ('released' in state) {
       if (state.status !== 'ready' || !state.released) return 1
       completed++
     } else {
-      output({ status: result.status })
-      if (result.status !== 'empty') return 1
+      if (!['empty', 'unreachable'].includes(state.status) && !(watch && state.status === 'slot_busy'))
+        return 1
       if (!watch) break
-      await wait(30_000, undefined, { signal: stop })
+      await wait(30_000, undefined, { signal: stop }).catch(() => output({ status: 'stopped' }))
     }
   }
   return stop.aborted ? 1 : 0
@@ -92,8 +112,7 @@ async function run(stop: AbortSignal) {
 const controller = new AbortController()
 process.once('SIGINT', () => controller.abort())
 process.once('SIGTERM', () => controller.abort())
-const stop = AbortSignal.any([controller.signal, AbortSignal.timeout(3_600_000)])
-process.exitCode = await run(stop).catch(() => {
-  output({ status: stop.aborted ? 'stopped' : 'pickup_failed' })
+process.exitCode = await run(controller.signal).catch(() => {
+  output({ status: 'pickup_failed' })
   return 1
 })

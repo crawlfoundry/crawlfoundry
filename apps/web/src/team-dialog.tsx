@@ -1,42 +1,58 @@
 import { useRef, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import {
   OrganizationChange,
   type Member,
   type Permission,
   type OrganizationResult,
+  type Spending,
   type TeamView,
 } from '@crawlfoundry/contracts/organization'
-import { Button, Dialog, Field, Loading } from '@crawlfoundry/ui'
+import { Button, Dialog, Field, Icon, Loading } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
+import { orgApi } from './organization-api.ts'
 import { displayDate } from './context.ts'
 import { useExpired } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
-import {
-  assignable,
-  forScope,
-  memberPermission,
-  samePermission,
-  scopes,
-  transferable,
-} from './team-access.ts'
-import { Permissions, Role, area } from './team-permissions.tsx'
+import { assignable, forScope, memberPermission, samePermission, scopes } from './team-access.ts'
+import { Permissions, Rights, area, roleLabel } from './team-permissions.tsx'
+import { useAllowance } from './team-spending.tsx'
 
 export type Intent =
-  | { action: 'invite' | 'leave' }
+  | { action: 'invite'; email?: string }
+  | { action: 'leave' }
   | { action: 'renew' | 'revoke'; invitation: TeamView['invitations'][number] }
-  | { action: 'permissions' | 'remove' | 'transferOwner'; member: Member }
+  | { action: 'permissions'; member: Member }
+  | { action: 'remove' | 'transferOwner'; member: Member }
 type Page = OrganizationPage<TeamView>
 type Link = NonNullable<OrganizationResult['invitation']>
 
-function command(intent: Intent, email: string, permission: Permission): OrganizationChange {
+function command(
+  intent: Intent,
+  email: string,
+  permission: Permission,
+  spending: Spending | undefined,
+  mail: boolean,
+): OrganizationChange {
   const { action } = intent
   switch (action) {
     case 'invite':
-      return { action, email, permission }
+      return {
+        action,
+        email,
+        permission,
+        ...(spending ? { spending } : {}),
+        ...(mail ? { mail } : {}),
+      }
     case 'permissions':
       return { action, userId: intent.member.id, permission }
     case 'renew':
+      return {
+        action,
+        invitationId: intent.invitation.id,
+        ...(mail ? { mail } : {}),
+      }
     case 'revoke':
       return { action, invitationId: intent.invitation.id }
     case 'remove':
@@ -60,7 +76,7 @@ const hints = {
   renew: 'tmRenewHint',
   revoke: 'tmRevokeHint',
   transferOwner: 'tmTransferHint',
-  remove: 'tmRemoveHint',
+  remove: 'tmRemoveKeeps',
   leave: 'tmLeaveHint',
 } as const
 const success = {
@@ -70,6 +86,13 @@ const success = {
   revoke: 'tmRevoked',
   leave: 'tmLeft',
 } as const
+
+function titleOf(intent: Intent, t: Page['t']) {
+  if (intent.action === 'invite') return t('tmInvite')
+  if (intent.action === 'permissions') return t('tmAccess')
+  if (intent.action === 'remove') return t('tmRemoveFor', { name: intent.member.name })
+  return t(buttons[intent.action])
+}
 
 function InviteLink({
   page,
@@ -133,24 +156,86 @@ function InviteLink({
   )
 }
 
+// What happens to the person, the invitation or the organization, before the last click.
+function Consequence({
+  page,
+  intent,
+  email,
+  mailing,
+  confirm,
+  confirmation,
+  setConfirmation,
+}: {
+  page: Page
+  intent: Exclude<Intent, { action: 'invite' } | { action: 'permissions' }>
+  email: string
+  mailing: boolean
+  confirm: string | undefined
+  confirmation: string
+  setConfirmation: (value: string) => void
+}) {
+  const { t, view } = page
+  const org = view.organization.name
+  const { action } = intent
+  return (
+    <>
+      {action === 'remove' && (
+        <>
+          <strong>{t('tmRemoveEnds')}</strong>
+          <ul className="tm-ends">
+            {(['tmEndsAccess', 'tmEndsLinks', 'tmEndsSpending'] as const).map((item) => (
+              <li key={item}>
+                <Icon name="close" />
+                {t(item, { org })}
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+      <p>{t(action === 'renew' && mailing ? 'tmResendHint' : hints[action], { email, org })}</p>
+      {intent.action === 'renew' && (
+        <p className="tm-who">
+          <strong>{roleLabel(intent.invitation.permission, t)}</strong>
+          <span className="sub">{area(view, intent.invitation.permission, t, true)}</span>
+        </p>
+      )}
+      {confirm !== undefined && (
+        <Field
+          type="text"
+          label={t('tmConfirm', { value: confirm })}
+          autoComplete="off"
+          value={confirmation}
+          change={setConfirmation}
+        />
+      )}
+    </>
+  )
+}
+
 type Props = {
   page: Page
   intent: Intent
-  open: (intent: Intent) => void
   close: (message?: Label) => void
 }
 
-export function TeamDialog({ page, intent, open, close }: Props) {
+export function TeamDialog({ page, intent, close }: Props) {
   const { view, t, feed, generation, data } = page
   const { organization } = view
   const { action } = intent
+  const queries = useQueryClient()
   const [revision] = useState(organization.revision)
   const [permission, setPermission] = useState(() =>
     intent.action === 'permissions'
       ? memberPermission(intent.member)
       : forScope(scopes(view)[0] ?? 'site'),
   )
-  const [address, setAddress] = useState('')
+  const allowed = useAllowance(
+    page,
+    permission,
+    intent.action === 'permissions' ? intent.member : undefined,
+  )
+  const { spending } = allowed
+  const [address, setAddress] = useState(intent.action === 'invite' ? (intent.email ?? '') : '')
   const [confirmation, setConfirmation] = useState('')
   const [failure, setFailure] = useState<Label>()
   const [link, setLink] = useState<Link>()
@@ -166,28 +251,52 @@ export function TeamDialog({ page, intent, open, close }: Props) {
     if (!submitting.current) close()
   }
   if (link) return <InviteLink page={page} link={link} email={email} close={dismiss} />
-  const editing = action === 'invite' || action === 'permissions'
-  const title =
-    action === 'invite' ? t('tmInvite') : action === 'permissions' ? t('tmAccess') : t(buttons[action])
+  const editing = intent.action === 'invite' || intent.action === 'permissions'
+  // With a mail server the invitation goes out directly. The link alone stays possible.
+  const mailing = view.mail && (action === 'invite' || action === 'renew')
   const confirm = action === 'leave' ? organization.name : action === 'transferOwner' ? email : undefined
-  const changed =
+  const accessChanged =
     intent.action !== 'permissions' || !samePermission(memberPermission(intent.member), permission)
-  const candidate = OrganizationChange.safeParse(command(intent, email, permission))
+  const changed = accessChanged || allowed.changed
+  const candidate = OrganizationChange.safeParse(
+    command(intent, email, permission, spending ?? undefined, false),
+  )
   const stale = revision !== organization.revision
   const valid =
     changed &&
     candidate.success &&
+    spending !== null &&
     !stale &&
-    (!editing || assignable(view, permission)) &&
+    (!editing || !accessChanged || assignable(view, permission)) &&
     (confirm === undefined || confirmation === confirm)
 
-  function submit() {
+  // Access and allowance are two changes. The second one needs the state after
+  // the first, or it would be refused as outdated.
+  async function send(change: OrganizationChange) {
+    if (intent.action !== 'permissions' || !allowed.changed || !spending) return page.change(change)
+    const allow = { action: 'spending' as const, userId: intent.member.id, spending }
+    if (!accessChanged) return page.change(allow)
+    const api = orgApi(data.identity.session, organization)
+    try {
+      await api.change(allow)
+      const { organization: next } = await api.team(new AbortController().signal)
+      return await orgApi(data.identity.session, next).change(change)
+    } finally {
+      // Shows the new state before the dialog closes, also when only the first
+      // change worked.
+      feed.refresh()
+      await queries.invalidateQueries({
+        queryKey: ['directory', generation, organization.organizationId],
+      })
+    }
+  }
+
+  function submit(mail: boolean) {
     if (submitting.current || !valid || !candidate.success) return
     submitting.current = true
     setBusy(true)
     setFailure(undefined)
-    page
-      .change(candidate.data)
+    send(mail ? command(intent, email, permission, spending ?? undefined, true) : candidate.data)
       .then((result) => {
         if (
           feed.getSnapshot().generation !== generation ||
@@ -195,7 +304,8 @@ export function TeamDialog({ page, intent, open, close }: Props) {
         )
           return
         if (action === 'invite' || action === 'renew') {
-          if (result.invitation) setLink(result.invitation)
+          if (result.mailed) close('tmMailed')
+          else if (result.invitation) setLink(result.invitation)
           else setFailure('tmUnclear')
         } else close(success[action])
       })
@@ -208,6 +318,7 @@ export function TeamDialog({ page, intent, open, close }: Props) {
         if (error instanceof RequestError && error.code === 'conflict')
           setFailure(action === 'invite' ? 'tmConflict' : 'tmStale')
         else if (error instanceof RequestError && error.code === 'limit_reached') setFailure('tmLimit')
+        else if (error instanceof RequestError && error.code === 'rate_limited') setFailure('tmMailWait')
         else setFailure(uncertain ? 'tmUnclear' : errorLabel(error))
       })
       .finally(() => {
@@ -217,7 +328,7 @@ export function TeamDialog({ page, intent, open, close }: Props) {
   }
 
   return (
-    <Dialog title={title} close={dismiss} closeLabel={t('close')}>
+    <Dialog title={titleOf(intent, t)} close={dismiss} closeLabel={t('close')}>
       {stale ? (
         busy ? (
           <Loading label={t('loading')} />
@@ -229,67 +340,51 @@ export function TeamDialog({ page, intent, open, close }: Props) {
           className="tm-dialog stack"
           onSubmit={(event) => {
             event.preventDefault()
-            submit()
+            submit(mailing)
           }}
         >
           <div className="tm-scroll">
             <fieldset className="stack" disabled={busy}>
-              <strong>{organization.name}</strong>
-              {action === 'invite' && <p className="sub">{t('tmInviteHint')}</p>}
               {editing ? (
-                <>
-                  {action === 'invite' ? (
-                    <Field
-                      label={t('email')}
-                      type="email"
-                      name="email"
-                      autoComplete="off"
-                      value={address}
-                      change={setAddress}
-                    />
-                  ) : (
-                    <p>{email}</p>
-                  )}
-                  <Permissions value={permission} update={setPermission} t={t} view={view} />
-                  {action === 'permissions' && changed && <p className="sub">{t('tmChangeHint')}</p>}
-                </>
-              ) : (
-                <>
-                  <p>{t(hints[action], { email, org: organization.name })}</p>
-                  {intent.action === 'renew' && (
-                    <div className="stack compact">
-                      <Role access={intent.invitation.permission} t={t} />
-                      <span>{area(view, intent.invitation.permission, t, true)}</span>
-                    </div>
-                  )}
-                  {confirm !== undefined && (
-                    <Field
-                      type="text"
-                      label={t('tmConfirm', { value: confirm })}
-                      autoComplete="off"
-                      value={confirmation}
-                      change={setConfirmation}
-                    />
-                  )}
-                </>
-              )}
-              {intent.action === 'permissions' && (
-                <div className="tm-admin stack compact">
-                  {transferable(view, data.identity.subject, intent.member) ? (
-                    <Button onClick={() => open({ action: 'transferOwner', member: intent.member })}>
-                      {t('tmTransfer')}
-                    </Button>
-                  ) : (
-                    organization.role === 'owner' && <p className="sub">{t('tmTransferRule')}</p>
-                  )}
-                  <Button
-                    className="tm-remove"
-                    icon="trash"
-                    onClick={() => open({ action: 'remove', member: intent.member })}
-                  >
-                    {t('tmRemove')}
-                  </Button>
+                <div className="tm-access">
+                  <div className="stack">
+                    {action === 'invite' ? (
+                      <Field
+                        label={t('email')}
+                        type="email"
+                        name="email"
+                        autoComplete="off"
+                        value={address}
+                        change={setAddress}
+                      />
+                    ) : (
+                      <p className="tm-who">
+                        <strong>
+                          <bdi>{'member' in intent ? intent.member.name : email}</bdi>
+                        </strong>
+                        <span className="sub">
+                          <bdi>{email}</bdi>
+                        </span>
+                      </p>
+                    )}
+                    <Permissions value={permission} update={setPermission} t={t} view={view} />
+                    {allowed.field}
+                    {action === 'permissions' && accessChanged && (
+                      <p className="sub">{t('tmChangeHint')}</p>
+                    )}
+                  </div>
+                  <Rights access={permission} t={t} />
                 </div>
+              ) : (
+                <Consequence
+                  page={page}
+                  intent={intent}
+                  email={email}
+                  mailing={mailing}
+                  confirm={confirm}
+                  confirmation={confirmation}
+                  setConfirmation={setConfirmation}
+                />
               )}
             </fieldset>
           </div>
@@ -299,6 +394,16 @@ export function TeamDialog({ page, intent, open, close }: Props) {
             </p>
           )}
           <div className="actions end">
+            {mailing && (
+              <Button
+                variant="link"
+                className="tm-only-link"
+                disabled={!valid || busy}
+                onClick={() => submit(false)}
+              >
+                {t('tmOnlyLink')}
+              </Button>
+            )}
             <Button disabled={busy} onClick={dismiss}>
               {t('cancel')}
             </Button>
@@ -309,7 +414,7 @@ export function TeamDialog({ page, intent, open, close }: Props) {
               className={editing || action === 'renew' ? '' : 'tm-destructive'}
               icon={busy ? 'loading' : undefined}
             >
-              {t(buttons[action])}
+              {t(mailing ? (action === 'renew' ? 'tmResend' : 'tmSend') : buttons[action])}
             </Button>
           </div>
         </form>

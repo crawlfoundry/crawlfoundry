@@ -1,5 +1,5 @@
-# The DataForSEO account from the installation settings. Only this worker
-# opens the provider settings and reaches the supplier.
+# The DataForSEO account from the installation settings and keyword research.
+# Only this worker opens these provider settings and reaches the suppliers.
 services:
   market:
     image: ${CF_WORKER_IMAGE:?}
@@ -14,6 +14,7 @@ services:
     mem_limit: 384m
     environment:
       CF_TASK: market
+      CF_SUGGESTION_SOURCE: ${CF_SUGGESTION_SOURCE:-}
       CF_MARKET_MODE: installation
       CF_ORIGIN: ${CF_ORIGIN:?}
       CF_EPOCH: ${CF_EPOCH:?}
@@ -29,7 +30,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-    stop_grace_period: 30s
+    stop_grace_period: 75s
     logging:
       driver: local
       options: { max-size: '10m', max-file: '3' }

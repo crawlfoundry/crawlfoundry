@@ -15,11 +15,11 @@ import {
 import { providerSettings } from '@crawlfoundry/database'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
-import { disposablePostgres } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { setup } from '../setup.ts'
 
 await test('the provider upgrade keeps every workspace allowance until the operator sets a limit', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const { epoch, urls } = await pg.create()
   await migrate(urls.migrate, epoch, policy, { baseline: true })
   const f = await seed(urls.migrate, epoch)

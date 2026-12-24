@@ -41,6 +41,13 @@ export function metricInput(key: string, phrase: string, stats: unknown, measure
   } satisfies store.MetricInput
 }
 
+// Rows of one delivery with the most searched first, so that spelling names
+// the candidate its key belongs to.
+export function strongestFirst<T extends { stats: unknown }>(rows: readonly T[]) {
+  const volume = (row: T) => readingMetrics(row.stats)?.volume ?? -1
+  return [...rows].sort((a, b) => volume(b) - volume(a))
+}
+
 function toMetrics(row: store.CandidateRow): CandidateMetrics | null {
   if (row.measured_at === null) return null
   return {

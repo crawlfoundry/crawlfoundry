@@ -15,7 +15,8 @@ import { usePage } from './context.ts'
 import { useKeywordOrders, useOrderUpdates } from './keyword-orders.tsx'
 import { matches, quoteCounts } from './keyword-orders-review.tsx'
 import { SetupDialog, ToastLine, type Toast } from './keyword-discovery-buy.tsx'
-import { cost, euro, usd } from './order-money.tsx'
+import { cost, euro, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import type { Label } from './messages.ts'
 import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
 import type { Rankings } from './rankings-data.ts'
@@ -385,12 +386,14 @@ export function useMeasure(r: Rankings) {
       )}
       {setup && <SetupDialog close={() => setSetup(false)} />}
       {problem !== undefined && (
-        <Notice
-          alert
-          tone="red"
-          title={t(errorLabel(problem))}
-          action={<Button onClick={() => setProblem(undefined)}>{t('close')}</Button>}
-        />
+        <OwnLimit error={problem} close={() => setProblem(undefined)}>
+          <Notice
+            alert
+            tone="red"
+            title={t(errorLabel(problem))}
+            action={<Button onClick={() => setProblem(undefined)}>{t('close')}</Button>}
+          />
+        </OwnLimit>
       )}
       {toast && <ToastLine toast={toast} close={() => setToast(undefined)} />}
     </>
@@ -460,7 +463,14 @@ function MeasureDialog({
             {offer.operatorCost && <small className="sub">{t('rkOperatorCost')}</small>}
           </span>
         </div>
-        {reason && <p className="kd-short">{t('rkMeasureBlocked')}</p>}
+        {reason && (
+          <OwnLimit
+            needed={reason === 'balance' || reason === 'limit' ? (cents ?? undefined) : undefined}
+            available={offer.quotes[0]?.availability?.availableCents}
+          >
+            <p className="kd-short">{t('rkMeasureBlocked')}</p>
+          </OwnLimit>
+        )}
         {offer.uncertain && (
           <Notice tone="amber" title={t(offer.quotes.length === 1 ? 'koUncertain' : 'dvBuyUnclear')} />
         )}
@@ -498,6 +508,6 @@ function offerPrice(
 ) {
   if (!offer.operatorCost) return cost(offer.maximumCents, locale)
   if (offer.operatorCost.cents === null)
-    return t('rkAbout', { price: usd(offer.operatorCost.usd, locale) })
+    return t('rkAbout', { price: usdCeiling(offer.operatorCost.usd, locale) })
   return priceText({ cents: offer.operatorCost.cents, about: true }, locale, t)
 }

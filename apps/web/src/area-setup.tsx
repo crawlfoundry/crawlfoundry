@@ -36,7 +36,8 @@ import { usePage } from './context.ts'
 import { localTime } from './delimited.ts'
 import { useExpired } from './evidence.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
-import { euro, parseEurCents, usd } from './order-money.tsx'
+import { euro, parseEurCents, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import { intervals, utc } from './series-cadence.tsx'
 import { useSiteOptions } from './site-options.ts'
 import type { Locale, Translate } from './messages.ts'
@@ -206,16 +207,20 @@ function useAreaConsent(quote: AreaQuote | undefined) {
 }
 
 function QuoteSummary({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
-  const { t } = usePage()
+  const { t, linked } = usePage()
+  // The hold per run in euros, with the margin. The balance pays at most this.
+  const held = linked ? quote.availability?.budget?.maximumCents : undefined
   if (!quote.priced) {
     return <Notice tone="amber" title={t('arReasonRates')} description={t('arRatesMissing')} />
   }
   const perCheck =
-    quote.externalUsd !== null ? usd(quote.externalUsd, locale) : euro(quote.maximumCents ?? 0, locale)
+    quote.externalUsd !== null && held === undefined
+      ? usdCeiling(quote.externalUsd, locale)
+      : euro(held ?? quote.maximumCents ?? 0, locale)
   const totalAmount =
-    quote.totalExternalUsd !== null
-      ? usd(quote.totalExternalUsd, locale)
-      : euro(quote.totalCents ?? 0, locale)
+    quote.totalExternalUsd !== null && held === undefined
+      ? usdCeiling(quote.totalExternalUsd, locale)
+      : euro(held === undefined ? (quote.totalCents ?? 0) : held * quote.maximumRuns, locale)
   return (
     <div className="ko-price stack compact">
       {quote.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
@@ -229,6 +234,9 @@ function QuoteSummary({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
         </span>
         <strong className="ko-amount">{totalAmount}</strong>
       </div>
+      {quote.externalUsd !== null && (
+        <div className="sub">{t(held === undefined ? 'odRounding' : 'cnPaidBalance')}</div>
+      )}
       {quote.availability && quote.availability.availableCents !== null && (
         <div className="feature-row split">
           <span>{t('arBalance')}</span>
@@ -236,17 +244,26 @@ function QuoteSummary({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
         </div>
       )}
       {quote.reason && (
-        <Notice
-          alert
-          tone="amber"
-          title={t(
-            quote.reason === 'budget'
-              ? 'arReasonBudget'
-              : quote.reason === 'balance'
-                ? 'arReasonBalance'
-                : 'arReasonRates',
-          )}
-        />
+        <OwnLimit
+          needed={
+            quote.reason === 'rates'
+              ? undefined
+              : (quote.availability?.budget?.maximumCents ?? quote.maximumCents ?? undefined)
+          }
+          available={quote.availability?.availableCents}
+        >
+          <Notice
+            alert
+            tone="amber"
+            title={t(
+              quote.reason === 'budget'
+                ? 'arReasonBudget'
+                : quote.reason === 'balance'
+                  ? 'arReasonBalance'
+                  : 'arReasonRates',
+            )}
+          />
+        </OwnLimit>
       )}
       {quote.simulated && <span className="sub">{t('koSimulation')}</span>}
     </div>

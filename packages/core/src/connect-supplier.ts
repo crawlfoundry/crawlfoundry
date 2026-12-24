@@ -1,17 +1,17 @@
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import type { connect } from '@crawlfoundry/database'
-import { digest } from './digest.ts'
+import { binding, exposure, metadata, settledStatus } from './connect-invoice.ts'
 import { findReceipts } from './providers/dataforseo-lookup.ts'
 import { products } from './providers/dataforseo-products.ts'
 import { Keyword } from '@crawlfoundry/contracts/keywords'
 import { Values, type MetricsRequest } from '@crawlfoundry/contracts/connect'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { basis } from './keyword-quote.ts'
-import { usdCostCents } from './pricing.ts'
 import { prepareKeywordData } from './providers/keyword-data.ts'
 import { recoverKeywords } from './providers/dataforseo-keywords.ts'
 import type { connectMetricsAccount } from './providers/dataforseo-client.ts'
+import { untilStop } from './purchase-stop.ts'
 
 // The supplier receives a distinct Cloud operation ID. Neither local row IDs,
 // the local organization nor the payer are part of the outbound payload.
@@ -42,41 +42,28 @@ function purchase(sale: string, call: MetricsRequest) {
   })
 }
 
-const metadata = z.object({
-  keywords: z.array(z.string()).min(1).max(100),
-  location_code: z.int(),
-  language_code: z.string(),
-  include_clickstream_data: z.literal(false),
-})
-function binding(raw: unknown, rates: RateCard) {
-  return digest(JSON.stringify([rates.eurPerUsd, metadata.parse(raw)]))
-}
-function exposure(costUsd: string, rates: RateCard) {
-  try {
-    return usdCostCents(costUsd, rates.eurPerUsd)
-  } catch {
-    return 2147483647
-  }
-}
-
 export async function reviewInvoice(
   account: ReturnType<typeof connectMetricsAccount>,
   rates: RateCard,
   pending: connect.Pending,
+  authorized: () => Promise<boolean>,
 ) {
-  const read = account.review(() => Promise.resolve(rates.validUntil > Date.now()))
+  const read = account.review(async () => (await authorized()) && rates.validUntil > Date.now())
   const receipts = await findReceipts(read, products.metrics.path, [pending.tag], pending.sentAt)
   const proof = receipts?.[0]
+  // For a legacy grant the current candidate rate is usable only if the
+  // original dispatch digest confirms it together with the supplier metadata.
+  const original = { eurPerUsd: pending.eurPerUsd ?? rates.eurPerUsd }
   if (
     !proof ||
-    !['20000', '40102', '40106'].includes(proof.status) ||
+    !settledStatus.safeParse(proof.status).success ||
     !metadata.safeParse(proof.metadata).success ||
-    binding(proof.metadata, rates) !== pending.metadata
+    binding(proof.metadata, original) !== pending.metadata
   )
     return null
   return {
     costUsd: proof.costUsd,
-    actualCents: exposure(proof.costUsd, rates),
+    actualCents: exposure(proof.costUsd, original),
     supplierTask: proof.id,
     supplierTag: pending.tag,
     chargedCents: 0,
@@ -92,10 +79,12 @@ export async function connectInvoice(
   maximumUsd: string,
   authorized: () => Promise<boolean>,
   mark: (tag: string, metadata: string, charges: number[]) => Promise<boolean>,
+  stop: AbortSignal,
 ) {
   const request = purchase(sale, call)
-  const submit = await account.prepare(maximumUsd, authorized)
-  if (typeof submit !== 'function') return { costUsd: '0', delivered: 0 }
+  // A stopping hub releases the order as long as only the free check is running.
+  const submit = await untilStop(account.prepare(maximumUsd, authorized), stop, 'busy' as const)
+  if (typeof submit !== 'function' || stop.aborted) return { costUsd: '0', delivered: 0 }
   const sentAt = Date.now()
   const tag = request.tags[0]?.tag
   if (!tag) return null

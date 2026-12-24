@@ -3,6 +3,8 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
+  BrandQuery,
+  KnownBrand,
   AnalysisPrices,
   AnalysisQuery,
   CompetitorAnalysis,
@@ -52,6 +54,22 @@ export function competitorRoutes(
             c,
             CompetitorPool,
             await service.list(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // A brand name already known for a domain, or null. Free.
+      .post(
+        '/brand',
+        validator('json', (raw) => input(BrandQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            KnownBrand,
+            await service.brand(
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),

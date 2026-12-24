@@ -1,0 +1,33 @@
+# Only for the test: a lab instead of Crawl Foundry and the provider.
+x-lab: &lab
+  image: node@sha256:152aceace5c03e2597988763165ee33e3fd3633636db0fc983cd2e126b02cfde
+  networks: [outside]
+  init: true
+services:
+  bridge:
+    environment:
+      {
+        CF_COMPUTER_TEST_HOST: lab,
+        CF_BEAT_SECONDS: '1',
+        CF_LOST_SECONDS: '4',
+        CF_CATALOG: /test/catalog.json,
+      }
+    volumes: ['${CF_TEST_STORE}:/test:ro']
+  agent:
+    environment: { CF_CATALOG: /test/catalog.json }
+    volumes: ['${CF_TEST_STORE}:/test:ro']
+  start:
+    environment: { CF_CATALOG: /test/catalog.json }
+    volumes: ['${CF_TEST_STORE}:/test:ro']
+  lab:
+    <<: *lab
+    command: [node, /lab.mjs, lab]
+    networks: { outside: { aliases: [provider.test] } }
+    ports: ['127.0.0.1::8080']
+    volumes: ['${CF_TEST_LAB}:/lab.mjs:ro', '${CF_TEST_STORE}:/store:ro']
+  attacker:
+    <<: *lab
+    command: [node, /lab.mjs, attacker]
+    networks: { outside: { aliases: [attacker.test] } }
+    ports: ['127.0.0.1::8080']
+    volumes: ['${CF_TEST_LAB}:/lab.mjs:ro']

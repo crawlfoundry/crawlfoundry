@@ -113,7 +113,7 @@ await test('keyword writes, consent and withdrawal remain scoped during database
   const [target] = refreshed.ids
   assert.ok(target)
   await suite.test(
-    'a withdrawal and reactivation while a read is stalled invalidate the snapshot',
+    'a withdrawal while a read is stalled ends it, and a reactivation makes it start over',
     async () => {
       await lock.query('BEGIN')
       try {
@@ -121,9 +121,20 @@ await test('keyword writes, consent and withdrawal remain scoped during database
         const pending = keyword(t.app, editor, a, target)
         await blocked()
         await toggle(false, 2)
-        await toggle(true, 3)
         await lock.query('COMMIT')
-        await assert.rejects(pending, { code: 'conflict' })
+        await assert.rejects(pending, { code: 'forbidden' })
+        await toggle(true, 3)
+
+        await lock.query('BEGIN')
+        await lock.query('LOCK TABLE data.keyword_reading IN ACCESS EXCLUSIVE MODE')
+        const repeated = keyword(t.app, editor, a, target)
+        await blocked()
+        await toggle(false, 4)
+        await toggle(true, 5)
+        await lock.query("UPDATE data.keyword SET topic='Afterwards' WHERE id=$1", [target])
+        await lock.query('COMMIT')
+        // The stalled snapshot does not know the new topic, so it was not returned.
+        assert.equal((await repeated).entry.topic, 'Afterwards')
       } finally {
         await lock.query('ROLLBACK')
       }

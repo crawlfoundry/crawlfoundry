@@ -9,7 +9,15 @@ import {
 } from './dashboard-metrics.tsx'
 import type { PeriodStatus } from './dashboard-periods.tsx'
 import type { Source } from './dashboard-data.ts'
-import { difference, jobFields, line, measurement, metric, type SiteRow } from './customers-data.ts'
+import {
+  difference,
+  jobFields,
+  line,
+  measurement,
+  metric,
+  type SiteRow,
+  type Website,
+} from './customers-data.ts'
 import type { OrganizationPage } from './organization-context.ts'
 
 export type Board = {
@@ -18,6 +26,8 @@ export type Board = {
   visits: boolean
   // Background loads of the chosen period, per source.
   loads?: ((source: Source) => PeriodStatus) | undefined
+  // Moves a website to another client. Absent without the right to do so.
+  assign?: (website: Website) => void
 }
 // The same columns on every step: visitors, visits and the rest.
 export function fields(source: Source) {
@@ -158,7 +168,14 @@ export function MetricTabs({
                   <span key={index}>
                     <span className="sub">{t(heading(key, index))}</span>
                     <strong>{number(board, key, index, values(key)[index] ?? null, limited)}</strong>
-                    <Delta board={board} index={index} value={info?.changes[index] ?? null} />
+                    {info && info.changes[index] == null && board.loads?.(key).loading ? (
+                      // Keep the line of the change while it loads, or the head grows.
+                      <span className="db-delta equal" aria-hidden="true">
+                        {'\u00a0'}
+                      </span>
+                    ) : (
+                      <Delta board={board} index={index} value={info?.changes[index] ?? null} />
+                    )}
                     {key === 'a' && index === 0 && !!jobs[1] && (
                       <small className="cu-attention">
                         {t('cuAttention')} · {number(board, key, 1, jobs[1], limited)}

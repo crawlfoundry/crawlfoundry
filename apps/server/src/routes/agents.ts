@@ -6,19 +6,40 @@ import { OrganizationId, type Problem } from '@crawlfoundry/contracts/access'
 import {
   AgentEnvironment,
   AgentId,
+  AgentReadiness,
+  AgentSchedule,
   AgentsView,
   ConfigureAgent,
   RemoveAgent,
+  SetAgentSchedule,
+  SetAgentSource,
   SetEnvironment,
 } from '@crawlfoundry/contracts/agents'
+import { computerOptions } from '@crawlfoundry/core/computers'
 import type { ProviderHub } from '@crawlfoundry/core/provider-settings'
+import {
+  AgentModelsControl,
+  AgentModelsView,
+  SetModelRules,
+  SetModelSelection,
+} from '@crawlfoundry/contracts/agent-model-catalog'
 import { Fault } from '@crawlfoundry/core'
+import {
+  agentModelsControl,
+  agentModelsView,
+  setAgentModels,
+  setModelRules,
+} from '@crawlfoundry/core/agent-model-catalog-service'
 import {
   AgentResult,
   AgentState,
+  agentReadiness,
+  agentSchedule,
   agentsView,
   configureAgent,
   removeAgent,
+  setAgentSchedule,
+  setAgentSource,
   setAgentState,
   setEnvironment,
 } from '@crawlfoundry/core/agents'
@@ -90,6 +111,108 @@ export function agentRoutes({ db, actor }: Services, hub: ProviderHub) {
           await agentsView(db, await session(c.req.raw), org(c.req.param('organizationId')), hub),
           200,
         ),
+      )
+      // Where the inference comes from, where agents work, what is missing.
+      .get('/organizations/:organizationId/agents/readiness', async (c) =>
+        respond(
+          c,
+          AgentReadiness,
+          await agentReadiness(
+            db,
+            await session(c.req.raw),
+            org(c.req.param('organizationId')),
+            computerOptions(process.env).subscription,
+          ),
+          200,
+        ),
+      )
+      .put(
+        '/organizations/:organizationId/agents/source',
+        validator('json', (raw) => input(SetAgentSource, raw)),
+        async (c) =>
+          respond(
+            c,
+            AgentReadiness,
+            await setAgentSource(
+              db,
+              await session(c.req.raw),
+              org(c.req.param('organizationId')),
+              c.req.valid('json'),
+              computerOptions(process.env).subscription,
+            ),
+            200,
+          ),
+      )
+      // The model list with prices and the selection. 404 without a list or account.
+      .get('/organizations/:organizationId/agent-models', async (c) =>
+        respond(
+          c,
+          AgentModelsView,
+          await agentModelsView(db, await session(c.req.raw), org(c.req.param('organizationId')), hub),
+          200,
+        ),
+      )
+      .put(
+        '/organizations/:organizationId/agent-models',
+        validator('json', (raw) => input(SetModelSelection, raw)),
+        async (c) =>
+          respond(
+            c,
+            AgentModelsView,
+            await setAgentModels(
+              db,
+              await session(c.req.raw),
+              org(c.req.param('organizationId')),
+              hub,
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // The operator of the installation blocks models and sets a ceiling.
+      .get('/operator/agent-models', async (c) =>
+        respond(
+          c,
+          AgentModelsControl,
+          await agentModelsControl(db, await session(c.req.raw, false), hub),
+          200,
+        ),
+      )
+      .put(
+        '/operator/agent-models',
+        validator('json', (raw) => input(SetModelRules, raw)),
+        async (c) =>
+          respond(
+            c,
+            AgentModelsControl,
+            await setModelRules(db, await session(c.req.raw, false), hub, c.req.valid('json')),
+            200,
+          ),
+      )
+      // Whether agents start on their own, when, and what stands in the way.
+      .get('/organizations/:organizationId/agents/schedule', async (c) =>
+        respond(
+          c,
+          AgentSchedule,
+          await agentSchedule(db, await session(c.req.raw), org(c.req.param('organizationId'))),
+          200,
+        ),
+      )
+      .put(
+        '/organizations/:organizationId/agents/schedule',
+        validator('json', (raw) => input(SetAgentSchedule, raw)),
+        async (c) =>
+          respond(
+            c,
+            AgentSchedule,
+            await setAgentSchedule(
+              db,
+              await session(c.req.raw),
+              org(c.req.param('organizationId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
       )
       // Creates an agent. Owners, admins and managers only.
       .post(

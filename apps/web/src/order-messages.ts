@@ -5,8 +5,26 @@ export const orderMessages = {
   odDomain: ['Domain-Daten', 'Domain data'],
   odLinks: ['Linkdaten', 'Link data'],
   odQuery: ['KI-Abfrage', 'AI request'],
+  odBrief: ['Text über die Firma', 'Text about the company'],
+  odBriefSource: ['Gelesen', 'Read'],
+  odBriefLittle: [
+    'Der Abruf ist bezahlt, hat aber zu wenig über die Firma ergeben.',
+    'The request is paid, but it found too little about the company.',
+  ],
+  odBriefOpen: [
+    'Der Anbieter hat keinen Betrag bestätigt. Bis dahin zählt der Höchstpreis.',
+    'The provider confirmed no amount. Until then the highest price counts.',
+  ],
+  odBundleDomain: ['Domain-Übersicht', 'Domain overview'],
+  odBundleLinks: ['Backlinks', 'Backlinks'],
+  odBundleCompetitors: ['Wettbewerbsanalyse', 'Competitor analysis'],
+  odBundleMissing: ['Fehlende Berichte', 'Missing reports'],
+  odBundleDone: ['{done} von {total} Berichten geliefert', '{done} of {total} reports delivered'],
+  odBundleReports: ['Berichte', 'Reports'],
+  odBundleSpent: ['{amount} berechnet', '{amount} charged'],
   odManual: ['Manuell', 'Manual'],
   odSchedule: ['Zeitplan', 'Schedule'],
+  odAutomatic: ['Automatisch', 'Automatic'],
   odReceipt: ['Auftragsbeleg', 'Job receipt'],
   odCopy: ['ID kopieren', 'Copy ID'],
   odCreated: ['Beauftragt', 'Requested'],
@@ -18,6 +36,10 @@ export const orderMessages = {
   odPlatform: ['Bei Crawl Foundry abgerechnet', 'Charged by Crawl Foundry'],
   odBilling: ['Abrechnung', 'Billing'],
   odEstimate: ['Schätzung', 'Estimate'],
+  odRounding: [
+    'Summen in USD sind auf volle Cent aufgerundet.',
+    'USD totals are rounded up to the next cent.',
+  ],
   odLimit: ['Max. {price}', 'Up to {price}'],
   odExternal: ['Anbieterbetrag', 'Provider charge'],
   odDirect: ['Direktabrechnung', 'Direct billing'],
@@ -26,6 +48,10 @@ export const orderMessages = {
   odBudgetNote: [
     'Der hinterlegte Wechselkurs bestimmt den Budgetverbrauch in Euro. Dein Guthaben bleibt unverändert.',
     'The configured exchange rate determines your budget usage in euros. Your balance stays unchanged.',
+  ],
+  odAnswerKept: [
+    'Der Anbieter hat geliefert und berechnet, wir konnten die Antwort noch nicht lesen. Sie bleibt 30 Tage gespeichert und wird nach dem nächsten Update kostenlos erneut gelesen.',
+    'The provider delivered and charged, but we could not read the answer yet. It is kept for 30 days and read again for free after the next update.',
   ],
   odChargedWithoutData: [
     'Der Anbieter hat den Abruf berechnet. Die Daten konnten nicht übernommen werden.',

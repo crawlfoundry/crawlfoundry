@@ -24,6 +24,7 @@ services:
     mem_limit: 384m
     environment:
       CF_TASK: market
+      CF_SUGGESTION_SOURCE: ${CF_SUGGESTION_SOURCE:-}
       CF_CONNECT_PROFILE: ${CF_CONNECT_PROFILE:?}
       CF_ORIGIN: ${CF_ORIGIN:?}
       CF_EPOCH: ${CF_EPOCH:?}

@@ -62,7 +62,7 @@ export function SourcesCard({
       ) : !prices.data ? (
         <Loading label={t('loading')} />
       ) : !fetch.sources.length ? (
-        <p className="sub">{t('b2NoOffer')}</p>
+        <p className="sub">{fetch.reason ?? t('b2NoOffer')}</p>
       ) : (
         <>
           <ul className="bl2-source-list">

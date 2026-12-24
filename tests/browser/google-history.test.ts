@@ -45,7 +45,6 @@ await test('a chosen period loads its Google report once, a query trend only on 
   })
   const prior = google.calls.length
   await page.goto(report)
-  await page.reload()
   await visible('rosen pflegen')
   const period = periodPicker(page)
   const figure = () =>

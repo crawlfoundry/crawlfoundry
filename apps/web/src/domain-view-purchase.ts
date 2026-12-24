@@ -1,6 +1,11 @@
 import { isLinkModule } from '@crawlfoundry/contracts/domain-profile'
 import type { QuoteMarket } from '@crawlfoundry/contracts/market-library'
-import type { ConfirmMarket, MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
+import type {
+  ConfirmMarket,
+  MarketOrder,
+  MarketQuote,
+  OrderBundle,
+} from '@crawlfoundry/contracts/market-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import { RequestError } from './api-response.ts'
 import type { Line, Shared } from './domain-view-model.ts'
@@ -69,12 +74,16 @@ export function reviewOffers(offers: Offer[]) {
   }
 }
 
+// One click is one entry in the order list, however many reports it orders.
+export const newBundle = (kind: OrderBundle['kind']): OrderBundle => ({ id: crypto.randomUUID(), kind })
+
 // Only send the exact quote IDs shown in the dialog. After a lost reply the
 // order may already be accepted, so stop and let the person check the order.
 export async function buyReviewed(
   review: ReturnType<typeof reviewOffers>,
   active: () => boolean,
   buy: (consent: ConfirmMarket, request: QuoteMarket) => Promise<MarketOrder>,
+  bundle: OrderBundle,
 ) {
   if (review.invalid) return 'changed'
   if (review.short) return 'budget'
@@ -91,6 +100,7 @@ export async function buyReviewed(
       priceVersion: quote.priceVersion,
       maximumCents: quote.maximumCents,
       confirmed: true,
+      bundle,
       ...(quote.pricing && { externalUsd: quote.pricing.externalUsd }),
     }
     if (!unchanged()) return 'changed'
@@ -109,6 +119,8 @@ export async function buyReviewed(
     } catch (error) {
       if (error instanceof RequestError) {
         if (error.code === 'limit_reached') return 'budget'
+        // The person's own allowance, not a budget of the organization.
+        if (error.code === 'spending_limit') return 'spending'
         if (error.code === 'conflict') return 'changed'
         if (['unauthorized', 'forbidden', 'not_found'].includes(error.code)) throw error
       }
@@ -124,17 +136,23 @@ export async function buyTracked(
   review: ReturnType<typeof reviewOffers>,
   active: () => boolean,
   buy: (consent: ConfirmMarket, quietCents?: number) => Promise<MarketOrder>,
+  kind: OrderBundle['kind'],
   quiet?: QuietPurchase,
 ) {
   const running = new Set(review.offers.filter((o) => o.quote.pending).map((o) => o.quote.id))
   let attempted: string | undefined
-  const outcome = await buyReviewed(review, active, async (consent) => {
-    attempted = consent.id
-    if (quiet && !quiet.allowed()) throw new RequestError('conflict')
-    const result = await buy(consent, quiet?.cents)
-    if (result.state !== 'failed' && result.state !== 'cancelled') running.add(consent.id)
-    return result
-  })
+  const outcome = await buyReviewed(
+    review,
+    active,
+    async (consent) => {
+      attempted = consent.id
+      if (quiet && !quiet.allowed()) throw new RequestError('conflict')
+      const result = await buy(consent, quiet?.cents)
+      if (result.state !== 'failed' && result.state !== 'cancelled') running.add(consent.id)
+      return result
+    },
+    newBundle(kind),
+  )
   if (outcome === 'unclear' && attempted) running.add(attempted)
   // Only a refused direct confirmation can be reviewed. A changed scope,
   // expired selection or lost receipt must never trigger another purchase.

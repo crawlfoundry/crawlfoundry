@@ -2,6 +2,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { Window } from '@crawlfoundry/contracts/analytics'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import type { DocumentInfo } from '@crawlfoundry/contracts/documents'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import {
   dashboardStart,
@@ -42,7 +43,7 @@ export function referringDomainsByPage(inventories: readonly LinkInventory[], do
   const referrers = new Map<string, Set<string>>()
   const targetDomain = domain.toLowerCase()
   for (const list of inventories) {
-    if (list.domain.toLowerCase() !== targetDomain) continue
+    if (marketDomain(list.domain.toLowerCase()) !== targetDomain) continue
     for (const row of linksFor(list, { host: list.domain, path: '' })) {
       if (row.lost) continue
       const key = normalizeGapUrl(row.to, targetDomain)

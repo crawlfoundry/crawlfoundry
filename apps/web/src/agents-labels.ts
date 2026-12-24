@@ -2,6 +2,7 @@ import type {
   AgentRole,
   AgentType,
   ChosenBy,
+  Environment,
   ModelProvider,
   OriginKind,
   Pace,
@@ -75,6 +76,12 @@ export const paceLabel = {
   every_2_days: 'agEvery2Days',
   weekly: 'agWeekly',
 } as const satisfies Record<Pace, Label>
+
+export const environmentLabel = {
+  crawlfoundry: ['agEnvCloud', 'agEnvCloudHint', 'globe'],
+  own_computer: ['agEnvComputer', 'agEnvComputerHint', 'monitor'],
+  own_server: ['agEnvServer', 'agEnvServerHint', 'plug'],
+} as const satisfies Record<Environment, [Label, Label, 'globe' | 'monitor' | 'plug']>
 
 export const providerLabel = {
   crawlfoundry: 'agOurAgent',

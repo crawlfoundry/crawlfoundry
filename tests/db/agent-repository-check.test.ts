@@ -49,6 +49,15 @@ async function connect({ app, owner, org, a }: Fixture) {
   await app.write(owner, async (tx) => {
     const [scope] = await listScopes(tx, a)
     await bind(tx, scope!, 'start')
+    const { installationId, repositoryId, owner: account, repo, baseBranch } = connection
+    const projects = [{ repositoryId, owner: account, repo, baseBranch }]
+    await repository.confirmAccount(tx, scope!, {
+      installationId,
+      account,
+      kind: null,
+      all: false,
+      projects,
+    })
     assert.deepEqual((await repository.change(tx, scope!, 0, connection))?.connection, connection)
   })
   return connection

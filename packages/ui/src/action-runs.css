@@ -356,7 +356,6 @@
   }
   .ac-plan .segment .btn.ghost {
     flex: 1 0 auto;
-    min-height: 36px;
   }
   .ac-board {
     grid-template-columns: minmax(0, 1fr);

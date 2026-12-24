@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import {
   KeywordId,
@@ -11,7 +11,7 @@ import {
   type ImportKeywords,
   type Result,
 } from '@crawlfoundry/contracts/keywords'
-import { keywords as k, readings as r } from './schema.ts'
+import { keywords as k } from './schema.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -76,21 +76,35 @@ export async function existing(tx: Tx, s: Scope, market: Market, phrases: string
     )
   return z.array(Keyword).parse(rows)
 }
+// Saves new keywords in one statement and returns their ids in the order of the entries.
 export async function add(
   tx: Tx,
   s: Scope,
   request: ImportKeywords,
-  entry: ImportKeywords['entries'][number],
+  entries: ImportKeywords['entries'],
   now: number,
 ) {
+  if (!entries.length) return []
   const { market, language, engine, device, location, source, tracked, list, status, tags } = request
+  const phrases = entries.map((entry) => entry.phrase)
+  const normalized = phrases.map(normalize)
+  const topics = entries.map((entry) => entry.topic)
   // Keep id and version server-generated. Drizzle's multi-column insert
   // would explicitly name these protected columns even for DEFAULT.
   const result =
     await tx.execute(sql`INSERT INTO data.keyword(workspace_id,phrase,normalized,topic,market,language,device,engine,location,source,tracked,lists,status,tags,created_at,updated_at,adopted_at)
-  VALUES(${s.site},${entry.phrase},${normalize(entry.phrase)},${entry.topic},${market},${language},${device},${engine},${location ?? ''},${source},${tracked},
-  ${list ? sql`ARRAY[${list}]::text[]` : sql`'{}'::text[]`},${status ?? 'backlog'},${sql.param(tags ?? [])}::text[],${now},${now},${now}) RETURNING id`)
-  return KeywordId.parse(result.rows[0]?.id)
+  SELECT ${s.site}::uuid,v.phrase,v.normalized,v.topic,${market}::text,${language}::text,${device}::text,${engine}::text,${location ?? ''}::text,${source}::text,${tracked}::boolean,
+    ${list ? sql`ARRAY[${list}]::text[]` : sql`'{}'::text[]`},${status ?? 'backlog'}::text,${sql.param(tags ?? [])}::text[],${now}::bigint,${now}::bigint,${now}::bigint
+  FROM unnest(${sql.param(phrases)}::text[],${sql.param(normalized)}::text[],${sql.param(topics)}::text[])
+    WITH ORDINALITY AS v(phrase,normalized,topic,n)
+  ORDER BY v.n RETURNING id,normalized`)
+  const ids = new Map(
+    z
+      .array(z.object({ id: KeywordId, normalized: z.string() }))
+      .parse(result.rows)
+      .map((row) => [row.normalized, row.id]),
+  )
+  return normalized.map((key) => KeywordId.parse(ids.get(key)))
 }
 
 export async function replace(tx: Tx, s: Scope, entry: Keyword, now: number) {
@@ -108,8 +122,14 @@ export async function replace(tx: Tx, s: Scope, entry: Keyword, now: number) {
     RETURNING id`)
   return rows.rows.length === 1
 }
+// The connection may still hold plans from a change of one row or from when the
+// tables were almost empty. Triggers and foreign keys would then compare every row
+// with every other one or read the whole website for each of them.
+const replan = (tx: Tx) => tx.execute(sql`DISCARD PLANS`)
+// Returns the saved ids. An entry changed in the meantime is missing there.
 export async function replaceBatch(tx: Tx, s: Scope, entries: Keyword[], now: number) {
-  let updated = 0
+  const saved = new Set<KeywordId>()
+  if (entries.length > 1) await replan(tx)
   for (let i = 0; i < entries.length; i += 500) {
     const chunk = entries.slice(i, i + 500).map((entry) => ({
       id: entry.id,
@@ -136,10 +156,9 @@ export async function replaceBatch(tx: Tx, s: Scope, entries: Keyword[], now: nu
         AS v(id uuid,version integer,lists jsonb,tracked boolean,topic text,target_page text,priority text,status text,tags jsonb)
       WHERE k.workspace_id=${s.site} AND k.id=v.id AND k.version=v.version
       RETURNING k.id`)
-    if (res.rows.length !== chunk.length) return -1
-    updated += res.rows.length
+    for (const row of res.rows) saved.add(KeywordId.parse(row.id))
   }
-  return updated
+  return saved
 }
 export async function remove(tx: Tx, s: Scope, ids: KeywordId[]) {
   if (ids.length === 0) return false
@@ -153,40 +172,63 @@ export async function remove(tx: Tx, s: Scope, ids: KeywordId[]) {
   return true
 }
 
+const Checked = z.object({
+  n: z.int(),
+  round: z.coerce.number().int(),
+  same: z.boolean().nullable(),
+  full: z.boolean(),
+})
+// Stores at most one reading per keyword and answers in the order of the entries.
 export async function record(
   tx: Tx,
   s: Scope,
-  id: KeywordId,
-  reading: ReadingInput,
-  best: Result | undefined,
+  entries: { id: KeywordId; phrase: string; reading: ReadingInput; best?: Result | undefined }[],
 ) {
-  const { kind, source, observedAt, value } = reading
-  const where = and(eq(r.workspaceId, s.site), eq(r.keywordId, id), eq(r.kind, kind), eq(r.profile, ''))
-  const [previous] = await tx
-    .select({ same: sql<boolean>`${r.source}=${source} and ${r.value}=${JSON.stringify(value)}::jsonb` })
-    .from(r)
-    .where(and(where, eq(r.observedAt, observedAt)))
-  if (previous) return previous.same ? 'same' : 'conflict'
-  const limit = kind === 'metrics' ? 24 : 365
-  const [boundary] = await tx
-    .select({ at: r.observedAt })
-    .from(r)
-    .where(where)
-    .orderBy(desc(r.observedAt))
-    .offset(limit - 1)
-    .limit(1)
-  if (boundary && boundary.at > observedAt) return 'conflict'
-  await tx.insert(r).values({
-    workspaceId: s.site,
-    keywordId: id,
-    kind,
-    source,
-    observedAt,
-    value,
+  if (!entries.length) return []
+  const input = entries.map(({ id, phrase, reading, best }, n) => ({
+    n,
+    id,
+    key: normalize(phrase),
+    kind: reading.kind,
+    source: reading.source,
+    at: reading.observedAt,
+    value: reading.value,
     depth: reading.kind === 'serp' ? reading.value.depth : null,
     position: best?.organic ?? null,
     absolute: best?.absolute ?? null,
     landing: best?.url ?? null,
+  }))
+  const values = (rows: typeof input) => sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
+    AS v(n integer,id uuid,key text,kind text,source text,at bigint,value jsonb,depth integer,position integer,absolute integer,landing text)`
+  // full: the history is complete and starts after this reading. LIMIT keeps every
+  // lookup on its own index entry, also while a new table has no statistics.
+  const checked = z.array(Checked).parse(
+    (
+      await tx.execute(sql`SELECT v.n,p.same,coalesce(b.at>v.at,false) AS full,
+      row_number() OVER (PARTITION BY data.rank_fold(v.key) ORDER BY v.n) AS round
+    FROM ${values(input)}
+    LEFT JOIN LATERAL (SELECT r.source=v.source AND r.value=v.value AS same FROM data.keyword_reading r
+      WHERE r.workspace_id=${s.site} AND r.keyword_id=v.id AND r.kind=v.kind AND r.profile='' AND r.observed_at=v.at LIMIT 1) p ON true
+    LEFT JOIN LATERAL (SELECT r.observed_at AS at FROM data.keyword_reading r
+      WHERE r.workspace_id=${s.site} AND r.keyword_id=v.id AND r.kind=v.kind AND r.profile=''
+      ORDER BY r.observed_at DESC OFFSET CASE WHEN v.kind='metrics' THEN 23 ELSE 364 END LIMIT 1) b ON true
+    ORDER BY v.n`)
+    ).rows,
+  )
+  const results = checked.map(({ same, full }) => {
+    if (same === null) return full ? 'conflict' : 'stored'
+    return same ? 'same' : 'conflict'
   })
-  return 'stored'
+  if (results.includes('stored')) await replan(tx)
+  // Spellings with one research key go one after another: the trigger that marks
+  // copies of purchased metrics must not take the other spelling as their proof.
+  const last = Math.max(...checked.map(({ round }) => round))
+  for (let round = 1; round <= last; round++) {
+    const rows = input.filter(({ n }) => results[n] === 'stored' && checked[n]?.round === round)
+    if (!rows.length) continue
+    await tx.execute(sql`INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value,depth,position,absolute,landing)
+      SELECT ${s.site}::uuid,v.id,v.kind,v.source,v.at,v.value,v.depth,v.position,v.absolute,v.landing
+      FROM ${values(rows)} ORDER BY v.n`)
+  }
+  return results
 }

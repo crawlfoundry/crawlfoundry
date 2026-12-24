@@ -1,4 +1,11 @@
 export { orderWindow } from './orders.ts'
+export {
+  orderAttention,
+  supplierOutage,
+  type MissedCrawl,
+  type MissedPurchase,
+  type MissedRanking,
+} from './order-attention.ts'
 export { openDatabase, StorageError, type Database, type Principal, type Tx } from './connection.ts'
 export { setDatabaseLog, type DatabaseEvent, type DatabaseLog } from './log.ts'
 export { listScopes, sessionScope, bind, site, type Scope } from './access.ts'
@@ -17,6 +24,7 @@ export type { LinkGraph, LinkMetricsDoc, DeriveLinks } from './work.ts'
 export { authConnection } from './auth.ts'
 export * as suggestions from './suggestions.ts'
 export * as marketOrders from './market-orders.ts'
+export * as purchaseChannels from './purchase-channel.ts'
 export * as marketSeries from './market-series.ts'
 export * as auditPreferences from './audit-preferences.ts'
 export {
@@ -30,6 +38,10 @@ export {
   enqueueAgentRun,
 } from './queue.ts'
 export * as agents from './agents.ts'
+export * as agentModels from './agent-models.ts'
+export * as company from './company.ts'
+export * as impact from './impact.ts'
+export * as computers from './computers.ts'
 export * as accessRequests from './access-requests.ts'
 export * as cancellations from './cancellations.ts'
 export * as account from './account.ts'
@@ -40,6 +52,8 @@ export * as documents from './documents.ts'
 export * as visibilityRuns from './visibility-runs.ts'
 export * as keywordOrders from './keyword-orders.ts'
 export * as connect from './connect.ts'
+export * as connectLinks from './connect-links.ts'
+export * as connectInstallation from './connect-installation.ts'
 export * as keywords from './keywords.ts'
 export * as rankings from './rankings.ts'
 export * as rankingDepth from './rankings-depth.ts'
@@ -56,8 +70,10 @@ export * as addresses from './addresses.ts'
 export * as reportLinks from './report-links.ts'
 export * as reportDelivery from './report-delivery.ts'
 
-export { readBalance, readFunds } from './funds.ts'
+export { purchaseCover, readBalance, readFunds, supplierBalanceVisible } from './funds.ts'
 export { monthlyUsage } from './billing-report.ts'
+export { readSpending, readSpendingJobs } from './spending-report.ts'
+export { readActivityDays, readActivityOverview } from './activity.ts'
 
 export * as sharedReports from './shared-reports.ts'
 
@@ -68,12 +84,16 @@ export * as keywordReconciliation from './keyword-reconciliation.ts'
 export * as keywordWork from './keyword-work.ts'
 export * as checkout from './checkout.ts'
 export * as mail from './mail.ts'
+export * as payments from './payments.ts'
+export * as operatorUsers from './operator-users.ts'
 export * as providerSettings from './provider-settings.ts'
 export * as keywordDiscovery from './keyword-discovery.ts'
 export * as spendLimits from './spend-limits.ts'
+export * as spending from './spending.ts'
 export * as areaSchedules from './area-schedules.ts'
 export * as areaDispatch from './area-dispatch.ts'
 export * as oauth from './oauth.ts'
 export * as automation from './automation.ts'
 export * as backlinks from './backlinks.ts'
 export * as repositoryRead from './repository-read.ts'
+export * as domainChecks from './domain-checks.ts'

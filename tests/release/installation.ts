@@ -32,6 +32,7 @@ import { Capabilities, OperatorStatus, OperatorDiagnostics } from '@crawlfoundry
 import { z } from 'zod'
 import { checkClientHost, readWithClient } from './agent.ts'
 import { openTabs } from './browser.ts'
+import { githubService } from './github.ts'
 
 // Use only inside a dedicated, local Linux test machine with preloaded images.
 if (process.platform !== 'linux' || process.env.CF_ISOLATED_INSTALL_TEST !== 'yes')
@@ -744,11 +745,17 @@ async function exercise() {
     await localFolder(cookie, site.workspaceId)
     checkOperatorSlot(old, (status) => cli(source, 'revoke', ['--grant', key.id], { status }))
     assert.equal((await get(url, auth)).status, 401)
+    const github = githubService(source, old.id)
+    github.enable(tool)
+    await ready()
     cli(source, 'backup', ['--archive', archive])
     cli(source, 'verify-backup', ['--archive', archive])
     cli(source, 'stop')
     cli(source, 'start')
     assert.equal((await ready()).release, activeVersion)
+    github.kept()
+    github.finish(tool)
+    await ready()
     assert.equal((await get(url, auth)).status, 401)
     const signedIn = await post('/login', { email, password: initial })
     assert.equal(signedIn.status, 200)
@@ -771,7 +778,7 @@ async function exercise() {
       .parse(JSON.parse(readFileSync(join(dirname(tool), 'images/release.json'), 'utf8')))
     assert.equal(release.version, rollback ? caps.release : activeVersion)
     step('checking live-source refusal, quarantine and reconciliation in a separate installation')
-    recover(
+    await recover(
       cli,
       {
         source,
@@ -838,7 +845,7 @@ async function exercise() {
       AuditDetails.parse(await body(await get(url + '/details', { cookie }))),
     )
     const request = lab
-      ? channelRequest(lab, previousArchive, channel)
+      ? await channelRequest(lab, previousArchive, channel)
       : { args: ['update', ...update], env: {} }
     const fingerprint = await interruptAfterMigration(
       tool,
@@ -865,10 +872,12 @@ async function exercise() {
     cli(source, 'update', ['--archive', join(home, 'source/instance.json'), '--offline'], { status: 1 })
   assert.equal((await ready()).release, caps.release)
   assert.deepEqual(await body(await get(url, auth)), result)
+  const github = lab || tabsEnabled ? undefined : githubService(source, old.id)
+  github?.enable(older)
   await using tabs = tabsEnabled ? await openTabs(email, initial, source, lab?.previous) : null
   if (tabs) step('two isolated browser contexts ready for the upgrade')
   if (lab) {
-    exerciseChannel(lab, previousArchive, channel)
+    await exerciseChannel(lab, previousArchive, channel)
     tool = join(source, 'updates', activeVersion, 'dist', 'cf.mjs')
     process.env.CF_RELEASE_EVIDENCE = join(source, 'updates', activeVersion, 'evidence')
   } else {
@@ -876,6 +885,8 @@ async function exercise() {
     step('exclusive upgrade, interrupted process and replacement key refusal passed')
     cli(source, 'update', update)
   }
+  github?.kept()
+  github?.finish(tool)
   step('update completed. Checking previous files and versions')
   checkEntrypoints(old.id, tool)
   assert.notEqual(activeVersion, caps.release)

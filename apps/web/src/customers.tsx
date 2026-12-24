@@ -1,241 +1,75 @@
-import { SpanPicker } from './period-header.tsx'
-import { periodStep } from './period.ts'
-import { OrganizationAudits } from './organization-audits.tsx'
 import { useState } from 'react'
 import {
   Button,
   EmptyState,
   Field,
   GhostTable,
-  PageHeader,
-  Icon,
   Notice,
+  PageHeader,
   Panel,
   Segments,
-  Select,
 } from '@crawlfoundry/ui'
 import { canWork } from '@crawlfoundry/contracts/organization'
-import type { OrganizationPage } from './organization-context.ts'
 import type { Search } from './context.ts'
+import { customerLabels, indicator, matches, siteRows, websites } from './customers-data.ts'
 import { useEditor } from './customers-dialog.tsx'
-import { customerLabels, groups, indicator, matches, siteRows, websites } from './customers-data.ts'
+import { SiteOverview, Views } from './customers-sites.tsx'
 import { useDashboardPeriods } from './dashboard-periods.tsx'
-import { openJobs, SiteButton, SiteOverview, Views } from './customers-sites.tsx'
+import { OrganizationAudits } from './organization-audits.tsx'
+import type { OrganizationPage } from './organization-context.ts'
+import { SpanPicker } from './period-header.tsx'
+import { periodStep } from './period.ts'
 
-function useSelection(page: OrganizationPage) {
+const sources = { besucher: 'b', google: 'g', agenten: 'a' } as const
+// From this many websites on, looking for one is faster than reading the list.
+const searchable = 6
+
+// The page of one client: its websites with their figures, jobs and crawls. The
+// dashboard lists all clients and leads here.
+export function ClientPage(page: OrganizationPage) {
   const { view, search, t, go, path } = page
   const { organization, customers } = view
-  const label = customerLabels(customers)
+  const [query, write] = useState('')
+  const client = customers.find((c) => c.id === search.kunde)
   const all = websites(view, page.data.sites)
-  const [input, setInput] = useState({ org: organization.organizationId, text: '' })
-  const query = input.org === organization.organizationId ? input.text : ''
-  const write = (text: string) => setInput({ org: organization.organizationId, text })
-  const change = (patch: Search) =>
-    go(path, { ...search, org: organization.organizationId, page: undefined, ...patch })
-  const clear = () => {
-    write('')
-    if (search.filter || search.page || search.status) change({ filter: undefined, status: undefined })
-  }
-  const editor = useEditor(page, all, clear)
-  const filter = search.filter ?? ''
-  const selected = all.filter((row) => !filter || filter === (row.customer?.id ?? 'none'))
-  const controls = (
-    <div className="cu-filters">
-      <Field
-        type="search"
-        label={t('cuSearch')}
-        value={query}
-        change={(value) => {
-          write(value)
-          if (search.page) change({})
-        }}
-        maxLength={254}
-      />
-      {(customers.length > 0 || filter) && (
-        <Select
-          label={t('cuFilter')}
-          value={filter}
-          options={[
-            { value: '', label: t('cuAll') },
-            { value: 'none', label: t('cuUnassigned') },
-            ...customers.map((c) => ({ value: c.id, label: label(c) })),
-          ]}
-          change={(value) => change({ filter: value || undefined })}
-        />
-      )}
-    </div>
-  )
-  const noHits = (
-    <Panel>
-      <Notice
-        title={t('noHits')}
-        icon="search"
-        action={<Button onClick={clear}>{t('clearFilters')}</Button>}
-      />
-    </Panel>
-  )
-  return { all, query, editor, filter, selected, change, controls, noHits, label, clearSearch: clear }
-}
-
-export function Customers(page: OrganizationPage) {
-  const { view, t } = page
-  const { organization, customers } = view
-  const { all, query, editor, filter, selected, controls, noHits, label } = useSelection(page)
-  if (!canWork(organization)) return <Notice icon="shield" title={t('cuNoAccess')} />
-  const cards = groups(
-    customers.filter((c) => !filter || c.id === filter),
-    selected,
-    query,
-  )
-  const empty = !customers.length && !query && !filter
-  return (
-    <div className="stack cu-root">
-      <PageHeader
-        title={t('cuTitle')}
-        // Without customers the empty state below carries the first step.
-        actions={
-          editor.allowed &&
-          !empty && (
-            <Button
-              icon="plus"
-              variant={editor.active ? 'plain' : 'primary'}
-              onClick={() => editor.open({ action: 'addCustomer' })}
-            >
-              {t('cuAdd')}
-            </Button>
-          )
-        }
-      />
-      {(all.length > 0 || customers.length > 0) && controls}
-      {empty && (
-        <EmptyState
-          state="empty"
-          height={300}
-          backdrop={
-            <GhostTable
-              label={t('cuTitle')}
-              columns={[t('cuTitle'), t('esColWebsites'), t('esColUpdated')]}
-              rows={5}
-            />
-          }
-          title={t('cuNoCustomers')}
-          note={editor.allowed ? t('cuNoCustomersHint') : undefined}
-          action={
-            editor.allowed ? (
-              <Button
-                variant="primary"
-                icon="plus"
-                onClick={() => editor.open({ action: 'addCustomer' })}
-              >
-                {t('cuAdd')}
-              </Button>
-            ) : undefined
-          }
-        />
-      )}
-      {!cards.length && (!!filter || !!query) && noHits}
-      {cards.map(({ customer, sites }) => (
-        <Panel
-          key={customer?.id ?? 'none'}
-          className="cu-customer"
-          title={
-            <span className="feature-row">
-              <bdi>{customer ? label(customer) : t('cuUnassigned')}</bdi>
-              <span className="cu-count" title={t('cuGroup', { count: sites.length })}>
-                {sites.length}
-              </span>
-            </span>
-          }
-          tools={
-            customer &&
-            editor.allowed && (
-              <div className="actions">
-                <Button
-                  variant="ghost"
-                  icon="edit"
-                  onClick={() => editor.open({ action: 'renameCustomer', customer })}
-                >
-                  {t('cuRename')}
-                </Button>
-                {all.some((row) => row.customer?.id !== customer.id) && (
-                  <Button icon="plus" onClick={() => editor.open({ action: 'assign', customer })}>
-                    {t('cuAssign')}
-                  </Button>
-                )}
-              </div>
-            )
-          }
-        >
-          {sites.length ? (
-            <ul className="feature-plain feature-list">
-              {sites.map((row) => (
-                <li className="cu-item" key={row.site.workspaceId}>
-                  <SiteButton page={page} site={row.site} />
-                  <div className="actions">
-                    {editor.allowed && customers.length > 0 && (
-                      <Button
-                        variant="ghost"
-                        icon="switch"
-                        onClick={() => editor.open({ action: 'assign', website: row })}
-                      >
-                        {t(row.customer ? 'cuChange' : 'cuAssign')}
-                      </Button>
-                    )}
-                    <Button variant="ghost" onClick={() => openJobs(page, row.site)}>
-                      {t('jobs')} <Icon name="right" />
-                    </Button>
-                  </div>
-                </li>
-              ))}
-            </ul>
-          ) : (
-            <p className="feature-pad sub">{t('cuEmpty')}</p>
-          )}
-        </Panel>
-      ))}
-      {editor.dialog}
-    </div>
-  )
-}
-
-export function OrganizationSites(page: OrganizationPage) {
-  const { view, t, search } = page
-  const { organization } = view
-  const { all, query, editor, filter, selected, change, controls, noHits, clearSearch } =
-    useSelection(page)
-  const [showFilters, setShowFilters] = useState(false)
-  const hasTraffic = all.some((row) => indicator(row, 'b')?.current)
-  const hasSearch = all.some((row) => indicator(row, 'g')?.current)
-  const source =
-    search.tab === 'besucher'
+  const own = all.filter((row) => row.customer?.id === client?.id)
+  const editor = useEditor(page, all, () => write(''))
+  const tab = search.tab === 'ki' ? undefined : search.tab
+  const source = tab
+    ? sources[tab]
+    : own.some((row) => indicator(row, 'b')?.current)
       ? 'b'
-      : search.tab === 'google'
+      : own.some((row) => indicator(row, 'g')?.current)
         ? 'g'
-        : search.tab === 'agenten'
-          ? 'a'
-          : hasTraffic
-            ? 'b'
-            : hasSearch
-              ? 'g'
-              : 'a'
+        : 'a'
   const jobs = source === 'a'
   const period = periodStep(search.zeit) ?? '30'
-  const rows = selected.filter(({ site, customer }) =>
-    matches(query, site.domain, site.displayName, customer?.name),
-  )
-  const history = useDashboardPeriods(page, jobs ? [] : rows.map((r) => r.site), period)
+  const history = useDashboardPeriods(page, jobs || !client ? [] : own.map((row) => row.site), period)
   if (!canWork(organization)) return <Notice icon="shield" title={t('cuNoAccess')} />
-  const { sites, visits } = siteRows(rows, period, Date.now(), history.readings)
+  if (!client)
+    return (
+      <Notice
+        icon="shield"
+        title={t('cuGone')}
+        action={<Button onClick={() => go('/dashboard')}>{t('dashboard')}</Button>}
+      />
+    )
+  const change = (patch: Search) =>
+    go(path, { ...search, org: organization.organizationId, page: undefined, ...patch })
+  const { sites, visits } = siteRows(own, period, Date.now(), history.readings)
   const review = search.status === 'attention'
-  const shown = review ? sites.filter((row) => row.jobs.attention > 0) : sites
+  const shown = sites.filter(
+    (row) => matches(query, row.domain, row.site?.displayName) && (!review || row.jobs.attention > 0),
+  )
   const cards = search.ansicht === 'karten'
-  const filters = showFilters || !!filter || !!query
+  const addSite = () => editor.open({ action: 'addSite', customer: client })
+  const assign = all.length > own.length && editor.allowed
   return (
     <div className="stack cu-root">
       <PageHeader
-        title={organization.name}
+        title={customerLabels(customers)(client)}
         context={
-          all.length > 0 && (
+          own.length > 0 && (
             <SpanPicker
               t={t}
               label={jobs ? 'cuPeriod' : 'prLabel'}
@@ -245,21 +79,29 @@ export function OrganizationSites(page: OrganizationPage) {
           )
         }
         actions={
-          <>
-            {editor.allowed && (
+          editor.allowed && (
+            <>
               <Button
-                icon="plus"
-                variant={editor.active ? 'plain' : 'primary'}
-                onClick={() => editor.open({ action: 'addSite' })}
+                icon="edit"
+                onClick={() => editor.open({ action: 'renameCustomer', customer: client })}
               >
-                {t('addSite')}
+                {t('cuRename')}
               </Button>
-            )}
-          </>
+              {/* Without a website the empty state below carries the first step. */}
+              {own.length > 0 && (
+                <Button icon="plus" variant={editor.active ? 'plain' : 'primary'} onClick={addSite}>
+                  {t('addSite')}
+                </Button>
+              )}
+            </>
+          )
         }
       />
-      {all.length > 0 && (
+      {own.length > 0 && (
         <div className="cu-toolbar">
+          {own.length >= searchable && (
+            <Field type="search" label={t('searchSites')} value={query} change={write} maxLength={254} />
+          )}
           <Segments
             label={t('status')}
             value={review ? 'attention' : 'all'}
@@ -269,16 +111,11 @@ export function OrganizationSites(page: OrganizationPage) {
             ]}
             change={(value) => change({ status: value === 'all' ? undefined : value })}
           />
-          <Button
-            icon="filter"
-            aria-expanded={filters}
-            onClick={() => {
-              if (filter || query) clearSearch()
-              setShowFilters(!filters)
-            }}
-          >
-            {t(filter || query ? 'clearFilters' : 'cuFilters')}
-          </Button>
+          {assign && (
+            <Button icon="switch" onClick={() => editor.open({ action: 'assign', customer: client })}>
+              {t('cuAssignSite')}
+            </Button>
+          )}
           <Views
             page={page}
             cards={cards}
@@ -286,8 +123,7 @@ export function OrganizationSites(page: OrganizationPage) {
           />
         </div>
       )}
-      {filters && controls}
-      {shown.length ? (
+      {shown.length > 0 && (
         <SiteOverview
           board={{
             page,
@@ -298,6 +134,9 @@ export function OrganizationSites(page: OrganizationPage) {
                 key,
                 shown.map((row) => row.id),
               ),
+            ...(editor.allowed
+              ? { assign: (website) => editor.open({ action: 'assign', website }) }
+              : {}),
           }}
           rows={shown}
           cards={cards}
@@ -305,18 +144,56 @@ export function OrganizationSites(page: OrganizationPage) {
             change({ tab: value === 'b' ? 'besucher' : value === 'g' ? 'google' : 'agenten' })
           }
         />
-      ) : query || filter || review ? (
-        noHits
-      ) : (
+      )}
+      {!own.length && (
+        <EmptyState
+          state="empty"
+          backdrop={
+            <GhostTable
+              label={t('sites')}
+              columns={[t('site'), t('status'), t('esColUpdated')]}
+              rows={5}
+            />
+          }
+          title={t('cuFirstSite')}
+          action={
+            editor.allowed ? (
+              <>
+                <Button variant="primary" icon="plus" onClick={addSite}>
+                  {t('addSite')}
+                </Button>
+                {assign && (
+                  <Button
+                    icon="switch"
+                    onClick={() => editor.open({ action: 'assign', customer: client })}
+                  >
+                    {t('cuAssignSite')}
+                  </Button>
+                )}
+              </>
+            ) : undefined
+          }
+        />
+      )}
+      {own.length > 0 && !shown.length && (
         <Panel>
           <Notice
-            icon="globe"
-            title={t('cuNoVisible')}
-            description={editor.allowed ? t('addInfo') : undefined}
+            title={t('noHits')}
+            icon="search"
+            action={
+              <Button
+                onClick={() => {
+                  write('')
+                  if (review) change({ status: undefined })
+                }}
+              >
+                {t('clearFilters')}
+              </Button>
+            }
           />
         </Panel>
       )}
-      {shown.length > 0 && <OrganizationAudits page={page} />}
+      {shown.length > 0 && <OrganizationAudits page={page} only={shown.map((row) => row.id)} />}
       {editor.dialog}
     </div>
   )

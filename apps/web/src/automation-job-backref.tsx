@@ -1,15 +1,21 @@
 import { useEffect, useState } from 'react'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
+import type { OrderOrigin } from '@crawlfoundry/contracts/orders'
 import { Button, Icon } from '@crawlfoundry/ui'
 import { automationApi, useJobBackref } from './automation-api.ts'
 import { RunChain } from './automation-helpers.tsx'
 import { displayDate, usePage } from './context.ts'
 
 // The tool page that shows the schedules of a tool.
-function toolRoute(tool: string | undefined): '/rankings' | '/berichte' | '/audit' {
-  return tool === 'tracking' ? '/rankings' : tool === 'reports' ? '/berichte' : '/audit'
-}
+const routes = {
+  tracking: '/rankings',
+  reports: '/berichte',
+  links: '/backlinks',
+  visibility: '/ki/tracking',
+} as const
+export const toolRoute = (tool: string | undefined) =>
+  routes[tool as keyof typeof routes] ?? ('/audit' as const)
 
 export function JobScheduleBackrefButton({
   workspaceId,
@@ -119,13 +125,13 @@ export function JobScheduleCell({
   link,
   site,
 }: {
-  origin: 'manual' | 'schedule'
+  origin: OrderOrigin
   link?: { scheduleId: string; scheduleName: string; toolKind: string }
   site?: WorkspaceOverview
 }) {
   const { t, openSite } = usePage()
-  if (origin === 'manual' && !link) {
-    return <span className="sub">{t('autoManual')}</span>
+  if (origin !== 'schedule' && !link) {
+    return <span className="sub">{t(origin === 'automatic' ? 'odAutomatic' : 'autoManual')}</span>
   }
   const label = link?.scheduleName ?? t('odSchedule')
   if (!site) return <span>{label}</span>

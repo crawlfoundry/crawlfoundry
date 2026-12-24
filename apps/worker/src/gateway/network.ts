@@ -43,7 +43,7 @@ function linuxNetwork() {
 // destinations. The process stays unprivileged without capabilities, with
 // no-new-privileges and a seccomp filter. Every connection goes to a validated
 // public IPv4 literal. The operator's packet filter should still drop private,
-// link-local, metadata and installation addresses (see docs/https-egress.md).
+// link-local, metadata and installation addresses (see docs/public/public-https.md).
 export function verifySiteIsolation(state = linuxNetwork()) {
   if (
     !state.interfaces.length ||

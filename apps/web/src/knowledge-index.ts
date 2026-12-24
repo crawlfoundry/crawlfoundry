@@ -23,6 +23,7 @@ const labels = {
   audience: 'knAudience',
   offer: 'knOffer',
   tone: 'knTone',
+  goal: 'knGoal',
   fact: 'knFact',
   rule: 'knRule',
   other: 'knOther',

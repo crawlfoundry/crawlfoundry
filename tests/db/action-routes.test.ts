@@ -47,10 +47,10 @@ await test('action center routes', async (suite) => {
         'created',
       )
 
-    async function task() {
+    async function task(w: WorkspaceId = a) {
       const result = await t.admin.query<{ id: string }>(
         `INSERT INTO data.work_package(workspace_id,creator,fingerprint,created_at) VALUES($1,$2,$3,$4) RETURNING id`,
-        [a, owner.subject, 'audit:' + randomUUID(), Date.now() - day],
+        [w, owner.subject, 'audit:' + randomUUID(), Date.now() - day],
       )
       return PackageId.parse(result.rows[0]?.id)
     }
@@ -216,6 +216,20 @@ await test('action center routes', async (suite) => {
       assert.equal(keyed.status, 403)
     })
 
+    await suite.test(
+      'the edit level starts an agent within its allowance, a reader does not',
+      async () => {
+        const path = `/tasks/${await task()}/start`
+        const start = (who: Session, body: object) => site(who, path, { method: 'POST', body })
+        const wake = () => ({ maximumCents: 30, key: randomUUID() })
+        for (const body of [{ quote: true }, wake()])
+          assert.equal((await start(reader, body)).status, 403)
+        assert.equal((await start(editor, { quote: true })).status, 200)
+        const started = await start(editor, wake())
+        assert.deepEqual([started.status, started.json.status], [200, 'requested'])
+      },
+    )
+
     await suite.test('start now quotes first, then wakes the agent once', async () => {
       assert.equal(
         (await site(reader, `/tasks/${marked}/start`, { method: 'POST', body: { quote: true } })).status,
@@ -247,6 +261,28 @@ await test('action center routes', async (suite) => {
         headers: { 'Idempotency-Key': randomUUID() },
       })
       assert.equal(mismatch.status, 400)
+    })
+
+    await suite.test('every website starts its own strategist', async () => {
+      const second = agent('strategist', 500, t.fixture.b)
+      assert.equal(
+        (await t.app.write(owner, (tx) => agents.configureAgent(tx, team, second))).status,
+        'created',
+      )
+      // The order of the team must not decide, so both websites are checked.
+      for (const [own, w] of [
+        [lead, a],
+        [second, t.fixture.b],
+      ] as const) {
+        const id = await task(w)
+        const access = await stamp(owner, w)
+        const start = (body: object) =>
+          call(owner, `/workspaces/${w}/tasks/${id}/start`, access, { method: 'POST', body })
+        const quote = await start({ quote: true })
+        assert.deepEqual([quote.status, quote.json.agentId], [200, own.agentId])
+        const started = await start({ maximumCents: quote.json.maximumCents, key: randomUUID() })
+        assert.deepEqual([started.status, started.json.status], [200, 'requested'])
+      }
     })
 
     await suite.test('instructions add a brief version for editors', async () => {
@@ -554,7 +590,7 @@ await test('action center routes', async (suite) => {
       assert.deepEqual([revoked.status, revoked.json.revoked], [200, true])
       assert.ok(!(await names()).some((n) => n.startsWith('task_')))
     })
-    await suite.test('the customer role sees no costs', async () => {
+    await suite.test('clients and billing-only members see no agents and no costs', async () => {
       const mine = await site(owner, '/runs')
       assert.equal(mine.status, 200)
       assert.equal(mine.json.costs, true)
@@ -578,13 +614,20 @@ await test('action center routes', async (suite) => {
       for (const path of ['/runs', '/impact', '/tasks', `/tasks/${marked}`])
         assert.equal((await site(reader, path)).status, 404, path)
       const view = await call(reader, `/organizations/${team}/agents`, await orgStamp(reader))
-      assert.equal(view.status, 200)
-      assert.ok((view.json.agents as unknown[]).length > 0)
-      assert.ok(
-        (view.json.agents as { monthUsedCents: number | null }[]).every(
-          (x) => x.monthUsedCents === null,
-        ),
+      assert.equal(view.status, 403)
+      for (const path of ['/readiness', '/schedule'])
+        assert.equal(
+          (await call(reader, `/organizations/${team}/agents${path}`, await orgStamp(reader))).status,
+          403,
+          path,
+        )
+      // Neither do members who only handle invoices.
+      await t.admin.query(
+        "UPDATE app.membership SET level='read',scope='none',billing=true WHERE user_id=$1 AND organization_id=$2",
+        [reader.subject, team],
       )
+      const billing = await call(reader, `/organizations/${team}/agents`, await orgStamp(reader))
+      assert.equal(billing.status, 403)
     })
   } finally {
     await srv?.close()

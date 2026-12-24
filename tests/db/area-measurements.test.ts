@@ -1,25 +1,17 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { sql } from 'drizzle-orm'
-import { bind, listScopes } from '@crawlfoundry/database'
 import { DocumentId, areaInfo } from '@crawlfoundry/contracts/documents'
-import { readDocument, storeDocument, browseDocuments } from '@crawlfoundry/core'
+import { storeDocument, browseDocuments } from '@crawlfoundry/core'
 import { setup } from '../setup.ts'
 import { areaFixture } from '../area-fixture.ts'
+import { documentAccess } from './document-access.ts'
 
 await test('the SQL write path binds an immutable area snapshot to its site, area and observation', async () => {
   await using t = await setup()
-  const { a, b, owner, apiKey } = t.fixture
+  const { a, owner } = t.fixture
   const body = areaFixture()
-  const write = (value: unknown, id: string = randomUUID(), version: number | null = null) =>
-    t.app.write(owner, async (tx) => {
-      const [scope] = await listScopes(tx, a)
-      assert.ok(scope)
-      await bind(tx, scope, 'start')
-      await tx.execute(sql`SELECT data.save_document(${a},${id},'areaMeasurement','Test',
-        ${JSON.stringify(value)}::jsonb,${version},${'f'.repeat(64)})`)
-    })
+  const { write, assertHidden } = documentAccess(t, body.kind, 'Test')
   for (const change of [
     { domain: 'other.example' },
     { rivals: ['shop.garten.example'] },
@@ -44,18 +36,7 @@ await test('the SQL write path binds an immutable area snapshot to its site, are
   const saved = await storeDocument(t.app, owner, a, draft)
   await assert.rejects(write(body, saved.id, saved.version), { code: 'forbidden' })
   await assert.rejects(write(body), { code: 'forbidden' })
-  await assert.rejects(readDocument(t.app, apiKey.identity, a, body.kind, saved.id), {
-    code: 'forbidden',
-  })
-  await t.app.read(owner, async (tx) => {
-    const [scope] = await listScopes(tx, b)
-    assert.ok(scope)
-    await bind(tx, scope, 'read')
-    assert.equal(
-      (await tx.execute(sql`SELECT id FROM data.document WHERE id=${saved.id}`)).rows.length,
-      0,
-    )
-  })
+  await assertHidden(saved.id)
   await t.admin.query(
     `UPDATE data.document SET body=jsonb_set(body || '{"private":"hidden"}'::jsonb,
       '{market,private}','"hidden"'::jsonb) WHERE workspace_id=$1 AND id=$2`,

@@ -2,13 +2,13 @@ import { z } from 'zod'
 import { aiReceipt } from './receipt.ts'
 import { contextLimit, flashLite, geminiUsageUsd, visibilityMaximumUsd } from './visibility-limits.ts'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import { ModelId, VISIBILITY_MODEL_DEFAULTS } from './visibility-models.ts'
+import { ModelId, modelSettings } from './visibility-models.ts'
 import {
-  cleanFollowUps,
   cleanResponseText,
   dispatchJsonPost,
   extractBrands,
-  partitionLinks,
+  invalidAnswer,
+  normalizeAnswer,
   safePromptInstruction,
   type ProviderOutcome,
 } from './visibility-normalize.ts'
@@ -92,34 +92,33 @@ function groundingEvidence(grounding: Candidate['groundingMetadata']) {
     if (supportedIndices.size === 0 || supportedIndices.has(index)) rawCitations.push(uri)
     else rawSources.push(uri)
   })
-  const { citations, sources } = partitionLinks(rawCitations, rawSources)
   const searchQueries = grounding?.webSearchQueries?.filter((q) => q.trim().length > 0) ?? []
-  return { citations, sources, searchQueries }
+  return { rawCitations, rawSources, rawQueries: searchQueries }
 }
 
 function readUsage(
-  usage: z.infer<typeof ResponseSchema>['usageMetadata'],
+  usage: z.infer<typeof ResponseSchema>['usageMetadata'] = {},
   model: string,
   maxOutputTokens: number,
   webSearch: boolean,
   groundedPrompts: number,
 ) {
-  const cachedInputTokens = usage?.cachedContentTokenCount ?? 0
-  const toolTokens = usage?.toolUsePromptTokenCount ?? 0
-  const thoughtTokens = usage?.thoughtsTokenCount ?? 0
-  const inputTokens = (usage?.promptTokenCount ?? 0) + toolTokens
-  const outputTokens = (usage?.candidatesTokenCount ?? 0) + thoughtTokens
+  const cachedInputTokens = usage.cachedContentTokenCount ?? 0
+  const toolTokens = usage.toolUsePromptTokenCount ?? 0
+  const thoughtTokens = usage.thoughtsTokenCount ?? 0
+  const inputTokens = (usage.promptTokenCount ?? 0) + toolTokens
+  const outputTokens = (usage.candidatesTokenCount ?? 0) + thoughtTokens
   if (
     inputTokens > contextLimit ||
-    cachedInputTokens > (usage?.promptTokenCount ?? 0) ||
+    cachedInputTokens > (usage.promptTokenCount ?? 0) ||
     (!webSearch && toolTokens > 0) ||
     (model === flashLite && thoughtTokens > 0) ||
     outputTokens > maxOutputTokens ||
-    (usage?.totalTokenCount !== undefined && usage.totalTokenCount !== inputTokens + outputTokens)
+    (usage.totalTokenCount !== undefined && usage.totalTokenCount !== inputTokens + outputTokens)
   )
     return null
   const costUsd =
-    usage?.promptTokenCount && usage.candidatesTokenCount
+    usage.promptTokenCount && usage.candidatesTokenCount
       ? geminiUsageUsd(
           model,
           {
@@ -133,11 +132,11 @@ function readUsage(
       : null
   return {
     groundedPrompts,
-    inputTokens: usage?.promptTokenCount === undefined ? null : inputTokens,
+    inputTokens: usage.promptTokenCount === undefined ? null : inputTokens,
     cachedInputTokens,
     toolTokens,
     thoughtTokens,
-    outputTokens: usage?.candidatesTokenCount === undefined ? null : outputTokens,
+    outputTokens: usage.candidatesTokenCount === undefined ? null : outputTokens,
     costBasis: costUsd === null ? 'unknown' : 'estimate',
     costUsd,
   }
@@ -150,10 +149,7 @@ export async function askGeminiVisibility(
   authorize: () => Promise<boolean>,
   send?: Transport,
 ): Promise<ProviderOutcome> {
-  const spec = VISIBILITY_MODEL_DEFAULTS.gemini
-  const model = config.model ?? spec.defaultModel
-  const webSearch = config.webSearch ?? spec.webSearch
-  const maxOutputTokens = config.maxOutputTokens ?? spec.outputTokens
+  const { spec, model, webSearch, outputTokens: maxOutputTokens } = modelSettings('gemini', config)
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
 
   if (config.simulated) {
@@ -200,7 +196,7 @@ export async function askGeminiVisibility(
   })
   if (!res.ok) return { kind: 'failed', ...res }
 
-  const supplier = aiReceipt('gemini', res.json)
+  const receipt = { provider: 'gemini', requestId, supplier: aiReceipt('gemini', res.json) } as const
   const parsed = ResponseSchema.safeParse(res.json)
   const candidate = parsed.success ? parsed.data.candidates?.[0] : undefined
   if (
@@ -208,44 +204,19 @@ export async function askGeminiVisibility(
     !candidate ||
     parsed.data.candidates?.length !== 1 ||
     parsed.data.modelVersion !== model ||
-    !supplier.hash ||
+    !receipt.supplier.hash ||
     (!webSearch && candidate.groundingMetadata) ||
     (candidate.finishReason && candidate.finishReason !== 'STOP')
-  ) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'gemini', requestId, supplier },
-    }
-  }
+  )
+    return invalidAnswer(receipt)
 
   const joined = (candidate.content?.parts ?? [])
     .map((p) => (p.thought ? '' : (p.text ?? '')))
     .join('\n')
     .trim()
-  if (!joined) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'gemini', requestId, supplier },
-    }
-  }
-
-  let response: string
-  try {
-    response = cleanResponseText(joined)
-  } catch {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'gemini', requestId, supplier },
-    }
-  }
-
-  const { citations, sources, searchQueries } = groundingEvidence(candidate.groundingMetadata)
+  const evidence = groundingEvidence(candidate.groundingMetadata)
+  const answer = normalizeAnswer(prompt.brand, { joined, ...evidence })
+  if (!answer) return invalidAnswer(receipt)
 
   // Flash-Lite 2.5 charges per grounded prompt, even for multiple queries.
   const usage = readUsage(
@@ -255,31 +226,18 @@ export async function askGeminiVisibility(
     webSearch,
     candidate.groundingMetadata ? 1 : 0,
   )
-  if (!usage) {
-    return {
-      kind: 'failed',
-      issue: 'invalid',
-      confirmedUnbilled: false,
-      receipt: { provider: 'gemini', requestId, supplier },
-    }
-  }
+  if (!usage) return invalidAnswer(receipt)
 
   return {
     kind: 'completed',
-    provider: 'gemini',
+    provider: receipt.provider,
     model,
-    response,
-    citations,
-    sources,
-    followUps: cleanFollowUps(searchQueries),
-    brands: extractBrands(response, prompt.brand),
+    ...answer,
     actualUsd: usage.costUsd,
     receipt: {
-      provider: 'gemini',
-      requestId,
-      supplier,
-      rawModel: parsed.data.modelVersion ?? model,
-      observedQueries: searchQueries.length,
+      ...receipt,
+      rawModel: parsed.data.modelVersion,
+      observedQueries: evidence.rawQueries.length,
       ...usage,
     },
   }

@@ -41,7 +41,9 @@ await test('hosted metrics require two licenses at offer, reservation and dispat
     )
   })
   const enabled = () =>
-    moduleCommand('keywords', db, owner, a, (tx, s) => orders.cloudEnabled(tx, s, rates, profile))
+    moduleCommand('keywords', db, owner, a, (tx, s) =>
+      orders.cloudEnabled(tx, s, rates, profile, 'keywordMetrics'),
+    )
   const offer = (proposal: OrderPlan) =>
     moduleCommand('keywords', db, owner, a, (tx, s) => orders.offer(tx, s, proposal))
   const reserve = () =>

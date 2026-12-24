@@ -42,12 +42,36 @@ function phrases(text: string) {
   return [...seen.values()]
 }
 
+// Market and language come from the website's settings. Without them nothing can be added.
+function SettingsProblem({ options }: { options: ReturnType<typeof useSiteOptions> }) {
+  const { t } = usePage()
+  if (!options.isError || options.data) return null
+  return (
+    <Notice
+      tone="red"
+      alert
+      title={t(errorLabel(options.error))}
+      action={
+        <Button
+          icon="refresh"
+          disabled={options.isFetching}
+          onClick={() => {
+            options.refetch().catch(() => undefined)
+          }}
+        >
+          {t('retry')}
+        </Button>
+      }
+    />
+  )
+}
+
 // Adding keywords to the tracking: typed or from a saved list. Typed keywords
 // get place, device and list on the right. A saved list shows its keywords,
 // each one can stay out of this tracking order while the list stays as it is.
 // The price of one measurement follows the choice in the purchase line.
 export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure; close: () => void }) {
-  const { t, locale, client, site } = usePage()
+  const { t, locale, client, feed, site } = usePage()
   const options = useSiteOptions()
   const queries = useQueryClient()
   const [source, setSource] = useState<Source>('type')
@@ -134,25 +158,28 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
     try {
       const ids: KeywordId[] = []
       if (source === 'type') {
-        for (const device of targets)
-          for (let i = 0; i < typed.length; i += importLimit) {
-            const result = await client.importKeywords(
-              ImportKeywords.parse({
-                market: settings.market,
-                language: settings.language,
-                device,
-                location: place.trim() || null,
-                engine: 'google',
-                source: 'manual',
-                list: tag.trim() || null,
-                tracked: true,
-                maximumCents: 0,
-                entries: typed.slice(i, i + importLimit).map((phrase) => ({ phrase, topic: null })),
-              }),
-            )
-            if (result.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
-            ids.push(...result.ids)
-          }
+        // Many keywords take many requests, twice as many for both devices.
+        await feed.hold(async () => {
+          for (const device of targets)
+            for (let i = 0; i < typed.length; i += importLimit) {
+              const result = await client.importKeywords(
+                ImportKeywords.parse({
+                  market: settings.market,
+                  language: settings.language,
+                  device,
+                  location: place.trim() || null,
+                  engine: 'google',
+                  source: 'manual',
+                  list: tag.trim() || null,
+                  tracked: true,
+                  maximumCents: 0,
+                  entries: typed.slice(i, i + importLimit).map((phrase) => ({ phrase, topic: null })),
+                }),
+              )
+              if (result.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
+              ids.push(...result.ids)
+            }
+        })
       } else if (chosen) {
         const picked = left.size ? await listIds(chosen) : undefined
         if (picked?.length === 0) return
@@ -332,6 +359,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
             </small>
           </span>
         </div>
+        <SettingsProblem options={options} />
         {problem !== undefined && <Notice tone="red" alert title={t(errorLabel(problem))} />}
         <div className="actions end">
           <Button onClick={close}>{t('cancel')}</Button>

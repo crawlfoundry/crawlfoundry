@@ -1,5 +1,6 @@
 import { request as httpRequest } from 'node:http'
 import { request as httpsRequest } from 'node:https'
+import { setTimeout as delay } from 'node:timers/promises'
 import {
   labBusyMs,
   type LabClient,
@@ -212,17 +213,7 @@ export function createLabClient(options: LabClientOptions = {}): LabClient {
         if (until.aborted || Date.now() + wait * 1000 > patienceEnd)
           return { browser: null, result: { state: 'failed', reason: 'timeout' } }
 
-        await new Promise<void>((resolve) => {
-          const timer = setTimeout(resolve, wait * 1000)
-          until.addEventListener(
-            'abort',
-            () => {
-              clearTimeout(timer)
-              resolve()
-            },
-            { once: true },
-          )
-        })
+        await delay(wait * 1000, undefined, { signal: until }).catch(() => undefined)
         if (until.aborted)
           return {
             browser: null,

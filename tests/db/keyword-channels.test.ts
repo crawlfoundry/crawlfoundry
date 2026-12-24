@@ -175,18 +175,17 @@ await test('channel rights follow the original purchase through cache, exports a
     },
   )
   await suite.test(
-    'an export requires all source accounts and valid receipts, free terms remain available',
+    'an export requires cloud source grants and valid receipts while own selfhost orders stay exportable',
     async () => {
       assert.equal(await exportTerm(own), true)
       assert.equal(await exportTerm(randomUUID()), false)
-      await grant('export', customerA)
       assert.equal(await exportTerm(sibling), false)
-      const revoke = await grant('export', customerA, 'keywordMetrics', direct)
+      const revokeCloud = await grant('export', customerA)
       assert.equal(await exportTerm(sibling), true)
       await db.query("UPDATE jobs.keyword_order SET receipt=receipt-'tickets' WHERE id=$1", [order])
       assert.equal(await exportTerm(term), false)
       await db.query('UPDATE jobs.keyword_order SET receipt=$1 WHERE id=$2', [receipt, order])
-      await revoke()
+      await revokeCloud()
       assert.equal(await exportTerm(sibling), false)
     },
   )
@@ -217,12 +216,12 @@ await test('channel rights follow the original purchase through cache, exports a
         await bind(tx, scope, 'read')
         assert.deepEqual(
           await keywords.discoveryExportKeys(tx, scope, runId, ['hecke', 'frei']),
-          new Set(['frei']),
+          new Set(['hecke', 'frei']),
         )
         const checks = await tx.execute(sql`SELECT
           data.market_export(${a},jsonb_build_object('kind','discovery','run',${runId}::uuid,'keys','["frei"]'::jsonb)) AS free,
-          data.market_export(${a},jsonb_build_object('kind','discovery','run',${runId}::uuid,'keys','["hecke"]'::jsonb)) AS blocked`)
-        assert.deepEqual(checks.rows[0], { free: true, blocked: false })
+          data.market_export(${a},jsonb_build_object('kind','discovery','run',${runId}::uuid,'keys','["hecke"]'::jsonb)) AS own_discovery`)
+        assert.deepEqual(checks.rows[0], { free: true, own_discovery: true })
       })
       await db.query(
         `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,value)
@@ -238,7 +237,7 @@ await test('channel rights follow the original purchase through cache, exports a
         [a, own, at],
       )
       assert.equal(copy.rows[0]?.free, false)
-      assert.equal(await exportTerm(own), false)
+      assert.equal(await exportTerm(own), true)
       const evidence = await db.query<{ volume: number | null }>(
         "SELECT item->>'volume' AS volume FROM jsonb_array_elements(data.evidence_rankings($1,NULL,10)->'keywords') item",
         [a],

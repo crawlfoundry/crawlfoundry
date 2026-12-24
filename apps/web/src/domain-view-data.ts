@@ -44,13 +44,15 @@ export type Docs = {
   linkHistory?: LinkDoc | undefined
   linkDays?: LinkDoc | undefined
   linkChanges?: LinkDoc | undefined
+  // The saved document behind each reading. An export names it.
+  ids: Map<object, string>
 }
-export const emptyDocs = (): Docs => ({ gaps: new Map() })
+export const emptyDocs = (): Docs => ({ gaps: new Map(), ids: new Map() })
 
 // The newest document per module of one domain. A full list of organic
 // competitors wins over a list filtered to the pool.
 export function readDocs(
-  documents: readonly { kind: string; body: unknown }[],
+  documents: readonly { id: string; kind: string; body: unknown }[],
   domain: string,
   market: Market,
 ): Docs {
@@ -61,12 +63,14 @@ export function readDocs(
     if (doc.kind === 'domainSnapshot') {
       const body = DomainSnapshot.safeParse(doc.body).data
       if (!body || body.domain !== domain || !sameMarket(body.market, market)) continue
+      docs.ids.set(body, doc.id)
       const paid = body.delivery === 'purchase' && body.source === 'Paid keywords'
       const key = paid ? 'paid' : 'ranked'
       if (newer(docs[key], body)) docs[key] = body
     } else if (doc.kind === 'domainReport') {
       const body = DomainReportDocument.safeParse(doc.body).data
       if (!body || body.domain !== domain || !sameMarket(body.market, market)) continue
+      docs.ids.set(body, doc.id)
       const report = body.report
       if (report.type === 'gap') {
         if (newer(docs.gaps.get(report.rival), body)) docs.gaps.set(report.rival, body)
@@ -681,6 +685,57 @@ export function brandSplit(rows: Ranked[]) {
 
 // ---------------------------------------------------------------------------
 // Pages.
+// A keyword of another report in the shape of the ranked ones.
+const otherKeyword = (
+  row: { phrase: string; stats?: DomainKeyword['stats'] },
+  position: number,
+  url: string,
+  traffic: number | null,
+): Ranked => ({
+  phrase: row.phrase,
+  position,
+  url,
+  traffic,
+  volume: row.stats?.volume ?? null,
+  difficulty: row.stats?.difficulty ?? null,
+  intent: row.stats?.intent ?? null,
+  cpcMinor: row.stats?.cpc?.minor ?? null,
+  currency: row.stats?.cpc?.currency ?? null,
+  change: null,
+  serpTypes: row.stats?.serpTypes ?? [],
+  branded: false,
+  pageRank: null,
+  serpRank: null,
+  pageLinks: null,
+  trend: row.stats?.trend.map((p) => p.volume) ?? [],
+})
+export type GapKeyword = Ranked & { rival: string }
+// Keywords only competitors rank for: by competitor, and each keyword once with
+// the competitor in the best position.
+export function gapKeywords(d: Docs, rivals: readonly string[]) {
+  const byRival = new Map<string, GapKeyword[]>()
+  const best = new Map<string, GapKeyword>()
+  for (const r of gapRows(d)) {
+    if (!rivals.includes(r.rival)) continue
+    const row = { ...otherKeyword(r, r.position, r.url, r.traffic ?? null), rival: r.rival }
+    byRival.set(r.rival, [...(byRival.get(r.rival) ?? []), row])
+    const held = best.get(row.phrase)
+    if (!held || row.position < held.position) best.set(row.phrase, row)
+  }
+  return {
+    byRival,
+    best: [...best.values()].sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0)),
+  }
+}
+// Keywords with an ad of the domain, the largest search volume first.
+export const paidKeywords = (d: Docs, domain: string): Ranked[] =>
+  (d.paid?.rows ?? [])
+    .flatMap((row) => {
+      const hit = row.paid?.find((h) => h.url.includes(domain)) ?? row.paid?.[0]
+      return hit ? [otherKeyword(row, hit.position, hit.url, null)] : []
+    })
+    .sort((a, b) => (b.volume ?? 0) - (a.volume ?? 0))
+
 export const pathOf = (url: string) => {
   try {
     const u = new URL(url)

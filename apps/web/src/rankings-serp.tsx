@@ -61,7 +61,6 @@ export function RankingSerp({ r, measure, fit }: { r: Rankings; measure: Measure
         // The whole tab has no result page yet: the same empty state as every area.
         <EmptyState
           state={measure.allowed ? 'start' : 'empty'}
-          height={440}
           backdrop={
             <GhostTable
               label={t('rkTabSerp')}

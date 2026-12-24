@@ -13,7 +13,7 @@ import type { OrderKeywords } from '@crawlfoundry/contracts/rankings'
 import type { KeywordOrder } from '@crawlfoundry/contracts/keyword-orders'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
-import { cost, usd } from './order-money.tsx'
+import { cost, usd, usdCeiling } from './order-money.tsx'
 import { CancelOrder } from './order-cancel.tsx'
 import type { Rankings } from './rankings-data.ts'
 import { useOrderKeywords } from './rankings-depth.ts'
@@ -150,7 +150,7 @@ export function RunsDialog({ r, measure, close }: { r: Rankings; measure: Measur
             <span title={t('rkOperatorCost')}>
               {o.actualUsd != null
                 ? usd(o.actualUsd, locale)
-                : t('rkRunAtMost', { price: usd(o.externalUsd, locale) })}
+                : t('rkRunAtMost', { price: usdCeiling(o.externalUsd, locale) })}
             </span>
           )
         return o.chargedCents === null && o.maximumCents

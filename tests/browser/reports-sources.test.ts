@@ -9,7 +9,7 @@ import { periodPicker } from './period.ts'
 import { savedId } from './saved.ts'
 
 await test('rankings, competitor and backlink sections include aggregates only and respect source dates', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, screens } = p
   const owner = await featureClient(site, 'owner')
   const observedAt = Date.now() - 10 * 86400000

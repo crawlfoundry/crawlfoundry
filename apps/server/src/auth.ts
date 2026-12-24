@@ -30,7 +30,7 @@ export async function sessions(
   cookiePrefix: 'cf' | 'cfdev' = 'cf',
 ): Promise<Sessions> {
   if (secret.length < 32) throw new Error('Missing local authentication secret')
-  const { db, duringLogin, live, close } = await authConnection(url, epoch, policy)
+  const { db, duringLogin, live, open, close } = await authConnection(url, epoch, policy)
   const auth = betterAuth({
     baseURL: origin,
     secret,
@@ -44,7 +44,17 @@ export async function sessions(
       updateAge: sessionRenewSeconds,
       cookieCache: { enabled: false },
     },
-    advanced: { cookiePrefix, useSecureCookies: origin.startsWith('https://') },
+    // The answer equals a wrong password. SQL refuses the session once more.
+    databaseHooks: {
+      session: {
+        create: { before: async (session) => ((await open(session.userId)) ? undefined : false) },
+      },
+    },
+    advanced: {
+      database: { joins: true },
+      cookiePrefix,
+      useSecureCookies: origin.startsWith('https://'),
+    },
   })
   const pending = new WeakMap<Headers, string[]>()
   return {

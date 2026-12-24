@@ -629,7 +629,20 @@ await test('legacy 200 tracked prompts limit is enforced per workspace and respe
   const anthropicOffer = stLimited.offers.find((o) => o.provider === 'anthropic')!
   assert.ok(anthropicOffer.maximumCents > 1)
   assert.ok(anthropicOffer.maximumCents <= stLimited.wallet.availableCents)
-  assert.equal(stLimited.wallet.dailyRemainingCents, 1)
+  assert.equal(stLimited.wallet.limitRemainingCents, 1)
+
+  // A month with less left than the day is what remains.
+  const month = (maximum: number) =>
+    pg.query(
+      "UPDATE billing.budget SET maximum=$2 WHERE kind='organization' AND subject=$1 AND unit='cents' AND period='monthly'",
+      [t.fixture.org, maximum],
+    )
+  assert.equal((await month(0)).rowCount, 1)
+  const inMonth = VisibilityState.parse(
+    await ok(await owner.call(path, { action: 'status', prompt: firstPromptId })),
+  )
+  assert.equal(inMonth.wallet.limitRemainingCents, 0)
+  await month(2147483647)
 
   const callsBefore = tracker.calls.length
   const limited = VisibilityState.parse(

@@ -135,8 +135,17 @@ await test('scheduled reports run on the shared schedule system', async (suite) 
     })
 
     await suite.test('run now records who pressed it and issues one free edition', async () => {
-      // Another member presses the button. The schedule's author stays the creator.
-      const run = await svc.runNow(editorA, a, schedule.id)
+      // The edition goes to its recipients at once, so the edit level does not send it.
+      await assert.rejects(svc.runNow(editorA, a, schedule.id), { code: 'forbidden' })
+      assert.deepEqual(
+        await svc.bulkWorkspaceAction(editorA, a, { action: 'run_now', ids: [schedule.id] }),
+        { affected: 0, started: [], failed: [{ id: schedule.id, reason: 'forbidden' }] },
+      )
+      assert.equal((await editions()).rowCount, 0)
+      // Another manager presses the button. The schedule's author stays the creator.
+      await t.admin.query("UPDATE app.membership SET level='manage' WHERE user_id=$1", [editor.subject])
+      const colleague = await stamped(editor, a)
+      const run = await svc.runNow(colleague, a, schedule.id)
       assert.equal(run.status, 'started')
       assert.equal(run.requestedBy, editor.subject)
       assert.ok(run.reportDocumentId)
@@ -150,7 +159,7 @@ await test('scheduled reports run on the shared schedule system', async (suite) 
       assert.equal(job.rowCount, 1)
 
       // A double click finds the first run still open and starts nothing.
-      await assert.rejects(svc.runNow(editorA, a, schedule.id), { code: 'conflict' })
+      await assert.rejects(svc.runNow(colleague, a, schedule.id), { code: 'conflict' })
       assert.equal((await editions()).rowCount, 1)
 
       // Without stored measurements the edition is empty. It still closes the run.
@@ -168,6 +177,7 @@ await test('scheduled reports run on the shared schedule system', async (suite) 
       assert.equal(backref?.requestedBy, editor.subject)
       const notices = await svc.listNotifications(manager, a, true)
       assert.ok(notices.items.some((n) => n.event === 'finished' && n.scheduleId === schedule.id))
+      await t.admin.query("UPDATE app.membership SET level='edit' WHERE user_id=$1", [editor.subject])
     })
 
     await suite.test('a planned run has no requester', async () => {
@@ -215,7 +225,8 @@ await test('scheduled reports run on the shared schedule system', async (suite) 
     })
 
     await suite.test('a creator without the right pauses the schedule', async () => {
-      const own = await svc.createSchedule(editorA, a, input(await report(a, editorA, 'Editor-Bericht')))
+      const author = await stamped(editor, a)
+      const own = await svc.createSchedule(author, a, input(await report(a, author, 'Editor-Bericht')))
       await t.admin.query(`UPDATE app.membership SET level='read' WHERE user_id=$1`, [editor.subject])
       try {
         await t.admin.query('UPDATE jobs.automation_schedule SET next_run_at=$1 WHERE id=$2', [

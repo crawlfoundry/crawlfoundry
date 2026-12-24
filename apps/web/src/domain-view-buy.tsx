@@ -6,11 +6,18 @@ import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { formatDay } from './analytics-labels.ts'
-import { decimal, euro, usd } from './order-money.tsx'
+import { decimal, euro, unitPrice, usdCeiling } from './order-money.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
 import type { Label } from './messages.ts'
 import { blockNames, blocks, lineKey as keyOf, moduleDate } from './domain-view-data.ts'
 import type { Line, Shared } from './domain-view-model.ts'
-import { buyReviewed, checkedOffer, domainRequest, reviewOffers } from './domain-view-purchase.ts'
+import {
+  buyReviewed,
+  checkedOffer,
+  domainRequest,
+  newBundle,
+  reviewOffers,
+} from './domain-view-purchase.ts'
 import { useProfileApi } from './domain-profile-api.ts'
 import { LoadProblem } from './evidence.tsx'
 
@@ -86,13 +93,18 @@ function useOffers(shared: Shared, chosen: Line[]) {
   }, [signature])
   const active = () => current.current === signature && feed.getSnapshot().generation === generation
   const send = () =>
-    buyReviewed(review, active, (consent, request) => {
-      // Even a lost response may follow a commit. Never reuse this ID next time.
-      cache
-        .invalidateQueries({ queryKey: [...scope, request], refetchType: 'none' })
-        .catch(() => undefined)
-      return client.buyMarket(consent)
-    })
+    buyReviewed(
+      review,
+      active,
+      (consent, request) => {
+        // Even a lost response may follow a commit. Never reuse this ID next time.
+        cache
+          .invalidateQueries({ queryKey: [...scope, request], refetchType: 'none' })
+          .catch(() => undefined)
+        return client.buyMarket(consent)
+      },
+      newBundle('domain'),
+    )
   const refresh = () => {
     for (const q of queries) if (!failure || q.isError) q.refetch().catch(() => undefined)
   }
@@ -109,7 +121,7 @@ function QuoteTerms({ review }: { review: ReturnType<typeof reviewOffers> }) {
       {rate && (
         <p>
           {t('dvBuyDirect')} {t('mlReserve')} · {euro(maximumCents, locale)} · 1 USD ={' '}
-          {decimal(rate, locale)} EUR
+          {decimal(rate, locale)} EUR · {t('odRounding')}
         </p>
       )}
       <p>{t(simulated ? 'koSimulation' : rate ? 'mlNativeConsent' : 'mlDirectBilling')}</p>
@@ -131,13 +143,14 @@ function offerIssue(
   if (blocked === 'stopped') return 'dvBuyStopped'
   if (limited) return 'caTooManyOffers'
   if (expired) return 'koExpired'
+  if (blocked === 'spending') return 'spendingLimit'
   if (review.invalid || blocked === 'changed') return 'koStale'
   if (review.short || blocked === 'budget') return 'mlOverBudget'
   return undefined
 }
 
 export function BuyDialog({ shared }: { shared: Shared }) {
-  const { t, locale } = usePage()
+  const { t, locale, linked } = usePage()
   const profile = useProfileApi()
   const { run, pending, problem, clear } = useCommand('domain-view-market')
   const initial = shared.order ?? []
@@ -158,7 +171,8 @@ export function BuyDialog({ shared }: { shared: Shared }) {
   const { maximumCents, externalUsd, expiresAt } = review
   const issue = offerIssue(offers, blocked)
   const stopped = blocked === 'unclear' || blocked === 'stopped'
-  const price = externalUsd === null ? euro(maximumCents, locale) : usd(externalUsd, locale)
+  const price =
+    externalUsd === null || linked ? euro(maximumCents, locale) : usdCeiling(externalUsd, locale)
   if (!shared.order) return null
 
   function buy() {
@@ -242,8 +256,8 @@ export function BuyDialog({ shared }: { shared: Shared }) {
                   />
                   {quote?.pricing && (
                     <small className="sub">
-                      {usd(quote.pricing.baseUsd, locale)} + {quote.rows} ×{' '}
-                      {usd(quote.pricing.rowUsd, locale)}
+                      {unitPrice(quote.pricing.baseUsd, locale)} + {quote.rows} ×{' '}
+                      {unitPrice(quote.pricing.rowUsd, locale)}
                     </small>
                   )}
                 </th>
@@ -251,8 +265,8 @@ export function BuyDialog({ shared }: { shared: Shared }) {
                   {(quote?.rows ?? shared.rowsOf(line))?.toLocaleString(locale) ?? '–'}
                 </td>
                 <td className="number">
-                  {quote?.pricing
-                    ? usd(quote.pricing.externalUsd, locale)
+                  {quote?.pricing && !linked
+                    ? usdCeiling(quote.pricing.externalUsd, locale)
                     : euro(quote?.maximumCents ?? cents ?? 0, locale)}
                 </td>
               </tr>
@@ -273,8 +287,20 @@ export function BuyDialog({ shared }: { shared: Shared }) {
         {ready && !review.invalid && <QuoteTerms review={review} />}
         {problem}
         {ready && updated && !issue && <Notice tone="amber" title={t('dvBuyUpdated')} />}
-        {failure && !limited && <LoadProblem error={failure.error} retry={recheck} />}
-        {issue && <Notice tone="amber" icon={stopped ? 'warning' : 'clock'} title={t(issue)} />}
+        {failure && !limited && (
+          <OwnLimit error={failure.error}>
+            <LoadProblem error={failure.error} retry={recheck} />
+          </OwnLimit>
+        )}
+        {issue && (
+          <OwnLimit
+            refused={issue === 'spendingLimit'}
+            needed={issue === 'mlOverBudget' && review.short ? maximumCents : undefined}
+            available={review.availableCents}
+          >
+            <Notice tone="amber" icon={stopped ? 'warning' : 'clock'} title={t(issue)} />
+          </OwnLimit>
+        )}
         <div className="dv-buy-foot">
           <span className="sub">
             {[shared.market.market, shared.market.language].join(' · ')} ·{' '}
@@ -303,7 +329,7 @@ export function BuyDialog({ shared }: { shared: Shared }) {
               >
                 {!ready
                   ? t('koReview')
-                  : externalUsd
+                  : externalUsd && !linked
                     ? t('dvBuyDirectConfirm')
                     : maximumCents
                       ? t('dvBuyConfirm', { price })

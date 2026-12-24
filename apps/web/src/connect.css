@@ -1,0 +1,265 @@
+/* Connect: what the shared classes of the admin area do not cover. */
+.cn-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space);
+}
+.cn-figure {
+  padding: var(--pad);
+  display: grid;
+  gap: 10px;
+  align-content: space-between;
+}
+.cn-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 36px;
+}
+.cn-even > .panel {
+  display: flex;
+  flex-direction: column;
+}
+.cn-even .ad-rows {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.cn-even .ad-rows > li {
+  flex: 1 0 auto;
+}
+.cn-bar {
+  display: block;
+  width: 150px;
+  height: 8px;
+  border-radius: 5px;
+  background: var(--inset);
+  box-shadow: inset 0 0 0 1px var(--line);
+  overflow: hidden;
+  flex: none;
+}
+.cn-bar > * {
+  display: block;
+  height: 100%;
+  background: var(--teal);
+}
+.cn-bar > .near {
+  background: var(--viz-warn, #c98a1b);
+}
+.cn-sum {
+  min-width: 74px;
+  text-align: right;
+  white-space: nowrap;
+}
+.cn-start {
+  padding: 28px var(--pad);
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  gap: 28px;
+  align-items: center;
+}
+.cn-start > .cn-pitch:only-child {
+  grid-column: 1 / -1;
+}
+.cn-pitch {
+  display: grid;
+  gap: 10px;
+  justify-items: start;
+}
+.cn-pitch h2 {
+  font-size: 1.25rem;
+}
+.cn-pitch p {
+  line-height: 1.55;
+  max-width: 62ch;
+}
+.cn-pitch .actions {
+  margin-top: 6px;
+}
+.cn-how {
+  list-style: none;
+  counter-reset: s;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.cn-how li {
+  counter-increment: s;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.cn-how li::before {
+  content: counter(s);
+  width: 28px;
+  height: 28px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border: 1px solid var(--strong);
+  border-radius: 50%;
+  color: var(--sub);
+  font-weight: 600;
+  font-size: 0.9rem;
+}
+.cn-entry .btn.row {
+  width: 100%;
+  min-height: 68px;
+  padding: 10px var(--pad);
+  border-radius: var(--radius);
+  gap: 14px;
+  text-align: start;
+}
+.cn-entry .cell-label {
+  flex: 1;
+  min-width: 0;
+}
+.cn-trouble .cell-label {
+  flex: 1;
+  min-width: 0;
+}
+.cn-none {
+  padding: 24px var(--pad);
+  text-align: center;
+  color: var(--sub);
+}
+.cn-links .btn {
+  white-space: nowrap;
+}
+.cn-cards {
+  display: grid;
+  gap: 10px;
+}
+.cn-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.cn-pair > :only-child {
+  grid-column: 1 / -1;
+}
+.cn-dialog > .cn-foot {
+  border-top: 1px solid var(--line);
+  margin: 4px calc(var(--pad) * -1) calc(var(--pad) * -1);
+  padding: 12px var(--pad);
+}
+.cn-dialog {
+  display: grid;
+  gap: 16px;
+}
+.cn-dialog p {
+  line-height: 1.55;
+}
+.cn-push {
+  flex: 1;
+}
+.cn-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+.cn-list li {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr);
+  gap: 11px;
+  line-height: 1.5;
+}
+.cn-list svg {
+  margin-top: 3px;
+  color: var(--sub);
+}
+.cn-host {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px solid var(--strong);
+  border-radius: var(--control);
+  background: var(--inset);
+}
+.cn-host strong {
+  overflow-wrap: anywhere;
+  font-size: 1.05rem;
+}
+.cn-entry-page .select,
+.cn-entry-page select,
+.cn-entry-page .field input {
+  width: 100%;
+}
+.cn-entry-page .btn:not(.link, .ghost) {
+  width: 100%;
+  justify-content: center;
+}
+.cn-who {
+  text-align: center;
+}
+.cn-who .btn.link {
+  min-height: 0;
+  padding: 0;
+  margin-inline-start: 6px;
+}
+.cn-links .col-act {
+  width: 170px;
+  text-align: right;
+}
+@container (max-width: 49.3rem) {
+  .cn-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cn-start {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 22px;
+  }
+  .cn-links .col-act {
+    width: 62px;
+  }
+  .cn-table table {
+    table-layout: fixed;
+  }
+  .cn-table .col-cents,
+  .cn-table .col-used {
+    width: 128px;
+  }
+}
+@media (max-width: 700px) {
+  .cn-bar {
+    width: 70px;
+  }
+  .cn-even .cn-bar {
+    width: 84px;
+  }
+  .cn-trouble {
+    flex-wrap: wrap;
+  }
+  .cn-trouble .ad-end {
+    width: 100%;
+  }
+  .cn-trouble .ad-end .btn {
+    flex: 1;
+  }
+  .cn-pair {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .cn-pitch .btn {
+    width: 100%;
+  }
+  .cn-pitch .actions {
+    width: 100%;
+  }
+}
+.cn-code {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--soft);
+}
+.cn-code code {
+  font-size: 13px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+  user-select: all;
+}

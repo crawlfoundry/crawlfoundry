@@ -10,11 +10,12 @@ import { maintain } from '@crawlfoundry/database/operator'
 import { seed } from '@crawlfoundry/database/testing'
 import { hashPassword, sessions } from '@crawlfoundry/server/auth'
 import { recoveryProofs, RoleEvidence } from '../../deploy/recovery-roles.ts'
-import { disposablePostgres, secret } from '../../tools/postgres.ts'
+import { secret } from '../../tools/postgres.ts'
+import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { testDatabase } from '../../tools/test-database.ts'
 
 await test('restore keeps the report and its dates but revokes existing customer sessions and shares', async () => {
-  await using pg = await disposablePostgres()
+  await using pg = await sharedPostgres()
   const initial = await testDatabase(pg)
   const { owner, reader, a, org } = await seed(initial.urls.migrate, initial.epoch, {
     passwordHash: await hashPassword(secret()),

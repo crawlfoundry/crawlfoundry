@@ -1,0 +1,15 @@
+# Notice a ready service at once. The regular interval applies afterwards.
+# The controller writes the new database to disk once, before its first use.
+x-start: &start
+  start_period: 90s
+  start_interval: 1s
+services:
+  postgres:
+    healthcheck: *start
+    environment:
+      POSTGRES_INITDB_ARGS: --auth-local=peer --auth-host=scram-sha-256 --encoding=UTF8 --locale=C --no-sync
+  valkey: { healthcheck: *start }
+  browser: { healthcheck: *start }
+  worker: { healthcheck: *start }
+  mail: { healthcheck: *start }
+  app: { healthcheck: *start }

@@ -99,7 +99,7 @@ await test('supplier evidence is checked for each market channel, source, grant 
   assert.doesNotMatch(JSON.stringify(initial), /paid\.example/)
   assert.deepEqual(await page(api), [imported.id])
   assert.deepEqual(await page(mcp), [imported.id])
-  assert.equal((await exported()).allowed, false)
+  assert.equal((await exported()).allowed, true)
   assert.equal(
     (
       await profile.exportDecision(owner, a, {
@@ -123,14 +123,14 @@ await test('supplier evidence is checked for each market channel, source, grant 
   const revoke = (id: string) =>
     t.admin.query('UPDATE billing.supplier_contract SET revoked_at=issued_at WHERE id=$1', [id])
   await suite.test(
-    'the original app can read its own paid measurement but not export or share it',
+    'the original selfhost app can read and export its own paid measurement but not share it via API or MCP',
     async () => {
       assert.match(JSON.stringify(await list(a)), /paid\.example/)
-      assert.equal((await exported()).allowed, false)
+      assert.equal((await exported()).allowed, true)
       assert.equal(
         (await profile.exportDecision(owner, a, { kind: 'backlinks', table: 'links', domain, date }))
           .allowed,
-        false,
+        true,
       )
       assert.equal(
         (await profile.exportDecision(owner, b, { kind: 'links', id: paid, revision: 0 })).allowed,
@@ -192,10 +192,10 @@ await test('supplier evidence is checked for each market channel, source, grant 
       assert.deepEqual(await list(sibling), initial)
       const id = await contract('reuse', sibling)
       assert.match(JSON.stringify(await list(sibling)), /paid\.example/)
-      assert.equal((await exported()).allowed, false)
+      assert.equal((await exported()).allowed, true)
       const csv = (day: string) =>
         profile.exportDecision(owner, sibling, { kind: 'backlinks', table: 'links', domain, date: day })
-      assert.equal((await csv(date)).allowed, false)
+      assert.equal((await csv(date)).allowed, true)
       const download = await contract('export', customerA)
       assert.equal((await csv(date)).allowed, true)
       await revoke(id)
@@ -245,18 +245,18 @@ await test('supplier evidence is checked for each market channel, source, grant 
             (await tx.execute(sql`SELECT app.public_report_lookup(${link}) AS content`)).rows[0]
               ?.content,
         )
-      assert.equal((await download()).allowed, false)
+      assert.equal((await download()).allowed, true)
       assert.equal(await frozen(), null)
       await contract('report', customerA)
       assert.equal(await frozen(), null)
-      assert.equal((await exported()).allowed, false)
+      assert.equal((await exported()).allowed, true)
       const id = await contract('export', customerA)
       assert.equal((await download()).allowed, true)
       assert.equal((await exported()).allowed, true)
       assert.equal((await exported(1)).allowed, false)
       await revoke(id)
-      assert.equal((await download()).allowed, false)
-      assert.equal((await exported()).allowed, false)
+      assert.equal((await download()).allowed, true)
+      assert.equal((await exported()).allowed, true)
       assert.equal(await frozen(), null)
     },
   )

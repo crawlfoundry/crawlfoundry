@@ -1,6 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
+import { marketDomain, marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -14,6 +15,9 @@ const list = (values: readonly string[]) =>
     sql`,`,
   )}]::text[]`
 const number = z.coerce.number()
+// A target is read under both of its names, the current one first (marketNames).
+const names = (domain: string) =>
+  sql`unnest(${list(marketNames(domain))}) WITH ORDINALITY AS target(name,place)`
 
 export async function exportDecision(tx: Tx, s: Scope, query: MarketExport) {
   const result = await tx.execute(
@@ -35,7 +39,9 @@ const Figure = z.object({
 })
 export async function latest(tx: Tx, s: Scope, domain: string) {
   const result = await tx.execute(
-    sql`SELECT * FROM data.domain_latest(${s.site},${domain}) ORDER BY metric,market_key LIMIT 2000`,
+    sql`SELECT DISTINCT ON (x.metric,x.market_key) x.* FROM ${names(domain)}
+      CROSS JOIN LATERAL data.domain_latest(${s.site},target.name) x
+      ORDER BY x.metric,x.market_key,x.day DESC,x.fetched_at DESC LIMIT 2000`,
   )
   return z.array(Figure).parse(result.rows)
 }
@@ -55,7 +61,9 @@ export async function series(
   market: string | null,
 ) {
   const result = await tx.execute(
-    sql`SELECT * FROM data.domain_series(${s.site},${domain},${list(metrics)},${market}) LIMIT 20000`,
+    sql`SELECT DISTINCT ON (x.metric,x.market_key,x.day) x.* FROM ${names(domain)}
+      CROSS JOIN LATERAL data.domain_series(${s.site},target.name,${list(metrics)},${market}) x
+      ORDER BY x.metric,x.market_key,x.day,target.place LIMIT 20000`,
   )
   return z.array(Point).parse(result.rows)
 }
@@ -72,6 +80,7 @@ const Entity = z.object({
   value: z.record(z.string(), z.unknown()),
   total: number,
 })
+// The list under the earlier name is read while the current one is empty.
 export async function entities(
   tx: Tx,
   s: Scope,
@@ -84,11 +93,14 @@ export async function entities(
     skip: number
   },
 ) {
-  const result = await tx.execute(
-    sql`SELECT * FROM data.domain_entities(${s.site},${query.domain},${query.kind},${query.market},
-      ${query.scope},${query.size}::integer,${query.skip}::integer)`,
-  )
-  return z.array(Entity).parse(result.rows)
+  for (const name of marketNames(query.domain)) {
+    const result = await tx.execute(
+      sql`SELECT * FROM data.domain_entities(${s.site},${name},${query.kind},${query.market},
+        ${query.scope},${query.size}::integer,${query.skip}::integer)`,
+    )
+    if (result.rows.length) return z.array(Entity).parse(result.rows)
+  }
+  return []
 }
 
 const Observation = z.object({
@@ -115,11 +127,23 @@ export type Observation = z.infer<typeof Observation>
 // website fetched, from every website of the customer. Newest first.
 export async function observations(tx: Tx, s: Scope, domain: string | null, size = 500) {
   const result = await tx.execute(
-    sql`SELECT * FROM data.domain_observations(${s.site},${domain},${size}::integer)`,
+    domain === null
+      ? sql`SELECT * FROM data.domain_observations(${s.site},NULL,${size}::integer)`
+      : sql`SELECT x.* FROM ${names(domain)}
+          CROSS JOIN LATERAL data.domain_observations(${s.site},target.name,${size}::integer) x
+          ORDER BY x.observed_day DESC,x.fetched_at DESC,x.id LIMIT ${size}::integer`,
   )
-  return z.array(Observation).parse(result.rows)
+  return z
+    .array(Observation)
+    .parse(result.rows)
+    .map((row) => ({ ...row, domain: marketDomain(row.domain) }))
 }
 
+const Named = z.looseObject({ domain: z.string() })
+const named = (body: unknown) => {
+  const known = Named.safeParse(body).data
+  return known ? { ...known, domain: marketDomain(known.domain) } : body
+}
 const Document = z.object({
   workspace_id: z.string(),
   id: z.string(),
@@ -127,7 +151,8 @@ const Document = z.object({
   body: z.unknown(),
   updated_at: number,
 })
-// The newest saved documents per domain, module and rival up to a day.
+// The newest saved documents per domain, module and rival up to a day, newest first.
+// Each body names its domain the way it was asked for.
 export async function documents(
   tx: Tx,
   s: Scope,
@@ -137,13 +162,20 @@ export async function documents(
   per: number,
 ) {
   if (!domains.length) return []
-  const result = await tx.execute(
-    sql`SELECT * FROM data.domain_documents(${s.site},${list(domains)},${list(kinds)},${to},${per}::integer)`,
-  )
-  return z.array(Document).parse(result.rows)
+  // One call takes 20 names. Both names of a domain stay in the same call and in order.
+  const found: z.infer<typeof Document>[] = []
+  for (let i = 0; i < domains.length; i += 10) {
+    const targets = [...new Set(domains.slice(i, i + 10).flatMap(marketNames))]
+    const result = await tx.execute(
+      sql`SELECT * FROM data.domain_documents(${s.site},${list(targets)},${list(kinds)},${to},${per}::integer)`,
+    )
+    found.push(...z.array(Document).parse(result.rows))
+  }
+  return found.map((row) => ({ ...row, body: named(row.body) }))
 }
 
-// The first and last stored month (YYYY-MM) of a monthly history, or undefined.
+// The first and last stored month (YYYY-MM) of a monthly history, or undefined. Only the
+// current name counts, because the next fetch adds its months to that history.
 export async function months(
   tx: Tx,
   s: Scope,
@@ -213,12 +245,16 @@ const Order = z.object({
   id: z.uuid().nullable(),
   charged: z.int().nonnegative().nullable(),
   price: z.int().nonnegative().nullable(),
+  // Not sent yet, and started by this person or stopped by a manager.
+  cancellable: z.boolean(),
 })
 export type Order = z.infer<typeof Order>
 // The newest accepted order per module, market and rival of a domain from every
 // website of the customer in the last 30 days (domain_states.sql).
 export async function orders(tx: Tx, s: Scope, domain: string) {
-  const result = await tx.execute(sql`SELECT * FROM data.domain_orders(${s.site},${domain})`)
+  const result = await tx.execute(sql`SELECT DISTINCT ON (x.module,x.market_key,x.rival) x.*
+    FROM ${names(domain)} CROSS JOIN LATERAL data.domain_orders(${s.site},target.name) x
+    ORDER BY x.module,x.market_key,x.rival,x.accepted_at DESC`)
   return z.array(Order).parse(result.rows)
 }
 
@@ -242,14 +278,17 @@ export async function entityPage(
   },
 ) {
   const path = query.path ? list(query.path) : sql`NULL::text[]`
-  const result = await tx.execute(
-    sql`SELECT data.domain_entity_page(${s.site},${query.domain},${query.kind},${query.market},${query.scope},
+  const Page = z.object({ total: number, rows: z.array(EntityRow) })
+  for (const name of marketNames(query.domain)) {
+    const result = await tx.execute(
+      sql`SELECT data.domain_entity_page(${s.site},${name},${query.kind},${query.market},${query.scope},
       ${query.search},${query.state},${query.field},${path},${query.descending},${query.size}::integer,
       ${query.skip}::integer) AS page`,
-  )
-  return z
-    .object({ total: number, rows: z.array(EntityRow) })
-    .parse(result.rows[0]?.page ?? { total: 0, rows: [] })
+    )
+    const page = Page.nullish().parse(result.rows[0]?.page)
+    if (page?.total) return page
+  }
+  return { total: 0, rows: [] }
 }
 
 // Records that a surface of the website started its own fetch of a domain.
@@ -258,6 +297,8 @@ export async function open(tx: Tx, s: Scope, domain: string, surface: string) {
 }
 // First and last own fetch per surface of a domain, from every website of the customer.
 export async function opened(tx: Tx, s: Scope, domain: string) {
-  const result = await tx.execute(sql`SELECT * FROM data.domain_opened(${s.site},${domain})`)
+  const result =
+    await tx.execute(sql`SELECT x.surface,min(x.first_at) AS first_at,max(x.last_at) AS last_at
+    FROM ${names(domain)} CROSS JOIN LATERAL data.domain_opened(${s.site},target.name) x GROUP BY x.surface`)
   return z.array(z.object({ surface: z.string(), first_at: number, last_at: number })).parse(result.rows)
 }

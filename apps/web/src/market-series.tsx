@@ -1,5 +1,6 @@
 import { useCallback, useRef, useState } from 'react'
 import { ownerOf } from '@crawlfoundry/contracts/documents'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import type { MarketSeries, MarketSeriesCommand } from '@crawlfoundry/contracts/market-series'
 import { Badge, Button, Dialog, Notice } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
@@ -277,7 +278,7 @@ function Entry({
     close()
     go(path, {
       site: site.workspaceId,
-      term: domain === site.domain ? undefined : domain,
+      term: marketDomain(domain) === marketDomain(site.domain) ? undefined : domain,
       ...regionParams(market),
       kwLocation: market.location ?? undefined,
       zeit: '480',

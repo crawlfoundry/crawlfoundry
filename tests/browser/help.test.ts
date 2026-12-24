@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 await test('contextual help highlights available controls, supports keyboard navigation and opens the problem report', async () => {
@@ -59,7 +60,7 @@ await test('contextual help highlights available controls, supports keyboard nav
   await closed()
   const routes = [
     ['dashboard', '.db-board .page-actions select', 'Über alle Organisationen'],
-    ['uebersicht', '.ov-metric', 'Website im Überblick'],
+    ['uebersicht', '.ov-setup', 'Website im Überblick'],
     // Without connected data the analytics tabs show their empty state and the
     // shared tour of the page.
     ['uebersicht?tab=besucher', '.empty-state', 'Ansicht wechseln'],
@@ -68,11 +69,30 @@ await test('contextual help highlights available controls, supports keyboard nav
     ['action', '.ac-center', 'Von der Aufgabe zur Wirkung'],
     ['audit', '.audit-screen .tabs', 'Prüfung erkunden'],
     ['keywords', '.kd-search', 'Mit einem Thema beginnen'],
-    ['datenbank', '.kr', 'Liste wählen'],
-    ['berichte', '.page-head .page-actions .btn.primary', 'Bericht erstellen'],
-    ['wissen', '.kn-library .empty-state', 'Wissen hinzufügen'],
+    ['datenbank', '.kr', 'Schnell finden'],
+    // The button is there before the list. A tour keeps the steps it opened with.
+    ['berichte', '.stack:has(> :is(.rp-index, .rs-first, .empty-state))', 'Bericht erstellen'],
+    ['wissen', 'main .empty-state', 'Wissen hinzufügen'],
   ] as const
   for (const [index, [route, ready, first]] of routes.entries()) {
+    // Without a keyword the database shows only its empty state and the shared tour.
+    if (route === 'datenbank') {
+      const owner = await featureClient(site, 'owner')
+      await ok(
+        await owner.call('keywords/import', {
+          engine: 'google',
+          market: 'DE',
+          language: 'de',
+          device: 'desktop',
+          location: null,
+          entries: [{ phrase: 'Rosen', topic: null }],
+          list: null,
+          maximumCents: 0,
+          tracked: true,
+          source: 'manual',
+        }),
+      )
+    }
     const width = index % 2 ? 375 : 1440
     await page.setViewportSize({ width, height: 812 })
     await page.goto(url(route + (route.includes('?') ? '&' : '?') + 'site=' + site.fixture.a))
@@ -110,7 +130,7 @@ await test('contextual help highlights available controls, supports keyboard nav
   }
 
   await page.goto(url('wissen?site=' + site.fixture.a + '&term=private-topic&filter=private-filter'))
-  await page.locator('.kn-library .empty-state').waitFor()
+  await page.locator('main .empty-state').waitFor()
   // The report goes to the operator. The dialog only collects the type and the description.
   await click('Problem melden')
   await dialog.getByRole('heading', { name: 'Problem melden' }).waitFor()
@@ -141,9 +161,8 @@ await test('contextual help highlights available controls, supports keyboard nav
   })
   assert.ok(reader.ok())
   await page.goto(url('wissen?site=' + site.fixture.a))
-  await page.reload()
-  await page.locator('.kn-library .empty-state').waitFor()
-  assert.equal(await page.locator('.kn-library .empty-state .btn.primary').count(), 0)
+  await page.locator('main .empty-state').waitFor()
+  assert.equal(await page.locator('main .empty-state .btn.primary').count(), 0)
   await page.locator('.top [data-help="guide"]').click()
   await checkPlacement()
   assert.doesNotMatch(await step.innerText(), /Wissen hinzufügen|Add knowledge/)

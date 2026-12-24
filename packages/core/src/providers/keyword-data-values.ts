@@ -241,6 +241,23 @@ export function publicUrl(raw: unknown, indexedDomain?: unknown) {
   return { url: parsed.origin + parsed.pathname, reduced: /[?#]/.test(raw) }
 }
 
+// The supplier's rows are readable, but our own rules publish none of them. Reading
+// the answer again changes nothing, so it is never kept.
+export class WithheldRows extends Error {}
+
+// A kept answer holds no address we would not publish. A query is cut and an
+// unpublishable path becomes one publicUrl refuses, so the row stays withheld.
+export function withoutPrivateUrls(value: unknown): unknown {
+  const json = JSON.stringify(value, (key, raw: unknown) => {
+    if (typeof raw !== 'string' || key === 'anchor' || !/^\s*https?:/i.test(raw)) return raw
+    const parsed = URL.parse(raw)
+    const clean = publicUrl(raw, parsed?.hostname)
+    if (clean) return clean.url + (clean.reduced ? '?' : '')
+    return parsed ? parsed.origin + '/..' : ''
+  })
+  return JSON.parse(json)
+}
+
 // "People also ask" elements carry the question as title. Related searches
 // are plain strings. Only short single-line phrases are kept, never answers.
 const serpPhrase = z

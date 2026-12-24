@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { product } from './product.ts'
 
 await test('organization address and real navigation links', async () => {
-  await using browser = await product()
+  await using browser = await product(undefined, undefined, undefined, { open: false })
   const { page, context, site, clean } = browser
   const main = page.getByRole('main')
 
@@ -37,9 +37,13 @@ await test('organization address and real navigation links', async () => {
 
   // Organization tabs and its settings sections are links as well.
   await page.goto(site.origin + '/o/studio-nord/settings')
-  const general = main.getByRole('link', { name: 'Allgemein', exact: true })
+  const general = main
+    .getByRole('group', { name: 'Organisation Studio Nord' })
+    .getByRole('link', { name: 'Allgemein', exact: true })
   assert.equal(await general.getAttribute('href'), '/o/studio-nord/settings')
+  await page.goto(site.origin + '/o/studio-nord/team')
   const tabs = page.locator('nav.tabs a.btn')
+  await tabs.first().waitFor()
   assert.ok((await tabs.count()) > 1)
   for (const href of await tabs.evaluateAll((links) => links.map((a) => a.getAttribute('href'))))
     assert.match(href ?? '', /^\/o\/studio-nord(\/|$)/)

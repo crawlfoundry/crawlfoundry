@@ -38,6 +38,10 @@ const supplier = z
     // Set only for a workspace grant derived from the installation profile.
     // One account scope then covers every workspace of the installation.
     account: z.uuid().optional(),
+    // Set for the hosted account: the customer pays from the balance.
+    wallet: z
+      .strictObject({ channel: z.enum(['cloud', 'connect']), scope: z.string().regex(/^[a-f0-9]{64}$/) })
+      .optional(),
     simulated: z.boolean(),
     // Operator rate to show supplier values in US dollars as euros. A direct
     // DataForSEO profile states its own rate.

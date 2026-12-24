@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { platformModels } from '@crawlfoundry/contracts/agent-contract'
+import type { AgentModelPrice } from '@crawlfoundry/contracts/agent-model-catalog'
 import type {
   AgentId,
   Assignment,
@@ -8,6 +9,7 @@ import type {
   ModelPolicy,
   ModelProvider,
 } from '@crawlfoundry/contracts/agents'
+import { ratesAt, usedRequestUsd } from '../agent-model-catalog.ts'
 import { quotePrice, usdCostCents } from '../pricing.ts'
 import type { InstallationProfile } from '../provider-settings.ts'
 import { aiReceipt, reportedCost } from './receipt.ts'
@@ -24,7 +26,7 @@ import { dispatchJsonPost } from './visibility-normalize.ts'
 
 export { platformModels }
 export const defaultAgentModel = platformModels[0].model
-export const platformProvider = 'crawlfoundry' satisfies ModelProvider
+export const platformProvider = 'crawlfoundry' as const satisfies ModelProvider
 const platform = (model: string) => platformModels.find((m) => m.model === model)
 export function modelLabel(model: string) {
   return platform(model)?.label ?? model.split('/').pop() ?? model
@@ -42,7 +44,13 @@ export type ChatRequest = {
   tools: readonly ToolSpec[]
   maxOutputTokens: number
 }
-export type ChatUsage = { inputTokens: number; outputTokens: number; costUsd: string | null }
+export type ChatUsage = {
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens?: number | undefined
+  cacheWriteTokens?: number | undefined
+  costUsd: string | null
+}
 export type ChatOutcome = { receipt?: ProviderReceipt } & (
   | { ok: true; text: string; toolCalls: ToolCall[]; usage: ChatUsage | null }
   | { ok: false; confirmedUnbilled: boolean }
@@ -76,6 +84,12 @@ const Reply = z.object({
     .object({
       prompt_tokens: z.int().nonnegative().optional(),
       completion_tokens: z.int().nonnegative().optional(),
+      prompt_tokens_details: z
+        .object({
+          cached_tokens: z.int().nonnegative().nullish(),
+          cache_write_tokens: z.int().nonnegative().nullish(),
+        })
+        .nullish(),
       cost: reportedCost.optional(),
     })
     .optional(),
@@ -122,25 +136,36 @@ export function readChat(json: unknown): ChatOutcome {
         ? {
             inputTokens: usage.prompt_tokens ?? 0,
             outputTokens: usage.completion_tokens ?? 0,
+            cacheReadTokens: usage.prompt_tokens_details?.cached_tokens ?? undefined,
+            cacheWriteTokens: usage.prompt_tokens_details?.cache_write_tokens ?? undefined,
             costUsd,
           }
         : null,
   }
 }
 
-export type OpenRouterChatConfig = { apiKey: string; origin?: string | undefined }
+// One client calls one model at the price its run was ordered at.
+export type OpenRouterChatConfig = {
+  apiKey: string
+  price: AgentModelPrice
+  origin?: string | undefined
+}
 export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): ChatModel {
   const origin = (config.origin ?? 'https://openrouter.ai').replace(/\/+$/, '')
   return {
     async chat(request, authorize) {
-      const rates = rateOf(request.model)
+      if (request.model !== config.price.model) return { ok: false, confirmedUnbilled: true }
+      const messages = request.messages.map(wire)
+      const size = JSON.stringify([messages, request.tools]).length
+      const rates = ratesAt(config.price, estimateTokens(size))
+      const { route } = config.price
       const res = await dispatchJsonPost({
         url: `${origin}/api/v1/chat/completions`,
         // The key travels only in this header, never in a prompt or a log.
         headers: { authorization: `Bearer ${config.apiKey}`, 'x-title': 'Crawl Foundry' },
         body: {
           model: request.model,
-          messages: request.messages.map(wire),
+          messages,
           ...(request.tools.length && {
             tools: request.tools.map((tool) => ({ type: 'function', function: tool })),
             tool_choice: 'auto',
@@ -152,6 +177,11 @@ export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): 
           provider: {
             max_price: { prompt: Number(rates.inputUsdPer1M), completion: Number(rates.outputUsdPer1M) },
             require_parameters: true,
+            // No operator may train on the input. One that keeps it for some days
+            // is reached only when the order says so, and then only by name.
+            data_collection: 'deny',
+            ...(route?.storage !== 'kept' && { zdr: true }),
+            ...(route && { only: route.operators }),
           },
         },
         authorize,
@@ -164,11 +194,24 @@ export function openRouterChat(config: OpenRouterChatConfig, send?: Transport): 
   }
 }
 
-// Rates per million tokens from the shared price table (visibility-models.ts).
-export function rateOf(model: string) {
+// Price of a platform model from the shared table (visibility-models.ts). Null
+// for every other model. An unknown price is never replaced by another one.
+export function platformPrice(model: string): AgentModelPrice | null {
+  const known = platform(model)
+  if (!known) return null
+  const usd = (counts: Parameters<typeof computeUsageUsd>[2]) =>
+    computeUsageUsd('anthropic', known.rate, counts)
+  const million = 1_000_000
   return {
-    inputUsdPer1M: callUsd(model, 1_000_000, 0),
-    outputUsdPer1M: callUsd(model, 0, 1_000_000),
+    version: 1,
+    model,
+    release: model,
+    route: null,
+    inputUsdPer1M: usd({ inputTokens: million }),
+    outputUsdPer1M: usd({ outputTokens: million }),
+    cacheReadUsdPer1M: usd({ inputTokens: million, cachedInputTokens: million }),
+    cacheWriteUsdPer1M: usd({ inputTokens: million, cacheWriteTokens: million }),
+    steps: [],
   }
 }
 // Characters per token is never below 3 for prompts of this agent, so the
@@ -176,14 +219,8 @@ export function rateOf(model: string) {
 export function estimateTokens(chars: number) {
   return Math.ceil(chars / 3) + 64
 }
-export function callUsd(model: string, inputTokens: number, outputTokens: number) {
-  return computeUsageUsd('anthropic', platform(model)?.rate ?? 'claude-opus-5-5', {
-    inputTokens,
-    outputTokens,
-  })
-}
-export function usageUsd(model: string, usage: ChatUsage) {
-  return usage.costUsd ?? callUsd(model, usage.inputTokens, usage.outputTokens)
+export function usageUsd(price: AgentModelPrice, usage: ChatUsage) {
+  return usage.costUsd ?? usedRequestUsd(price, usage)
 }
 
 // What one run pays. Billed runs charge the balance through the shared price
@@ -298,17 +335,24 @@ export type ModelGateway = {
   // Only an in-memory simulation can run without an approved funding source.
   simulated?: true
   available(): AvailableModel[]
-  open(choice: {
-    provider: ModelProvider
-    model: string
-  }): { client: ChatModel; eurPerUsd: string; account?: { grantId: string; version: number } } | null
+  // Exchange rate of the paying account. Without it no listed model is ordered.
+  eurPerUsd?(): string | null
+  // The price kept with the run. Without one only a platform model opens.
+  open(choice: { provider: ModelProvider; model: string; price?: AgentModelPrice | undefined }): {
+    client: ChatModel
+    price: AgentModelPrice
+    eurPerUsd: string
+    account?: { grantId: string; version: number }
+  } | null
 }
-function enabled(entry: InstallationProfile['ai']['openrouter'], model: string) {
+// Models of the list carry their own price and were tested before. Only the
+// built-in ones still need the operator's older model setting.
+function enabled(entry: InstallationProfile['ai']['openrouter'], model: string, listed = false) {
   return (
     !!entry?.apiKey &&
     entry.agentReady === true &&
     entry.settings.monthlyLimitCents > 0 &&
-    entry.settings.models.includes(model)
+    (listed || entry.settings.models.includes(model))
   )
 }
 export function platformAvailability(entry?: InstallationProfile['ai']['openrouter']): AvailableModel[] {
@@ -319,19 +363,32 @@ export function platformAvailability(entry?: InstallationProfile['ai']['openrout
     available: enabled(entry, model),
   }))
 }
+// Crawl Foundry Connect offers the same catalogue. Its relay checks the choice.
+export const connectModels: AvailableModel[] = platformModels.map(({ model, label }) => ({
+  provider: platformProvider,
+  model,
+  label,
+  available: true,
+}))
 export function platformGateway(profile: () => InstallationProfile, send?: Transport): ModelGateway {
   return {
     available: () => platformAvailability(profile().ai.openrouter),
+    eurPerUsd() {
+      const entry = profile().ai.openrouter
+      return entry && enabled(entry, '', true) ? entry.settings.eurPerUsd : null
+    },
     open(choice) {
       const entry = profile().ai.openrouter
+      const price = choice.price ?? platformPrice(choice.model)
       if (
         !entry ||
+        !price ||
+        price.model !== choice.model ||
         choice.provider !== platformProvider ||
-        !platform(choice.model) ||
-        !enabled(entry, choice.model)
+        !enabled(entry, choice.model, !!choice.price)
       )
         return null
-      const client = openRouterChat({ apiKey: entry.apiKey }, send)
+      const client = openRouterChat({ apiKey: entry.apiKey, price }, send)
       const selected = choice.model
       return {
         client: {
@@ -341,12 +398,13 @@ export function platformGateway(profile: () => InstallationProfile, send?: Trans
               request.model !== selected ||
               current?.grantId !== entry.grantId ||
               current.version !== entry.version ||
-              !enabled(current, selected)
+              !enabled(current, selected, !!choice.price)
             )
               return Promise.resolve({ ok: false, confirmedUnbilled: true })
             return client.chat(request, authorize)
           },
         },
+        price,
         eurPerUsd: entry.settings.eurPerUsd,
         account: { grantId: entry.grantId, version: entry.version },
       }

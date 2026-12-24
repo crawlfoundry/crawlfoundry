@@ -26,6 +26,7 @@ import {
 import {
   type AuditJobInput,
   auditPageLimit,
+  ownedPageLimit,
   renderPageLimit,
   unverifiedPageLimit,
 } from '@crawlfoundry/contracts/audit'
@@ -119,7 +120,8 @@ function invalidSelection(input: AuditJobInput, approved: boolean) {
   return (
     !Number.isInteger(input.pageLimit) ||
     input.pageLimit < 1 ||
-    input.pageLimit > (approved ? auditPageLimit : unverifiedPageLimit) ||
+    input.pageLimit > (approved ? ownedPageLimit : unverifiedPageLimit) ||
+    (input.pageLimit > auditPageLimit && (!input.rendering || input.assets || input.urls)) ||
     (input.render && (!approved || input.pageLimit > renderPageLimit)) ||
     (input.rendering && (!approved || input.render || !!input.packageId)) ||
     ((input.sitemap || input.scope) && (!approved || input.pageLimit < 2 || !!input.packageId)) ||

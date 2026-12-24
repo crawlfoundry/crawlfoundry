@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { chromium } from 'playwright'
 import { local } from '../../tools/local.ts'
 import { featureClient, ok } from '../features.ts'
 import { areaFixture } from '../area-fixture.ts'
+import { launch } from './browser.ts'
 
 await test('a cloud map needs one priced confirmation per image and never sends search terms', async () => {
   const mapProfile = {
@@ -24,7 +24,7 @@ await test('a cloud map needs one priced confirmation per image and never sends 
       body,
     }),
   )
-  const browser = await chromium.launch({
+  const browser = await launch({
     args: ['--no-proxy-server', '--host-resolver-rules=MAP * ~NOTFOUND, EXCLUDE 127.0.0.1'],
   })
   try {
@@ -32,7 +32,7 @@ await test('a cloud map needs one priced confirmation per image and never sends 
       serviceWorkers: 'block',
       viewport: { width: 1440, height: 940 },
     })
-    page.setDefaultTimeout(9000)
+    page.setDefaultTimeout(20_000)
     const calls: URL[] = []
     await page.route('**/*', async (route) => {
       const url = new URL(route.request().url())
@@ -55,7 +55,7 @@ await test('a cloud map needs one priced confirmation per image and never sends 
     await page.goto(site.origin + '/#/gebiet?site=' + site.fixture.a)
     const load = page.getByRole('button', { name: 'Straßenkarte laden' })
     await load.waitFor()
-    assert.match(await page.locator('.ar-consent').innerText(), /0.003 USD/)
+    assert.match(await page.locator('.ar-consent').innerText(), /Maximal 0,01 USD/)
     assert.equal(calls.length, 0)
     await load.click()
     await page.locator('.ar-consent [role=status]').waitFor()

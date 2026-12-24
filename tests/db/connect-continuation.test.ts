@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { recoveryReview } from '../recovery-review.ts'
 import { createHash, randomUUID } from 'node:crypto'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -150,7 +151,12 @@ await test('only an unbroken, retired Connect book with all bank movements can c
       reconciled: true,
       backupAt,
       ...(manual
-        ? recoveryProofs({ mode: 'manual' }, org, owner.subject, org + ':' + owner.subject)
+        ? recoveryProofs(
+            { mode: 'manual', review: recoveryReview(epoch, backupAt, owner.subject, org) },
+            org,
+            owner.subject,
+            org + ':' + owner.subject,
+          )
         : recoveryProofs(evidence, org)),
     } as const
     // The two-database retirement path is covered separately. Here the
@@ -201,7 +207,17 @@ await test('only an unbroken, retired Connect book with all bank movements can c
   const command = prepare()
   assert.equal(JSON.stringify(command).includes(deposit.reference), false)
   const missing = prepare({ ...statement, entries: [deposit], closingCents: 1167 })
-  await assert.rejects(call(missing), /Incomplete Connect statement/)
+  await assert.rejects(call(missing), { reason: 'statement', message: /Incomplete Connect statement/ })
+  await assert.rejects(call(prepare({ ...statement, agreement: randomUUID() })), {
+    reason: 'pairing',
+  })
+  await assert.rejects(call(prepare({ ...statement, accountHash: hash('other account') })), {
+    reason: 'pairing',
+  })
+  await assert.rejects(
+    call(prepare({ ...statement, entries: [refund, { ...deposit, netCents: 999 }] })),
+    { reason: 'statement' },
+  )
   const changed = prepare({
     ...statement,
     entries: [deposit, { ...refund, evidenceHash: hash(randomUUID()) }],
@@ -230,7 +246,7 @@ await test('only an unbroken, retired Connect book with all bank movements can c
     [grant],
   )
   assert.equal(licensed.rows[0]?.allowed, false)
-  await assert.rejects(call(changed), /fresh Connect pairing/)
+  await assert.rejects(call(changed), { reason: 'review', message: /fresh Connect pairing/ })
   const check = () =>
     call(
       StatementCommand.parse({

@@ -50,7 +50,14 @@ export async function claimPublic(tx: Tx, s: Scope, p: PublicApproval, key: stri
     sql`SELECT app.claim_public_https(${s.site},${p.approvalId},${p.version},${p.origin},${key}) AS value`,
   )
   return z
-    .union([z.literal('limit'), z.strictObject({ lease: z.uuid(), sourceId: z.uuid().nullable() })])
+    .union([
+      z.literal('limit'),
+      z.strictObject({
+        lease: z.uuid(),
+        sourceId: z.uuid().nullable(),
+        extended: z.literal(true).optional(),
+      }),
+    ])
     .nullable()
     .parse(result.rows[0]?.value)
 }
@@ -101,10 +108,6 @@ export const ComputeRates = z.strictObject({
   lighthousePer100: z.int().nonnegative(),
 })
 export type ComputeRates = z.infer<typeof ComputeRates>
-export async function computeRates(tx: Tx) {
-  const result = await tx.execute(sql`SELECT billing.compute_rates() AS value`)
-  return ComputeRates.nullable().parse(result.rows[0]?.value ?? null)
-}
 const BudgetState = z.strictObject({
   price: Cents,
   priceVersion: z.int().positive(),
@@ -148,7 +151,7 @@ export async function record(
   input: AuditJobInput,
   now: number,
   state: z.infer<typeof BudgetState>,
-  compute?: { version: number; maximumCents: number; labCents: number },
+  compute?: { priceVersion: number; maximumCents: number; labCents: number; lighthouseUrls: number },
 ) {
   const id = OperationId.parse(randomUUID())
   await tx.insert(operations).values({
@@ -164,9 +167,10 @@ export async function record(
     price: state.price,
     priceVersion: state.priceVersion,
     ...(compute && {
-      computeVersion: compute.version,
+      computeVersion: compute.priceVersion,
       computeMaximum: compute.maximumCents,
       computeLab: compute.labCents,
+      computeLabUrls: compute.lighthouseUrls,
     }),
     accessRevision: s.stamp,
   })

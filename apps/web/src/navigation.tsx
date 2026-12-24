@@ -1,7 +1,4 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { useQuery } from '@tanstack/react-query'
-import type { Organization } from '@crawlfoundry/contracts/organization'
-import { orgApi } from './organization-api.ts'
 import {
   Badge,
   Brand,
@@ -28,17 +25,28 @@ import {
 import { Appearance } from './login.tsx'
 import { api } from './api.ts'
 import { useSitePeriod } from './period-header.tsx'
+import { HeaderBalance } from './header-balance.tsx'
 import { NotificationBell } from './notifications.tsx'
 import { Guide } from './help.tsx'
 import { Report, ReportButton } from './support.tsx'
+import { NewOrganizationDialog } from './new-organization.tsx'
+import { administered, SiteDialog } from './new-site.tsx'
+import { organizationLabel, organizationPlace } from './organization-places.ts'
+import { useOrganizationViews } from './organization-views.ts'
 
 type Overlay = 'report' | 'guide' | 'switcher' | 'account' | 'menu'
-function Switcher({ close }: { close: () => void }) {
+// Dialogs that bring their own frame (new-site.tsx, new-organization.tsx).
+type Creation = 'site' | 'organization'
+function Switcher({ close, create }: { close: () => void; create: (kind: Creation) => void }) {
   const { t, data, site, openSite, go, href } = usePage()
   const [q, setQ] = useState('')
   const search = q.trim().toLocaleLowerCase()
+  const { clientOf } = useOrganizationViews()
+  const managed = administered({ data })
   const hits = data.sites.filter((s) =>
-    [s.domain, s.displayName, s.organization].some((v) => v?.toLocaleLowerCase().includes(search)),
+    [s.domain, s.displayName, s.organization, clientOf.get(s.workspaceId)?.name].some((v) =>
+      v?.toLocaleLowerCase().includes(search),
+    ),
   )
   const recent = (sessionStorage.getItem('cf.site.' + data.identity.subject + '.recent') ?? '')
     .split(',')
@@ -54,13 +62,15 @@ function Switcher({ close }: { close: () => void }) {
     : groups(data.sites)
   const [expanded, toggle] = useState<string[]>([site.organizationId])
   function row(s: typeof site, details: boolean) {
+    const sub = [clientOf.get(s.workspaceId)?.name, details ? s.organization : undefined]
+      .filter(Boolean)
+      .join(' · ')
     return (
       <Button
         key={s.workspaceId}
         variant="row"
         className="site-option"
         active={s.workspaceId === site.workspaceId}
-        aria-label={s.domain}
         href={href('/uebersicht', { site: s.workspaceId })}
         onClick={() => {
           close()
@@ -69,8 +79,7 @@ function Switcher({ close }: { close: () => void }) {
       >
         <SiteMark domain={s.domain} />
         <span className="truncate">
-          {s.domain}
-          {details && <small className="sub">{s.organization}</small>}
+          {s.domain} {sub && <small className="sub">{sub}</small>}
         </span>
         {s.workspaceId === site.workspaceId && <Icon name="check" />}
       </Button>
@@ -103,10 +112,10 @@ function Switcher({ close }: { close: () => void }) {
                     <Button
                       variant="row"
                       icon="org"
-                      href={href(data.directory ? '/org' : '/organisation', { org: o.org })}
+                      href={href(data.directory ? '/dashboard' : '/organisation', { org: o.org })}
                       onClick={() => {
                         close()
-                        go(data.directory ? '/org' : '/organisation', { org: o.org })
+                        go(data.directory ? '/dashboard' : '/organisation', { org: o.org })
                       }}
                     >
                       <span className="truncate">{o.name}</span>
@@ -131,24 +140,41 @@ function Switcher({ close }: { close: () => void }) {
           </>
         )}
       </div>
-      {data.directory?.canCreate && (
-        <Button
-          variant="row"
-          icon="plus"
-          href={href('/organisation/neu')}
-          onClick={() => {
-            close()
-            go('/organisation/neu')
-          }}
-        >
-          {t('orgNew')}
-        </Button>
+      {(managed.length > 0 || data.directory?.canCreate) && (
+        <div className="site-picker-add">
+          {managed.length > 0 && (
+            <Button variant="row" icon="plus" onClick={() => create('site')}>
+              <span className="truncate">
+                {t('addSite')}
+                <small className="sub">{t('orgAddSiteWhen')}</small>
+              </span>
+            </Button>
+          )}
+          {data.directory?.canCreate && (
+            <Button variant="row" icon="org" onClick={() => create('organization')}>
+              <span className="truncate">
+                {t(managed.length ? 'orgNewFurther' : 'orgNewOwn')}
+                <small className="sub">{t(managed.length ? 'orgNewWhen' : 'orgNewOwnWhen')}</small>
+              </span>
+            </Button>
+          )}
+        </div>
       )}
     </div>
   )
 }
 function onOrganization(path: Route) {
-  return path === '/organisation' || path === '/org' || path.startsWith('/org/')
+  return (
+    path === '/organisation' || path === '/org' || (path.startsWith('/org/') && path !== '/org/kunden')
+  )
+}
+// Clients open from the dashboard, a new organization opens over it.
+function onDashboard(path: Route) {
+  return path === '/dashboard' || path === '/org/kunden' || path === '/organisation/neu'
+}
+// Settings of organization, website and account open in one place.
+function onSettings(path: Route) {
+  return ['/einstellungen', '/org/einstellungen', '/konto'].includes(path)
 }
 function Navigation({ show, close }: { show: (name: Overlay) => void; close: () => void }) {
   const { t, site, go, path, search, openSite, data, href } = usePage()
@@ -157,6 +183,10 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
     features.current?.querySelector('.btn.active')?.scrollIntoView({ block: 'nearest' })
   }, [path, site.workspaceId])
   const pending = jobCount(site, isBlocked)
+  const organization = data.directory?.organizations.find(
+    (o) => o.organizationId === site.organizationId,
+  )
+  const organizationRoute = data.directory ? organizationPlace(organization) : '/organisation'
   const keywords = site.modules?.includes('keywords')
   const toolSearch = () =>
     ['/keywords', '/keyword', '/rankings', '/datenbank'].includes(path)
@@ -199,7 +229,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
       case 'jobs':
         return href('/dashboard', { ansicht: 'jobs' })
       case 'organization':
-        return href(data.directory ? '/org' : '/organisation', { org: site.organizationId })
+        return href(organizationRoute, { org: site.organizationId })
       case 'overview':
         return href('/uebersicht', { site: site.workspaceId })
       case 'action':
@@ -220,7 +250,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         go('/dashboard', { ansicht: 'jobs' })
         break
       case 'organization':
-        go(data.directory ? '/org' : '/organisation', { org: site.organizationId })
+        go(organizationRoute, { org: site.organizationId })
         break
       case 'overview':
         openSite(site)
@@ -243,7 +273,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           variant="row"
           icon="dashboard"
           title={t('dashboard')}
-          active={path === '/dashboard' && !jobsArea(search.ansicht)}
+          active={onDashboard(path) && !jobsArea(search.ansicht)}
           href={address('dashboard')}
           onClick={() => link('dashboard')}
         >
@@ -259,19 +289,33 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         >
           {t('allJobs')}
         </Button>
-        {(keywords || site.modules?.includes('visibility') || site.modules?.includes('backlinks')) &&
+        {(keywords ||
+          site.modules?.includes('visibility') ||
+          site.modules?.includes('backlinks') ||
+          !!data.directory?.tools?.length) &&
           item('/tools', 'tools')}
       </div>
       <div className="nav-section nav-context">
         <Button
           variant="row"
-          title={site.organization}
+          title={
+            data.directory
+              ? organizationLabel(organization, t) + ' · ' + t('orgAreaOf', { name: site.organization })
+              : site.organization
+          }
           icon="org"
-          active={onOrganization(path)}
+          active={onOrganization(path) && !onSettings(path)}
           href={address('organization')}
           onClick={() => link('organization')}
         >
-          <span className="truncate">{site.organization}</span>
+          {data.directory ? (
+            <span className="truncate">
+              {organizationLabel(organization, t)}
+              <small className="sub">{t('orgAreaOf', { name: site.organization })}</small>
+            </span>
+          ) : (
+            <span className="truncate">{site.organization}</span>
+          )}
         </Button>
         <div className="active-site">
           <Button
@@ -342,7 +386,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           variant="row"
           icon="settings"
           title={t('settings')}
-          active={path === '/einstellungen'}
+          active={onSettings(path)}
           href={address('settings')}
           onClick={() => link('settings')}
         >
@@ -356,20 +400,26 @@ function OverlayContent({
   name,
   show,
   close,
+  create,
   sent,
 }: {
   name: Overlay
   show: (name: Overlay) => void
   close: () => void
+  create: (kind: Creation) => void
   sent: () => void
 }) {
   const page = usePage()
   const { t, data, feed } = page
+  const organization = data.directory?.organizations.find(
+    (o) => o.organizationId === page.site.organizationId,
+  )
+  const place = data.directory ? organizationPlace(organization) : '/organisation'
   switch (name) {
     case 'menu':
       return <Navigation show={show} close={close} />
     case 'switcher':
-      return <Switcher close={close} />
+      return <Switcher close={close} create={create} />
     case 'guide':
       return <Guide close={close} />
     case 'report':
@@ -393,15 +443,13 @@ function OverlayContent({
             <Button
               icon="org"
               variant="row"
-              href={page.href(data.directory ? '/org' : '/organisation', {
-                org: page.site.organizationId,
-              })}
+              href={page.href(place, { org: page.site.organizationId })}
               onClick={() => {
                 close()
-                page.go(data.directory ? '/org' : '/organisation', { org: page.site.organizationId })
+                page.go(place, { org: page.site.organizationId })
               }}
             >
-              {t('organization')}
+              {data.directory ? organizationLabel(organization, t) : t('organization')}
             </Button>
             {data.directory?.operator && (
               <Button
@@ -413,20 +461,7 @@ function OverlayContent({
                   page.go('/betreiber')
                 }}
               >
-                {t('operator')}
-              </Button>
-            )}
-            {data.directory?.canCreate && (
-              <Button
-                icon="plus"
-                variant="row"
-                href={page.href('/organisation/neu')}
-                onClick={() => {
-                  close()
-                  page.go('/organisation/neu')
-                }}
-              >
-                {t('orgNew')}
+                {t('adArea')}
               </Button>
             )}
           </div>
@@ -444,54 +479,6 @@ function OverlayContent({
         </div>
       )
   }
-}
-
-function HeaderBalance({ org, showName = false }: { org: Organization; showName?: boolean }) {
-  const { data, generation, locale, t, go, href } = useSessionPage()
-  const query = useQuery({
-    queryKey: [
-      'available',
-      generation,
-      org.organizationId,
-      org.accessRevision,
-      org.revision,
-      data.sites
-        .filter((site) => site.organizationId === org.organizationId)
-        .map((site) => [site.workspaceId, site.revision]),
-    ],
-    queryFn: ({ signal }) => orgApi(data.identity.session, org).balance(signal),
-    gcTime: 0,
-    refetchInterval: 30000,
-    refetchOnWindowFocus: true,
-  })
-  const cents =
-    query.isSuccess && query.data.organizationId === org.organizationId
-      ? query.data.availableCents
-      : null
-  const amount =
-    cents === null
-      ? null
-      : new Intl.NumberFormat(locale, { style: 'currency', currency: 'EUR' }).format(cents / 100)
-  const remaining = amount ? t('fundsAvailable') + ' ' + amount : t('orgFunds')
-  const label = org.name + ' · ' + remaining
-  return (
-    <Button
-      className="header-funds"
-      variant="ghost"
-      title={label}
-      href={href('/org/guthaben', { org: org.organizationId })}
-      onClick={() => go('/org/guthaben', { org: org.organizationId })}
-    >
-      <span className="mobile sr">{label}</span>
-      {showName && <span className="truncate large">{org.name} </span>}
-      <Icon name="wallet" />
-      <strong className="desktop">
-        {!showName && <span className="sr">{org.name} · </span>}
-        {amount && <span className="sr">{t('fundsAvailable')} </span>}
-        {amount ?? t('orgFunds')}
-      </strong>
-    </Button>
-  )
 }
 
 export function AccountLayout({ children }: { children: ReactNode }) {
@@ -522,7 +509,8 @@ export function AccountLayout({ children }: { children: ReactNode }) {
                   ...groups.map((o) => ({ value: o.organizationId, label: o.name })),
                 ]}
                 change={(org) => {
-                  if (org) go('/org', { org })
+                  const chosen = groups.find((o) => o.organizationId === org)
+                  if (chosen) go(organizationPlace(chosen), { org })
                 }}
               />
             ) : (
@@ -530,8 +518,8 @@ export function AccountLayout({ children }: { children: ReactNode }) {
                 <Button
                   key={o.organizationId}
                   variant="link"
-                  href={href('/org', { org: o.organizationId })}
-                  onClick={() => go('/org', { org: o.organizationId })}
+                  href={href(organizationPlace(o), { org: o.organizationId })}
+                  onClick={() => go(organizationPlace(o), { org: o.organizationId })}
                 >
                   <span className="truncate">{o.name}</span>
                 </Button>
@@ -543,28 +531,35 @@ export function AccountLayout({ children }: { children: ReactNode }) {
                 variant="ghost"
                 icon="tools"
                 aria-label={t('tools')}
+                title={t('tools')}
                 href={href('/tools')}
                 onClick={() => go('/tools')}
-              />
+              >
+                <span className="top-label">{t('tools')}</span>
+              </Button>
             ) : null}
-            {data.sites.length > 0 && (
+            {(data.sites.length > 0 || page.path !== '/dashboard') && (
               <Button
                 variant="ghost"
                 icon="dashboard"
+                aria-label={t('dashboard')}
+                title={t('dashboard')}
                 href={href('/dashboard')}
                 onClick={() => go('/dashboard')}
               >
-                {t('dashboard')}
+                <span className="top-label">{t('dashboard')}</span>
               </Button>
             )}
             {data.directory?.operator && (
               <Button
                 variant="ghost"
                 icon="monitor"
+                aria-label={t('adArea')}
+                title={t('adArea')}
                 href={href('/betreiber')}
                 onClick={() => go('/betreiber')}
               >
-                {t('operator')}
+                <span className="top-label">{t('adArea')}</span>
               </Button>
             )}
             <NotificationBell />
@@ -575,21 +570,27 @@ export function AccountLayout({ children }: { children: ReactNode }) {
               href={href('/konto')}
               onClick={() => go('/konto')}
             />
-            <Appearance {...page} />
-            <Button
-              icon="logout"
-              variant="ghost"
-              aria-label={t('signOut')}
-              onClick={() => {
-                api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
-              }}
-            />
+            {/* The account page has these three as well, a phone leaves them there. */}
+            <span className="top-session">
+              <Appearance {...page} />
+              <Button
+                icon="logout"
+                variant="ghost"
+                aria-label={t('signOut')}
+                onClick={() => {
+                  api.logout(data.identity.session).then(feed.restart).catch(feed.fail)
+                }}
+              />
+            </span>
           </div>
         </header>
         <main id="main" tabIndex={-1}>
           {children}
         </main>
       </div>
+      {page.path === '/organisation/neu' && (
+        <NewOrganizationDialog close={() => go('/dashboard', {}, true)} />
+      )}
     </div>
   )
 }
@@ -598,11 +599,26 @@ export function Layout({ children }: { children: ReactNode }) {
   const page = usePage()
   const { t, go, site, openSite, path, search, connected, demo, data, href } = page
   const siteHref = (target: Route = '/uebersicht') => href(target, { site: site.workspaceId })
-  const orgHref = href(data.directory ? '/org' : '/organisation', { org: site.organizationId })
   const [overlay, setOverlay] = useState<Overlay>()
   const [collapsed, setCollapsed] = useState(false)
   const period = useSitePeriod()
+  const [creation, setCreation] = useState<Creation>()
   const close = () => setOverlay(undefined)
+  // The former page for a new organization opens the dialog over the dashboard.
+  const creating = creation ?? (path === '/organisation/neu' ? 'organization' : undefined)
+  function created() {
+    setCreation(undefined)
+    if (path === '/organisation/neu') go('/dashboard', {}, true)
+  }
+  const { clientOf, views } = useOrganizationViews(site.organizationId)
+  // The way back: dashboard, client, website.
+  const client =
+    path === '/org/kunden'
+      ? views.flatMap((view) => view.customers).find((c) => c.id === search.kunde)
+      : onDashboard(path) || onOrganization(path)
+        ? undefined
+        : clientOf.get(site.workspaceId)
+  const clientAddress = { org: site.organizationId, kunde: client?.id }
   // A short confirmation after a problem report left the closed dialog.
   const [reported, setReported] = useState(false)
   useEffect(() => {
@@ -610,7 +626,7 @@ export function Layout({ children }: { children: ReactNode }) {
     const timer = setTimeout(() => setReported(false), 5000)
     return () => clearTimeout(timer)
   }, [reported])
-  const dash = path === '/dashboard'
+  const dash = path === '/dashboard' || path === '/organisation/neu'
   const current = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   const showNav = () => {
     if (window.matchMedia('(max-width: 1023px)').matches) setOverlay('menu')
@@ -648,7 +664,7 @@ export function Layout({ children }: { children: ReactNode }) {
             onClick={showNav}
           />
           <div className="breadcrumb desktop">
-            {path === '/konto' || path === '/betreiber' || path === '/organisation/neu' ? (
+            {path === '/konto' ? (
               t(pageTitles[path])
             ) : path === '/tools' ? (
               t('tools')
@@ -656,16 +672,32 @@ export function Layout({ children }: { children: ReactNode }) {
               t(jobsArea(search.ansicht) ? 'allJobs' : 'dashboard')
             ) : (
               <>
-                <Button
-                  variant="link"
-                  href={orgHref}
-                  onClick={() =>
-                    go(data.directory ? '/org' : '/organisation', { org: site.organizationId })
-                  }
-                >
-                  <span className="truncate">{site.organization}</span>
+                <Button variant="link" href={href('/dashboard')} onClick={() => go('/dashboard')}>
+                  {t('dashboard')}
                 </Button>
-                {!onOrganization(path) && (
+                {client && (
+                  <>
+                    <Icon name="next" />
+                    {path === '/org/kunden' ? (
+                      <strong className="truncate">{client.name}</strong>
+                    ) : (
+                      <Button
+                        variant="link"
+                        href={href('/org/kunden', clientAddress)}
+                        onClick={() => go('/org/kunden', clientAddress)}
+                      >
+                        <span className="truncate">{client.name}</span>
+                      </Button>
+                    )}
+                  </>
+                )}
+                {onOrganization(path) && (
+                  <>
+                    <Icon name="next" />
+                    <strong className="truncate">{site.organization}</strong>
+                  </>
+                )}
+                {!onOrganization(path) && path !== '/org/kunden' && (
                   <>
                     <Icon name="next" />
                     <Button variant="link" href={siteHref()} onClick={() => openSite(site)}>
@@ -742,7 +774,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <Button
           variant="ghost"
           icon="dashboard"
-          active={dash && !jobsArea(search.ansicht)}
+          active={onDashboard(path) && !jobsArea(search.ansicht)}
           href={href('/dashboard')}
           onClick={() => go('/dashboard')}
         >
@@ -778,7 +810,7 @@ export function Layout({ children }: { children: ReactNode }) {
         <Button
           variant="ghost"
           icon="menu"
-          active={!dash && path !== '/action' && path !== '/uebersicht'}
+          active={!onDashboard(path) && path !== '/action' && path !== '/uebersicht'}
           onClick={() => setOverlay('menu')}
         >
           {t('more')}
@@ -790,10 +822,18 @@ export function Layout({ children }: { children: ReactNode }) {
             name={overlay}
             close={close}
             show={setOverlay}
+            create={(kind) => {
+              close()
+              setCreation(kind)
+            }}
             sent={() => setReported(true)}
           />
         </Dialog>
       )}
+      {creating === 'site' && (
+        <SiteDialog page={page} organizationId={site.organizationId} close={created} />
+      )}
+      {creating === 'organization' && <NewOrganizationDialog close={created} />}
       <div className={reported ? 'sp-toast' : 'sr'} role="status">
         {reported ? t('spSent') : ''}
       </div>

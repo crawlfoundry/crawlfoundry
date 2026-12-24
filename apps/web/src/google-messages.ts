@@ -53,45 +53,115 @@ export const googleMessages = {
     'No measurement services are currently enabled for this organization.',
   ],
 
-  gcAccount: ['Google-Konto', 'Google account'],
   gcAccounts: ['Google-Konten', 'Google accounts'],
   gcSetup: ['Google-Zugang einrichten', 'Set up Google access'],
   gcTitle: ['{service} für {domain}', '{service} for {domain}'],
-  gcIntro: [
-    'Wähle ein Google-Konto aus {name}. Im nächsten Schritt bestätigst du die Property für diese Website.',
-    'Choose a Google account from {name}. You will confirm the property for this website in the next step.',
-  ],
   gcNew: ['Anderes Konto hinzufügen', 'Add another account'],
   gcCreate: ['Google-Konto hinzufügen', 'Add Google account'],
-  gcSign: ['Mit Google verbinden', 'Connect with Google'],
-  gcName: ['Name für diesen Zugang', 'Name for this connection'],
-  gcReadSearch: [
-    'Du erlaubst Crawl Foundry, Suchleistung, Sitemaps und Indexstatus zu lesen. An deiner Website ändert sich nichts.',
-    'Crawl Foundry can read search performance, sitemaps and indexing status. Your website stays unchanged.',
+  gcSign: ['Mit Google anmelden', 'Sign in with Google'],
+  gcOwnName: ['Google-Konto von {name}', 'Google account of {name}'],
+  gcThen: [
+    'Nach der Anmeldung suchen wir die passende Property für {domain}.',
+    'After you sign in, we look for the matching property for {domain}.',
   ],
-  gcReadAnalytics: [
-    'Crawl Foundry liest die Besucherzahlen der gewählten Google Analytics 4-Property.',
-    'Crawl Foundry reads traffic data for the Google Analytics 4 property you choose.',
+  gcWho: [
+    'Dein Google-Zugang bleibt privat. Du kannst ihn später in den Einstellungen teilen.',
+    'Your Google access stays private. You can share it later in the settings.',
   ],
-  gcShare: [
-    'Zugang mit den Website-Verwaltern von {name} teilen',
-    'Share access with website managers in {name}',
+  gcTest: [
+    'Google-Testmodus: Google kann den Zugriff nach sieben Tagen beenden.',
+    'Google testing mode: Google may end access after seven days.',
   ],
+
+  gcSearching: ['Suche nach {domain}', 'Looking for {domain}'],
+  gcSearchingIn: [
+    'Wir prüfen {service} in deinen Google-Konten.',
+    'Checking {service} in your Google accounts.',
+  ],
+  gcAgain: ['Erneut suchen', 'Search again'],
+  gcFound: ['Passende Property gefunden', 'Found the matching property'],
+  gcChoose: ['Property für {domain} wählen', 'Choose the property for {domain}'],
+  gcOnlyParts: [
+    'Keine Property für die ganze Website {domain}. Diese decken nur einen Teil ab:',
+    'No property covers all of {domain}. These cover only a part:',
+  ],
+  gcReachDomain: ['Ganze Domain mit allen Unterdomains', 'Whole domain with all subdomains'],
+  gcReachHttps: [
+    'Nur Adressen mit https:// auf genau diesem Host',
+    'Only https:// pages on this exact host',
+  ],
+  gcReachHttp: ['Nur Adressen mit http:// ohne Verschlüsselung', 'Only unencrypted http:// pages'],
+  gcReachPart: ['Nur der Bereich {path}', 'Only the section {path}'],
+  gcReachAnalytics: ['Property {id}', 'Property {id}'],
+  gcConfirm: ['Verbinden', 'Connect'],
+  gcNone: ['Keine passende Property', 'No matching property'],
+  gcNoneAll: [
+    'Keines der verbundenen Google-Konten hat Zugriff auf {domain}.',
+    'None of the connected Google accounts can access {domain}.',
+  ],
+  gcNoneSome: [
+    'In den erreichbaren Google-Konten gibt es keine Property für {domain}.',
+    'The accounts we could reach have no property for {domain}.',
+  ],
+  gcNoneTarget: [
+    'Kein weiteres Google-Konto hat Zugriff auf die verbundene Property {property}.',
+    'No other Google account can access the connected property {property}.',
+  ],
+  gcMissing: [
+    'Vielleicht ist die Website in der Search Console noch nicht angelegt oder nicht bestätigt.',
+    'The website may not be added or verified in Search Console yet.',
+  ],
+  gcMissingStream: [
+    'Der Web-Datenstream der Property muss genau diese Domain nennen.',
+    'The web data stream of the property has to name exactly this domain.',
+  ],
+  gcUnread: ['Suche nicht möglich', 'Search not possible'],
+  gcUnreadHint: [
+    'Ob es eine Property für {domain} gibt, ist deshalb noch offen.',
+    'We cannot tell yet whether there is a property for {domain}.',
+  ],
+  gcExpired: ['Zugriff abgelaufen oder widerrufen', 'Access expired or revoked'],
+  gcExpiredOther: [
+    'Zugriff abgelaufen. Die Person, die es verbunden hat, muss sich neu anmelden.',
+    'Access expired. The person who connected it has to sign in again.',
+  ],
+  gcDown: ['Google ist gerade nicht erreichbar.', 'Google cannot be reached right now.'],
+  gcQuota: [
+    'Google lässt gerade keine weiteren Abrufe zu. Versuche es in einigen Minuten noch einmal.',
+    'Google does not allow more requests right now. Try again in a few minutes.',
+  ],
+  gcApi: [
+    'Die Schnittstelle ist im Google-Projekt nicht aktiviert. Das richtet der Betreiber ein.',
+    'The API is not enabled in the Google project. The operator can set it up.',
+  ],
+  gcOdd: ['Google hat unerwartet geantwortet.', 'Google sent an unexpected answer.'],
+  gcRenewLogin: ['Neu anmelden', 'Sign in again'],
+  gcRenewed: ['Zugriff erneuert', 'Access renewed'],
+  gcSteady: ['Diese Website ist verbunden', 'This website is connected'],
+  gcReadNow: ['Daten abrufen', 'Load data'],
+
+  gcEdit: ['Konto bearbeiten', 'Edit account'],
+  gcName: ['Name', 'Name'],
+  gcShare: ['Mit den Website-Verwaltern von {name} teilen', 'Share with website managers in {name}'],
   gcSharing: [
     'Sie können mit diesem Zugang passende Properties für ihre Websites auswählen. Das gilt auch für künftige Verwalter.',
     'They can choose matching properties for their websites with this account. This also applies to future managers.',
   ],
+  gcUnshared: [
+    'Nur du kannst mit diesem Konto Websites verbinden und Daten abrufen.',
+    'Only you can connect websites and load data with this account.',
+  ],
   gcPrivate: ['Nur für mich', 'Only me'],
   gcShared: ['Geteilt', 'Shared'],
-  gcBound: ['In Verwendung', 'In use'],
-  gcWho: [
-    'Website-Mitglieder sehen die abgerufenen Berichte. Dein Google-Zugang bleibt privat, solange du ihn nicht teilst.',
-    'Website members see the retrieved reports. Your Google access stays private unless you share it.',
+  gcBound: ['in Verwendung', 'in use'],
+
+  gcReadSearch: [
+    'Crawl Foundry liest Suchleistung, Sitemaps und Indexstatus. An deiner Website ändert sich nichts.',
+    'Crawl Foundry reads search performance, sitemaps and indexing status. Your website stays unchanged.',
   ],
-  gcTest: ['Google-Testmodus', 'Google testing mode'],
-  gcExpiry: [
-    'Im externen Testmodus kann Google den Zugriff nach sieben Tagen beenden. Verbinde das Konto nach dem Wechsel in den Produktionsmodus erneut.',
-    'In external testing mode Google may end access after seven days. Reconnect after switching to production.',
+  gcReadAnalytics: [
+    'Crawl Foundry liest die Besucherzahlen der gewählten Google Analytics 4-Property.',
+    'Crawl Foundry reads traffic data for the Google Analytics 4 property you choose.',
   ],
   gcOperator: [
     'Für diese Installation fehlt der Google-Zugang. Bitte den Betreiber, den OAuth-Client für {service} einzurichten.',
@@ -106,28 +176,12 @@ export const googleMessages = {
     'Store the client ID, client secret and testing status outside the app in the operator configuration. Restart the server. Check with Google whether verification is required.',
   ],
   gcCallback: ['Weiterleitungsadresse', 'Redirect URI'],
-  gcProperties: ['Properties abrufen', 'Load properties'],
-  gcProperty: ['Property auswählen', 'Choose property'],
-  gcConfirm: ['Property verbinden', 'Connect property'],
-  gcExact: [
-    'Die Auswertung ist auf {domain} begrenzt. Zugriffe auf andere Hosts werden nicht übernommen.',
-    'Reports are limited to {domain}. Traffic for other hosts is excluded.',
-  ],
-  gcNone: ['Keine passende Property gefunden', 'No matching property found'],
-  gcHelp: [
-    'Prüfe, ob dieses Konto Zugriff auf {domain} hat. Du kannst auch ein anderes Google-Konto wählen.',
-    'Make sure this account can access {domain}. You can also choose another Google account.',
-  ],
   gcCancel: ['Du hast die Anmeldung bei Google abgebrochen.', 'You cancelled Google sign-in.'],
   gcFailure: [
     'Die Anmeldung ist abgelaufen oder Google hat den Lesezugriff nicht erteilt. Starte die Verbindung noch einmal.',
     'Sign-in expired or Google did not grant read access. Start again.',
   ],
   gcRenew: ['Google-Zugang wechseln', 'Change Google access'],
-  gcReplace: [
-    'Verbinde dieselbe Property {property} über einen neuen Zugang. Der letzte Bericht bleibt erhalten.',
-    'Connect the same property {property} with a new account. The last report is preserved.',
-  ],
   gcRemove: ['Zugang entfernen', 'Remove access'],
   gcRemoveHint: [
     'Den Zugang „{name}“ aus der Organisation entfernen? Der gespeicherte Schlüssel wird gelöscht. Die Freigabe bei Google kannst du in deinem Google-Konto widerrufen.',
@@ -137,14 +191,4 @@ export const googleMessages = {
     'Nur Personen mit Zugriff auf das verknüpfte Google-Konto können die Daten aktualisieren.',
     'Only people with access to the linked Google account can refresh this data.',
   ],
-  gcManage: ['Konten verwalten', 'Manage accounts'],
-  gcAccountReady: [
-    'Google-Konto verbunden. Wähle jetzt die passende Property.',
-    'Google account connected. Choose a matching property.',
-  ],
-  gcAccountOnly: [
-    'Ein gespeichertes Konto gibt noch keine Messwerte frei. Wähle die Property in der Übersicht der jeweiligen Website aus.',
-    'A saved account alone does not share measurements. Choose the property in the overview for each website.',
-  ],
-  gcStored: ['Der Zugang ist für {name} gespeichert.', 'The account is saved for {name}.'],
 } as const

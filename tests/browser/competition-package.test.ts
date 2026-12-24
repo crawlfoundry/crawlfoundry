@@ -5,7 +5,7 @@ import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
 await test('discover confirmed gaps, filter by intent and inspect the pages against a different reference', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   const { site, page, click, dialog, visible } = p
   const owner = await featureClient(site, 'owner')
   const id = crypto.randomUUID()

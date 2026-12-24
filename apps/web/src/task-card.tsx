@@ -1,12 +1,15 @@
-import { useId, useState, type ReactNode } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { Operation } from '@crawlfoundry/contracts/audit'
 import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
 import type { Requester } from '@crawlfoundry/contracts/agents'
-import { Button, Icon, type SymbolName } from '@crawlfoundry/ui'
+import { ActionMenu, Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
+import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useExpired } from './evidence.tsx'
 import { finding, requesterOf } from './action-data.ts'
+import { liveState, MakerLine } from './action-live.tsx'
+import type { Publication } from './repository-api.ts'
 import { initials, requesterName, when } from './agents-labels.ts'
 import { dataDeadline, dataReading, sourceLabel } from './create-work.tsx'
 import { TaskDialogs, type TaskDialog } from './task-dialogs.tsx'
@@ -133,52 +136,14 @@ export function RequesterLine({
 }
 
 type Item = { label: Label; icon: SymbolName; act: () => void; danger?: boolean }
-// The card menu "⋯" uses the platform popover: light dismiss, Escape and focus return.
 function Menu({ label, items }: { label: string; items: Item[] }) {
-  const id = useId()
   const { t } = usePage()
-  if (!items.length) return null
   return (
-    <>
-      <Button
-        variant="ghost"
-        icon="more"
-        className="ac-more"
-        aria-label={t('acMore', { task: label })}
-        title={t('acMoreShort')}
-        popoverTarget={id}
-      />
-      <div
-        id={id}
-        popover="auto"
-        role="menu"
-        className="ac-menu"
-        onToggle={(event) => {
-          const menu = event.currentTarget
-          const anchor = menu.previousElementSibling?.getBoundingClientRect()
-          if (!anchor || !menu.matches(':popover-open')) return
-          const width = menu.offsetWidth
-          menu.style.top = Math.min(anchor.bottom + 4, innerHeight - menu.offsetHeight - 8) + 'px'
-          menu.style.left = Math.max(8, Math.min(anchor.right - width, innerWidth - width - 8)) + 'px'
-          menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
-        }}
-      >
-        {items.map((item) => (
-          <Button
-            key={item.label}
-            variant="ghost"
-            icon={item.icon}
-            role="menuitem"
-            className={item.danger ? 'danger' : ''}
-            popoverTarget={id}
-            popoverTargetAction="hide"
-            onClick={item.act}
-          >
-            {t(item.label)}
-          </Button>
-        ))}
-      </div>
-    </>
+    <ActionMenu
+      label={t('acMore', { task: label })}
+      hint={t('acMoreShort')}
+      items={items.map((item) => ({ ...item, id: item.label, label: t(item.label) }))}
+    />
   )
 }
 
@@ -217,32 +182,59 @@ function Card({
   )
 }
 
-export function TaskCard({ task, run }: { task: ActionPackage; run?: Operation | undefined }) {
-  const { t, locale, site, search, openSite } = usePage()
+// A finished change on its way to the live website, or already found there.
+type Live = { change?: Publication | undefined; review: () => void }
+const goesLive = (task: Work, { change }: Live) =>
+  task.agentWork?.lane === 'live' || (change?.stage === 'live' && task.state !== 'declined')
+// An approved change is on its way. Until then it can still be reworked or removed.
+const undecided = ({ change }: Live) => change?.stage === 'ready' || change?.stage === 'stopped'
+
+function LiveLines({ task, change }: { task: Work; change: Publication | undefined }) {
+  const maker = task.agentWork?.assignment?.agent
+  if (!maker) return <RequesterLine task={task} />
+  return <MakerLine agentId={maker} cents={change?.spentCents ?? null} />
+}
+
+export function TaskCard({
+  task,
+  run,
+  ...live
+}: { task: ActionPackage; run?: Operation | undefined } & Live) {
+  const { t, locale, data, site, search, openSite } = usePage()
   const [dialog, show] = useState<TaskDialog>()
   const { title, detail } = taskTitle(t, task)
+  const goes = goesLive(task, live)
   const active =
-    site.canStart && task.state !== 'expired' && task.state !== 'declined' && task.state !== 'fixed'
+    site.canStart &&
+    (goes
+      ? undecided(live)
+      : task.state !== 'expired' && task.state !== 'declined' && task.state !== 'fixed')
+  const page = () => openSite(site, '/action', { task: task.packageId, action: search.action })
+  const removal: Item = {
+    label: 'acRemoveMenu',
+    icon: 'close',
+    act: () => show('remove'),
+    danger: true,
+  }
+  const items: Item[] = [
+    ...(goes ? [{ label: 'acOpenTask', icon: 'list', act: page } as const] : []),
+    ...(active && !goes
+      ? [{ label: 'acStartNow', icon: 'play', act: () => show('start') } as const]
+      : []),
+    ...(active
+      ? [{ label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') } as const]
+      : []),
+    ...(active && managesSite(data, site) ? [removal] : []),
+  ]
   return (
     <>
       <Card
-        label={title}
+        label={(goes && live.change?.summary) || title}
         detail={detail}
-        by={<RequesterLine task={task} />}
-        state={<StateLine state={cardState(t, locale, task, run)} />}
-        open={() => openSite(site, '/action', { task: task.packageId, action: search.action })}
-        menu={
-          active && (
-            <Menu
-              label={title}
-              items={[
-                { label: 'acStartNow', icon: 'play', act: () => show('start') },
-                { label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') },
-                { label: 'acRemoveMenu', icon: 'close', act: () => show('remove'), danger: true },
-              ]}
-            />
-          )
-        }
+        by={goes ? <LiveLines task={task} change={live.change} /> : <RequesterLine task={task} />}
+        state={<StateLine state={goes ? liveState(t, live.change) : cardState(t, locale, task, run)} />}
+        open={goes ? live.review : page}
+        menu={<Menu label={title} items={items} />}
       />
       <TaskDialogs open={dialog} task={task} title={title} close={() => show(undefined)} />
     </>
@@ -250,8 +242,8 @@ export function TaskCard({ task, run }: { task: ActionPackage; run?: Operation |
 }
 
 // Stored data work has no page of its own. Its card carries the actions in its menu.
-export function DataTaskCard({ task }: { task: DataWorkPackage }) {
-  const { t, locale, site, client } = usePage()
+export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live) {
+  const { t, locale, data, site, client } = usePage()
   const [dialog, show] = useState<TaskDialog>()
   const command = useCommand('data-' + task.packageId)
   const expired = useExpired(dataDeadline(task))
@@ -260,23 +252,28 @@ export function DataTaskCard({ task }: { task: DataWorkPackage }) {
   const reading = shown.state === 'expired' ? null : dataReading(t, locale, task)
   const change = (action: 'applied' | 'measure') =>
     command.run(() => client.changeDataWork(task.packageId, { action, revision: task.revision }))
-  const active = site.canStart && shown.state !== 'expired' && shown.state !== 'declined'
+  const goes = goesLive(shown, live)
+  const active =
+    site.canStart && (goes ? undecided(live) : shown.state !== 'expired' && shown.state !== 'declined')
+  const removal: Item[] = managesSite(data, site)
+    ? [{ label: 'acRemoveMenu', icon: 'close', act: () => show('remove'), danger: true }]
+    : []
   const items: Item[] = !active
     ? []
-    : shown.state === 'open'
-      ? [
-          { label: 'manual', icon: 'check', act: () => change('applied') },
-          { label: 'acRemoveMenu', icon: 'close', act: () => show('remove'), danger: true },
-        ]
-      : shown.state === 'improved'
-        ? []
-        : [{ label: 'recheck', icon: 'audit', act: () => change('measure') }]
+    : goes
+      ? [{ label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') }, ...removal]
+      : shown.state === 'open'
+        ? [{ label: 'manual', icon: 'check', act: () => change('applied') }, ...removal]
+        : shown.state === 'improved'
+          ? []
+          : [{ label: 'recheck', icon: 'audit', act: () => change('measure') }]
   return (
     <>
       <Card
-        label={title}
+        label={(goes && live.change?.summary) || title}
         detail={[detail, reading].filter(Boolean).join(' · ') || null}
-        by={<RequesterLine task={task} />}
+        by={goes ? <LiveLines task={task} change={live.change} /> : <RequesterLine task={task} />}
+        open={goes ? live.review : undefined}
         state={
           command.error !== undefined ? (
             <span className="ac-state bad" role="alert">
@@ -288,7 +285,7 @@ export function DataTaskCard({ task }: { task: DataWorkPackage }) {
               )}
             </span>
           ) : (
-            <StateLine state={cardState(t, locale, shown)} />
+            <StateLine state={goes ? liveState(t, live.change) : cardState(t, locale, shown)} />
           )
         }
         menu={<Menu label={title} items={items} />}

@@ -1,9 +1,10 @@
-import { useState, useMemo } from 'react'
+import { memo, useEffect, useRef, useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import {
   Device,
   ImportKeywords,
+  importLimit,
   Market,
   type ImportOrigin,
   ReadingInput,
@@ -16,7 +17,16 @@ import { usePage } from './context.ts'
 import { workspaceApi } from './api.ts'
 import { ImportError, ImportFields } from './import-fields.tsx'
 import { localTime } from './delimited.ts'
-import { template, serpTemplate, metrics, readEntries, readResults } from './keyword-input.ts'
+import { importBytes, importRows, nothingSent, sendKeywords } from './keyword-import.ts'
+import {
+  ImportColumns,
+  ImportLeft,
+  ImportProgress,
+  ImportRefused,
+  useKeywordTable,
+} from './keyword-import-fields.tsx'
+import { template, serpTemplate, metrics, readResults } from './keyword-input.ts'
+import { lookup } from './keyword-window-adopt.ts'
 import { useCommand, ResultPanel } from './feature-state.tsx'
 import { originLabel } from './keyword-library-data.ts'
 import { FeatureInputs, FeatureValues } from './rank-features-fields.tsx'
@@ -73,6 +83,39 @@ export function MarketFields({ value, change }: { value: Market; change: (v: Mar
   )
 }
 
+// Keywords listed in the preview. A large import shows the start of the list.
+const previewRows = 200
+// Stays as it is while the progress of the import changes.
+const PreviewRows = memo(function PreviewRows({ entries }: Pick<ImportKeywords, 'entries'>) {
+  const { t, locale } = usePage()
+  const day = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' })
+  return (
+    <>
+      <ol className="import-preview" tabIndex={0}>
+        {entries.slice(0, previewRows).map(({ phrase, metrics }) => (
+          <li key={phrase}>
+            {phrase}
+            {metrics && (
+              <span className="sub">
+                {' '}
+                · {day.format(metrics.observedAt)}
+                {metrics.value.volume != null &&
+                  ' · ' + t('kwVolume') + ' ' + metrics.value.volume.toLocaleString(locale)}
+                {metrics.value.difficulty != null &&
+                  ' · ' + t('kwDifficulty') + ' ' + metrics.value.difficulty.toLocaleString(locale)}
+              </span>
+            )}
+          </li>
+        ))}
+      </ol>
+      {entries.length > previewRows && (
+        <div className="sub">
+          {t('kwMoreRows', { count: (entries.length - previewRows).toLocaleString(locale) })}
+        </div>
+      )}
+    </>
+  )
+})
 type Dismiss = { close: () => void }
 type ImportOptions = Dismiss & {
   preset?:
@@ -152,41 +195,64 @@ function KeywordForm({
   list: initialList,
   target,
 }: ImportOptions & { market: Market; target: WorkspaceOverview }) {
-  const { data, t, locale } = usePage()
-  const { run, problem, pending } = useCommand()
+  const { data, feed, t, locale } = usePage()
+  const { run, problem, pending, clear } = useCommand()
   const [market, setMarket] = useState(initialMarket)
   const [list, setList] = useState(initialList ?? '')
   const [tracked, setTracked] = useState(initialTracked)
-  const [{ text, file }, input] = useState({ text: initial.join('\n'), file: false })
   const [confirmed, confirm] = useState(false)
-  const parsed = useMemo(() => {
-    try {
-      const entries = readEntries(text, file)
-      return {
-        entries: topic && !file ? entries.map((entry) => ({ ...entry, topic })) : entries,
-        error: null,
-      }
-    } catch (error) {
-      return { entries: [], error }
+  const table = useKeywordTable(initial, topic)
+  const { entries, file } = table
+  const [sent, setSent] = useState(nothingSent)
+  // The latest progress, also for a repeated request after an error.
+  const progress = useRef(nothingSent)
+  const stop = useRef(false)
+  useEffect(() => {
+    stop.current = false
+    return () => {
+      stop.current = true
     }
-  }, [text, file, topic])
+  }, [])
   const source = file ? 'csv' : origin
+  // The shared settings with the first request. Each further request is checked when it is sent.
   const result = ImportKeywords.safeParse({
     ...market,
     location: market.location?.trim() || null,
-    entries: parsed.entries,
+    entries: entries.slice(0, importLimit),
     list: list.trim() || null,
     tracked,
     source,
     maximumCents: 0,
   })
+  const importable = result.success && !table.tooMany
+  const started = pending || sent.count > 0
+  const complete = !!entries.length && sent.count === entries.length
+  function track(next: typeof nothingSent) {
+    progress.current = next
+    setSent(next)
+  }
   function submit() {
     if (!result.success) return
     const client = workspaceApi(data.identity.session, target)
+    const input = { ...result.data, entries }
+    const finish = ({ ids, changed }: typeof nothingSent) =>
+      done(target, { workspaceId: target.workspaceId, ids, changed, costCents: 0 }, input)
+    if (complete) return finish(sent)
+    stop.current = false
     run(
-      () => client.importKeywords(result.data),
-      (v) => done(target, v, result.data),
+      () =>
+        feed.hold(() =>
+          sendKeywords(client.importKeywords, input, progress.current, track, () => stop.current),
+        ),
+      (sent) => {
+        if (sent.count === entries.length && !sent.refused.length) finish(sent)
+      },
     )
+  }
+  function back() {
+    clear()
+    track(nothingSent)
+    confirm(false)
   }
   return (
     <form
@@ -194,7 +260,7 @@ function KeywordForm({
       onSubmit={(event) => {
         event.preventDefault()
         if (confirmed) submit()
-        else if (result.success) confirm(true)
+        else if (importable) confirm(true)
       }}
     >
       <div className="feature-inset stack compact">
@@ -205,7 +271,7 @@ function KeywordForm({
       </div>
       {confirmed ? (
         <div className="stack compact">
-          <strong>{t('kwRecordCount', { count: parsed.entries.length })}</strong>
+          <strong>{t('kwRecordCount', { count: entries.length })}</strong>
           <div className="sub">
             {t('source')} · {t(originLabel(source))}
           </div>
@@ -219,53 +285,47 @@ function KeywordForm({
               {t('kwList')} · {list}
             </span>
           )}
-          {topic && !file && (
+          {topic && !table.table && (
             <span>
               {t('kwTopic')} · <bdi>{topic}</bdi>
             </span>
           )}
           {tracked && <span>{t('kwTracking')}</span>}
-          <ol className="import-preview">
-            {parsed.entries.map((e) => (
-              <li key={e.phrase}>
-                {e.phrase}
-                {e.metrics && (
-                  <span className="sub">
-                    {' '}
-                    ·{' '}
-                    {new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(
-                      e.metrics.observedAt,
-                    )}
-                    {e.metrics.value.volume != null &&
-                      ' · ' + t('kwVolume') + ' ' + e.metrics.value.volume.toLocaleString(locale)}
-                    {e.metrics.value.difficulty != null &&
-                      ' · ' +
-                        t('kwDifficulty') +
-                        ' ' +
-                        e.metrics.value.difficulty.toLocaleString(locale)}
-                  </span>
-                )}
-              </li>
-            ))}
-          </ol>
-          {parsed.entries.some((entry) => !!entry.metrics) && (
-            <div className="sub">{t('kwPresent')}</div>
+          <PreviewRows entries={entries} />
+          {entries.some((entry) => !!entry.metrics) && <div className="sub">{t('kwPresent')}</div>}
+          <ImportRefused table={table} />
+          <ImportLeft rows={sent.refused} />
+          {started ? (
+            <ImportProgress done={sent.count} total={entries.length} stopped={!pending && !complete} />
+          ) : (
+            result.success && <ImportCheck target={target} input={{ ...result.data, entries }} />
           )}
-          {result.success && <ImportCheck target={target} input={result.data} />}
         </div>
       ) : (
         <>
           <ImportFields
             name="keywords"
             columns={template}
-            text={text}
+            text={table.text}
             isFile={file}
-            change={(text, file) => input({ text, file })}
+            change={table.input}
+            maxBytes={importBytes}
             label={t('kwInput')}
-            hint={t(file ? 'kwCsvHelp' : 'klInputHelp')}
+            hint={t(file ? 'kwCsvHelp' : 'kwInputHelp', { max: importRows.toLocaleString(locale) })}
           />
-          {file && <div className="sub">{t('kwCsvHint')}</div>}
-          <ImportError error={parsed.error} />
+          <ImportError error={table.error} />
+          {table.table && <ImportColumns table={table} />}
+          {table.tooMany && (
+            <Notice
+              title={t('kwTooMany', {
+                max: importRows.toLocaleString(locale),
+                count: entries.length.toLocaleString(locale),
+              })}
+              tone="red"
+              alert
+            />
+          )}
+          <ImportRefused table={table} />
           <MarketFields value={market} change={setMarket} />
           <Field
             type="text"
@@ -281,11 +341,29 @@ function KeywordForm({
       )}
       {problem}
       <div className="actions end">
-        <Button disabled={pending} onClick={() => (confirmed ? confirm(false) : close())}>
-          {t(confirmed ? 'back' : 'cancel')}
-        </Button>
-        <Button variant="primary" type="submit" disabled={!result.success || pending}>
-          {t(confirmed ? 'kwImportConfirm' : 'kwPreview')}
+        {pending ? (
+          <Button
+            onClick={() => {
+              stop.current = true
+            }}
+          >
+            {t('kwPauseImport')}
+          </Button>
+        ) : (
+          !complete && (
+            <Button onClick={confirmed ? back : close}>{t(confirmed ? 'back' : 'cancel')}</Button>
+          )
+        )}
+        <Button variant="primary" type="submit" disabled={!importable || pending}>
+          {t(
+            !confirmed
+              ? 'kwPreview'
+              : complete
+                ? 'kwImportDone'
+                : sent.count
+                  ? 'kwResumeImport'
+                  : 'kwImportConfirm',
+          )}
         </Button>
       </div>
     </form>
@@ -465,25 +543,14 @@ function ImportCheck({ target, input }: { target: WorkspaceOverview; input: Impo
       phrases,
     ],
     queryFn: async ({ signal }) => {
-      const client = workspaceApi(data.identity.session, target)
-      const batches = []
-      for (let i = 0; i < phrases.length; i += 20) batches.push(phrases.slice(i, i + 20))
-      const found = await Promise.all(
-        batches.map((batch) =>
-          client.lookupKeywords(
-            {
-              market: input.market,
-              language: input.language,
-              device: input.device,
-              location: input.location,
-              engine: 'google',
-              phrases: batch,
-            },
-            signal,
-          ),
-        ),
+      const { market, language, device, location, engine } = input
+      const found = await lookup(
+        workspaceApi(data.identity.session, target),
+        { market, language, device, location, engine },
+        phrases,
+        signal,
       )
-      return found.flatMap((r) => r.ids).filter((id) => id !== null).length
+      return [...found.values()].filter((id) => id !== null).length
     },
     retry: false,
   })
@@ -491,9 +558,11 @@ function ImportCheck({ target, input }: { target: WorkspaceOverview; input: Impo
   return (
     <div className="feature-inset stack compact" role="status">
       <strong>
-        {check.data === undefined
-          ? t('klCheckRunning')
-          : t('klCheckResult', { fresh: n(phrases.length - check.data), known: n(check.data) })}
+        {check.isError
+          ? t('kwCheckFailed')
+          : check.data === undefined
+            ? t('klCheckRunning')
+            : t('klCheckResult', { fresh: n(phrases.length - check.data), known: n(check.data) })}
       </strong>
       <span className="sub">{t('klImportFree')}</span>
     </div>

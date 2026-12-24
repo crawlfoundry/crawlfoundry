@@ -14,8 +14,12 @@ import {
   AccessReceipt,
   AccessRequestInput,
   AccessRequestList,
+  MySpending,
+  SpendingAsk,
+  SpendingDecision,
+  SpendingRequestList,
 } from '@crawlfoundry/contracts/access-requests'
-import { accessRequestService, Fault } from '@crawlfoundry/core'
+import { accessRequestService, Fault, spendingService } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
@@ -23,6 +27,7 @@ import { input, respond, type FailureStatus } from '../transport.ts'
 // and agents never ask for or grant access.
 export function accessRequestRoutes({ db, actor }: Services) {
   const requests = accessRequestService(db)
+  const spending = spendingService(db)
   function session(req: Request, scoped = true) {
     if (new URL(req.url).search) throw new Fault('invalid_request')
     if (req.headers.has('authorization')) throw new Fault('forbidden')
@@ -88,6 +93,55 @@ export function accessRequestRoutes({ db, actor }: Services) {
           200,
         ),
     )
+  const allowance = new Hono()
+    .basePath('/api/v1/organizations/:organizationId/spending')
+    .get('/', async (c) =>
+      respond(
+        c,
+        MySpending,
+        await spending.mine(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .get('/requests', async (c) =>
+      respond(
+        c,
+        SpendingRequestList,
+        await spending.requests(await session(c.req.raw), id(c.req.param('organizationId'))),
+        200,
+      ),
+    )
+    .post(
+      '/requests',
+      validator('json', (raw) => input(SpendingAsk, raw)),
+      async (c) =>
+        respond(
+          c,
+          AccessReceipt,
+          await spending.ask(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    .post(
+      '/requests/:requestId/decision',
+      validator('json', (raw) => input(SpendingDecision, raw)),
+      async (c) =>
+        respond(
+          c,
+          AccessDecisionResult,
+          await spending.decide(
+            await session(c.req.raw),
+            id(c.req.param('organizationId')),
+            requestId(c.req.param('requestId')),
+            c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
   const notices = new Hono()
     .basePath('/api/v1/access-requests')
     .get('/notices', async (c) =>
@@ -104,7 +158,7 @@ export function accessRequestRoutes({ db, actor }: Services) {
           200,
         ),
     )
-  return new Hono().route('/', organization).route('/', notices)
+  return new Hono().route('/', organization).route('/', allowance).route('/', notices)
 }
 export type AccessRequestApi = ApplyGlobalResponse<
   ReturnType<typeof accessRequestRoutes>,

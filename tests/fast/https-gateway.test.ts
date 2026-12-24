@@ -81,7 +81,7 @@ await test('only an exact HTTPS lab origin and one isolated network slot may be 
 
 await test('conflicting, expired or malformed operator profiles never start the service', async () => {
   const route = await socket()
-  for (const settings of [
+  const refused = [
     {
       CF_HTTPS_PROFILE: JSON.stringify(profile),
       CF_PREVIEW_ORIGIN: 'http://garden.example',
@@ -89,9 +89,8 @@ await test('conflicting, expired or malformed operator profiles never start the 
     },
     { CF_HTTPS_PROFILE: JSON.stringify({ ...profile, expiresAt: 1 }) },
     { CF_HTTPS_PROFILE: '{' },
-  ]) {
-    assertGatewayRefused(route, settings)
-  }
+  ]
+  await Promise.all(refused.map((settings) => assertGatewayRefused(route, settings)))
 })
 
 await test('HTTP preview and approved HTTPS cannot substitute for one another on the worker socket', async () => {

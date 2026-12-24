@@ -44,7 +44,8 @@ export async function redeliverKeywordOrder(
   const job = KeywordDelivery.parse(input)
   const source = checkedSource(options)
   const account = keywordAccount(source)
-  if (!account || !source.rates.direct || stop?.aborted || !(await current())) return null
+  if (!account || account.repeats || !source.rates.direct || stop?.aborted || !(await current()))
+    return null
   const delivery = keywordWork.redelivery(db, job, rateScope(source.rates), source.rates)
   const claim = await delivery.claim(review)
   if (!claim) return null

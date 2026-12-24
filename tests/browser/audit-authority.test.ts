@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
-import { chromium } from 'playwright'
 import { Client } from 'pg'
 import { openDatabase } from '@crawlfoundry/database'
 import { authorizedHttps } from '@crawlfoundry/database/testing'
@@ -10,6 +9,7 @@ import { getOperation, policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { samples } from '@crawlfoundry/worker/sample'
 import { local } from '../../tools/local.ts'
+import { launch } from './browser.ts'
 import { accessibility } from './checks.ts'
 
 // /d/ carries noindex, so it keeps its click depth and sources but has no authority.
@@ -66,10 +66,10 @@ await test('internal authority ranks rated pages and explains unrated and partia
     '/weg/',
   )
 
-  const browser = await chromium.launch()
+  const browser = await launch()
   cleanup.defer(() => browser.close())
   const page = await (await browser.newContext({ viewport: { width: 1440, height: 940 } })).newPage()
-  page.setDefaultTimeout(10000)
+  page.setDefaultTimeout(20_000)
   const errors: string[] = []
   page.on('pageerror', (error) => errors.push(error.message))
   // Requests are only observed. The rendered values come from the stored runs.

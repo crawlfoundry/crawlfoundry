@@ -1,0 +1,3 @@
+ALTER TABLE "app"."workspace" ALTER COLUMN "page_limit" SET DEFAULT 5000;--> statement-breakpoint
+ALTER TABLE "app"."workspace" ADD COLUMN "crawl" jsonb DEFAULT '{"rendering":"auto","maxDepth":null,"exclude":[]}'::jsonb NOT NULL;--> statement-breakpoint
+ALTER TABLE "app"."workspace" ADD CONSTRAINT "workspace_crawl" CHECK (jsonb_typeof("app"."workspace"."crawl")='object' and octet_length("app"."workspace"."crawl"::text)<=65536);

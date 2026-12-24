@@ -44,7 +44,7 @@ const pages: Record<string, string> = {
 }
 
 await test('Resource status stays opt-in and shows measured HTTP codes in the URL evidence', async () => {
-  await using p = await product()
+  await using p = await product(undefined, undefined, undefined, { open: false })
   await using handles = new AsyncDisposableStack()
   const { site, page, dialog, visible } = p
   const domain = 'garten.auditfixture'
@@ -102,7 +102,6 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   const api = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/sources/public-https/start'
   const root = site.origin + '/#/audit?site=' + site.fixture.a
   await page.goto(root)
-  await page.reload()
   await p.click('Website über HTTPS prüfen')
   const assets = dialog.getByRole('checkbox', { name: /Ressourcenstatus prüfen/ })
   const consent = dialog.getByRole('checkbox', { name: /Ich bin Inhaber/ })
@@ -174,7 +173,6 @@ await test('Resource status stays opt-in and shows measured HTTP codes in the UR
   const { auditId } = Operation.parse(await ok(await owner.call('operations/' + operationId)))
   assert.ok(auditId)
   await page.goto(root + '&report=' + auditId + '&ansicht=urls')
-  await page.reload()
   await p.click('Beleg ansehen · /')
   await page
     .getByRole('navigation', { name: 'Bereiche der URL' })

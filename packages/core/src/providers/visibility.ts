@@ -5,6 +5,7 @@ export {
   computeUsageUsd,
   usdToMaximumCents,
   usdToActualCents,
+  answerCharge,
   sumDecimalAmounts,
   buildProviderOffer,
 } from './visibility-models.ts'

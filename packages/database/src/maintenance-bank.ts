@@ -2,11 +2,14 @@ import { createHash } from 'node:crypto'
 import type { Client } from 'pg'
 import type { z } from 'zod'
 import { connectStatement } from '@crawlfoundry/contracts/bank'
+import { OperatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
 import type {
   ApproveCloud,
   BankCommand,
   ContinueConnectBook,
   CreditCloud,
+  CreditConnect,
+  ReconcileConnect,
   RevokeCloud,
   StatementCommand,
 } from '@crawlfoundry/contracts/bank'
@@ -19,11 +22,12 @@ import { administer } from './admin.ts'
 export async function recordBankEntry(
   db: Client,
   epoch: string,
-  cmd: z.infer<typeof BankCommand | typeof CreditCloud>,
+  cmd: z.infer<typeof BankCommand | typeof CreditCloud | typeof CreditConnect>,
 ) {
   const b = cmd.entry
   const { org, actor } = await workspaceOperator(db, b.workspace, cmd.email)
   if (org !== b.organization || epoch !== b.epoch) throw new Error('Payment scope mismatch')
+  if (cmd.action === 'credit-connect-payment') return creditConnect(db, actor, cmd)
   const entry = {
     id: b.id,
     organization_id: org,
@@ -57,6 +61,106 @@ export async function recordBankEntry(
           [entry, b.cumulativeGrossCents ?? null],
         )
   return { status: posted.rows[0]!.status, evidenceSha256: b.evidenceHash }
+}
+
+async function creditConnect(db: Client, actor: string, cmd: z.infer<typeof CreditConnect>) {
+  const b = cmd.entry
+  const scope = [b.organization, b.epoch, cmd.grant, b.agreement, b.id]
+  const result = await db.query<{ current: boolean; late: boolean; prior: boolean }>(
+    `SELECT billing.connect_valid(g) AS current,
+       $8::bigint < g.redeemed_at OR floor(extract(epoch FROM statement_timestamp())*1000)
+         >= least(g.expires_at,g.agreement_until) AS late,
+       EXISTS(SELECT FROM billing.bank_entry WHERE organization_id=$1 AND id=$5) AS prior
+     FROM billing.connect_grant g JOIN app.installation i ON i.epoch=g.epoch
+     WHERE g.organization_id=$1 AND g.epoch=$2 AND g.id=$3 AND g.agreement_id=$4
+       AND g.account_hash=$6 AND g.approver=$7 AND g.side='cloud' AND g.price_version>1
+       AND g.redeemed_at IS NOT NULL AND g.revoked_at IS NULL
+       AND i.service_mode='connect-cloud' AND NOT billing.test_profile()
+       AND $8<=floor(extract(epoch FROM statement_timestamp())*1000)
+     FOR SHARE OF g`,
+    [...scope, b.accountHash, actor, b.bookedAtMs],
+  )
+  const grant = result.rows[0]
+  if (grant?.late) return { status: 'reconciliation_required', evidenceSha256: b.evidenceHash }
+  if (!grant?.current) throw new Error('Current Connect pairing required')
+  await db.query('SELECT billing.connect_credit($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)', [
+    ...scope,
+    b.bankReference,
+    b.evidenceHash,
+    b.currency,
+    b.netCents,
+    b.grossCents,
+    b.taxCents,
+    b.feeCents,
+    b.taxVersion,
+    b.bookedAtMs,
+  ])
+  return { status: grant.prior ? 'same' : 'credited', evidenceSha256: b.evidenceHash }
+}
+
+// The current owner can reconcile a historical invoice without inheriting
+// the old grant. This path can only settle supplier cost, never open a sale.
+export async function reconcileConnect(
+  db: Client,
+  epoch: string,
+  cmd: z.infer<typeof ReconcileConnect>,
+) {
+  const { org, actor } = await workspaceOperator(db, cmd.workspace, cmd.email)
+  if (org !== cmd.organization || epoch !== cmd.epoch) throw new Error('Supplier invoice scope mismatch')
+  const result = await db.query<{ id: string; state: string; event: string | null; same: boolean }>(
+    `SELECT s.id,s.state,e.id AS event,
+       s.receipt->>'supplierTask'=$10 AND s.receipt->>'costUsd'=$11 AND s.charged=0 AS same
+     FROM billing.connect_sale s JOIN billing.connect_grant g ON g.id=s.grant_id
+     JOIN app.installation i ON i.epoch=g.epoch
+     LEFT JOIN app.system_event e ON e.event='connect_invoice_reconciled' AND e.target=s.id
+     WHERE g.organization_id=$1 AND g.epoch=$2 AND g.id=$3 AND g.agreement_id=$4
+       AND g.account_hash=$5 AND g.price_version=$6 AND g.side='cloud' AND g.redeemed_at IS NOT NULL
+       AND s.sent_at>=g.redeemed_at AND s.sent_at<least(g.expires_at,g.agreement_until)
+       AND i.service_mode='connect-cloud' AND NOT billing.test_profile()
+       AND s.supplier_tag=$7 AND s.supplier_request=$8 AND s.result IS NULL
+       AND $9::bigint BETWEEN (s.sent_at/1000*1000)-120000 AND least((s.sent_at/1000*1000)+600000,
+         floor(extract(epoch FROM statement_timestamp())*1000))
+       AND (s.state IN ('unresolved','failed') OR
+         (s.state='sent' AND s.sent_at+86400000<=floor(extract(epoch FROM statement_timestamp())*1000)))
+       AND NOT EXISTS(SELECT FROM billing.connect_sale p WHERE p.id<>s.id AND p.receipt->>'supplierTask'=$10)
+     FOR SHARE OF g FOR UPDATE OF s`,
+    [
+      org,
+      epoch,
+      cmd.grant,
+      cmd.agreement,
+      cmd.accountHash,
+      cmd.priceVersion,
+      cmd.supplierTag,
+      cmd.requestHash,
+      cmd.postedAtMs,
+      cmd.supplierTask,
+      cmd.costUsd,
+    ],
+  )
+  const sale = result.rows[0]
+  if (!sale || result.rowCount !== 1) throw new Error('No matching pending Connect invoice')
+  const digest = createHash('sha256')
+    .update(JSON.stringify(['connect.invoice/v1', sale.id, cmd.evidenceHash]))
+    .digest('hex')
+    .slice(0, 32)
+  const evidenceSha256 = cmd.evidenceHash
+  if (sale.state === 'failed' || sale.event) {
+    if (sale.state === 'failed' && sale.same && sale.event?.replaceAll('-', '') === digest)
+      return { status: 'same', evidenceSha256 }
+    throw new Error('Conflicting Connect invoice')
+  }
+  const { supplierTag, supplierTask, costUsd, actualCents } = cmd
+  await db.query('SELECT billing.connect_finish($1,$2::jsonb)', [
+    sale.id,
+    { supplierTag, supplierTask, costUsd, actualCents, delivered: 0, chargedCents: 0 },
+  ])
+  await db.query(
+    `INSERT INTO app.system_event(id,at,event,actor,target)
+     VALUES($1,floor(extract(epoch FROM clock_timestamp())*1000),'connect_invoice_reconciled',$2,$3)`,
+    [digest, actor, sale.id],
+  )
+  return { status: 'reconciled', evidenceSha256 }
 }
 
 export async function cloudFunding(
@@ -114,7 +218,8 @@ export async function continueConnectBook(
   cmd: z.infer<typeof ContinueConnectBook>,
 ) {
   const { org, actor } = await workspaceOperator(db, cmd.workspace, cmd.email)
-  if (org !== cmd.organization || epoch !== cmd.epoch) throw new Error('Connect book scope mismatch')
+  if (org !== cmd.organization || epoch !== cmd.epoch)
+    throw new OperatorRefusal('pairing', 'Connect book scope mismatch')
   const { grant, accountHash, agreement, sourceEpoch, evidenceHash, statementHash } = cmd
   const scope = [
     org,
@@ -146,7 +251,10 @@ export async function continueConnectBook(
   )
   const prior = approval.rows[0]
   if (!prior || prior.same === false)
-    throw new Error('Verified retirement and a fresh Connect pairing required')
+    throw new OperatorRefusal(
+      prior ? 'review' : 'pairing',
+      'Verified retirement and a fresh Connect pairing required',
+    )
   if (prior.same) return { status: 'same', evidenceSha256: evidenceHash }
   await requireKeywordIdle(db)
   const movements = await db.query<Record<string, unknown>>(
@@ -160,11 +268,11 @@ export async function continueConnectBook(
     [org, sourceEpoch, accountHash, cmd.fromMs, cmd.untilMs],
   )
   const lines = movements.rows.map(({ valid, ...line }) => {
-    if (valid !== true) throw new Error('Unmatched Connect posting')
+    if (valid !== true) throw new OperatorRefusal('statement', 'Unmatched Connect posting')
     return line
   })
   if (createHash('sha256').update(connectStatement(lines)).digest('hex') !== statementHash)
-    throw new Error('Incomplete Connect statement')
+    throw new OperatorRefusal('statement', 'Incomplete Connect statement')
   const saved = await db.query(
     `INSERT INTO billing.connect_continuation(organization_id,target_epoch,account_hash,agreement_id,
        grant_id,actor,evidence_hash,statement_hash,at)
@@ -178,13 +286,14 @@ export async function continueConnectBook(
           AND b.kind='hold' AND NOT EXISTS(SELECT FROM billing.bank_entry r WHERE r.linked=b.id))`,
     scope,
   )
-  if (saved.rowCount !== 1) throw new Error('Reconcile the original Connect book first')
+  if (saved.rowCount !== 1)
+    throw new OperatorRefusal('review', 'Reconcile the original Connect book first')
   const verified = await db.query(
     `SELECT FROM billing.connect_grant g JOIN billing.wallet w USING(organization_id)
      WHERE g.id=$1 AND billing.connect_funds(g,floor(extract(epoch FROM clock_timestamp())*1000)::bigint)=w.balance`,
     [grant],
   )
-  if (verified.rowCount !== 1) throw new Error('Unreconciled Connect wallet')
+  if (verified.rowCount !== 1) throw new OperatorRefusal('review', 'Unreconciled Connect wallet')
   return { status: 'continued', evidenceSha256: evidenceHash }
 }
 

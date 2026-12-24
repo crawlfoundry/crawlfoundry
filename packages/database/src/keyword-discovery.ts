@@ -5,6 +5,7 @@ import type { Scope } from './access.ts'
 
 export * from './discovery-sources.ts'
 export * from './discovery-tasks.ts'
+export * from './discovery-review.ts'
 
 // Storage of keyword discovery. User calls run inside the caller's module
 // transaction and RLS. Worker calls run without a user and only reach the
@@ -479,8 +480,23 @@ export async function upsertMetrics(
   language: string,
   rows: readonly MetricInput[],
 ) {
-  for (let i = 0; i < rows.length; i += 500) {
-    const batch = rows.slice(i, i + 500).map((r) => ({
+  // Suppliers list spellings such as "seo-tool" and "seo tool" as separate
+  // rows with one key. One statement may write a key only once. The newest
+  // reading counts, of one delivery the spelling people search most. Volumes
+  // of spellings are never added up.
+  const unique = new Map<string, MetricInput>()
+  for (const row of rows) {
+    const known = unique.get(row.key)
+    if (
+      !known ||
+      row.measuredAt > known.measuredAt ||
+      (row.measuredAt === known.measuredAt && (row.volume ?? -1) > (known.volume ?? -1))
+    )
+      unique.set(row.key, row)
+  }
+  const list = [...unique.values()]
+  for (let i = 0; i < list.length; i += 500) {
+    const batch = list.slice(i, i + 500).map((r) => ({
       ...r,
       cpc_minor: r.cpc?.minor ?? null,
       cpc_currency: r.cpc?.currency ?? null,
@@ -494,7 +510,8 @@ export async function upsertMetrics(
       ON CONFLICT (workspace_id,market,language,key) DO UPDATE SET phrase=excluded.phrase,volume=excluded.volume,
         difficulty=excluded.difficulty,competition=excluded.competition,cpc_minor=excluded.cpc_minor,
         cpc_currency=excluded.cpc_currency,intent=excluded.intent,trend=excluded.trend,measured_at=excluded.measured_at
-      WHERE data.discovery_metric.measured_at<=excluded.measured_at`)
+      WHERE (data.discovery_metric.measured_at,coalesce(data.discovery_metric.volume,-1))
+        <=(excluded.measured_at,coalesce(excluded.volume,-1))`)
   }
 }
 export async function measuredSince(

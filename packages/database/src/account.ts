@@ -2,13 +2,18 @@ import { randomInt } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { AccountState, PurchasePreference, type AccountChange } from '@crawlfoundry/contracts/account'
+import {
+  AccountSession,
+  AccountState,
+  PurchasePreference,
+  type AccountChange,
+} from '@crawlfoundry/contracts/account'
 import { StorageError, type Database, type Principal, type Tx } from './connection.ts'
 
 export async function read(tx: Tx) {
   const result = await tx.execute(
     sql`SELECT app.personal_account() || jsonb_strip_nulls(jsonb_build_object('appearance',app.personal_appearance(),
-      'purchases',app.personal_purchases())) AS value`,
+      'purchases',app.personal_purchases(),'balanceHidden',app.header_balance_hidden())) || app.personal_email() AS value`,
   )
   const value = AccountState.nullable().parse(result.rows[0]?.value)
   if (!value) throw new StorageError('forbidden')
@@ -47,7 +52,7 @@ export async function credential(tx: Tx) {
 
 // Neither the current nor the proposed plaintext password crosses the database boundary.
 type Change =
-  | Exclude<AccountChange, { action: 'password' }>
+  | Exclude<AccountChange, { action: 'password' | 'email' | 'endSession' | 'cancelEmail' }>
   | { action: 'password'; previousHash: string; replacement: string }
 
 export async function update(db: Database, actor: Principal, change: Change) {
@@ -58,6 +63,11 @@ export async function update(db: Database, actor: Principal, change: Change) {
         sql`SELECT app.choose_appearance(${appearance?.locale ?? null},${appearance?.theme ?? null},${expected}) AS status`,
       )
       return z.enum(['saved', 'conflict']).parse(saved.rows[0]?.status) === 'saved' ? read(tx) : null
+    })
+  if (change.action === 'headerBalance')
+    return db.write(actor, async (tx) => {
+      await tx.execute(sql`SELECT app.choose_header_balance(${change.visible})`)
+      return read(tx)
     })
   if (change.action === 'purchases')
     return db.write(actor, async (tx) => {
@@ -88,4 +98,37 @@ export async function update(db: Database, actor: Principal, change: Change) {
     await delay(randomInt(20, 100))
   }
   return null
+}
+
+const StoredSession = AccountSession.omit({ device: true }).extend({ agent: z.string().nullable() })
+export async function sessions(tx: Tx) {
+  const result = await tx.execute(sql`SELECT app.personal_sessions() AS value`)
+  const value = z.array(StoredSession).nullable().parse(result.rows[0]?.value)
+  if (!value) throw new StorageError('forbidden')
+  return value
+}
+export const endSession = (db: Database, actor: Principal, handle: string) =>
+  db.write(actor, async (tx) => {
+    const result = await tx.execute(sql`SELECT app.end_session(${handle}) AS status`)
+    return z.enum(['saved', 'conflict']).parse(result.rows[0]?.status) === 'saved' ? read(tx) : null
+  })
+export async function requestEmail(tx: Tx, email: string, previousHash: string, ticket: string) {
+  const result = await tx.execute(
+    sql`SELECT app.request_email(${email},${previousHash},${ticket}) AS status`,
+  )
+  return z
+    .enum(['sent', 'taken', 'same', 'conflict', 'rate_limited', 'mail_unavailable'])
+    .parse(result.rows[0]?.status)
+}
+export const cancelEmail = (db: Database, actor: Principal) =>
+  db.write(actor, async (tx) => {
+    await tx.execute(sql`SELECT app.cancel_email()`)
+    return read(tx)
+  })
+export async function confirmEmail(tx: Tx, ticket: string) {
+  const result = await tx.execute(sql`SELECT app.confirm_email(${ticket}) AS value`)
+  return z
+    .strictObject({ email: z.string(), previous: z.string() })
+    .nullable()
+    .parse(result.rows[0]?.value ?? null)
 }

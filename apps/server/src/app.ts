@@ -1,10 +1,10 @@
-import { cloudBinding, type cloudCard } from '@crawlfoundry/core/cloud-metrics'
+import { cloudBinding, cloudMarket, rateScope, type cloudCard } from '@crawlfoundry/core/cloud-metrics'
 import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { accountRoutes } from './routes/account.ts'
 import { googleRoutes } from './routes/google.ts'
-import { websiteSources, googleAccounts } from '@crawlfoundry/core'
+import { websiteSources, googleAccounts, googleFinder } from '@crawlfoundry/core'
 import { logged } from '@crawlfoundry/core/log'
 import { adapters, type ProviderOptions } from '@crawlfoundry/core/providers'
 import { collector } from './collector.ts'
@@ -12,6 +12,7 @@ import { sourceRoutes } from './routes/sources.ts'
 import { Hono, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { exportBytes } from '@crawlfoundry/contracts/audit'
+import { connectAgentBytes } from '@crawlfoundry/contracts/connect'
 import type { Database } from '@crawlfoundry/database'
 import { addresses, admitMarketSeries, digest, Fault, needsSetup } from '@crawlfoundry/core'
 import { bearer, readerGuard, type Sessions } from './auth.ts'
@@ -40,20 +41,39 @@ import { rankingRoutes } from './routes/rankings.ts'
 import { competitorRoutes } from './routes/competitors.ts'
 import { domainProfileRoutes } from './routes/domain-profile.ts'
 import { agentRoutes } from './routes/agents.ts'
-import { githubGrantRoutes, type GithubGrants } from './github-grant.ts'
-import type { RepositoryIntegration } from '@crawlfoundry/core/repository'
+import { computerPairPath, computerRoutes } from './routes/computer.ts'
+import type { ComputerOptions } from '@crawlfoundry/core/computers'
+import { githubGrantRoutes } from './github-grant.ts'
+import { githubConnectRoutes } from './github-connect-routes.ts'
+import type { GithubRuntime } from './github-runtime.ts'
+import { githubDriver } from './github-driver.ts'
 import { repositoryRoutes } from './routes/repository.ts'
 import { repositoryReadRoutes } from './routes/repository-read.ts'
 import { taskRoutes } from './routes/tasks.ts'
+import { companyRoutes } from './routes/company.ts'
 import { backlinkRoutes } from './routes/backlinks.ts'
+import { domainCheckRoutes } from './routes/domain-checks.ts'
 import { keywordDiscoveryService, type DiscoveryDeps } from '@crawlfoundry/core'
 import { connectRoutes } from './routes/connect-test.ts'
+import { headerBalanceService } from '@crawlfoundry/core'
 import type { ConnectTest, LiveConnect } from '@crawlfoundry/core'
 import { settingsRoutes } from './routes/settings.ts'
 import { mailRoutes } from './routes/mail.ts'
+import { operatorUserRoutes } from './routes/operator-users.ts'
 import { supportRoutes } from './routes/support.ts'
 import { automationRoutes } from './routes/automation.ts'
+import { companyBriefs } from '@crawlfoundry/core/company-brief'
 import { mailKey } from '@crawlfoundry/core/mail'
+import {
+  paymentKey,
+  paymentProviders,
+  paymentService,
+  type PaymentProviders,
+  type PolarSimulator,
+} from '@crawlfoundry/core/payments'
+import { paymentRoutes } from './routes/payments.ts'
+import { paymentHooks } from './payment-hooks.ts'
+import { paymentDemo } from './payment-demo.ts'
 import { supportRecipient } from '@crawlfoundry/core/support'
 import {
   installationMeter,
@@ -62,6 +82,9 @@ import {
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
 import { hostedProvider, providerRoutes } from './routes/providers.ts'
+import { connectCloudService, sellsConnect } from '@crawlfoundry/core/connect-cloud'
+import { connectService } from '@crawlfoundry/core/connect-installation'
+import { connectCloudRoutes, connectInstallationRoutes } from './routes/connect.ts'
 import { events } from './events.ts'
 import { mcp } from './mcp.ts'
 import { oauthEndpoints } from './oauth.ts'
@@ -71,6 +94,9 @@ import { addressRoutes } from './routes/addresses.ts'
 import { publicReportRoutes } from './routes/public-reports.ts'
 
 export type ServerOptions = {
+  // Own computers. By default from CF_COMPUTER_PACKAGE and CF_COMPUTER_SUBSCRIPTION,
+  // without a package the browser part answers not_found.
+  computer?: ComputerOptions
   db: Database
   auth: Sessions
   origin: string
@@ -79,25 +105,37 @@ export type ServerOptions = {
   assetRoot?: string
   demo?: DemoLogin
   simulatePayments?: boolean
+  // Payment providers in memory, for tests and the disposable demo.
+  payments?: { providers: PaymentProviders; page?: PolarSimulator }
   // A simulated supplier only admits scheduled domain analyses when explicitly allowed.
   simulateMarketSeries?: boolean
   connectTest?: ConnectTest
   cloudCard?: ReturnType<typeof cloudCard>
   connect?: LiveConnect
   connectDisabled?: boolean
-  github?: { integration: RepositoryIntegration; grants: GithubGrants; checks?: boolean }
+  // Lasting link of a self-hosted installation. Tests replace the relay.
+  connectLink?: Parameters<typeof connectService>[4]
+  github?: Pick<GithubRuntime, 'integration' | 'grants' | 'connect'> & {
+    reader?: GithubRuntime['reader']
+    checks?: boolean
+    // Carries approved changes on in the background.
+    drive?: boolean
+  }
   providers?: ProviderOptions
   connectionKey?: Buffer
   // The operator's address for problem reports. Without it reporting is off.
   supportAddress?: string
   events?: { interval?: number; listen?: boolean }
-  // The crawler's fetch service for audit image previews. Without it previews are unavailable.
+  // The crawler's fetch service for audit image previews. Without it they are unavailable.
   imagePreview?: FetchPage
   // Keyword discovery: suggestion source and recorded transports for tests.
   // Tasks run in the worker (apps/worker/src/discovery.ts).
   discovery?: {
     autocomplete?: ReturnType<DiscoveryDeps['autocomplete']>
     send?: DiscoveryDeps['send']
+    // Whether a worker of this installation answers questions to AI models. The
+    // market service holds no model key, so an offer there would never be served.
+    models?: boolean
   }
 }
 export const release = '0.0.2'
@@ -130,6 +168,9 @@ async function installationSources(options: ServerOptions) {
     marketSupplier: options.providers?.marketSupplier,
     keywordRates: options.providers?.keywordRates,
     autocomplete: options.providers?.suggestionsEnabled === true,
+    ...(options.cloudCard && {
+      hosted: { scope: rateScope(options.cloudCard), supplier: cloudMarket(options.cloudCard) },
+    }),
   })
   if ((db.serviceMode ?? 'selfhost') !== 'selfhost') {
     await hub.refresh()
@@ -143,7 +184,7 @@ async function installationSources(options: ServerOptions) {
     authorize: google.authorize,
     dailyAccess: google.dailyAccess,
   })
-  return { sourceKey, hub, google, sources }
+  return { sourceKey, hub, google, sources, send: options.providers?.externalSend }
 }
 
 function mapPolicy(map: MapProfile) {
@@ -158,6 +199,8 @@ function checkSimulations(options: ServerOptions, allowed: URL) {
   const { demo } = options
   if (options.simulatePayments && (!demo || allowed.hostname !== '127.0.0.1'))
     throw new Error('Sample payments require the disposable loopback demo')
+  if (options.payments && allowed.hostname !== '127.0.0.1')
+    throw new Error('Simulated payment providers require a loopback installation')
   if (options.simulateMarketSeries && (!demo || allowed.hostname !== '127.0.0.1'))
     throw new Error('Simulated domain schedules require the disposable loopback demo')
 }
@@ -212,6 +255,7 @@ export async function createApp(options: ServerOptions) {
   const guard = readerGuard(db)
   const services: Services = {
     db,
+    ...(options.github?.reader && { repository: options.github.reader }),
     actor: async (req) => {
       if (req.headers.has('authorization')) return guard(bearer(req, 'api', origin))
       const actor = await auth.actor(req.headers)
@@ -222,7 +266,7 @@ export async function createApp(options: ServerOptions) {
       return access === null ? actor : { ...actor, expectedAccess: access }
     },
   }
-  const { sourceKey, hub, google, sources } = await installationSources(options)
+  const { sourceKey, hub, google, sources, send } = await installationSources(options)
   const updates = await events(services, options.events)
   let settling: Promise<void> | undefined
   const connectTimer =
@@ -268,12 +312,22 @@ export async function createApp(options: ServerOptions) {
     c.header('Referrer-Policy', 'no-referrer')
     c.header(
       'Content-Security-Policy',
-      "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'; img-src 'self' data:" +
+      "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'" +
+        // The prepared app is confirmed by posting its description to GitHub.
+        (options.github?.connect ? ' https://github.com' : '') +
+        "; img-src 'self' data:" +
         mapSources,
     )
     if (c.req.header('Host') !== allowed.host) throw new Fault('forbidden')
     await next()
   })
+  const payments = paymentService(db, {
+    origin,
+    key: paymentKey(mailKey(sourceKey)),
+    providers: options.payments?.providers ?? paymentProviders(),
+  })
+  if (options.payments?.page) app.route('/api/payments/demo', paymentDemo(options.payments.page))
+  app.route('/api/payments', paymentHooks(payments))
   if (options.providers?.tracking)
     app.route(
       '/api/website-analytics',
@@ -289,7 +343,15 @@ export async function createApp(options: ServerOptions) {
         c.req.path === '/oauth/register' ||
         c.req.path === '/oauth/token' ||
         c.req.path === '/oauth/revoke'
-      if (from !== origin && c.req.path !== '/mcp' && !publicOAuthPost && !c.req.header('Authorization'))
+      // Pairing carries a one-time code instead of a credential of a browser.
+      const pairing = from === undefined && c.req.path === computerPairPath
+      if (
+        from !== origin &&
+        c.req.path !== '/mcp' &&
+        !publicOAuthPost &&
+        !pairing &&
+        !c.req.header('Authorization')
+      )
         throw new Fault('forbidden')
       const contentType = c.req.header('content-type')?.split(';')[0]?.trim()
       const allowForm = c.req.path === '/oauth/token' || c.req.path === '/oauth/revoke'
@@ -307,6 +369,7 @@ export async function createApp(options: ServerOptions) {
   const normal = bounded(65536),
     documents = bounded(2097152),
     records = bounded(1048576),
+    conversation = bounded(connectAgentBytes),
     large = bounded(exportBytes)
   const limitBody: MiddlewareHandler = async (c, next) => {
     if (
@@ -320,6 +383,9 @@ export async function createApp(options: ServerOptions) {
       if (c.req.path.endsWith('/documents/save')) return documents(c, next)
       return c.req.path.endsWith('/imports') ? large(c, next) : records(c, next)
     }
+    // A conversation of the simulated relay. A live relay keeps the small limit.
+    if (connect?.side === 'cloud' && connect.agents && c.req.path === '/api/v1/connect-test')
+      return conversation(c, next)
     return normal(c, next)
   }
   app.use('*', limitBody)
@@ -331,15 +397,22 @@ export async function createApp(options: ServerOptions) {
       services,
       auth,
       sourceKey,
+      headerBalanceService(db, sourceKey, hub, {
+        connect,
+        send: options.discovery?.send?.dataforseo,
+        live: !demo,
+      }),
       options.simulatePayments ? randomBytes(32) : undefined,
+      origin,
     ),
   )
+  app.route('/', paymentRoutes(services, payments))
   app.route('/', accessRequestRoutes(services))
   app.route('/', sharedReportRoutes(services))
   app.route('/', publicReportRoutes(services, origin))
   app.route('/', addressRoutes(services))
-  app.route('/', accountRoutes(services, Boolean(demo)))
-  app.route('/', auditRoutes(services))
+  app.route('/', accountRoutes(services, Boolean(demo), origin))
+  app.route('/', auditRoutes(services, hub.supplier))
   app.route('/', auditInsightsRoutes(services))
   app.route('/', auditStatsRoutes(services))
   app.route('/', auditExportRoutes(services))
@@ -363,20 +436,20 @@ export async function createApp(options: ServerOptions) {
   )
   const visibility = visibilityJobs(db, options.providers?.visibility, undefined, sourceKey)
   const meter = installationMeter(db)
-  const ai = hub.profile()
-  if (Object.keys(ai.ai).length || ai.dataforseo?.settings.aiSearch)
-    visibility.configure(installationVisibility(ai), meter)
+  const answers = installationVisibility(hub.profile())
+  if (Object.keys(answers).length) visibility.configure(answers, meter)
   hub.subscribe((next) => visibility.configure(installationVisibility(next), meter))
   const discovery = keywordDiscoveryService(db, {
-    profile: () => hub.profile(),
+    profile: () => (options.discovery?.models ? hub.profile() : { ...hub.profile(), ai: {} }),
     autocomplete: () =>
       options.discovery?.autocomplete ??
-      hub.profile().autocomplete ??
-      (options.providers?.suggestionsEnabled === true && options.providers.suggestionDirect
-        ? { direct: options.providers.suggestionDirect }
-        : undefined),
+      hub.suggestions(
+        options.providers?.suggestionsEnabled === true && options.providers.suggestionDirect
+          ? { direct: options.providers.suggestionDirect }
+          : undefined,
+      ),
     meter,
-    // Discovery buys only on self-hosted installations until it has a wallet.
+    hosted: hub.hosted,
     channel: (scope) =>
       db.serviceMode === 'cloud'
         ? 'cloud'
@@ -388,33 +461,55 @@ export async function createApp(options: ServerOptions) {
   // The analysis reads the rankings measurement of the same keyword profile as rankings.
   app.route('/', competitorRoutes(services, hub.supplier, rates))
   app.route('/', backlinkRoutes(services, hub.supplier))
+  app.route('/', domainCheckRoutes(services, hub.checkAccount))
   app.route('/', domainProfileRoutes(services, hub.supplier))
   // Same channel as keyword discovery, for the installation account.
   app.route('/', agentRoutes(services, hub))
+  // The text about the company fills itself: once per website and audit, for at most
+  // automaticBriefCents and only with a tested account and an own allowance.
+  const briefs = companyBriefs(db, { hub, send, automatic: true })
+  app.route('/', companyRoutes(services, briefs))
+  app.route('/', computerRoutes(services, origin, options.computer))
   app.route('/', taskRoutes(services, origin, options.github?.checks === true))
-  if (options.github) {
-    const { integration, grants } = options.github
-    app.route('/', repositoryRoutes(services, integration))
-    app.route('/', githubGrantRoutes(services, integration, grants))
+  const github = options.github
+  app.route('/', repositoryRoutes(services, github?.integration, github?.connect))
+  if (github) {
+    if (github.grants) app.route('/', githubGrantRoutes(services, github.integration, github.grants))
+    if (github.connect) app.route('/', githubConnectRoutes(services, github.connect, origin))
     app.route('/', repositoryReadRoutes(services))
   }
+  const driver = githubDriver(db, github)
   app.route(
     '/',
-    documentRoutes(services, visibility, options.providers?.marketLibrary, hub.supplier, hub.rates),
+    documentRoutes(
+      services,
+      visibility,
+      options.providers?.marketLibrary,
+      hub.supplier,
+      hub.rates,
+      options.cloudCard,
+    ),
   )
   app.route('/', marketReaderRoutes(services))
   app.route('/', measurementReaderRoutes(services))
   app.route('/', sourceRoutes(services, sources))
-  app.route('/', googleRoutes(services, google))
+  app.route('/', googleRoutes(services, google, googleFinder(db, google, sources)))
   app.route('/', mailRoutes(services, mailKey(sourceKey)))
+  app.route('/', operatorUserRoutes(services, origin))
   app.route('/', supportRoutes(services, origin, supportRecipient(options.supportAddress), release))
   app.route('/', providerRoutes(services, providerSettingsService(db, sourceKey, hub), hosted))
+  // Refuses everyone where nothing is sold.
+  app.route('/', connectCloudRoutes(services, connectCloudService(db)))
+  const installation = connectService(db, sourceKey, origin, hub.refresh, options.connectLink)
+  app.route('/', connectInstallationRoutes(services, installation))
   app.route(
     '/',
     automationRoutes(
       services,
-      (s) => (connect?.side === 'local' ? connect.rates : hub.lookupRates(s)),
+      (s) => options.cloudCard ?? (connect?.side === 'local' ? connect.rates : hub.lookupRates(s)),
       visibility.schedulePrices,
+      hub.lookupMarket,
+      visibility.scheduleTerms,
     ),
   )
   app.get('/api/v1/google/callback', async (c) => {
@@ -444,7 +539,7 @@ export async function createApp(options: ServerOptions) {
       throw error
     }
   })
-  app.route('/', sessionRoutes(auth, demo, release, services))
+  app.route('/', sessionRoutes(auth, demo, release, services, sellsConnect(db)))
   app.get('/api/v1/map-profile', async (c) => {
     await auth.actor(c.req.raw.headers)
     return respond(c, MapProfile, map, 200)
@@ -500,6 +595,8 @@ export async function createApp(options: ServerOptions) {
           running ??= sources
             .runDaily(halt.signal)
             .catch(logged('schedule.reports_failed'))
+            .then(() => sources.runImpact(halt.signal, options.providers?.now?.()))
+            .then(() => undefined, logged('schedule.impact_failed'))
             .finally(() => {
               running = undefined
             })
@@ -556,6 +653,7 @@ export async function createApp(options: ServerOptions) {
         checkSeries,
         updates.close(),
         protocol.close(),
+        driver.close(),
         running,
         auditSlot,
         settling,
