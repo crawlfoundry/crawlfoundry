@@ -362,7 +362,7 @@ export function readResults(result: unknown, target: Target, depth: number, doma
   )
     return reject('target_mismatch', 0, 'failed')
   const organic = readOrganic(data, depth)
-  if ('state' in organic) return organic
+  if (organic.state) return organic
   const { results, verified, reduced, lastPage } = organic
   // Page limits cap the charge. Features can leave fewer organic rows on a
   // fully delivered page. Never convert a gap or an unverified short list

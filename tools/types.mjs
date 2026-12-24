@@ -1,32 +1,26 @@
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { spawnSync } from 'node:child_process'
-import { createRequire } from 'node:module'
+import { fileURLToPath } from 'node:url'
 
-// Checks the projects of tsconfig.json one after another, each in its own
-// process. A single `tsc -b` keeps every program of the build in one heap, which
-// approaches the default limit of 4 GB with all projects. One project at a time
-// stays far below it, because later projects read the declarations of earlier
-// ones. The reference order of tsconfig.json is the build order.
+// Checks all projects of tsconfig.json in one run of the native compiler, which
+// builds independent projects side by side. The number of checkers stays fixed,
+// because it can change the order of types and so the result. Lint and the source
+// inspections still use the `typescript` package, whose API the native one lacks.
+const compiler = fileURLToPath(new URL('bin/tsc', import.meta.resolve('typescript-native/package.json')))
+
 export function projects(cwd) {
   return JSON.parse(readFileSync(join(cwd, 'tsconfig.json'), 'utf8')).references.map((ref) => ref.path)
 }
 
-export function typeCheck(
-  cwd,
-  args = [],
-  tsc = createRequire(import.meta.url).resolve('typescript/bin/tsc'),
-) {
-  let status = 0
-  for (const project of projects(cwd)) {
-    const run = spawnSync(process.execPath, [tsc, '-b', project, ...args], {
-      cwd,
-      stdio: 'inherit',
-    })
-    if (run.error) throw run.error
-    if (run.status !== 0) status = run.status ?? 1
-  }
-  return status
+export function typeCheck(cwd, args = []) {
+  const run = spawnSync(
+    process.execPath,
+    [compiler, '-b', '--checkers', '4', '--builders', '2', ...args],
+    { cwd, stdio: 'inherit' },
+  )
+  if (run.error) throw run.error
+  return run.status ?? 1
 }
 
 if (import.meta.filename === resolve(process.argv[1] ?? '')) {
