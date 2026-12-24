@@ -206,6 +206,39 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     budget_micros: 100000,
     measured_at: now,
   })
+  const appBatch = randomUUID()
+  await insert(cash, 'jobs.visibility_batch', {
+    id: appBatch,
+    rest_id: randomUUID(),
+    source: 'manual',
+    organization_id: org,
+    workspace_id: a,
+    actor,
+    request: randomUUID(),
+    payer: 'wallet',
+    price_version: 2,
+    markup: 1.5,
+    maximum_cents: 10,
+    budget_micros: 100000,
+    measured_at: now,
+    account_hash: profile,
+  })
+  // The questions of a run say what it buys: first the waiting ones, the rest those without a receipt.
+  for (const [run, provider, state] of [
+    [batch, 'openai', 'waiting'],
+    [batch, 'anthropic', 'unresolved'],
+    [appBatch, 'chatgpt_app', 'waiting'],
+  ] as const)
+    await insert(cash, 'jobs.visibility_ask', {
+      run_id: run,
+      prompt: randomUUID(),
+      provider,
+      model: 'test-model',
+      supplier: state === 'waiting' ? null : 'openrouter',
+      state,
+      maximum_micros: 10,
+      touched_at: now,
+    })
 
   const agent = randomUUID()
   await cash.query(
@@ -290,6 +323,7 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ['visibility', await exploration('perplexity'), 'visibility'],
     ['visibility', batch, 'visibility'],
     ['visibility', rest, 'visibility'],
+    ['visibility', appBatch, 'visibility_app'],
     ['agent', await work(null), 'agent'],
     ['local_volume', volume, 'localKeywordMetrics'],
   ]

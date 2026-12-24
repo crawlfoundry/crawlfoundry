@@ -7,7 +7,9 @@ import { sameModel } from './visibility-data.ts'
 export function useVisibility(input: VisibilityQuery, enabled = true) {
   const { client, site } = usePage()
   return useSiteQuery(
-    ['visibility', input],
+    // As text, so the same question keeps its answers on screen, and its open windows, while a new
+    // answer loads the page again (sameView in feature-state.tsx).
+    ['visibility', JSON.stringify(input)],
     async (signal) => {
       const data = await client.visibility(input, signal)
       const prompts = new Set(data.questions.map((q) => q.id))

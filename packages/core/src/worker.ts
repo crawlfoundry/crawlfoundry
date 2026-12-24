@@ -732,6 +732,7 @@ export { reviewDiscoveryReceipt } from './keyword-discovery-review.ts'
 export { redeliverKeywordOrder } from './keyword-redelivery.ts'
 export { reconcileKeywordReceipt } from './keyword-reconciliation.ts'
 export { processAreaSchedule, redeliverAreaRun } from './area-dispatch.ts'
+export { processVisibilityApps, type AppAccounts } from './visibility-app-orders.ts'
 export {
   enqueueDueAutomationDeliveries,
   processAutomationDelivery,

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
-import { readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
+import { countAnswers, readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { listScopes } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
@@ -234,10 +234,16 @@ await test('an edition repeats the template sections from stored workspace data 
          WHERE id=(SELECT organization_id FROM app.workspace WHERE id=$1)`,
         [a],
       )
+      // From here on the figures come from the counted rows, as in the app.
+      await countAnswers(t.app, new AbortController().signal)
       const sections = await edition(Date.now() - 500)
       assert.deepEqual(
         sections.map((s) => s.heading),
         ['Rankings', 'Wettbewerbsanalyse', 'KI-Sichtbarkeit', 'Erledigte Arbeiten'],
+      )
+      assert.deepEqual(
+        sections[2]?.metrics?.map((m) => m.value),
+        ['1', '1', '1'],
       )
     })
 

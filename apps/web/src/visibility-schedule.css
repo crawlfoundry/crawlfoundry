@@ -63,6 +63,16 @@
 .vs-new {
   border-top: 0;
 }
+.vs-origin + .vs-origin {
+  margin-top: 14px;
+}
+.vs-origin > p {
+  margin: 0 0 4px;
+  font-size: 12.5px;
+}
+.vs-origin > p + .vs-row {
+  border-top: 0;
+}
 .vs-row .check-control {
   flex: 1;
   min-width: 0;

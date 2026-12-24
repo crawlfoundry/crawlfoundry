@@ -18,7 +18,7 @@ One schedule per website covers all tracked questions and all chosen providers. 
 1. Open **AI tracking** and the tab **Runs**, then **Set up schedule**.
 2. Choose questions, providers and a daily, weekly or monthly date. The run starts within one hour after the chosen time.
 3. Choose when the schedule ends. Twelve months are suggested.
-4. Confirm the maximum per run, per month and in total until the end. That is the only approval. It never costs more, and only delivered answers are charged.
+4. Confirm the maximum per run, per month and in total until the end. That is the only approval. It never costs more. Delivered answers are charged, and with the apps also an ordered answer without a text.
 
 You can extend it at any time. You then see the new maximum and approve it again. Only a schedule whose answers are all free can run without an end.
 
@@ -31,6 +31,42 @@ If answers from a provider are not on sale on a date, the run measures the other
 **Schedule requests** in the view of a question opens the same schedule. If there is none yet, this question is already chosen.
 
 Schedules for single questions from before continue until you end them or approve the shared schedule. New ones can no longer be created.
+
+## Answers from the apps
+
+A schedule can also ask the apps of ChatGPT and Gemini. You then see what people read there, not what a model says through its interface. Choose them in the schedule under **Answers from the apps**. They are never chosen in advance, and an existing schedule does not get them by itself.
+
+- The questions are ordered together and the answers arrive later, usually within one hour. Answers you ask for again are ordered right away and therefore cost twice as much as in the schedule.
+- **Ordered** in a run means that a question is on its way. **Waiting** means that it was not sent yet and costs nothing so far. Waiting questions end after six hours.
+- After twelve hours an ordered question counts as **Unresolved**. It is never ordered twice. The maximum stays reserved for at most 24 hours after sending. A late answer is still accepted, for up to 30 days.
+- An ordered answer is charged even if the app returns no text. The run then says so, and asking again is charged anew.
+- The Gemini app is not confirmed for German yet and cannot be chosen while a tracked question is in German.
+- If another account would order the answers, they rest until you confirm the schedule again. The other providers go on.
+
+The apps are not available in the prompt explorer, for single questions and for data bought through Crawl Foundry with your own installation.
+
+## Pages AI cites
+
+**AI visibility → AI citations** lists the pages and domains that answers to your tracked questions link to. You see how many answers link to you, to your competitors and to others.
+
+- One answer counts once for each address, however many links it holds. **Only read** shows sources an assistant opened but did not link in the answer.
+- Click an address to see the questions behind it.
+- Answers from the apps, from Google Search and from the interfaces of the models are never added up. Choose the origin at the top. Without a choice you see the one with the most answers.
+- The change against the period before appears when at least 90 percent of the questions were measured with the same assistants in both periods. It is given in percentage points.
+- Competitors are shown separately once you have entered them. You can take over confirmed domains from the competitor analysis.
+
+## Export
+
+**Export** saves citations and answers as CSV, answers also as JSON. A request without an answer stands there with its reason and never counts as "not mentioned". Some providers do not allow their answers to be passed on, for example Google and the apps. If the selection contains one, no file is created. Choose another origin or provider then.
+
+## In the overview
+
+**Overview → AI visibility** answers two questions for the chosen period.
+
+- **Do AI assistants mention you?** A sample from your tracked questions. You see how many answers mention or link to you, how large your share of all mentions of your brand and your competitors is, and which websites they cite. Questions that name your brand do not count towards the share. A competitor needs a brand name, because its domain rarely appears in a sentence.
+- **Do visitors come from AI?** Visits for which your visitor source reports an AI service as the origin. The number is a lower bound, because many apps send no origin. Clicks from Google AI Overviews count as normal Google searches. The daily fetch of the visitor source also stores the last 30 days. Other periods load when someone who may manage the website opens them.
+
+The trend has one point for each measurement. A measurement is a run of the schedule, or a run by hand over all of its questions and assistants. Repeated and single answers complete the last measurement before them if the question and the assistant belonged to it. Otherwise they only count in the figures of the period. Before the first measurement, one point stands for one day.
 
 ## Supported models
 
@@ -47,6 +83,7 @@ The first permitted model of a provider answers. Claude and Perplexity answer th
 | OpenRouter    | `anthropic/claude-haiku-5.5`, shown as Claude                                    | One search with up to five results |
 | OpenRouter    | `perplexity/sonar`, shown as Perplexity                                          | One search per answer              |
 | Google Search | AI Overview and AI Mode                                                          | Part of the result                 |
+| Apps          | ChatGPT and Gemini as people use them, only in runs                              | The app decides                    |
 
 If you want a model without web search, the operator [switches it off in the profile](providers.md#web-search-for-ai-answers). A model may also answer without searching although search is on.
 

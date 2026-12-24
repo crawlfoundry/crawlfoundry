@@ -18,7 +18,7 @@ Ein Zeitplan je Website umfasst alle beobachteten Fragen und alle gewählten Anb
 1. Öffne **KI-Tracking** und den Reiter **Messläufe**, dann **Zeitplan einrichten**.
 2. Wähle Fragen, Anbieter und einen täglichen, wöchentlichen oder monatlichen Termin. Der Lauf startet innerhalb einer Stunde nach der gewählten Uhrzeit.
 3. Wähle, wann der Zeitplan endet. Vorgeschlagen sind zwölf Monate.
-4. Bestätige den Höchstbetrag je Lauf, im Monat und insgesamt bis zum Ende. Mehr Zustimmung ist nicht nötig. Es kostet nie mehr, und berechnet wird nur, was geliefert wurde.
+4. Bestätige den Höchstbetrag je Lauf, im Monat und insgesamt bis zum Ende. Mehr Zustimmung ist nicht nötig. Es kostet nie mehr. Berechnet wird, was geliefert wurde, bei den Apps auch eine bestellte Antwort ohne Text.
 
 Verlängern kannst du jederzeit. Dafür siehst du den neuen Höchstbetrag und stimmst erneut zu. Nur ein Zeitplan mit ausschließlich kostenlosen Antworten kommt ohne Ende aus.
 
@@ -31,6 +31,42 @@ Ist der Verkauf eines Anbieters an einem Termin gesperrt, misst der Lauf die and
 **Abfragen planen** in der Ansicht einer Frage öffnet denselben Zeitplan. Gibt es noch keinen, ist diese Frage schon ausgewählt.
 
 Frühere Zeitpläne für einzelne Fragen laufen weiter, bis du sie beendest oder dem gemeinsamen Zeitplan zustimmst. Neue gibt es nicht mehr.
+
+## Antworten aus den Apps
+
+Ein Zeitplan kann auch die Apps von ChatGPT und Gemini fragen. Dann siehst du, was Menschen dort lesen, und nicht, was ein Modell über seine Schnittstelle antwortet. Du wählst sie im Zeitplan unter **Antworten aus den Apps**. Vorausgewählt sind sie nie, und ein bestehender Zeitplan bekommt sie nicht von selbst.
+
+- Die Fragen werden gemeinsam bestellt, die Antworten kommen später, meist innerhalb einer Stunde. Nachgeholte Antworten werden sofort bestellt und kosten deshalb doppelt so viel wie im Zeitplan.
+- **Bestellt** heißt in einem Lauf, dass eine Frage unterwegs ist. **Wartet** heißt, dass sie noch nicht gesendet wurde und bisher nichts kostet. Nach sechs Stunden endet das Warten.
+- Nach zwölf Stunden gilt eine bestellte Frage als **Ungeklärt**. Sie wird nie doppelt bestellt. Der Höchstbetrag bleibt höchstens 24 Stunden nach dem Senden reserviert. Eine späte Antwort wird noch bis zu 30 Tage lang übernommen.
+- Eine bestellte Antwort wird auch berechnet, wenn die App keinen Text liefert. Der Lauf sagt das dann, und das Nachholen wird erneut berechnet.
+- Die Gemini-App ist für Deutsch noch nicht bestätigt und lässt sich nicht wählen, solange eine beobachtete Frage deutsch ist.
+- Würde ein anderes Konto die Antworten bestellen, pausieren sie, bis du den Zeitplan neu bestätigst. Die übrigen Anbieter laufen weiter.
+
+Die Apps gibt es nicht im Prompt Explorer, nicht für einzelne Fragen und nicht für Daten, die eine eigene Installation über Crawl Foundry kauft.
+
+## Seiten, die KI zitiert
+
+**KI-Sichtbarkeit → KI-Zitate** listet die Seiten und Domains, auf die Antworten zu deinen Fragen im Tracking verlinken. Du siehst, wie viele Antworten dich, deine Wettbewerber und Dritte verlinken.
+
+- Eine Antwort zählt je Adresse einmal, egal wie viele Links sie enthält. **Nur gelesen** zeigt Quellen, die ein Assistent geöffnet, aber nicht in der Antwort verlinkt hat.
+- Ein Klick auf eine Adresse zeigt die Fragen dahinter.
+- Antworten aus den Apps, aus der Google-Suche und über die Schnittstellen der Modelle werden nie zusammengezählt. Die Herkunft wählst du oben. Ohne Auswahl siehst du die mit den meisten Antworten.
+- Die Veränderung zum Zeitraum davor erscheint, wenn mindestens 90 Prozent der Fragen in beiden Zeiträumen bei denselben Assistenten gemessen wurden. Sie steht in Prozentpunkten.
+- Wettbewerber stehen getrennt da, sobald du sie eingetragen hast. Bestätigte Domains aus der Wettbewerbsanalyse kannst du übernehmen.
+
+## Exportieren
+
+**Exportieren** speichert Zitate und Antworten als CSV, Antworten auch als JSON. Eine Anfrage ohne Antwort steht mit ihrem Grund da und zählt nie als „nicht genannt“. Manche Anbieter erlauben für ihre Antworten keine Weitergabe, zum Beispiel Google und die Apps. Ist eine davon in der Auswahl, entsteht keine Datei. Wähle dann eine andere Herkunft oder einen anderen Anbieter.
+
+## In der Übersicht
+
+**Übersicht → KI-Sichtbarkeit** beantwortet zwei Fragen für den gewählten Zeitraum.
+
+- **Nennen dich KI-Assistenten?** Eine Stichprobe aus deinen Fragen im Tracking. Du siehst, wie viele Antworten dich nennen oder verlinken, wie groß dein Anteil an allen Nennungen von dir und deinen Wettbewerbern ist und welche Websites sie zitieren. Fragen, die deine Marke nennen, zählen beim Anteil nicht mit. Ein Wettbewerber braucht einen Markennamen, weil seine Domain selten in einem Satz steht.
+- **Kommen Besucher über KI?** Besuche, bei denen deine Besucherquelle einen KI-Dienst als Herkunft meldet. Die Zahl ist eine Untergrenze, weil viele Apps keine Herkunft mitgeben. Klicks aus Google AI Overviews zählen als normale Google-Suche. Die letzten 30 Tage speichert der tägliche Abruf der Besucherquelle mit. Andere Zeiträume lädt, wer die Website verwalten darf, beim Öffnen.
+
+Der Verlauf hat einen Punkt je Messung. Eine Messung ist ein Lauf des Zeitplans oder ein Lauf von Hand über alle seine Fragen und Assistenten. Nachgeholte und einzelne Antworten ergänzen die letzte Messung davor, wenn Frage und Assistent dazugehörten, sonst zählen sie nur in den Zahlen des Zeitraums. Gab es noch keine Messung, steht ein Punkt für einen Tag.
 
 ## Unterstützte Modelle
 
@@ -47,6 +83,7 @@ Es antwortet das erste erlaubte Modell eines Anbieters. Claude und Perplexity an
 | OpenRouter    | `anthropic/claude-haiku-5.5`, angezeigt als Claude                               | Eine Suche mit bis zu fünf Treffern |
 | OpenRouter    | `perplexity/sonar`, angezeigt als Perplexity                                     | Eine Suche je Antwort               |
 | Google-Suche  | AI Overview und AI Mode                                                          | Teil des Ergebnisses                |
+| Apps          | ChatGPT und Gemini, wie Menschen sie nutzen, nur in Läufen                       | Entscheidet die App                 |
 
 Soll ein Modell ohne Websuche antworten, [schaltet der Betreiber sie im Profil aus](providers.md#websuche-für-ki-antworten). Auch mit eingeschalteter Suche kann ein Modell antworten, ohne zu suchen.
 

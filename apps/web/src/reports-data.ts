@@ -29,7 +29,7 @@ import { change, measuredWindow } from './monitor-report-data.ts'
 import { linksFor, linkStart, linkTotals, type LinkPeriod } from './backlinks-data.ts'
 import { selectedSpan } from './period.ts'
 import { matchesComparison, score } from './domains-data.ts'
-import { summary } from './visibility-data.ts'
+import { strongestOrigin, summary } from './visibility-data.ts'
 import { translator, type Label, type Locale } from './messages.ts'
 import { dayCoverage, iso, measuredPeriod, samePeriod } from './reports-period.ts'
 
@@ -301,7 +301,8 @@ export function reportParts(
       ai?.workspaceId === site.workspaceId &&
       ai.questions.every((q) => q.workspaceId === site.workspaceId)
     ) {
-      const observations = ai.observations.filter((r) => includes(iso(r.observedAt)))
+      const observations = strongestOrigin(ai.observations.filter((r) => includes(iso(r.observedAt))))
+      const origin = observations[0]?.origin
       if (observations.length) {
         const stats = summary(observations)
         const part = visibilityPart(
@@ -311,7 +312,11 @@ export function reportParts(
             cited: stats.cited,
             from: iso(Math.min(...observations.map((row) => row.observedAt))),
             to: iso(stats.latest),
-            answers: { shown: ai.observations.length, total: ai.observationsTotal },
+            // Both numbers cover every origin, so they only fit when there is just one.
+            ...(ai.observations.every((row) => row.origin === origin) && {
+              answers: { shown: ai.observations.length, total: ai.observationsTotal },
+            }),
+            ...(origin && { origin }),
             questions: { shown: ai.questions.length, total: ai.total },
           },
           context,

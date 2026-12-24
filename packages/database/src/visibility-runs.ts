@@ -84,9 +84,15 @@ export async function duePriceVersions(tx: Tx) {
 
 // Suppliers whose answers the balance cannot buy at the moment. With a purchase, a closing at the same
 // time waits for its end, and a purchase that was accepted earlier meets no closed supplier.
-export async function closedSuppliers(tx: Tx, s: Scope, purchase?: string) {
+// account: the hash of the account that sends the app questions, null when there is none.
+export async function closedSuppliers(
+  tx: Tx,
+  s: Scope,
+  account: string | null = null,
+  purchase?: string,
+) {
   const r = await tx.execute(
-    sql`SELECT jobs.visibility_closed_suppliers(${s.site},${purchase ?? null}) AS closed`,
+    sql`SELECT jobs.visibility_closed_suppliers(${s.site},${purchase ?? null},${account}) AS closed`,
   )
   return z.array(z.string()).parse(r.rows[0]?.closed)
 }
@@ -202,8 +208,8 @@ export async function reconcile(
 }
 
 // ---- One run for many questions (jobs.visibility_batch) ----
-export async function overview(tx: Tx, s: Scope) {
-  const r = await tx.execute(sql`SELECT jobs.visibility_overview(${s.site}) AS value`)
+export async function overview(tx: Tx, s: Scope, account: string | null = null) {
+  const r = await tx.execute(sql`SELECT jobs.visibility_overview(${s.site},${account}) AS value`)
   return VisibilityOverview.parse(r.rows[0]?.value)
 }
 
@@ -214,9 +220,10 @@ export async function startBatch(
   prompts: readonly { prompt: DocumentId; version: number }[],
   terms: VisibilityTerms,
   maximumCents: number,
+  account: string | null,
 ) {
   const r = await tx.execute(sql`SELECT jobs.start_visibility_batch(
-    ${s.site},${request},${JSON.stringify(prompts)}::jsonb,${JSON.stringify(terms)}::jsonb,${maximumCents}) AS status`)
+    ${s.site},${request},${JSON.stringify(prompts)}::jsonb,${JSON.stringify(terms)}::jsonb,${maximumCents},${account}) AS status`)
   return z.enum(['ok', 'replay', 'conflict', 'limit', 'balance', 'closed']).parse(r.rows[0]?.status)
 }
 

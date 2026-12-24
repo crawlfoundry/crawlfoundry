@@ -28,6 +28,7 @@ import {
   sharedReports,
   modules,
   StorageError,
+  visibilityApp,
   visibilityRuns,
   type Database,
   type Principal,
@@ -214,9 +215,9 @@ async function prepareSchedule(
       const { rhythm, capPerRunCents: run, capPerMonthCents: month } = existing
       // Another end date or limit needs a new approval.
       if (!isDeepStrictEqual(limits, { rhythm, run, month })) throw new Fault('invalid_request')
-      return { ...timing, estimate: existing.estimatedRunCents, config: undefined }
+      return { ...timing, estimate: existing.estimatedRunCents, config: undefined, account: null }
     }
-    const { config, estimate } = await agreeVisibility(
+    const { config, estimate, account } = await agreeVisibility(
       tx,
       scope,
       target,
@@ -227,7 +228,7 @@ async function prepareSchedule(
       timing.endMs,
       getVisibility,
     )
-    return { ...timing, estimate, config }
+    return { ...timing, estimate, config, account }
   }
   const rates = tool === 'tracking' ? getRates?.(scope) : undefined
   const stored = existing?.estimatedRunCents ?? 0
@@ -238,7 +239,7 @@ async function prepareSchedule(
   const estimate = tool === 'links' ? priced || stored : priced
   // Without a price nobody could agree to a limit, and the schedule would never run.
   if (tool === 'links' && !estimate && !existing) throw new Fault('unavailable')
-  return { ...timing, estimate, config: undefined }
+  return { ...timing, estimate, config: undefined, account: null }
 }
 
 function scheduleCommands(
@@ -251,7 +252,7 @@ function scheduleCommands(
   async function createSchedule(actor: Principal, workspaceId: WorkspaceId, input: CreateScheduleInput) {
     return runWorkspaceCommand(input.toolKind, db, actor, workspaceId, async (tx, scope) => {
       await checkManager(tx, scope, input.toolKind)
-      const { nextRunAt, estimate, startMs, endMs, config } = await prepareSchedule(
+      const { nextRunAt, estimate, startMs, endMs, config, account } = await prepareSchedule(
         tx,
         scope,
         input,
@@ -273,7 +274,10 @@ function scheduleCommands(
         endMs,
       )
       // The schedule of the website replaces its single plans in the same moment.
-      if (config) await visibilityRuns.retirePlans(tx, scope)
+      if (config) {
+        await visibilityApp.saveAccount(tx, scope, schedule.id, account)
+        await visibilityRuns.retirePlans(tx, scope)
+      }
       return schedule
     })
   }
@@ -311,7 +315,7 @@ function scheduleCommands(
     input: UpdateScheduleInput,
   ) {
     return scheduleCommand(actor, workspaceId, scheduleId, async (tx, scope, existing) => {
-      const { state, nextRunAt, estimate, startMs, endMs, config } = await prepareSchedule(
+      const { state, nextRunAt, estimate, startMs, endMs, config, account } = await prepareSchedule(
         tx,
         scope,
         input,
@@ -333,6 +337,7 @@ function scheduleCommands(
         endMs,
       )
       if (!updated) throw new Fault('not_found')
+      if (config) await visibilityApp.saveAccount(tx, scope, scheduleId, account)
       return updated
     })
   }

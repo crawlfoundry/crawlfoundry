@@ -255,7 +255,7 @@ await test('a self-hosted installation reserves nothing for a balance', async (s
   })
 
   await suite.test('a schedule that exists anyway fails and names the reason', async () => {
-    const saved = await schedule(() => Promise.resolve(terms))
+    const saved = await schedule(() => Promise.resolve({ terms, account: null }))
     await sql.query('UPDATE jobs.automation_schedule SET next_run_at=$2 WHERE id=$1', [
       saved.id,
       Date.now() - 3_600_000,

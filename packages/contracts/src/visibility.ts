@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
 import { DocumentInfo, DocumentId, Prompt, Answer, shortText } from './documents.ts'
+import { registrableDomain } from './site-hosts.ts'
 
 export const VisibilityQuery = z.strictObject({
   prompt: DocumentId.optional(),
@@ -22,8 +23,14 @@ export const answersPerRunLimit = 3000
 export const explorerEngineLimit = 6
 export const Question = DocumentInfo.extend({ kind: z.literal('prompt'), body: Prompt })
 export type Question = z.infer<typeof Question>
+// Where an answer came from. The origins are never added up: people read other texts in an app
+// than a model sends through its interface.
+export const AnswerOrigin = z.enum(['app', 'search', 'api', 'unknown'])
+export type AnswerOrigin = z.infer<typeof AnswerOrigin>
+
 export const Observation = z.strictObject({
   id: DocumentId,
+  origin: AnswerOrigin,
   localRun: z.enum(['once', 'scheduled']).optional(),
   prompt: DocumentId,
   model: Answer.shape.model,
@@ -47,7 +54,8 @@ export const Visibility = z.strictObject({
 })
 export type Visibility = z.infer<typeof Visibility>
 
-export const VisibilityProvider = z.enum([
+// Answers that arrive at once. Single questions, single plans and the prompt explorer use only these.
+export const LiveVisibilityProvider = z.enum([
   'openai',
   'gemini',
   'perplexity',
@@ -57,24 +65,40 @@ export const VisibilityProvider = z.enum([
   'google_ai_mode',
   'local',
 ])
+export type LiveVisibilityProvider = z.infer<typeof LiveVisibilityProvider>
+// Answers as people see them in the apps. They are ordered and arrive later, so only a run has them.
+export const appProviders = ['chatgpt_app', 'gemini_app'] as const
+export type AppProvider = (typeof appProviders)[number]
+export const isAppProvider = (provider: string): provider is AppProvider =>
+  (appProviders as readonly string[]).includes(provider)
+// The supplier's lists do not confirm German for the Gemini app yet (jobs.visibility_app_speaks).
+export const appSpeaks = (provider: AppProvider, language: string) =>
+  provider !== 'gemini_app' || language !== 'de'
+export const VisibilityProvider = z.enum([...LiveVisibilityProvider.options, ...appProviders])
 export type VisibilityProvider = z.infer<typeof VisibilityProvider>
+// Whatever answers within one request. The explorer and single questions know nothing else.
+export const isLive = <T extends { provider: VisibilityProvider }>(
+  row: T,
+): row is T & { provider: LiveVisibilityProvider } => !isAppProvider(row.provider)
+export const liveProviderLimit = LiveVisibilityProvider.options.length
+export const runProviderLimit = VisibilityProvider.options.length
 
 const cents = z.int().nonnegative().max(1000000)
 const priceVersion = z.int().positive()
 const profile = z.string().regex(/^[0-9a-f]{64}$/)
 const intervalDays = z.union([z.literal(1), z.literal(7)])
 const promptRevision = { prompt: DocumentId, version: Revision }
-const providers = z.array(VisibilityProvider).min(1).max(8)
+const providers = z.array(LiveVisibilityProvider).min(1).max(liveProviderLimit)
 const batch = {
   prompts: z.array(z.strictObject(promptRevision)).min(1).max(promptLimit),
-  providers,
+  providers: z.array(VisibilityProvider).min(1).max(runProviderLimit),
 }
 const schedule = {
   previous: z.uuid().nullable(),
   days: intervalDays,
   runs: z.int().min(1).max(30),
 }
-const target = { ...promptRevision, provider: VisibilityProvider }
+const target = { ...promptRevision, provider: LiveVisibilityProvider }
 export const VisibilityTarget = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('run'), ...target }),
   z.strictObject({ action: z.literal('schedule'), ...target, ...schedule }),
@@ -90,7 +114,7 @@ export const VisibilityApproval = z.strictObject({
 export type VisibilityApproval = z.infer<typeof VisibilityApproval>
 const confirmation = {
   ...promptRevision,
-  provider: VisibilityProvider.optional(),
+  provider: LiveVisibilityProvider.optional(),
   profile,
   maximumCents: cents,
   priceVersion: priceVersion.nullable().optional(),
@@ -123,7 +147,7 @@ export const VisibilityAction = z.discriminatedUnion('action', [
     action: z.literal('run-batch'),
     ...batch,
     approval: VisibilityApproval.optional(),
-    profiles: z.array(profile).min(1).max(8),
+    profiles: z.array(profile).min(1).max(runProviderLimit),
     maximumCents: cents,
     priceVersion: priceVersion.nullable().optional(),
     confirmed: z.literal(true),
@@ -151,7 +175,7 @@ export const VisibilityAction = z.discriminatedUnion('action', [
     market: Prompt.shape.market,
     language: Prompt.shape.language,
     providers,
-    profiles: z.array(profile).min(1).max(8),
+    profiles: z.array(profile).min(1).max(liveProviderLimit),
     maximumCents: cents,
     priceVersion: priceVersion.nullable().optional(),
     confirmed: z.literal(true),
@@ -220,7 +244,7 @@ export const VisibilityTerms = z.strictObject({
       }),
     )
     .min(1)
-    .max(8),
+    .max(runProviderLimit),
 })
 export type VisibilityTerms = z.infer<typeof VisibilityTerms>
 // The approval of a schedule. totalCents limits all its runs from agreedAt until its end date
@@ -292,6 +316,7 @@ export const VisibilityRunState = z.enum([
   'interrupted',
   'revoked',
   'unresolved',
+  'empty',
 ])
 export type VisibilityRunState = z.infer<typeof VisibilityRunState>
 
@@ -316,7 +341,7 @@ export type ExplorationQuoteLine = z.infer<typeof ExplorationQuoteLine>
 export const VisibilityQuote = z.strictObject({
   approval: VisibilityApproval,
   quantity: z.int().positive().max(promptLimit),
-  lines: z.array(ExplorationQuoteLine).min(1).max(8),
+  lines: z.array(ExplorationQuoteLine).min(1).max(runProviderLimit),
   totalMaximumCents: cents,
   totalEstimatedUsd: DecimalAmount.nullable(),
   totalMaximumUsd: DecimalAmount.nullable(),
@@ -325,9 +350,12 @@ export const VisibilityQuote = z.strictObject({
   availableCents: cents,
   limitRemainingCents: cents.nullable(),
   affordable: z.boolean(),
+  // Only for many questions: what one answer costs at most, in millionths of a euro, for each line.
+  answerMicros: z.array(z.int().nonnegative()).max(runProviderLimit).optional(),
 })
 export type VisibilityQuote = z.infer<typeof VisibilityQuote>
 export const ExplorationQuote = VisibilityQuote.extend({
+  lines: z.array(ExplorationQuoteLine).min(1).max(liveProviderLimit),
   text: Prompt.shape.text,
   brand: Prompt.shape.brand,
   market: Prompt.shape.market,
@@ -336,7 +364,7 @@ export const ExplorationQuote = VisibilityQuote.extend({
 export type ExplorationQuote = z.infer<typeof ExplorationQuote>
 
 export const ExplorationProviderResult = z.strictObject({
-  provider: VisibilityProvider,
+  provider: LiveVisibilityProvider,
   label: shortText(80),
   model: Answer.shape.model,
   state: z.enum(['completed', 'failed', 'unavailable', 'invalid', 'unresolved']),
@@ -426,6 +454,8 @@ export function mentions(text: string, brand: string) {
   }
   return false
 }
+// A stored link has at most 1024 characters. Written out, one of them can take nine (%E6%BC%A2).
+export const linkLimit = 10_000
 export function answerLinks(response: Answer) {
   const citations = new Set(response.citations.map((url) => new URL(url).href))
   const sources = new Set(
@@ -439,17 +469,56 @@ export function evidence(
   domain: string,
   links = answerLinks(response),
 ) {
+  // "www.beispiel.de" and "beispiel.de" are the same website, as in the list of citations.
+  const site = domain.replace(/^www\./, '')
   return {
     mentioned: mentions(response.response, brand),
     cited: links.citationUrls.some((url) => {
       const host = new URL(url).hostname
-      return host === domain || host.endsWith('.' + domain)
+      return host === site || host.endsWith('.' + site)
     }),
     citations: links.citationUrls.length,
     sources: links.sourceUrls.length,
     followUps: new Set(response.followUps).size,
   }
 }
+
+const trackingParameter =
+  /^(?:utm_.*|gclid|gbraid|wbraid|dclid|fbclid|msclkid|ttclid|twclid|yclid|srsltid)$/i
+// The address under which equal pages are grouped. The link itself keeps the original address.
+export function citationPage(address: string) {
+  const url = new URL(address)
+  const host = url.hostname.replace(/^www\./, '')
+  for (const name of new Set(url.searchParams.keys()))
+    if (trackingParameter.test(name)) url.searchParams.delete(name)
+  return { page: host + url.pathname + url.search, host, domain: registrableDomain(host) ?? host }
+}
+
+// Raise it with every change of the functions above. The server then counts all stored answers again.
+export const answerRule = 2
+type Brand = { domain: string; brand?: string | undefined }
+// Everything the stored rows of an answer contain (visibility_evidence.sql). brands holds hits only.
+export function answerFindings(response: Answer, own: Required<Brand>, rivals: readonly Brand[]) {
+  const links = answerLinks(response)
+  const found = (of: Brand) => {
+    const { mentioned, cited } = evidence(response, of.brand ?? '', of.domain, links)
+    return { domain: of.domain, named: mentioned, cited }
+  }
+  const mine = found(own)
+  const others = rivals.filter((rival) => rival.domain !== own.domain).map(found)
+  return {
+    mentioned: mine.named,
+    cited: mine.cited,
+    links: [
+      ...links.citationUrls.map((url) => ({ url, kind: 'cited' as const })),
+      ...links.sourceUrls.map((url) => ({ url, kind: 'read' as const })),
+    ].map((link, index) => ({ ...link, ...citationPage(link.url), place: index + 1 })),
+    brands: [{ ...mine, own: true }, ...others.map((other) => ({ ...other, own: false }))].filter(
+      (brand) => brand.named || brand.cited,
+    ),
+  }
+}
+export type AnswerFindings = ReturnType<typeof answerFindings>
 
 export const SaveCheck = z
   .strictObject({

@@ -30,6 +30,7 @@ import {
   processKeywordOrder,
   reconcileKeywordReceipt,
   resumeAccountOrders,
+  processVisibilityApps,
   warnAgreements,
   warnSupply,
   fillLinkMetrics,
@@ -86,6 +87,24 @@ function poll(
 // Poll independently so waiting for a SERP receipt never blocks other orders.
 function pollAreas(reconcile: () => Promise<void>) {
   return poll(reconcile, 15000, logged('area.reconcile_failed'), 'now')
+}
+
+// Questions to the apps of ChatGPT and Gemini. Their answers arrive minutes or hours later.
+function pollApps(db: Database, hub: ProviderHub, stop: AbortSignal) {
+  return poll(
+    () =>
+      processVisibilityApps(
+        db,
+        async (fresh) => {
+          if (fresh) await hub.refresh()
+          return hub.appAccounts()
+        },
+        stop,
+      ),
+    15000,
+    logged('visibility.app_failed'),
+    'now',
+  )
 }
 
 // Checks of any domain. Their order lies in the database, so this needs no queue.
@@ -172,6 +191,7 @@ export async function runCloudWorker(
   const stopChecks = hub && pollChecks(db, () => hub.checkAccount(), shutdown.signal)
   const stopPlaces = hub && (await pollPlaces(db, freshAccount(hub), shutdown.signal))
   const stopVolume = await pollVolume(db, shutdown.signal, account)
+  const stopApps = hub && pollApps(db, hub, shutdown.signal)
   return runMetricsWorker(db, source, shutdown, () =>
     Promise.all([
       stopMarket?.(),
@@ -180,6 +200,7 @@ export async function runCloudWorker(
       stopChecks?.(),
       stopPlaces?.(),
       stopVolume(),
+      stopApps?.(),
     ]),
   )
 }
@@ -363,6 +384,7 @@ export async function runInstallationSupplier(
     const stopChecks = pollChecks(db, () => hub.checkAccount(), shutdown.signal)
     const stopPlaces = await pollPlaces(db, freshAccount(hub), shutdown.signal)
     const stopVolume = await pollVolume(db, shutdown.signal, account, formerAccount)
+    const stopApps = pollApps(db, hub, shutdown.signal)
     const stopLink = link && poll(link, 30_000, logged('connect.upkeep_failed'), 'now')
     const stopAreas = pollAreas(() => {
       let refreshed: Promise<boolean> | undefined
@@ -386,6 +408,7 @@ export async function runInstallationSupplier(
         stopChecks(),
         stopPlaces(),
         stopVolume(),
+        stopApps(),
         stopLink?.(),
       ])
     }

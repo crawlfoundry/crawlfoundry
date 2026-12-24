@@ -77,6 +77,7 @@ const RunPage = screenModule(() => import('./audit.tsx').then((m) => m.RunPage))
 const Overview = screenModule(() => import('./overview.tsx').then((m) => m.Overview))
 const ActionCenter = screenModule(() => import('./action.tsx').then((m) => m.ActionCenter))
 const Visibility = screenModule(() => import('./visibility.tsx').then((m) => m.Visibility))
+const Citations = screenModule(() => import('./citations.tsx').then((m) => m.Citations))
 const VisibilityChecker = screenModule(() =>
   import('./visibility-checker.tsx').then((m) => m.VisibilityChecker),
 )
@@ -157,6 +158,7 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/ki/prompts': Visibility,
   '/ki/explorer': PromptExplorer,
   '/ki/tracking': Visibility,
+  '/ki/zitate': Citations,
   '/ki/checker': VisibilityChecker,
 }
 // The schedule of the Site Audit is a screen of its own.
@@ -277,6 +279,8 @@ function SiteScreen({
     case '/ki/prompts':
     case '/ki/tracking':
       return <Visibility t={t} />
+    case '/ki/zitate':
+      return <Citations t={t} />
     case '/ki/explorer':
       return <PromptExplorer t={t} />
     case '/ki/checker':

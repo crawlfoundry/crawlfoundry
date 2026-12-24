@@ -129,7 +129,16 @@ export function DomainPicker({
   )
 }
 
-export function DomainEditor({ draft, close }: { draft: Draft; close: () => void }) {
+export function DomainEditor({
+  draft,
+  close,
+  saved: finished,
+}: {
+  draft: Draft
+  close: () => void
+  // Without it the saved competitor opens in the competitor analysis.
+  saved?: (() => void) | undefined
+}) {
   const { site, t, locale, openSite, client, data } = usePage()
   const { record } = draft
   const [text, setText] = useState(draft.domain)
@@ -195,7 +204,7 @@ export function DomainEditor({ draft, close }: { draft: Draft; close: () => void
           save(
             unchanged ? record.title : title,
             competitorBody(domain, brand, market, note),
-            (saved) => show(saved.id),
+            (saved) => (finished ? finished() : show(saved.id)),
             record,
           )
         }}

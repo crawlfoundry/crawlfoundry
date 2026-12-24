@@ -195,10 +195,16 @@ export function OverviewSetup({ tiles, data, used }: { tiles: Tiles; data: Data;
   )
 }
 
-function AddRival({ close }: { close: () => void }) {
+export function AddRival({ close, saved }: { close: () => void; saved?: () => void }) {
   const options = useSiteOptions()
   if (options.isPending) return null
-  return <DomainEditor draft={{ domain: '', market: options.data?.market ?? 'DE' }} close={close} />
+  return (
+    <DomainEditor
+      draft={{ domain: '', market: options.data?.market ?? 'DE' }}
+      close={close}
+      saved={saved}
+    />
+  )
 }
 
 function Backdrop() {

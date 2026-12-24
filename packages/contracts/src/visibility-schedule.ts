@@ -2,7 +2,14 @@ import { z } from 'zod'
 import { Cents, Revision, WorkspaceId } from './access.ts'
 import { AutomationSchedule, type ScheduleRhythm } from './automation.ts'
 import { DocumentId, Prompt } from './documents.ts'
-import { promptLimit, VisibilityOffer, VisibilityProvider, VisibilityTerms } from './visibility.ts'
+import {
+  appProviders,
+  promptLimit,
+  runProviderLimit,
+  VisibilityOffer,
+  VisibilityProvider,
+  VisibilityTerms,
+} from './visibility.ts'
 
 const count = z.int().nonnegative()
 const instant = z.int().positive()
@@ -84,6 +91,7 @@ export const VisibilityGap = z
     'request',
     'closed',
     'sale_closed',
+    'account_changed',
     'module',
     'permission',
     'schedule',
@@ -91,6 +99,7 @@ export const VisibilityGap = z
     'invalid',
     'interrupted',
     'revoked',
+    'empty',
     'unavailable',
   ])
   .catch('unavailable')
@@ -103,6 +112,11 @@ export const VisibilityRunLine = z.strictObject({
   delivered: count,
   missing: count,
   unresolved: count,
+  // Ordered: paid and on its way. Waiting: not sent yet. Runs from before have neither.
+  ordered: count.default(0),
+  waiting: count.default(0),
+  // Of the missing ones: paid, but without a text. Asking again is paid again.
+  empty: count.default(0),
   // Null without the right to see costs.
   costMicros: count.nullable(),
   reason: VisibilityGap.nullable(),
@@ -121,7 +135,7 @@ export const VisibilityRun = z.strictObject({
   costCents: Cents.nullable(),
   // Still reserved for answers without a receipt, at most 24 hours after sending.
   restCents: Cents.nullable(),
-  lines: z.array(VisibilityRunLine).max(8),
+  lines: z.array(VisibilityRunLine).max(runProviderLimit),
 })
 export type VisibilityRun = z.infer<typeof VisibilityRun>
 
@@ -167,7 +181,11 @@ export const VisibilitySchedulePage = VisibilityOverview.omit({ closed: true }).
         maximumMicros: count,
       }),
     )
-    .max(8),
+    .max(runProviderLimit),
   schedule: AutomationSchedule.nullable(),
+  // Apps that are not confirmed for the language of a tracked question.
+  locked: z.array(z.enum(appProviders)),
+  // The answers of the apps come from another account now, so a member has to agree again.
+  reconfirm: z.boolean(),
 })
 export type VisibilitySchedulePage = z.infer<typeof VisibilitySchedulePage>

@@ -31,7 +31,7 @@ export type ExportScope<R> = {
 // A page without a table offers all rows only.
 export type ExportScopes<R> = { all: ExportScope<R> } & Partial<Record<ScopeKey, ExportScope<R>>>
 type Output = DocumentKind | 'data'
-type Format = 'xlsx' | 'csv' | 'copy'
+type Format = 'xlsx' | 'csv' | 'json' | 'copy'
 type Limit = '100' | '500' | 'all'
 
 // From here on the PDF lists the first rows unless someone asks for all.
@@ -41,8 +41,18 @@ const outputs = [
   { value: 'summary', title: 'exSummary', note: 'exSummaryNote' },
   { value: 'data', title: 'exData', note: 'exDataNote' },
 ] as const
-const formatNote = { xlsx: 'exExcelNote', csv: 'exCsvNote', copy: 'exCopyNote' } as const
-const formatAction = { xlsx: 'exLoadExcel', csv: 'exLoadCsv', copy: 'exCopy' } as const
+const formatNote = {
+  xlsx: 'exExcelNote',
+  csv: 'exCsvNote',
+  json: 'exJsonNote',
+  copy: 'exCopyNote',
+} as const
+const formatAction = {
+  xlsx: 'exLoadExcel',
+  csv: 'exLoadCsv',
+  json: 'exLoadJson',
+  copy: 'exCopy',
+} as const
 
 // The one export dialog. Every output passes the same server check before a
 // single byte leaves the page: files, clipboard and print alike.
@@ -51,6 +61,7 @@ export function ExportDialog<R>({
   scopes,
   initial,
   filtered = false,
+  options,
   close,
 }: {
   area: ExportArea<R>
@@ -58,6 +69,8 @@ export function ExportDialog<R>({
   initial: ScopeKey
   // The results are narrowed. A document must not pass them off as everything.
   filtered?: boolean
+  // A further choice of this area that narrows the rows, below the scope.
+  options?: ReactNode
   close: () => void
 }) {
   const { t, locale, site, data } = usePage()
@@ -77,7 +90,7 @@ export function ExportDialog<R>({
     kind: DocumentKind
   }>()
   const [copy, setCopy] = useState<{ text: string; count: number; state: 'again' | 'done' | 'failed' }>()
-  const job = useMarketExport()
+  const job = useMarketExport(undefined, area.refused)
   const chosen = scopes[scope] ?? scopes.all
   const domain = area.domain ?? site.domain
   const long = chosen.count > longList
@@ -118,6 +131,16 @@ export function ExportDialog<R>({
         checks,
         write: () => {
           exportRows(name(), table)
+          close()
+        },
+      }
+    }
+    if (format === 'json' && area.json) {
+      const file = new Blob([JSON.stringify(area.json(rows), null, 2)], { type: 'application/json' })
+      return {
+        checks,
+        write: () => {
+          downloadBlob(name() + '.json', file)
           close()
         },
       }
@@ -189,6 +212,7 @@ export function ExportDialog<R>({
               />
             </Group>
           )}
+          {options}
           {output === 'data' ? (
             <Group title={t('exFormat')} note={t(formatNote[format])}>
               <Segments<Format>
@@ -198,6 +222,7 @@ export function ExportDialog<R>({
                 options={[
                   { value: 'xlsx', label: 'Excel' },
                   { value: 'csv', label: 'CSV' },
+                  ...(area.json ? [{ value: 'json' as const, label: 'JSON' }] : []),
                   { value: 'copy', label: t('exCopy') },
                 ]}
               />

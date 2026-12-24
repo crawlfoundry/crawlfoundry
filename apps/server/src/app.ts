@@ -451,9 +451,9 @@ export async function createApp(options: ServerOptions) {
   )
   const visibility = visibilityJobs(db, options.providers?.visibility, undefined, sourceKey)
   const meter = installationMeter(db)
-  const answers = installationVisibility(hub.profile())
+  const answers = installationVisibility(hub.profile(), options.providers)
   if (Object.keys(answers).length) visibility.configure(answers, meter)
-  hub.subscribe((next) => visibility.configure(installationVisibility(next), meter))
+  hub.subscribe((next) => visibility.configure(installationVisibility(next, options.providers), meter))
   const discovery = keywordDiscoveryService(db, {
     profile: () => (options.discovery?.models ? hub.profile() : { ...hub.profile(), ai: {} }),
     autocomplete: () =>

@@ -8,7 +8,6 @@ import {
   byAssistant,
   campaignKey,
   dailyMentions,
-  promptCounts,
   promptResults,
   sourceDomains,
   summary,
@@ -38,6 +37,7 @@ const question = Question.parse({
 function response(fields: Partial<Observation> = {}): Observation {
   return {
     id: DocumentId.parse(randomUUID()),
+    origin: 'unknown',
     prompt,
     model: 'Alpha',
     observedAt: today,
@@ -57,17 +57,6 @@ await test('campaigns respect brand, market and language and keep case variants 
   assert.notEqual(campaignKey({ ...base, market: 'AT' }), key)
   assert.notEqual(campaignKey({ ...base, language: 'en' }), key)
   assert.notEqual(campaignKey({ ...base, brand: 'Different' }), key)
-})
-
-await test('the site overview counts one prompt even when two assistants name the brand', () => {
-  const entries = ['Alpha', 'Beta'].flatMap((model) => [
-    response({ model, observedAt: today - 7 * day }),
-    response({ model, mentioned: true }),
-  ])
-  assert.deepEqual(promptCounts(entries), { count: 1, total: 1, week: 1 })
-  assert.equal(dailyMentions(entries, 'prompts').at(-1)?.value, 1)
-  assert.equal(dailyMentions(entries).at(-1)?.value, 2)
-  assert.deepEqual(promptCounts([]), { count: 0, total: 0, week: null })
 })
 
 await test('a weekly change requires complete, comparable weeks and uses the latest responses in each', () => {

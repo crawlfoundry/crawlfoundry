@@ -7,6 +7,10 @@ export const visibilityMessages = {
   vtPoints: ['Pp.', 'pp'],
   vtBrand: ['Marke genannt', 'Brand mentioned'],
   vtDomain: ['Domain zitiert', 'Domain cited'],
+  vtMeasurements: [
+    '{count, plural, one {eine Messung} other {# Messungen}} im Zeitraum',
+    '{count, plural, one {one measurement} other {# measurements}} in the period',
+  ],
   vtUnique: ['unterschiedliche Quellen', 'distinct sources'],
   vtOf: ['{count} von {total} Antworten', '{count} of {total} answers'],
   vtCiteHistory: ['Zitate pro Messtag', 'Citations per measurement day'],
@@ -337,7 +341,6 @@ export const visibilityMessages = {
     'von {total, plural, one {# Prompt} other {# Prompts}}',
     'of {total, plural, one {# prompt} other {# prompts}}',
   ],
-  visTracker: ['KI-Tracking', 'AI tracking'],
   visCampaigns: ['Alle Kampagnen', 'All campaigns'],
   visCampaign: ['Kampagne', 'Campaign'],
   visManage: ['Tracking verwalten', 'Manage tracking'],

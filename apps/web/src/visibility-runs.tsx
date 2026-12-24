@@ -8,6 +8,7 @@ import type {
   VisibilityQuote,
   VisibilityState,
 } from '@crawlfoundry/contracts/visibility'
+import { isLive } from '@crawlfoundry/contracts/visibility'
 import type { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { RequestError } from './api.ts'
 import { useExpired } from './evidence.tsx'
@@ -28,11 +29,12 @@ const outcomes = {
   interrupted: 'visRunInterrupted',
   revoked: 'visRunRevoked',
   unresolved: 'visRunUnresolved',
+  empty: 'vsGapEmpty',
 } as const
 
 type Attempt = VisibilityState['runs'][number]
 
-function issueKey(issue: VisibilityState['issue']) {
+export function issueKey(issue: VisibilityState['issue']) {
   switch (issue) {
     case 'quota':
       return 'visRunQuota' as const
@@ -129,11 +131,12 @@ function useRunQuote(offer: VisibilityOffer | null) {
 
 function RunPanel({ state, question }: { state: VisibilityState; question: Question }) {
   const { t, client, locale } = usePage()
-  const { offers, wallet, quotas } = state
+  const { wallet, quotas } = state
+  const offers = state.offers.filter(isLive)
   // Single plans from before. An ended one says nothing about the schedule of the website.
   const plans = state.plans.filter((plan) => plan.remaining > 0)
   const [selectedProvider, setProvider] = useState<VisibilityProvider | ''>('')
-  const offer = offers.find((o) => o.provider === selectedProvider) ?? offers[0] ?? state.offer
+  const offer = offers.find((o) => o.provider === selectedProvider) ?? offers[0] ?? null
   const command = useCommand()
   const [asking, confirming] = useState(false)
   const [schedulePage, setup] = useState<VisibilitySchedulePage>()

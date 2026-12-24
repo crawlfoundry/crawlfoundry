@@ -392,6 +392,8 @@ const reasonTexts: Record<string, string> = {
   price_changed: 'Die Preise haben sich geändert. Bestätige den Zeitplan mit den neuen Preisen.',
   sale_closed:
     'Der Verkauf für die gewählten Anbieter ist gerade gesperrt. Es wurde nichts berechnet. Sobald er wieder offen ist, läuft der Zeitplan weiter.',
+  account_changed:
+    'Die Antworten aus den Apps kämen jetzt aus einem anderen Konto. Bestätige den Zeitplan neu, dann läuft er weiter.',
   denied: 'Das Guthaben oder ein Kostenlimit reicht nicht aus.',
   permission: 'Der Bereich KI-Sichtbarkeit ist für diese Website ausgeschaltet.',
 }

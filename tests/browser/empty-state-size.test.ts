@@ -54,6 +54,7 @@ const pages = [
   '{ws}/local',
   '{ws}/content',
   '{ws}/ai/prompts',
+  '{ws}/ai/citations',
   '{ws}/ai/tracking',
   '{ws}/reports',
   '{ws}/knowledge',

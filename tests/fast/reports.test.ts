@@ -5,7 +5,7 @@ import { WorkspaceId, AuditId } from '@crawlfoundry/contracts/access'
 import { WorkPackage, SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
-import { ReportSectionPart } from '@crawlfoundry/contracts/shared-reports'
+import { ReportSectionPart, reportText } from '@crawlfoundry/contracts/shared-reports'
 import { SourceState } from '@crawlfoundry/contracts/sources'
 import { Comparison, Library } from '@crawlfoundry/contracts/keywords'
 import { Visibility } from '@crawlfoundry/contracts/visibility'
@@ -211,6 +211,7 @@ await test('tracking totals come from the full library and AI counts only the la
     costCents: 0,
   })
   const base = {
+    origin: 'api',
     prompt: DocumentId.parse(randomUUID()),
     model: 'Example',
     cited: false,
@@ -252,6 +253,24 @@ await test('tracking totals come from the full library and AI counts only the la
   assert.match(ai.section.text, /One answer was analysed. 0 answers mention the brand/)
   assert.match(ai.section.text, /latest 2 of 3/)
   assert.doesNotMatch(JSON.stringify(ai), /Example/)
+
+  // Answers of the apps are no part of the figures while another origin has more.
+  const mixed = Visibility.parse({
+    ...visibility,
+    observations: [
+      ...visibility.observations,
+      { ...base, id: randomUUID(), origin: 'app', model: 'App', observedAt: readAt, mentioned: true },
+    ],
+  })
+  const [alone] = reportParts(
+    { ...site, latest: null, modules: ['visibility'] },
+    { readAt, visibility: mixed },
+    'en',
+    '',
+  )
+  assert.match(alone?.section.text ?? '', /One answer was analysed. 0 answers mention the brand/)
+  assert.doesNotMatch(alone?.section.text ?? '', /latest \d+ of/)
+  assert.ok(alone?.section.source.includes(reportText('en')('rpOriginApi')))
 })
 
 await test('all header periods clip audit events at inclusive UTC boundaries but preserve source cutoffs', () => {
@@ -785,6 +804,7 @@ await test('standard report sections carry fixed part types while legacy and man
     observations: [
       {
         id: randomUUID(),
+        origin: 'api',
         prompt: DocumentId.parse(randomUUID()),
         model: 'Example',
         observedAt: Date.parse(current.to + 'T12:00:00Z'),

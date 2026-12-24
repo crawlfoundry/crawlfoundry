@@ -2,6 +2,7 @@ import type { Market } from '@crawlfoundry/contracts/keywords'
 import type { Measurement } from '@crawlfoundry/contracts/keyword-orders'
 import type { MarketSelection } from '@crawlfoundry/contracts/market-library'
 import type { MarketReportType } from '@crawlfoundry/contracts/market-reports'
+import type { AppProvider } from '@crawlfoundry/contracts/visibility'
 
 export const apiOrigin = 'https://api.dataforseo.com'
 export const apiRoot = apiOrigin + '/v3/'
@@ -96,6 +97,23 @@ export const products = {
     rowUsd: null,
   },
 } as const satisfies Record<ProductKey, unknown>
+
+// Answers from the apps of ChatGPT and Gemini, ordered now and fetched later. Each queue has its own
+// price per question. They are not sold through the relay.
+export const appProducts = {
+  chatgpt_app: {
+    path: 'ai_optimization/chat_gpt/llm_scraper',
+    engine: 'chat_gpt',
+    standard: '0.0012',
+    priority: '0.0024',
+  },
+  gemini_app: {
+    path: 'ai_optimization/gemini/llm_scraper',
+    engine: 'gemini',
+    standard: '0.0012',
+    priority: '0.0024',
+  },
+} as const satisfies Record<AppProvider, unknown>
 
 export type PurchasePath = (typeof products)[ProductKey]['path']
 export function receiptUrl(api: (typeof products)[ProductKey]['metadata']['api']) {

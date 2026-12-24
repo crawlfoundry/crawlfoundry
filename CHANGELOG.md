@@ -39,6 +39,11 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Websites of the same client share bought market data. A section that is still up to date is not bought again. A website with and without www. counts as the same domain.
 - Ask several AI models the same question and compare answers and sources. One schedule per website measures all tracked questions with all chosen providers, with one approval, a maximum per run, per month and in total until its end date and one entry in the job list. If answers from a provider are not on sale, a schedule measures the others and reserves money only for them. As soon as they are back on sale, it measures everything without a new approval. [AI visibility](docs/public/visibility.md).
 - If a due schedule for a single AI question cannot start, it keeps its remaining runs and tries again on its next regular date without holding up the schedules of other customers.
+- See in the website overview whether AI assistants mention you and how many visitors come from ChatGPT, Perplexity, Claude and others. [AI visibility](docs/public/visibility.md#in-the-overview).
+- AI schedules can also ask the ChatGPT and Gemini apps and show what people read there. You choose them yourself, they are never selected in advance. A run shows which answers are ordered and which still wait. The Gemini app is not available for German questions yet.
+- AI citations shows which pages and websites AI answers name as sources, how often, and for which questions. Take over a frequently named website as a competitor from the same place, and export answers and citations as a file. [AI visibility](docs/public/visibility.md).
+- Share of voice compares how often answers name you and your competitors. Answers from apps, from Google Search and from AI models are counted separately and never added up, in the app and in shared reports.
+- Agents can read mentions over time and AI citations through two MCP tools.
 
 ### Visitors, Google Search and reports
 
@@ -126,6 +131,11 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Websites desselben Kunden teilen sich gekaufte Marktdaten. Ein Bereich, der noch aktuell ist, wird nicht erneut gekauft. Eine Website mit und ohne www. zählt als dieselbe Domain.
 - Stelle mehreren KI-Modellen dieselbe Frage und vergleiche Antworten und Quellen. Ein Zeitplan je Website misst alle beobachteten Fragen bei allen gewählten Anbietern, mit einer Zustimmung, einem Höchstbetrag je Lauf, im Monat und insgesamt bis zum Ende und einem Eintrag in der Auftragsliste. Ist der Verkauf eines Anbieters gesperrt, misst ein Zeitplan die anderen und reserviert nur für sie Geld. Sobald der Verkauf wieder offen ist, misst er ohne neue Zustimmung wieder alles. [KI-Sichtbarkeit](docs/public/de/visibility.md).
 - Kann ein fälliger Zeitplan für eine einzelne KI-Frage nicht starten, behält er seine übrigen Läufe und versucht es zum nächsten regulären Termin wieder, ohne die Zeitpläne anderer Kunden aufzuhalten.
+- Sieh in der Übersicht, ob KI-Assistenten dich nennen und wie viele Besucher von ChatGPT, Perplexity, Claude und anderen kommen. [KI-Sichtbarkeit](docs/public/de/visibility.md#in-der-übersicht).
+- KI-Zeitpläne können auch die Apps von ChatGPT und Gemini fragen und zeigen, was Menschen dort lesen. Du wählst sie selbst aus, vorausgewählt sind sie nie. Ein Lauf zeigt, welche Antworten bestellt sind und welche noch warten. Für deutsche Fragen gibt es die Gemini-App noch nicht.
+- „KI-Zitate“ zeigt, welche Seiten und Websites KI-Antworten als Quelle nennen, wie oft und bei welchen Fragen. Eine oft genannte Website übernimmst du dort direkt als Wettbewerber, und Antworten und Zitate lassen sich als Datei exportieren. [KI-Sichtbarkeit](docs/public/de/visibility.md).
+- Der Share of Voice vergleicht, wie oft Antworten dich und deine Wettbewerber nennen. Antworten aus Apps, aus der Google-Suche und von KI-Modellen zählen getrennt und werden nie addiert, in der App und in geteilten Berichten.
+- Agenten lesen Nennungen im Zeitverlauf und KI-Zitate über zwei MCP-Werkzeuge.
 
 ### Besucher, Google-Suche und Berichte
 

@@ -1,4 +1,4 @@
-import { visibilityRuns, type Database } from '@crawlfoundry/database'
+import { visibilityApp, visibilityRuns, type Database } from '@crawlfoundry/database'
 import { logError } from './log.ts'
 import type { createVisibilityRegistry } from './providers/visibility.ts'
 import { answerCharge } from './providers/visibility.ts'
@@ -126,6 +126,7 @@ export function visibilityBatches(db: Database, registry: Registry, measure: Mea
       () => Promise.resolve(!signal.aborted),
       { site: row.workspaceId, org: row.organizationId, customer: row.customerId },
       row.profile,
+      row.receipt,
     )
     const found = receiptResolution(channel, outcome, row)
     if (found)
@@ -136,6 +137,8 @@ export function visibilityBatches(db: Database, registry: Registry, measure: Mea
   async function tick(signal: AbortSignal) {
     if (signal.aborted) return
     start(signal)
+    // The deadlines of ordered answers do not depend on the worker that fetches them.
+    for (let n = 0; n < 200 && !signal.aborted; n++) if (!(await db.entry(visibilityApp.expire))) break
     for (let n = 0; n < 200 && !signal.aborted; n++)
       if (!(await db.entry(visibilityRuns.settleBatch))) break
     await receipt(signal)

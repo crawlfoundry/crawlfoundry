@@ -35,6 +35,21 @@ import {
   VisibilityAction,
   VisibilityState,
 } from '@crawlfoundry/contracts/visibility'
+import {
+  AdoptedRivals,
+  AdoptRivals,
+  VisibilitySummary,
+  VisibilitySummaryQuery,
+} from '@crawlfoundry/contracts/visibility-summary'
+import {
+  CitationDetail,
+  CitationDetailQuery,
+  CitationExport,
+  CitationExportQuery,
+  CitationQuery,
+  VisibilityCitations,
+} from '@crawlfoundry/contracts/visibility-citations'
+import { AnswerExport, AnswerExportQuery } from '@crawlfoundry/contracts/visibility-export'
 import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
@@ -62,6 +77,12 @@ import {
   type VisibilityService,
   areaScheduleService,
   visibility,
+  adoptRivals,
+  exportCitations,
+  readAnswerExport,
+  readCitationQuestions,
+  readCitations,
+  readVisibilitySummary,
   browseDocuments,
   readBriefing,
   readDocument,
@@ -138,6 +159,102 @@ export function documentRoutes(
             c,
             Visibility,
             await visibility(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-summary',
+        validator('json', (raw) => input(VisibilitySummaryQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            VisibilitySummary,
+            await readVisibilitySummary(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-citations',
+        validator('json', (raw) => input(CitationQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            VisibilityCitations,
+            await readCitations(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-citation',
+        validator('json', (raw) => input(CitationDetailQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            CitationDetail,
+            await readCitationQuestions(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-citation-export',
+        validator('json', (raw) => input(CitationExportQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            CitationExport,
+            await exportCitations(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-answer-export',
+        validator('json', (raw) => input(AnswerExportQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnswerExport,
+            await readAnswerExport(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-rivals',
+        validator('json', (raw) => input(AdoptRivals, raw)),
+        async (c) =>
+          respond(
+            c,
+            AdoptedRivals,
+            await adoptRivals(
               db,
               await actor(c.req.raw),
               input(WorkspaceId, c.req.param('workspaceId')),

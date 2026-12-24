@@ -27,7 +27,9 @@ import { digest } from './digest.ts'
 import { openSealed, seal } from './sources.ts'
 import { AutocompleteConfig, autocomplete } from './providers/autocomplete.ts'
 import { isLinkLogin, LinkSecret } from './connect-relay/account.ts'
-import { nativeConfig } from './providers/dataforseo-config.ts'
+import { installationAccount, nativeConfig } from './providers/dataforseo-config.ts'
+import type { AppAccount } from './providers/visibility-app.ts'
+export type { AppAccount }
 import { apiRoot } from './providers/dataforseo-products.ts'
 import { MarketSupplier, supplierScope } from './providers/market-supplier.ts'
 import { checkAccount } from './providers/check-account.ts'
@@ -526,6 +528,30 @@ export function providerHub(
       return found && supplierScope(found)
     },
     hosted: hosted?.supplier,
+    // The accounts for answers from the apps, for every website. They need no tariff for other data.
+    // current orders, and only while it is open. known also fetches what a resting account ordered.
+    appAccounts(): { current?: AppAccount | undefined; known: AppAccount[] } {
+      const now = Date.now()
+      const nobody = { org: nil, site: nil, customer: nil }
+      if (hosted) {
+        const { dataforseo, wallet, priceVersion, validUntil } = hosted.supplier(nobody)
+        if (!dataforseo || !wallet) return { known: [] }
+        const { login, password, eurPerUsd } = dataforseo
+        const own = { hash: wallet.scope, login, password, eurPerUsd, priceVersion, validUntil }
+        return { ...(validUntil > now && { current: own }), known: [own] }
+      }
+      const known = [profile.dataforseo, former].flatMap((account) => {
+        if (!account?.opened || linked(account)) return []
+        const { login, eurPerUsd } = account.settings
+        const { password, priceVersion, validUntil } = account
+        const hash = installationAccount(account.grantId, login)
+        const binding = store.priceBinding(account)
+        const orders = account === profile.dataforseo && account.settings.aiSearch && validUntil > now
+        const own = { hash, login, password, eurPerUsd, priceVersion, validUntil, binding }
+        return [{ orders, own }]
+      })
+      return { current: known.find((row) => row.orders)?.own, known: known.map((row) => row.own) }
+    },
     // The account that pays a check without a website. The installation account and the
     // hosted one serve every organization, a file only the one it names. Without an
     // organization the worker asks for whatever account it may use.
@@ -750,7 +776,12 @@ export function providerSettingsService(
 
 // The AI providers of the installation for prompt runs, the Prompt Explorer
 // and AI tracking. The first allowed model is the one in use.
-export function installationVisibility(profile: InstallationProfile): InstallationVisibility {
+// files: what the installation files configure. While they name an account, the market worker serves only that
+// (deploy/providers.ts), so nobody would order answers from the apps.
+export function installationVisibility(
+  profile: InstallationProfile,
+  files?: { marketSupplier?: Pick<MarketSupplier, 'simulated'> | undefined },
+): InstallationVisibility {
   const { answers } = profile
   const result: InstallationVisibility = { ...(answers?.link && { connect: answers.link }) }
   for (const kind of ['openai', 'gemini', 'perplexity', 'anthropic', 'openrouter'] as const) {
@@ -774,6 +805,7 @@ export function installationVisibility(profile: InstallationProfile): Installati
       password: account.password,
       eurPerUsd: account.settings.eurPerUsd,
     }
+  if (result.dataforseo && files?.marketSupplier && !files.marketSupplier.simulated) result.apps = false
   return result
 }
 

@@ -1,5 +1,15 @@
 import { useState, type ReactNode } from 'react'
-import { Button, TimeChart, DataTable, Field, Notice, Panel, Segments, Select } from '@crawlfoundry/ui'
+import {
+  Button,
+  DataTable,
+  Field,
+  Loading,
+  Notice,
+  Panel,
+  Segments,
+  Select,
+  TimeChart,
+} from '@crawlfoundry/ui'
 import {
   mentions,
   type Observation,
@@ -8,11 +18,19 @@ import {
 } from '@crawlfoundry/contracts/visibility'
 import { usePage, displayDate } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
-import { latestAnswers, byAssistant, sameModel, sourceDomains } from './visibility-data.ts'
+import {
+  latestAnswers,
+  byAssistant,
+  sameModel,
+  sourceDomains,
+  type Campaign,
+} from './visibility-data.ts'
 import { ReadAnswer, useAnswerReader } from './visibility-editor.tsx'
 import { modelTrends, measurements, differences } from './visibility-tracking-data.ts'
 import './visibility-tracking-report.css'
 import { VisibilitySchedule } from './visibility-schedule.tsx'
+import { useAnswerSummary } from './visibility-summary-query.tsx'
+import { LoadProblem } from './evidence.tsx'
 
 type Open = (row: Observation) => void
 const terms = (value: string) =>
@@ -209,14 +227,55 @@ function ModelTrends({
   )
 }
 
+// Counted on the server from every answer of the period. The lists below show the latest answers only.
+function PeriodFigures({ campaign }: { campaign: Campaign | undefined }) {
+  const { t, locale } = usePage()
+  const summary = useAnswerSummary(campaign)
+  if (summary.isError) return <LoadProblem query={summary} />
+  const { data } = summary
+  const total = data?.total
+  const n = (value: number) => value.toLocaleString(locale)
+  const part = (count: number) => t('vtOf', { count: n(count), total: n(total?.answers ?? 0) })
+  const metrics: [string, string, ReactNode][] = [
+    [
+      t('vtBrand'),
+      total ? percent(total.mentioned, total.answers) : '–',
+      total && part(total.mentioned),
+    ],
+    [t('vtDomain'), total ? percent(total.cited, total.answers) : '–', total && part(total.cited)],
+    [t('vtDomains'), total ? n(total.sourcesTotal) : '–', t('vtUnique')],
+    [
+      t('vtVolume'),
+      total ? n(total.answers) : '–',
+      data &&
+        (data.waiting && !total ? t('ztCounting') : t('vtMeasurements', { count: data.measurements })),
+    ],
+  ]
+  return (
+    <div className="measure-grid vis-overview" aria-busy={!data}>
+      {metrics.map(([label, value, note]) => (
+        <div key={label} className="vis-metric">
+          <span className="monitor-name">{label}</span>
+          <div className="monitor-value">
+            <strong className="figure">{value}</strong>
+          </div>
+          <small className="sub">{note}</small>
+        </div>
+      ))}
+    </div>
+  )
+}
+
 function Overview({
   tools,
   data,
+  campaign,
   rows,
   open,
   day,
 }: {
   tools: ReactNode
+  campaign: Campaign | undefined
   day: string
   data: Visibility
   rows: Observation[]
@@ -227,29 +286,16 @@ function Overview({
   const [lens, set] = useState('models')
   const [input, edit] = useState('')
   const series = modelTrends(data.observations, day, metric)
-  const domains = sourceDomains(rows)
+  // The lists count answers together, so they hold the chosen origin only. Without an answer in the
+  // period the newest one decides.
+  const summary = useAnswerSummary(campaign)
+  const origin = summary.data && (summary.data.origin ?? rows[0]?.origin)
+  const same = rows.filter((row) => row.origin === origin)
+  const domains = sourceDomains(same)
   const topics = terms(input)
-  const hits = rows.filter((o) => o.mentioned).length
-  const cited = rows.filter((o) => o.cited).length
-  const metrics = [
-    [t('vtBrand'), percent(hits, rows.length), t('vtOf', { count: hits, total: rows.length })],
-    [t('vtDomain'), percent(cited, rows.length), t('vtOf', { count: cited, total: rows.length })],
-    [t('vtDomains'), domains?.filter((d) => d.citations).length ?? '–', t('vtUnique')],
-    [t('vtVolume'), rows.length, day || t('vtLatest')],
-  ]
   return (
     <>
-      <div className="measure-grid vis-overview">
-        {metrics.map(([label, value, count]) => (
-          <div key={label} className="vis-metric">
-            <span className="monitor-name">{label}</span>
-            <div className="monitor-value">
-              <strong className="figure">{value}</strong>
-            </div>
-            <small className="sub">{count}</small>
-          </div>
-        ))}
-      </div>
+      <PeriodFigures campaign={campaign} />
       <Panel className="vt-analysis">
         <div className="feature-pad stack">
           <div className="feature-row split">
@@ -277,8 +323,11 @@ function Overview({
               />
             )}
           </div>
-          {lens === 'brands' ? (
-            <Competition key={rows.map((r) => r.id).join()} rows={rows} open={open} />
+          {lens !== 'models' && !summary.data ? (
+            // The figures above already show why.
+            !summary.isError && <Loading label={t('loading')} />
+          ) : lens === 'brands' ? (
+            <Competition key={same.map((r) => r.id).join()} rows={same} open={open} />
           ) : lens === 'models' ? (
             <ModelTrends series={series} data={data} day={day} metric={metric} rows={rows} />
           ) : domains?.length ? (
@@ -594,6 +643,7 @@ function Changes({
 
 export function Tracking({
   data,
+  campaign,
   children,
   view,
   change,
@@ -601,6 +651,7 @@ export function Tracking({
   search,
 }: {
   data: Visibility
+  campaign?: Campaign | undefined
   children: ReactNode
   view: string
   change: (next: string) => void
@@ -642,7 +693,14 @@ export function Tracking({
         <>
           {view === 'overview' &&
             (rows.length ? (
-              <Overview tools={tools} rows={rows} data={data} open={open} day={day?.day ?? ''} />
+              <Overview
+                tools={tools}
+                rows={rows}
+                data={data}
+                campaign={campaign}
+                open={open}
+                day={day?.day ?? ''}
+              />
             ) : (
               <>
                 {controls}

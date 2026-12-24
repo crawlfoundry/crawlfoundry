@@ -427,27 +427,43 @@ function storedParts(input: Edition, parts: Parts | null) {
   const ai = parts.visibility
   if (on('visibility')) {
     const answers = ai?.answers ?? []
+    // The same figures as in the app. Origins are never added up. Until every answer of a period is
+    // counted, the stored texts are read as before.
+    const counted = ai?.origins?.[0]
     const times = answers.map((a) => a.observedAt)
     result.set(
       'visibility',
-      ai && answers.length
+      counted?.answers && !ai?.origins?.some((row) => row.waiting)
         ? visibilityPart(
             {
-              total: answers.length,
-              mentions: answers.filter((a) => mentions(a.response, a.brand)).length,
-              cited: answers.filter((a) =>
-                a.citations.some((url) => {
-                  const host = URL.parse(url)?.hostname
-                  return !!host && belongsTo(host, ai.domain)
-                }),
-              ).length,
-              from: iso(Math.min(...times)),
-              to: iso(Math.max(...times)),
-              answers: { shown: answers.length, total: ai.total },
+              total: counted.answers,
+              mentions: counted.mentioned,
+              cited: counted.cited,
+              from: iso(counted.first),
+              to: iso(counted.last),
+              answers: { shown: counted.answers, total: counted.answers },
+              origin: counted.origin,
             },
             context,
           )
-        : undefined,
+        : ai && answers.length
+          ? visibilityPart(
+              {
+                total: answers.length,
+                mentions: answers.filter((a) => mentions(a.response, a.brand)).length,
+                cited: answers.filter((a) =>
+                  a.citations.some((url) => {
+                    const host = URL.parse(url)?.hostname
+                    return !!host && belongsTo(host, ai.domain)
+                  }),
+                ).length,
+                from: iso(Math.min(...times)),
+                to: iso(Math.max(...times)),
+                answers: { shown: answers.length, total: ai.total },
+              },
+              context,
+            )
+          : undefined,
     )
   }
   return result

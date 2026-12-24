@@ -20,6 +20,8 @@ In a self-hosted installation, a signed-in person may export data that was bough
 
 Whoever sees data can also copy it from the browser. Withdrawing an approval does not bring back copies. Limit membership and shared reports accordingly.
 
+Answers from the ChatGPT and Gemini apps are bought data as well and follow the same rules.
+
 ## Record an approval as operator
 
 Check first that the written agreement with the provider covers the use. The command only stores a fingerprint of the file. It cannot judge the agreement.

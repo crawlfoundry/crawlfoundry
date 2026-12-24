@@ -248,7 +248,12 @@ export function liveAnswerRequest(
       {
         keyword: keyword(text, 500),
         ...located(place),
-        ...(engine === 'aiOverview' && { depth: 10, load_async_ai_overview: true }),
+        ...(engine === 'aiOverview' && {
+          depth: 10,
+          load_async_ai_overview: true,
+          // On by default at the supplier and charged on top of the price above.
+          resolve_poisoned_results: false,
+        }),
         tag,
       },
     ],
@@ -273,7 +278,7 @@ const page = z.object({
   datetime: z.string().nullish(),
   items: z.array(z.unknown()).max(1000).nullish(),
 })
-const scraped = z.object({
+export const scraped = z.object({
   model: z.string().nullish(),
   datetime: z.string().nullish(),
   markdown: z.string().max(2000000).nullish(),

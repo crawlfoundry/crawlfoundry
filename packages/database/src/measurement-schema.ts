@@ -336,6 +336,8 @@ export const documents = data
   )
   .enableRLS()
 const visibilityProviders = sql`('openai','gemini','perplexity','anthropic','openrouter','google_ai_overview','google_ai_mode','local')`
+// Answers of the apps belong to a run over many questions. Single plans never have them.
+const visibilityRunProviders = sql`('openai','gemini','perplexity','anthropic','openrouter','google_ai_overview','google_ai_mode','chatgpt_app','gemini_app','local')`
 const visibilityPricing = () => ({
   provider: text().$type<VisibilityProvider>().notNull().default('local'),
   maximumCents: integer('maximum_cents').notNull().default(0),
@@ -407,11 +409,12 @@ export const visibilityRuns = data
       index('visibility_history').on(t.workspaceId, t.prompt, t.startedAt),
       check(
         'visibility_run_bound',
-        sql`(${t.request} is null)<>(${t.plan} is null) and ${t.provider} in ${visibilityProviders}
+        sql`(${t.request} is null)<>(${t.plan} is null) and ${t.provider} in ${visibilityRunProviders}
+          and (${t.provider} not in ('chatgpt_app','gemini_app') or ${t.plan} is not null)
           and length(${t.model}) between 1 and 100 and ${t.authority} ~ '^[0-9a-f]{64}$' and ${t.profile} ~ '^[0-9a-f]{64}$'
           and ${t.maximumCents} between 0 and 1000000 and (${t.chargedCents} is null or ${t.chargedCents} between 0 and ${t.maximumCents})
           and (${t.priceVersion} is null or ${t.priceVersion}>0)
-          and (${t.failure} is null or (${t.finishedAt} is not null and ${t.failure} in ('unavailable','invalid','interrupted','revoked','unresolved')))`,
+          and (${t.failure} is null or (${t.finishedAt} is not null and ${t.failure} in ('unavailable','invalid','interrupted','revoked','unresolved','empty')))`,
       ),
     ],
   )

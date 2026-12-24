@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
 import type { AutomationSchedule } from '@crawlfoundry/contracts/automation'
 import {
+  isAppProvider,
   questionsWithin,
   visibilityRunCents,
   type VisibilityProvider,
   type VisibilityQuote,
+  type VisibilityState,
 } from '@crawlfoundry/contracts/visibility'
 import type {
   VisibilityGap,
@@ -33,9 +35,19 @@ import { displayDate, elapsed, usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import type { Label } from './messages.ts'
-import { euro } from './order-money.tsx'
+import { useExpired } from './evidence.tsx'
+import { euro, usdCeiling } from './order-money.tsx'
+import { PurchasePreview } from './purchase-preview.tsx'
+import { OwnLimit } from './team-spending-request.tsx'
+import { issueKey } from './visibility-runs.tsx'
 import { answerCount, answerTone, providerName, RunLines } from './visibility-run-lines.tsx'
-import { price, startDraft, visibilityScope, waitingQuestions } from './visibility-schedule-plan.ts'
+import {
+  missingProviders,
+  price,
+  startDraft,
+  visibilityScope,
+  waitingQuestions,
+} from './visibility-schedule-plan.ts'
 import { ScheduleSetup, useSaveSchedule } from './visibility-schedule-setup.tsx'
 import './visibility-schedule.css'
 
@@ -48,6 +60,7 @@ const gaps: Record<VisibilityGap, Label> = {
   request: 'vsGapRequest',
   closed: 'vsGapClosed',
   sale_closed: 'vsGapSaleClosed',
+  account_changed: 'vsGapAccountChanged',
   module: 'vsGapModule',
   permission: 'vsGapPermission',
   schedule: 'vsGapSchedule',
@@ -55,6 +68,7 @@ const gaps: Record<VisibilityGap, Label> = {
   invalid: 'vsGapInvalid',
   interrupted: 'vsGapInterrupted',
   revoked: 'vsGapRevoked',
+  empty: 'vsGapEmpty',
   unavailable: 'vsGapUnavailable',
 }
 
@@ -274,6 +288,7 @@ function Waiting({
   const scope = visibilityScope(schedule)
   // Today's prices and the suggested limits for all questions.
   const next = price({ ...startDraft(page), runCap: '', monthCap: '' }, page)
+  const { paused, dropped } = missingProviders(page)
   const before = visibilityRunCents(scope?.agreed?.lines ?? [], waiting.within)
   const total = page.questions.length
   const { endDate } = schedule.rhythm
@@ -297,7 +312,7 @@ function Waiting({
   function agree() {
     if (!scope) return
     save({
-      scope: { kind: 'visibility', prompts: 'tracked', providers: scope.providers },
+      scope: { kind: 'visibility', prompts: 'tracked', providers: startDraft(page).providers },
       capPerRunCents: next.runCents,
       capPerMonthCents: next.monthCents,
     })
@@ -360,10 +375,19 @@ function Waiting({
                 </tbody>
               </Table>
             </div>
-            {next.problem && (
+            {dropped.length > 0 && (
+              <p>{t('vsDropped', { providers: dropped.map(providerName).join(', ') })}</p>
+            )}
+            {paused.length > 0 ? (
               <p className="vs-bad" role="alert">
-                {t(next.problem.label, { amount: euro(next.problem.cents ?? 0, locale) })}
+                {t('vsNoPrice', { providers: paused.map(providerName).join(', ') })}
               </p>
+            ) : (
+              next.problem && (
+                <p className="vs-bad" role="alert">
+                  {t(next.problem.label, { amount: euro(next.problem.cents ?? 0, locale) })}
+                </p>
+              )
             )}
             {problem}
             <div className="actions end">
@@ -373,7 +397,7 @@ function Waiting({
               <Button
                 variant="primary"
                 icon={pending ? 'loading' : 'check'}
-                disabled={!!next.problem || pending || retryable}
+                disabled={paused.length > 0 || !!next.problem || pending || retryable}
                 onClick={agree}
               >
                 {t('vsAgree', { amount: euro(next.monthCents, locale) })}
@@ -421,21 +445,47 @@ function Stopped({
   )
 }
 
+// Answers from the apps rest until a member agrees to the account that sends them now.
+function Reconfirm({ page, open }: { page: Page; open: () => void }) {
+  const { t } = usePage()
+  return (
+    <Notice
+      tone="amber"
+      icon="warning"
+      title={t('vsReconfirmTitle')}
+      description={t('vsReconfirmText')}
+      action={
+        page.canManage && (
+          <Button variant="primary" aria-haspopup="dialog" onClick={open}>
+            {t('vsReconfirm')}
+          </Button>
+        )
+      }
+    />
+  )
+}
+
 // ---------- Runs ----------
-function Retry({ page, provider }: { page: Page; provider: VisibilityProvider }) {
+function Retry({ page, line }: { page: Page; line: VisibilityRunLine }) {
+  const { provider } = line
   const { t, client, locale } = usePage()
   const command = useCommand()
   const [quote, show] = useState<VisibilityQuote>()
+  const [issue, report] = useState<VisibilityState['issue']>()
   const prompts = page.missing
     .filter((m) => m.provider === provider)
     .map(({ prompt, version }) => ({ prompt, version }))
   const offer = page.offers.find((o) => o.provider === provider)
-  if (!page.canBuy || !prompts.length || !offer) return null
+  const app = isAppProvider(provider)
+  const locked = page.locked.some((p) => p === provider)
+  if (!page.canBuy || !prompts.length || !offer || locked) return null
   const target = { action: 'run-batch' as const, prompts, providers: [provider] }
   const { estimated } = visibilityRunCents([offer], prompts.length)
   const maximum = quote ? quote.totalMaximumCents + quote.approval.externalMaximumCents : 0
+  const title = prompts.length === 1 ? t('vsRetryOne') : t('vsRetry', { count: prompts.length })
 
   function ask() {
+    report(undefined)
     command.run(async () => {
       const reply = await client.visibilityRuns({ action: 'quote', target })
       if (!reply.quote) throw new RequestError('conflict')
@@ -455,18 +505,19 @@ function Retry({ page, provider }: { page: Page; provider: VisibilityProvider })
           confirmed: true,
           request: quote.approval.request,
         }),
-      () => show(undefined),
+      // Refused by the balance or a limit: nothing was ordered, so the window stays with the reason.
+      (reply) => (reply.issue ? report(reply.issue) : show(undefined)),
     )
   }
   return (
     <>
       <Button icon="refresh" disabled={command.pending} aria-haspopup="dialog" onClick={ask}>
-        {prompts.length === 1 ? t('vsRetryOne') : t('vsRetry', { count: prompts.length })}
+        {title}
       </Button>
       {!quote && command.problem}
       {quote && (
         <Dialog
-          title={prompts.length === 1 ? t('vsRetryOne') : t('vsRetry', { count: prompts.length })}
+          title={title}
           close={() => {
             if (command.pending) return
             command.clear()
@@ -476,39 +527,41 @@ function Retry({ page, provider }: { page: Page; provider: VisibilityProvider })
           dismissible
         >
           <div className="stack">
-            <p>{t('vsRetryText', { count: prompts.length, provider: providerName(provider) })}</p>
-            <div className="vs-receipt">
-              <div className="vs-item">
-                <span>{t('vsExpectedCost')}</span>
-                <span className="vs-number">{euro(estimated, locale)}</span>
-              </div>
-              <div className="vs-item vs-large">
-                <span>{t('vsAtMostLabel')}</span>
-                <strong className="vs-number">{euro(maximum, locale)}</strong>
-              </div>
-              {(page.payer === 'wallet' || offer.via === 'connect') && (
-                <div className="vs-item">
-                  <span>{t('vsPayer')}</span>
-                  <span>
-                    {offer.via === 'connect'
-                      ? t('cnFromFoundry')
-                      : t('vsWallet', { amount: euro(quote.availableCents, locale) })}
-                  </span>
-                </div>
-              )}
-            </div>
-            {!quote.affordable && <Notice tone="amber" title={t('visRunBalance')} />}
+            <p>
+              {t(app ? 'vsRetryApp' : 'vsRetryText', {
+                count: prompts.length,
+                provider: providerName(provider),
+              })}
+              {app && ' ' + t('vsRetryDouble') + ' ' + t('vsAppsPaid')}
+              {line.empty > 0 && ' ' + t('vsRetryEmpty')}
+            </p>
+            <RetryPrice
+              quote={quote}
+              title={title}
+              provider={provider}
+              // An app has one fixed price, and this order uses the faster queue.
+              expected={app ? maximum : estimated}
+              maximum={maximum}
+            />
+            {(issue || !quote.affordable) && (
+              <OwnLimit needed={maximum} available={room(quote)}>
+                <Notice tone="amber" title={t(issue ? issueKey(issue) : shortOf(quote, maximum))} />
+              </OwnLimit>
+            )}
             {command.problemIn(() => show(undefined))}
             {!command.saleClosed && (
               <div className="actions end">
-                <Button
-                  variant="primary"
-                  icon={command.pending ? 'loading' : 'check'}
-                  disabled={!quote.affordable || command.pending || command.retryable}
-                  onClick={confirm}
-                >
-                  {t('vsRetryConfirm', { amount: euro(maximum, locale) })}
-                </Button>
+                <RetryButton
+                  expiresAt={quote.approval.expiresAt}
+                  busy={command.pending}
+                  // An uncertain confirmation may only be repeated for the same order.
+                  blocked={!quote.affordable || command.retryable}
+                  // A refused price may be stale. The next click only asks for a new one.
+                  stale={!!issue}
+                  label={t('vsRetryConfirm', { amount: euro(maximum, locale) })}
+                  confirm={confirm}
+                  renew={ask}
+                />
               </div>
             )}
           </div>
@@ -518,25 +571,161 @@ function Retry({ page, provider }: { page: Page; provider: VisibilityProvider })
   )
 }
 
+const payerOf = (quote: VisibilityQuote) =>
+  quote.lines.some((line) => line.via === 'connect')
+    ? 'connect'
+    : quote.lines.some((line) => line.payer === 'operator')
+      ? 'own'
+      : 'wallet'
+// What is left for this purchase. Only a balance of this installation is known here.
+const room = (quote: VisibilityQuote) => {
+  const limit = quote.limitRemainingCents ?? Infinity
+  return payerOf(quote) === 'wallet' ? Math.min(quote.availableCents, limit) : limit
+}
+function shortOf(quote: VisibilityQuote, maximum: number) {
+  const payer = payerOf(quote)
+  const limit = quote.limitRemainingCents !== null && quote.limitRemainingCents < maximum
+  if (payer === 'connect') return limit ? 'visRunBudgetLimit' : 'visRunBalance'
+  return payer === 'wallet' && quote.availableCents < maximum ? 'visRunBalance' : 'visRunBudgetLimit'
+}
+
+// Every amount comes from the server's quote. Two payers never meet here, because one provider is asked.
+function RetryPrice({
+  quote,
+  title,
+  provider,
+  expected,
+  maximum,
+}: {
+  quote: VisibilityQuote
+  title: string
+  provider: VisibilityProvider
+  expected: number
+  maximum: number
+}) {
+  const { t, locale, site } = usePage()
+  const payer = payerOf(quote)
+  // An app has a fixed price in USD. The amount in EUR binds an order from a model, a second maximum
+  // in USD would only contradict it.
+  const fixed = isAppProvider(provider)
+  const usd = payer === 'own' && fixed ? quote.totalMaximumUsd : null
+  const micros = quote.answerMicros?.[0]
+  const unit = usd === null ? micros && (micros / 1_000_000).toFixed(6) : quote.lines[0]?.maximumUsd
+  return (
+    <PurchasePreview
+      icon="refresh"
+      title={title}
+      detail={providerName(provider)}
+      total={euro(maximum, locale)}
+      totalLabel={t('ppAtMost')}
+      currency={usd === null ? 'EUR' : 'USD'}
+      lines={[
+        {
+          label: providerName(provider),
+          quantity: quote.quantity,
+          ...(unit && { unit }),
+          upTo: !fixed,
+          amount: usd === null ? euro(maximum, locale) : usdCeiling(usd, locale),
+        },
+      ]}
+      payer={
+        payer === 'connect'
+          ? t('cnBalanceAt')
+          : payer === 'own'
+            ? t('ppOwnAccess')
+            : t('ppBalanceOf', { name: site.organization })
+      }
+      available={payer === 'wallet' ? room(quote) : undefined}
+      supplier={
+        usd === null
+          ? undefined
+          : {
+              maximumUsd: usd,
+              ...(quote.eurPerUsd && {
+                budget: { eurPerUsd: quote.eurPerUsd, maximumCents: maximum },
+              }),
+            }
+      }
+      expiresAt={quote.approval.expiresAt}
+      blocked={!quote.affordable}
+    >
+      <dl className="rk-add-facts">
+        <div>
+          <dt>{t('vsExpectedCost')}</dt>
+          <dd className="rk-num">{euro(expected, locale)}</dd>
+        </div>
+        {payer !== 'wallet' && quote.limitRemainingCents !== null && (
+          <div>
+            <dt>{t('vsLimitLeft')}</dt>
+            <dd className="rk-num">{euro(quote.limitRemainingCents, locale)}</dd>
+          </div>
+        )}
+      </dl>
+    </PurchasePreview>
+  )
+}
+
+function RetryButton({
+  expiresAt,
+  busy,
+  blocked,
+  stale,
+  label,
+  confirm,
+  renew,
+}: {
+  expiresAt: number
+  busy: boolean
+  blocked: boolean
+  stale: boolean
+  label: string
+  confirm: () => void
+  renew: () => void
+}) {
+  const { t } = usePage()
+  const expired = useExpired(expiresAt) || stale
+  return (
+    <Button
+      variant="primary"
+      icon={busy ? 'loading' : expired ? 'refresh' : 'check'}
+      disabled={busy || blocked}
+      onClick={expired ? renew : confirm}
+    >
+      {expired ? t('ppRenew') : label}
+    </Button>
+  )
+}
+
 function RunDetail({ page, run, answers }: { page: Page; run: VisibilityRun; answers: () => void }) {
   const { t, locale } = usePage()
   const newest = page.runs[0]?.id === run.id && run.status !== 'running'
   const missing = run.lines.filter((line) => line.missing > 0)
   const { delivered } = answerCount(run.lines)
+  const apps = run.lines.filter((line) => isAppProvider(line.provider))
   return (
     <div className="vs-detail">
       <RunLines lines={run.lines} running={run.status === 'running'} chargedCents={run.costCents} />
+      {apps
+        .filter((line) => line.ordered + line.waiting > 0)
+        .map((line) => (
+          <div className="vs-reason" key={line.provider + 'open'}>
+            <p>
+              <strong>{providerName(line.provider)}</strong>{' '}
+              {t(line.ordered ? 'vsOrderedHint' : 'vsQueuedHint')}
+            </p>
+          </div>
+        ))}
       {missing.map((line: VisibilityRunLine) => (
         <div className="vs-reason" key={line.provider}>
           <p>
             <strong>{providerName(line.provider)}</strong> {t(gaps[line.reason ?? 'unavailable'])}
           </p>
-          {newest && <Retry page={page} provider={line.provider} />}
+          {newest && <Retry page={page} line={line} />}
         </div>
       ))}
       <div className="vs-reason">
         <p className="sub">
-          {t(missing.length ? 'vsMissingFree' : 'vsOnlyDelivered')}
+          {t(apps.length ? 'vsAppsPaid' : missing.length ? 'vsMissingFree' : 'vsOnlyDelivered')}
           {!!run.restCents && ' ' + t('vsRest', { amount: euro(run.restCents, locale) })}
         </p>
         {!!delivered && (
@@ -676,7 +865,9 @@ function Content({
         ))}
       {schedule && (
         <>
-          {waiting && schedule.state !== 'ended' ? (
+          {page.reconfirm && schedule.state !== 'ended' ? (
+            <Reconfirm page={page} open={edit} />
+          ) : waiting && schedule.state !== 'ended' ? (
             <Waiting page={page} schedule={schedule} waiting={waiting} />
           ) : (
             <Stopped page={page} schedule={schedule} open={edit} />

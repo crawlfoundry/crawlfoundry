@@ -1,6 +1,7 @@
 import { Cents } from '@crawlfoundry/contracts/access'
 import type { AutomationSchedule, ScheduleRhythm } from '@crawlfoundry/contracts/automation'
 import {
+  isAppProvider,
   questionsWithin,
   visibilityRunCents,
   type VisibilityProvider,
@@ -43,17 +44,22 @@ export function visibilityScope(schedule: AutomationSchedule | null) {
 // Opened from one question, the window starts with it. Agreeing ends all single plans of the website,
 // so their questions stay chosen as well.
 export function startDraft(
-  { schedule, offers, questions, plans }: VisibilitySchedulePage,
+  { schedule, offers, questions, plans, locked }: VisibilitySchedulePage,
   prompt?: string,
 ): Draft {
   const scope = visibilityScope(schedule)
   const rhythm = schedule?.rhythm
-  const available = offers.map((o) => o.provider)
+  const open = (p: VisibilityProvider) => !locked.some((app) => app === p)
   let chosen: string[] = questions.map((q) => q.prompt)
   if (scope?.prompts === 'selected') chosen = [...(scope.promptIds ?? []), ...(prompt ? [prompt] : [])]
   else if (!scope && prompt) chosen = [prompt, ...plans.map((p) => p.prompt)]
   return {
-    providers: scope ? scope.providers.filter((p) => available.includes(p)) : available,
+    // A chosen one without a price stays, so nobody loses it without noticing. A new schedule starts
+    // without the apps, because they cost extra.
+    providers: (scope
+      ? scope.providers
+      : offers.map((o) => o.provider).filter((p) => !isAppProvider(p))
+    ).filter(open),
     all: scope ? scope.prompts !== 'selected' : !prompt,
     addNew: true,
     chosen: [...new Set(chosen)],
@@ -65,6 +71,15 @@ export function startDraft(
     runCap: schedule?.capPerRunCents == null ? '' : amountText(schedule.capPerRunCents),
     monthCap: schedule?.capPerMonthCents == null ? '' : amountText(schedule.capPerMonthCents),
   }
+}
+
+// Chosen assistants that cannot simply go on: paused has no price right now, dropped is an app that
+// does not take the language of a question. Only the second may leave the schedule.
+export function missingProviders({ schedule, offers, locked }: VisibilitySchedulePage) {
+  const chosen = visibilityScope(schedule)?.providers ?? []
+  const dropped = chosen.filter((p) => locked.some((app) => app === p))
+  const paused = chosen.filter((p) => !dropped.includes(p) && !offers.some((o) => o.provider === p))
+  return { paused, dropped }
 }
 
 const timezoneOf = (existing: ScheduleRhythm | undefined) =>
@@ -87,6 +102,7 @@ export function price(
   now = Date.now(),
 ) {
   const lines = page.offers.filter((o) => draft.providers.includes(o.provider))
+  const unpriced = draft.providers.some((p) => !page.offers.some((o) => o.provider === p))
   const tracked = page.questions.map((q) => q.prompt as string)
   const questions = draft.all ? tracked.length : tracked.filter((p) => draft.chosen.includes(p)).length
   const cost = visibilityRunCents(lines, questions)
@@ -102,6 +118,7 @@ export function price(
   const rhythm = toRhythm(draft, existing, today, endDate)
   const total = visibilityTotal(rhythm, runCents ?? 0, monthCents ?? 0, now)
   function problem(): Problem | null {
+    if (unpriced) return { label: 'vsNeedPrice' }
     if (!lines.length) return { label: 'vsNeedProvider' }
     if (!questions) return { label: 'vsNeedQuestion' }
     if (runCents === null || monthCents === null) return { label: 'vsNeedAmount' }

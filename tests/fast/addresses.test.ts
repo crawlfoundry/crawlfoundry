@@ -176,6 +176,8 @@ const samples: [Route, Search][] = [
   ['/ki/prompts', { site, entry: doc }],
   ['/ki/explorer', { site }],
   ['/ki/checker', { site }],
+  ['/ki/zitate', { site }],
+  ['/ki/zitate', { site, ztView: 'domains' }],
   ['/ki/tracking', { site }],
   ['/einstellungen', { site }],
   ['/einstellungen', { site, s: 'crawler' }],

@@ -26,6 +26,14 @@ export function latestAnswers(entries: Observation[]) {
   return pairs(entries).flatMap((group) => group.slice(0, 1))
 }
 
+// Origins are never added up, so a report counts the one with the most answers, like the server.
+export function strongestOrigin(entries: Observation[]) {
+  const [first] = grouped(entries, (entry) => entry.origin).sort(
+    (a, b) => b.length - a.length || (a[0]?.origin ?? '').localeCompare(b[0]?.origin ?? ''),
+  )
+  return first ?? []
+}
+
 export function summary(entries: Observation[]) {
   const groups = pairs(entries)
   let mentions = 0,
@@ -71,13 +79,6 @@ function weeklyChange(entries: Observation[], latest: number) {
     if (before.mentioned) previousHits.add(before.prompt)
   }
   return currentHits.size - previousHits.size
-}
-export function promptCounts(entries: Observation[]) {
-  const latest = latestAnswers(entries)
-  const count = new Set(latest.filter((o) => o.mentioned).map((o) => o.prompt)).size
-  const total = new Set(latest.map((o) => o.prompt)).size
-  const week = weeklyChange(entries, Math.max(...latest.map((o) => o.observedAt)))
-  return { count, total, week }
 }
 export function byAssistant(entries: Observation[]) {
   return grouped(entries, (entry) => normalize(entry.model)).flatMap((list) => {
@@ -144,7 +145,7 @@ export function sourceDomains(entries: Observation[]) {
 
 // Use the last response as the right edge. A missing day is a gap and a
 // measured day with no mention is zero. Count one answer per pair and day.
-export function dailyMentions(entries: Observation[], unit: 'answers' | 'prompts' = 'answers') {
+export function dailyMentions(entries: Observation[]) {
   if (!entries.length) return []
   const days = entries.map((entry) => utcDay(entry.observedAt))
   const last = Math.max(...days)
@@ -154,11 +155,7 @@ export function dailyMentions(entries: Observation[], unit: 'answers' | 'prompts
     const responses = entries.filter((entry) => utcDay(entry.observedAt) === current)
     return {
       date: new Date(current * day).toISOString().slice(0, 10),
-      value: responses.length
-        ? unit === 'prompts'
-          ? promptCounts(responses).count
-          : summary(responses).mentions
-        : null,
+      value: responses.length ? summary(responses).mentions : null,
     }
   })
 }

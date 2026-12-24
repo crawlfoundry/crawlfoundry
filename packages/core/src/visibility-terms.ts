@@ -1,8 +1,9 @@
 import type { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
-import type {
-  VisibilityOffer,
-  VisibilityProvider,
-  VisibilityTerms,
+import {
+  isAppProvider,
+  type VisibilityOffer,
+  type VisibilityProvider,
+  type VisibilityTerms,
 } from '@crawlfoundry/contracts/visibility'
 import { scale, units } from './amount.ts'
 import { markupPercent, type PurchaseChannel } from './wallet-purchase.ts'
@@ -14,10 +15,15 @@ export function salesChannel(mode: ServiceMode | undefined): PurchaseChannel {
 // The account that receives a request. Accounts have their own limit for requests at the same time.
 export function supplierOf(offer: Pick<VisibilityOffer, 'provider' | 'via'>) {
   if (offer.via) return offer.via
-  return offer.provider === 'google_ai_overview' || offer.provider === 'google_ai_mode'
+  return offer.provider === 'google_ai_overview' ||
+    offer.provider === 'google_ai_mode' ||
+    isAppProvider(offer.provider)
     ? 'dataforseo'
     : offer.provider
 }
+// What the balance buys. Answers from the apps are a product of their own with the same supplier.
+const saleOf = (offer: VisibilityOffer) =>
+  isAppProvider(offer.provider) ? 'visibility_app' : supplierOf(offer)
 
 const payerOf = (offer: VisibilityOffer) => (offer.payer === 'operator' ? 'operator' : 'wallet')
 
@@ -31,7 +37,7 @@ function micros(usd: string | null, eurPerUsd: string | null, percent: number) {
 
 // A closed supplier sells nothing for the balance. An own account of the operator is not affected.
 export const soldBy = (offer: VisibilityOffer) =>
-  offer.paid && payerOf(offer) === 'wallet' ? supplierOf(offer) : null
+  offer.paid && payerOf(offer) === 'wallet' ? saleOf(offer) : null
 export const onSale = (offers: readonly VisibilityOffer[], closed: readonly string[]) =>
   offers.filter((o) => !closed.includes(soldBy(o) ?? ''))
 
@@ -42,8 +48,7 @@ export function sellable(offers: readonly VisibilityOffer[], closed: readonly st
   return {
     payer,
     offers: offers.filter(
-      (o) =>
-        !o.paid || (payerOf(o) === payer && (payer === 'operator' || !closed.includes(supplierOf(o)))),
+      (o) => !o.paid || (payerOf(o) === payer && (payer === 'operator' || !closed.includes(saleOf(o)))),
     ),
   } as const
 }

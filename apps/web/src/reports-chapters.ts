@@ -20,6 +20,7 @@ import {
 } from './reports-data.ts'
 import { iso, samePeriod } from './reports-period.ts'
 import { serpLabel } from './rankings-serp-types.ts'
+import { strongestOrigin } from './visibility-data.ts'
 
 type Section = Report['sections'][number]
 type Site = Parameters<typeof reportParts>[0]
@@ -546,10 +547,13 @@ function enrich(
     return [{ ...chapter, section: { ...section, ...(rows && { table: rows }) } }]
   }
   if (chapter.chapter === 'ai') {
-    const observations = data.visibility?.observations ?? []
+    const observations = strongestOrigin(
+      (data.visibility?.observations ?? []).filter(
+        (row) => iso(row.observedAt) >= chapter.period.from && iso(row.observedAt) <= chapter.period.to,
+      ),
+    )
     const models = new Map<string, { total: number; mentioned: number; cited: number }>()
     for (const row of observations) {
-      if (iso(row.observedAt) < chapter.period.from || iso(row.observedAt) > chapter.period.to) continue
       const entry = models.get(row.model) ?? { total: 0, mentioned: 0, cited: 0 }
       entry.total++
       entry.mentioned += Number(row.mentioned)

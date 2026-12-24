@@ -7,6 +7,7 @@ import { translate, type Texts } from './translator.ts'
 export type Locale = 'de' | 'en'
 import { marketMessages } from './market-messages.ts'
 import { documentRemovalMessages } from './document-removal-messages.ts'
+import { citationMessages } from './citations-messages.ts'
 import { exportMessages } from './export-messages.ts'
 import { marketReportMessages } from './market-report-messages.ts'
 import { marketLibraryMessages } from './market-library-messages.ts'
@@ -54,6 +55,7 @@ import { fundsMessages } from './funds-messages.ts'
 import { paymentMessages } from './payment-messages.ts'
 import { billingReportMessages } from './billing-report-messages.ts'
 import { overviewMessages } from './overview-messages.ts'
+import { overviewAiMessages } from './overview-ai-messages.ts'
 import { dashboardMessages } from './dashboard-messages.ts'
 import { auditProofMessages } from './audit-proof-messages.ts'
 import { auditMessages } from './audit-messages.ts'
@@ -83,6 +85,7 @@ export const messages = {
   ...organizationMessages,
   ...activityMessages,
   ...overviewMessages,
+  ...overviewAiMessages,
   ...dashboardMessages,
   ...auditMessages,
   ...auditStatisticsMessages,
@@ -132,6 +135,7 @@ export const messages = {
   ...workspaceMessages,
   ...marketMessages,
   ...exportMessages,
+  ...citationMessages,
   ...marketReportMessages,
   ...documentRemovalMessages,
   ...marketLibraryMessages,

@@ -431,14 +431,17 @@ export async function visibility(tx: Tx, s: Scope, q: VisibilityQuery) {
         origin: visibilityRuns
           ? sql<string | null>`data.visibility_origin(${s.site},${d.id})`
           : sql<null>`null`,
+        source: sql<string | null>`(SELECT a.origin FROM data.visibility_answer a
+          WHERE a.workspace_id=${s.site} AND a.answer=${d.id})`,
       })
       .from(d)
       .where(filter)
       .orderBy(desc(sql`(${d.body}->>'observedAt')::bigint`), d.id)
       .limit(observationLimit)
       .offset(((q.historyPage ?? 1) - 1) * observationLimit)
-  ).map(({ origin, ...row }) => ({
+  ).map(({ origin, source, ...row }) => ({
     ...Stored.parse(row),
+    source: Observation.shape.origin.catch('unknown').parse(source),
     ...(origin !== null ? { localRun: Observation.shape.localRun.parse(origin) } : {}),
   }))
   return { questions, total: stats?.n ?? 0, answers, observationsTotal: total?.n ?? 0 }

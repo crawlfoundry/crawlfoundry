@@ -3,6 +3,7 @@ import { fromDrizzle } from 'pg-boss'
 import { z } from 'zod'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import type { DocumentId, Report } from '@crawlfoundry/contracts/documents'
+import { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
 import { Day, Window } from '@crawlfoundry/contracts/analytics'
 import { ImpactMeasurement } from '@crawlfoundry/contracts/agents'
 import { AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -146,6 +147,21 @@ export const EditionParts = z.strictObject({
     .strictObject({
       total: count,
       domain: z.string().min(1).max(253),
+      // Counted answers of each origin, most answers first (visibility_reading.sql).
+      origins: z
+        .array(
+          z.strictObject({
+            origin: AnswerOrigin,
+            answers: count,
+            mentioned: count,
+            cited: count,
+            waiting: count,
+            first: time,
+            last: time,
+          }),
+        )
+        .max(4)
+        .optional(),
       answers: z
         .array(
           z.strictObject({

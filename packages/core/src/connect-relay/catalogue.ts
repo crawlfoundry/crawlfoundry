@@ -347,7 +347,13 @@ const entries = new Map<string, Entry>([
     aiPaths.overview,
     liveSearch(
       'google_ai_overview',
-      z.strictObject({ ...question, depth: z.literal(10), load_async_ai_overview: z.literal(true) }),
+      z.strictObject({
+        ...question,
+        depth: z.literal(10),
+        load_async_ai_overview: z.literal(true),
+        // Older installations do not name it yet.
+        resolve_poisoned_results: z.literal(false).optional(),
+      }),
     ),
   ],
   [aiPaths.mode, liveSearch('google_ai_mode', z.strictObject(question))],

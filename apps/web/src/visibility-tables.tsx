@@ -1,8 +1,8 @@
 import { useState, type ReactNode } from 'react'
-import { Badge, Button, DataTable, Icon, Notice, Panel, Trend } from '@crawlfoundry/ui'
+import { Badge, Button, DataTable, Notice, Panel } from '@crawlfoundry/ui'
 import type { Visibility, Question } from '@crawlfoundry/contracts/visibility'
 import { displayDate, usePage } from './context.ts'
-import { byAssistant, dailyMentions, promptCounts, promptResults } from './visibility-data.ts'
+import { byAssistant, promptResults } from './visibility-data.ts'
 
 type PromptRow = Omit<ReturnType<typeof promptResults>, 'question' | 'id'> & {
   id: string
@@ -71,12 +71,10 @@ export function TableTools({ count, children }: { count: number; children?: Reac
 }
 export function PromptTable({
   data,
-  overview = false,
   tools,
   footer,
 }: {
   data: Visibility
-  overview?: boolean
   tools?: ReactNode
   footer?: ReactNode
 }) {
@@ -86,26 +84,10 @@ export function PromptTable({
   const rows: PromptRow[] = data.questions.map((q) => promptResults(q, data.observations))
   const total = rows.length
   const shown = more ? rows : rows.slice(0, 5)
-  const sortable = !overview && shown.length === rows.length && rows.length > 1
+  const sortable = shown.length === rows.length && rows.length > 1
   return (
-    <Panel
-      className="table-panel vis-table vis-prompts"
-      title={
-        overview ? (
-          <>
-            {t('aiPrompts')} <span className="sub">{total}</span>
-          </>
-        ) : undefined
-      }
-      tools={
-        overview && (
-          <Button variant="ghost" onClick={() => openSite(site, '/ki/prompts')}>
-            {t('visFilterAll')} <Icon name="next" />
-          </Button>
-        )
-      }
-    >
-      {!overview && (tools ?? <TableTools count={total} />)}
+    <Panel className="table-panel vis-table vis-prompts">
+      {tools ?? <TableTools count={total} />}
       <DataTable
         caption={t('aiPrompts')}
         rows={shown}
@@ -144,13 +126,11 @@ export function PromptTable({
                   >
                     <bdi>{r.text}</bdi>
                   </Button>
-                  {!overview && (
-                    <div className="sub">
-                      <bdi>{question.body.brand}</bdi> · {question.body.market} ·{' '}
-                      {question.body.language.toUpperCase()} ·{' '}
-                      {t(question.body.tracked ? 'visTracked' : 'visDisabled')}
-                    </div>
-                  )}
+                  <div className="sub">
+                    <bdi>{question.body.brand}</bdi> · {question.body.market} ·{' '}
+                    {question.body.language.toUpperCase()} ·{' '}
+                    {t(question.body.tracked ? 'visTracked' : 'visDisabled')}
+                  </div>
                 </div>
               ) : (
                 <bdi>{r.text}</bdi>
@@ -283,53 +263,5 @@ export function ModelTable({
       />
       {!!rows.length && <Foot total={rows.length} shown={rows.length} />}
     </Panel>
-  )
-}
-
-export function VisibilityOverview({ data }: { data: Visibility }) {
-  const { t } = usePage()
-  const models: ModelRow[] = byAssistant(data.observations).slice(0, 3)
-  const partial = data.observations.length < data.observationsTotal || data.questions.length < data.total
-  const { count, total, week } = promptCounts(data.observations)
-  const trend = dailyMentions(data.observations, 'prompts')
-  const series = trend.every((d) => d.value !== null) ? trend.flatMap((d) => d.value ?? []) : []
-  const items = [
-    {
-      name: t('visFound'),
-      value: total ? count : '–',
-      unit: total ? t('visDenominator', { total }) : '',
-      week: partial ? null : week,
-    },
-    ...models.map((row) => ({
-      name: row.name,
-      value: row.mentions,
-      unit: t(row.mentions === 1 ? 'visQuestion' : 'aiPrompts'),
-      week: partial ? null : row.week,
-    })),
-  ]
-  return (
-    <>
-      <div className="vis-overview measure-grid" role="group" aria-label={t('visibility')}>
-        {items.map((item, i) => (
-          <div className="vis-metric" key={i}>
-            <div className="monitor-name">
-              <bdi>{item.name}</bdi>
-              {!i && <small>{t('visTracker')}</small>}
-            </div>
-            <div className="monitor-value">
-              <strong className="figure">{item.value}</strong>
-              <small>{item.unit}</small>
-            </div>
-            <div className="monitor-foot">
-              <span title={t('visWeek')}>
-                <Delta value={item.week} />
-              </span>
-              {!i && series.length > 1 && <Trend label={t('visPerDay')} values={series} />}
-            </div>
-          </div>
-        ))}
-      </div>
-      <PromptTable data={data} overview />
-    </>
   )
 }

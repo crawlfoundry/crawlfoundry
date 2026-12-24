@@ -174,6 +174,9 @@ export const reportSectionMessages = {
   rpSourceKeywords: ['Keyword-Datenbank', 'Keyword database'],
   rpSourceWork: ['Action Center', 'Action Center'],
   rpSourceAnswers: ['KI-Check', 'AI check'],
+  rpOriginApp: ['Antworten aus den Apps', 'Answers from the apps'],
+  rpOriginSearch: ['Antworten aus der Google-Suche', 'Answers from Google Search'],
+  rpOriginApi: ['Antworten der KI-Modelle', 'Answers of the AI models'],
   rpDesktop: ['Desktop', 'Desktop'],
   rpKwTracked: ['Beobachtet', 'Tracked'],
   rpKwMeasured: ['Mit Suchergebnissen', 'With results'],
@@ -561,12 +564,18 @@ export function visibilityPart(
     to: string
     answers?: { shown: number; total: number }
     questions?: { shown: number; total: number }
+    // Only one origin is counted. Without it all stored answers were read.
+    origin?: 'app' | 'search' | 'api' | 'unknown'
   },
   { language, label }: Context,
 ): ReportPart | undefined {
   if (input.total < 1) return undefined
   const t = reportText(language)
   const { answers, questions } = input
+  const origin =
+    input.origin && input.origin !== 'unknown'
+      ? ({ app: 'rpOriginApp', search: 'rpOriginSearch', api: 'rpOriginApi' } as const)[input.origin]
+      : undefined
   const period = { from: input.from, to: input.to }
   return {
     key: 'visibility',
@@ -574,7 +583,7 @@ export function visibilityPart(
     section: {
       part: 'visibility',
       heading: t('rpHeadVisibility'),
-      source: t('rpSourceAnswers') + ' · ' + label(period),
+      source: [t('rpSourceAnswers'), origin && t(origin), label(period)].filter(Boolean).join(' · '),
       date: input.to,
       text: lines(
         t('rpAnswers', { total: input.total, mentions: input.mentions, cited: input.cited }),

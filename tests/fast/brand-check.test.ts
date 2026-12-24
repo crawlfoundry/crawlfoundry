@@ -19,6 +19,7 @@ const question = {
 }
 const answer = {
   id: randomUUID(),
+  origin: 'unknown',
   model: 'Alpha',
   prompt,
   observedAt: time,

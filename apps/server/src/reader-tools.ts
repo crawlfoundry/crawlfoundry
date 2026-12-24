@@ -27,6 +27,12 @@ import {
   VisibilitySummary,
   ContentSummary,
 } from '@crawlfoundry/contracts/reader'
+import {
+  CitationsInput,
+  CitationsPage,
+  VisibilityPeriod,
+  VisibilityPeriodInput,
+} from '@crawlfoundry/contracts/visibility-citations'
 import type { MeasurementFeature } from '@crawlfoundry/contracts/settings'
 import {
   getChapter,
@@ -51,6 +57,8 @@ import {
   marketEvidence,
   searchDays,
   visitorDays,
+  visibilityCitationsPage,
+  visibilityPeriod,
   visibilitySummary,
   contentSummary,
   Fault,
@@ -198,6 +206,30 @@ const measurements = {
     contentSummary,
   ),
 }
+
+const counted =
+  'Only one origin of answers is read at a time, and answers bought from Google or from the assistants’ apps are never included. A change is null when too few questions were measured in both periods. Nothing is asked or purchased. ' +
+  periods
+const visibilityTools = [
+  reading(
+    'visibility_period',
+    'Read AI visibility over time',
+    'Read how often AI answers name or link the website in a period, by assistant, with the linked domains and the change against the period before. ' +
+      counted,
+    VisibilityPeriodInput,
+    VisibilityPeriod,
+    visibilityPeriod,
+  ),
+  reading(
+    'visibility_citations',
+    'List pages AI answers link to',
+    'List 25 pages or domains that AI answers link to, most answers first. One answer counts once for each page. Read on with page. ' +
+      counted,
+    CitationsInput,
+    CitationsPage,
+    visibilityCitationsPage,
+  ),
+]
 
 // The bundled SEO knowledge base (seo-evidence-skills, CC BY 4.0). Offline,
 // free and the same for every workspace.
@@ -379,5 +411,10 @@ const knowledgeTool = reading(
 
 export function readerTools(access: { market: boolean; measurements: MeasurementFeature[] }) {
   const base = access.market ? marketTools : auditTools
-  return [...base, ...access.measurements.map((feature) => measurements[feature]), knowledgeTool]
+  return [
+    ...base,
+    ...access.measurements.map((feature) => measurements[feature]),
+    ...(access.measurements.includes('visibility') ? visibilityTools : []),
+    knowledgeTool,
+  ]
 }

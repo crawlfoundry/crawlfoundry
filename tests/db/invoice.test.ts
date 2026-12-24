@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
+import { isLive } from '@crawlfoundry/contracts/visibility'
 import { buyMarket, keywordOrderService, quoteMarket, visibilityService } from '@crawlfoundry/core'
 import { keywordSource } from '@crawlfoundry/core/dataforseo'
 import { processKeywordOrder } from '@crawlfoundry/core/worker'
@@ -154,9 +155,9 @@ await test('only the installation owner compares one scoped invoice without chan
   })
   const signal = new AbortController().signal
   // The same account also offers Claude and Perplexity.
-  const offer = (await api.change(owner, a, { action: 'explorer-status' }, signal))?.offers.find(
-    (item) => item.provider === 'openrouter',
-  )
+  const offer = (await api.change(owner, a, { action: 'explorer-status' }, signal))?.offers
+    .filter(isLive)
+    .find((item) => item.provider === 'openrouter')
   assert.ok(offer)
   const question = { text: 'Private prompt?', brand: 'Garden', language: 'de', market: 'DE' } as const
   const approval = (

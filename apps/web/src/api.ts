@@ -275,6 +275,7 @@ import {
   type AccountChange,
 } from '@crawlfoundry/contracts/account'
 import { read, RequestError } from './api-response.ts'
+import { visibilityClient } from './visibility-client.ts'
 export {
   read,
   RequestError,
@@ -621,6 +622,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(sources.behavior.$post({ param, json }, { init: { signal } }), Behavior),
     visibility: (json: VisibilityQuery, signal: AbortSignal) =>
       read(records.visibility.$post({ param, json }, { init: { signal } }), Visibility),
+    ...visibilityClient(records, param),
     visibilityRuns: (json: VisibilityAction, signal?: AbortSignal) =>
       read(
         records['visibility-runs'].$post({ param, json }, signal ? { init: { signal } } : {}),

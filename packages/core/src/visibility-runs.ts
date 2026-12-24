@@ -2,6 +2,10 @@ import { createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import { belongsTo, DocumentId } from '@crawlfoundry/contracts/documents'
 import {
+  appProviders,
+  appSpeaks,
+  isAppProvider,
+  LiveVisibilityProvider,
   mentions,
   VisibilityAction,
   VisibilityState,
@@ -13,6 +17,7 @@ import {
 import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import {
   automation,
+  visibilityApp,
   visibilityRuns,
   type Database,
   type Principal,
@@ -22,6 +27,7 @@ import {
 import { Fault } from './access.ts'
 import { monthWindowMs } from './automation-schedule.ts'
 import { logEvent } from './log.ts'
+import { marketServiceState, requireMarketService } from './market-service.ts'
 import { receiptResolution, visibilityBatches } from './visibility-batches.ts'
 import { visibilityQuotes } from './visibility-quote.ts'
 import { answerPrice, onSale, salesChannel, sellable, visibilityTerms } from './visibility-terms.ts'
@@ -92,12 +98,13 @@ function explorationResult(
   domain: string,
 ): ExplorationProviderResult {
   const via = offer.via === 'connect' && { via: 'connect' as const }
+  const provider = LiveVisibilityProvider.parse(offer.provider)
   if (res.kind === 'completed') {
     const chargedCents = answerCharge(channel, res.actualUsd, offer.eurPerUsd, offer.maximumCents)
     const cited = res.citations.some((url) => belongsTo(new URL(url).hostname, domain))
     const mentioned = mentions(res.response, brand)
     return {
-      provider: offer.provider,
+      provider,
       label: offer.label,
       model: res.model,
       state: 'completed',
@@ -117,7 +124,7 @@ function explorationResult(
   const unresolvedItem = !res.confirmedUnbilled && !res.billedNoAnswerUsd
   const rejected = refusal(res)
   return {
-    provider: offer.provider,
+    provider,
     label: offer.label,
     model: offer.model,
     state: unresolvedItem ? 'unresolved' : res.issue === 'invalid' ? 'invalid' : 'unavailable',
@@ -134,6 +141,15 @@ function explorationResult(
     actualUsd: unresolvedItem ? null : (res.billedNoAnswerUsd ?? '0'),
     ...via,
   }
+}
+
+// The stored proof of one line of an exploration.
+function sentLine(receipt: Record<string, unknown> | null, provider: VisibilityProvider) {
+  const items: unknown[] = Array.isArray(receipt?.items) ? receipt.items : []
+  return items.find(
+    (item): item is Record<string, unknown> =>
+      !!item && typeof item === 'object' && 'provider' in item && item.provider === provider,
+  )
 }
 
 function explorationSummary(results: ExplorationProviderResult[], maximumCents: number) {
@@ -270,6 +286,34 @@ export function visibilityService(
     // Only what can be bought now is offered. A stored purchase is still found in all.
     return { wallet, all, offers: onSale(all, await visibilityRuns.closedSuppliers(tx, s)) }
   }
+  // A run of many questions also asks the apps. account: the one that would send them.
+  async function buildRunOffers(tx: Tx, s: Scope, queue: visibilityApp.AppQueue) {
+    const { wallet, all: live, offers } = await buildOffers(tx, s)
+    const found = registry.appOffers(s, queue, wallet?.priceVersion ?? 1)
+    // Without a market service nobody orders them (market-service.ts).
+    const apps = found && (await marketServiceState(db, tx)) !== 'missing' ? found : null
+    return {
+      wallet,
+      live,
+      offers,
+      all: [...live, ...(apps?.offers ?? [])],
+      account: apps?.account ?? null,
+    }
+  }
+  // Before a price is agreed: the service that orders runs, and the app is known to speak the language.
+  async function requireApps(
+    tx: Tx,
+    s: Scope,
+    providers: readonly VisibilityProvider[],
+    prompts: readonly string[] | null,
+  ) {
+    const apps = providers.filter(isAppProvider)
+    if (!apps.length) return
+    await requireMarketService(db, tx)
+    const languages = await visibilityApp.languages(tx, s, prompts)
+    if (apps.some((app) => languages.some((language) => !appSpeaks(app, language))))
+      throw new Fault('invalid_request')
+  }
   // Refuses a closed supplier before anything is reserved.
   async function requireSale(
     tx: Tx,
@@ -277,9 +321,10 @@ export function visibilityService(
     offers: readonly VisibilityOffer[],
     providers: readonly VisibilityProvider[],
     purchase?: string,
+    account: string | null = null,
   ) {
     const chosen = offers.filter((o) => providers.includes(o.provider))
-    const closed = await visibilityRuns.closedSuppliers(tx, s, purchase)
+    const closed = await visibilityRuns.closedSuppliers(tx, s, account, purchase)
     if (onSale(chosen, closed).length < chosen.length)
       throw new Fault('conflict', { reason: 'sale_closed' })
   }
@@ -493,6 +538,7 @@ export function visibilityService(
           })),
         scope,
         offer.profile,
+        sentLine(row.receipt, line.provider),
       )
       if (!result || result === 'pending' || (result.kind === 'failed' && !result.confirmedUnbilled))
         continue
@@ -542,13 +588,26 @@ export function visibilityService(
     input: Extract<VisibilityAction, { action: 'run-batch' }>,
   ) {
     const started = await purchaseCommand('visibility', db, actor, site, async (tx, s) => {
-      const { wallet, all } = await buildOffers(tx, s)
+      const { wallet, all, account } = await buildRunOffers(tx, s, 'priority')
       const chosen = prices.confirm(s, input, all)
       const terms = visibilityTerms(all, input.providers, wallet?.priceVersion ?? 1, channel)
       if (!terms) throw new Fault('conflict')
       const cents = input.maximumCents + (input.approval?.externalMaximumCents ?? 0)
       if (chosen.some((o) => o.paid) && !cents) throw new Fault('conflict')
-      const result = await visibilityRuns.startBatch(tx, s, input.request, input.prompts, terms, cents)
+      const result = await visibilityRuns.startBatch(
+        tx,
+        s,
+        input.request,
+        input.prompts,
+        terms,
+        cents,
+        input.providers.some(isAppProvider) ? account : null,
+      )
+      // A repeated request finds its run whatever the service does. A new one is rolled back here.
+      if (result === 'ok') {
+        const prompts = input.prompts.map((p) => p.prompt)
+        await requireApps(tx, s, input.providers, prompts)
+      }
       if (result === 'conflict') throw new Fault('conflict')
       if (result === 'closed') throw new Fault('conflict', { reason: 'sale_closed' })
       return result
@@ -584,18 +643,26 @@ export function visibilityService(
 
     if (input.action === 'quote' || input.action === 'explorer-quote') {
       return moduleQuery('visibility', db, actor, site, explorerReply, async (tx, s) => {
-        const { wallet, all, offers } = await buildOffers(tx, s)
         const order = input.action === 'quote' ? input.target : input
+        const many = order.action === 'run-batch'
+        const run = many ? await buildRunOffers(tx, s, 'priority') : null
+        const { wallet, all, offers } = run ?? (await buildOffers(tx, s))
         const first =
           order.action === 'run-batch' ? order.prompts[0] : 'prompt' in order ? order : undefined
         const state = first
-          ? await visibilityRuns.status(tx, s, first.prompt, all)
+          ? await visibilityRuns.status(tx, s, first.prompt, run?.live ?? all)
           : await visibilityRuns.explorerStatus(tx, s)
         if (!state || !wallet) return undefined
         if (order.action === 'schedule' ? !state.canManage : !state.canBuy) throw new Fault('forbidden')
         if (first && state.version !== first.version) throw new Fault('conflict')
-        await requireSale(tx, s, all, 'providers' in order ? order.providers : [order.provider])
-        const quote = await prices.quote(s, order, offers, wallet, (lines, quantity) =>
+        const providers = 'providers' in order ? order.providers : [order.provider]
+        await requireSale(tx, s, all, providers, undefined, run?.account)
+        if (order.action === 'run-batch') {
+          const prompts = order.prompts.map((p) => p.prompt)
+          await requireApps(tx, s, providers, prompts)
+        }
+        // requireSale refused what is closed. The other offers of the answer never contain the apps.
+        const quote = await prices.quote(s, order, run ? all : offers, wallet, (lines, quantity) =>
           registry.available(tx, lines, quantity),
         )
         const base = { ...state, offer: offers[0] ?? null, offers }
@@ -678,6 +745,7 @@ export function visibilityService(
               customer: row.customerId,
             },
             row.profile,
+            row.receipt,
           )
           const found = receiptResolution(channel, outcome, row)
           if (found)
@@ -783,22 +851,33 @@ export function visibilityService(
 
   const batches = visibilityBatches(db, registry, measure)
 
-  // The price of the scope of a schedule. The caller already holds the module.
-  async function scheduleTerms(tx: Tx, s: Scope, providers: readonly VisibilityProvider[]) {
-    const { wallet, all } = await buildOffers(tx, s)
-    const { closed } = await visibilityRuns.overview(tx, s)
+  // The price of the scope of a schedule. The caller already holds the module. agreeing: the member
+  // saves it now, for these questions or all tracked ones (null).
+  async function scheduleTerms(
+    tx: Tx,
+    s: Scope,
+    providers: readonly VisibilityProvider[],
+    agreeing?: { prompts: readonly string[] | null },
+  ) {
+    const { wallet, all, account } = await buildRunOffers(tx, s, 'standard')
+    const { closed } = await visibilityRuns.overview(tx, s, account)
     const open = sellable(all, closed).offers
-    return visibilityTerms(open, providers, wallet?.priceVersion ?? 1, channel)
+    const terms = visibilityTerms(open, providers, wallet?.priceVersion ?? 1, channel)
+    if (!terms) return null
+    if (agreeing) await requireApps(tx, s, providers, agreeing.prompts)
+    return { terms, account: providers.some(isAppProvider) ? account : null }
   }
 
   // Everything the page about the schedule needs in one answer.
   function schedulePage(actor: Principal, site: WorkspaceId) {
     return moduleQuery('visibility', db, actor, site, VisibilitySchedulePage, async (tx, s) => {
-      const { wallet, all } = await buildOffers(tx, s)
-      const { closed, ...overview } = await visibilityRuns.overview(tx, s)
+      const { wallet, all, account } = await buildRunOffers(tx, s, 'standard')
+      const { closed, ...overview } = await visibilityRuns.overview(tx, s, account)
       const { payer, offers } = sellable(all, closed)
       const { startMs, endMs } = monthWindowMs(Date.now())
       const schedules = await automation.listSchedules(tx, s, startMs, endMs)
+      const schedule = schedules.find((row) => row.toolKind === 'visibility') ?? null
+      const languages = await visibilityApp.languages(tx, s, null)
       return {
         ...overview,
         workspaceId: s.site,
@@ -811,7 +890,10 @@ export function visibilityService(
           ...(o.via && { via: o.via }),
           ...answerPrice(o, channel),
         })),
-        schedule: schedules.find((row) => row.toolKind === 'visibility') ?? null,
+        schedule,
+        locked: appProviders.filter((app) => languages.some((language) => !appSpeaks(app, language))),
+        // Another account sends now than the one the member agreed to. Only this fact leaves the server.
+        reconfirm: !!schedule && (await visibilityApp.accountChanged(tx, s, schedule.id, account)),
       }
     })
   }

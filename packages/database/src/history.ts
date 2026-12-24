@@ -506,6 +506,11 @@ export const files = [
   'local_volume_orders.sql',
   'local_volume_records.sql',
   'area_maps.sql',
+  'visibility_evidence.sql',
+  'visibility_app_orders.sql',
+  'visibility_measurements.sql',
+  'visibility_reading.sql',
+  'daily_periods.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

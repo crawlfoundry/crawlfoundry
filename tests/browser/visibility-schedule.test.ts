@@ -4,6 +4,8 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { policy } from '@crawlfoundry/core'
+import { VisibilityState } from '@crawlfoundry/contracts/visibility'
+import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { openDatabase } from '@crawlfoundry/database'
 import { Client } from 'pg'
@@ -72,6 +74,39 @@ await test('one schedule for all questions and providers', async () => {
     assert.fail('the run did not end')
   }
 
+  // Between the price and the consent the limit was used up elsewhere. Nothing was ordered, so the
+  // window stays, names the reason and asks for a new price instead of the same order.
+  async function refused() {
+    const address = '**/visibility-runs'
+    let last: unknown
+    await page.route(address, async (route) => {
+      const input = route.request().postDataJSON() as { action?: string }
+      if (input.action === 'run-batch') {
+        // An invalid request changes nothing and carries the headers of a real answer.
+        const headers = await route.fetch({ postData: '{}' })
+        assert.ok(!headers.ok())
+        const json = { ...VisibilityState.parse(last), quote: undefined, issue: 'limit' }
+        return route.fulfill({ response: headers, status: 200, json })
+      }
+      const response = await route.fetch()
+      last = await response.json()
+      return route.fulfill({ response })
+    })
+    // The price in the window comes from before the route, so it is asked for once more.
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await click('3 Antworten nachholen')
+    await dialog.getByRole('button', { name: /Nachholen/u }).click()
+    await dialog.getByText('Das konfigurierte Tages- oder Monatslimit verhindert diesen Kauf.').waitFor()
+    await both('vs-retry-refused')
+    await dialog.getByRole('button', { name: 'Preis neu berechnen' }).click()
+    await dialog.getByRole('button', { name: /Nachholen/u }).waitFor()
+    // The page also reads on its own. An answer on its way ends first, or two sides would send it.
+    await page.unrouteAll({ behavior: 'wait' })
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+  }
+
   for (const text of [
     'Wer baut Hochbeete?',
     'Welche Hochbeete halten lange?',
@@ -120,6 +155,8 @@ await test('one schedule for all questions and providers', async () => {
   await click('3 Antworten nachholen')
   await dialog.getByRole('button', { name: /Nachholen/u }).waitFor()
   await both('vs-retry')
+  await refused()
+  await click('3 Antworten nachholen')
   await saleClosed(p, 'run-batch', /Nachholen/u)
   await click('3 Antworten nachholen')
   await dialog.getByRole('button', { name: /Nachholen/u }).click()
@@ -132,6 +169,26 @@ await test('one schedule for all questions and providers', async () => {
   await visit()
   await click('Grenze anpassen')
   await screens('vs-raise')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  // A chosen assistant without a price today stays chosen, so nobody can agree without it.
+  const table = '**/documents/visibility-schedule'
+  await page.route(table, async (route) => {
+    const response = await route.fetch()
+    const body = VisibilitySchedulePage.safeParse(await response.json())
+    if (!body.success) return route.fulfill({ response })
+    const offers = body.data.offers.filter((offer) => offer.provider !== 'gemini')
+    return route.fulfill({ response, json: { ...body.data, offers } })
+  })
+  await page.reload()
+  await click('Grenze anpassen')
+  await dialog.getByText(/^Gerade ohne Preis: Gemini\./u).waitFor()
+  assert.equal(await dialog.getByRole('button', { name: /im Monat/u }).isDisabled(), true)
+  await screens('vs-raise-paused')
+  await page.unrouteAll({ behavior: 'wait' })
+  await page.keyboard.press('Escape')
+  await page.reload()
+  await click('Grenze anpassen')
   await accept('Ohne diese Fragen weiter')
   await both('vs-waiting')
   await click('Pausieren')

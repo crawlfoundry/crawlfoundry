@@ -195,6 +195,41 @@ export function boundPeriod(data: PeriodSeries) {
   return data
 }
 
+// A series only stands for the window that was asked for.
+function checkedPeriod(
+  received: unknown,
+  { feature, through, span }: { feature: SourceFeature; through: string; span: DashboardSpan },
+) {
+  const data = PeriodSeries.parse(received)
+  const expected = dashboardWindows(through, span)
+  if ((data.kind === 'search') !== (feature === 'googleSearch')) throw new ProviderError('invalid')
+  for (const field of ['current', 'previous'] as const) {
+    const series = data[field]
+    if (!series) continue
+    const { from, to } = expected[field]
+    if (
+      series.period.from !== from ||
+      series.period.to !== to ||
+      (series.availableFrom !== undefined &&
+        (series.availableFrom < from ||
+          series.availableFrom > to ||
+          field === 'previous' ||
+          data.previous !== null)) ||
+      // Days a source has not delivered yet end the series early, inside the window.
+      (series.availableTo !== undefined &&
+        (series.availableTo < from ||
+          series.availableTo >= to ||
+          series.days.some((row) => row.date > (series.availableTo ?? to)))) ||
+      series.days.some(
+        (row, i, days) =>
+          row.date < from || row.date > to || (i > 0 && row.date <= (days[i - 1]?.date ?? '')),
+      )
+    )
+      throw new ProviderError('invalid')
+  }
+  return data
+}
+
 export function websiteSources(db: Database, runtime: SourceRuntime) {
   const { origin, key, providers } = runtime
   const local = new URL(origin).protocol === 'http:'
@@ -331,7 +366,29 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
       () => readSource(ticket, ticket.identity, ticket.id, ticket, authorize),
       authorize,
     )
-    if (!signal.aborted) await daily.finish(db, ticket, outcome)
+    if (signal.aborted) return
+    const stored = await daily.finish(db, ticket, outcome)
+    if (stored && typeof outcome !== 'string') await runDailyPeriod(signal, ticket)
+  }
+  // The last 30 days with the visits from AI. The report is stored already and stays, whatever happens here.
+  async function runDailyPeriod(signal: AbortSignal, ticket: daily.Ticket) {
+    const { feature } = ticket
+    if (signal.aborted || !runtime.period || feature !== 'monitoring') return
+    const span = 30
+    const claim = await daily.takePeriod(db, ticket, span)
+    if (!claim) return
+    const { lease, through, measuredAt } = claim
+    const authorize = async () =>
+      !signal.aborted && (await daily.periodActive(db, ticket, lease)) && !signal.aborted
+    let received: PeriodSeries | SourceFailure
+    try {
+      const record = await readSource(ticket, ticket.identity, ticket.id, ticket, authorize)
+      const series = await runtime.period(record, through, measuredAt, span, authorize)
+      received = boundPeriod(checkedPeriod(series, { feature, through, span }))
+    } catch (error) {
+      received = problem(error)
+    }
+    if (!signal.aborted) await daily.finishPeriod(db, ticket, lease, received)
   }
   // Reads the days of one implemented task. True when there was one to read.
   async function runImpact(signal: AbortSignal, now = Date.now()) {
@@ -377,35 +434,10 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
           sources.continuePeriod(tx, s, query, lease, stamp),
         )
       const record = await readSource(actor, identity, id, ticket, authorize)
-      const data = PeriodSeries.parse(
+      const data = checkedPeriod(
         await runtime.period(record, through, measuredAt, query.span, authorize, ticket.match),
+        { feature, through, span: query.span },
       )
-      const expected = dashboardWindows(through, query.span)
-      if ((data.kind === 'search') !== (feature === 'googleSearch')) throw new ProviderError('invalid')
-      for (const field of ['current', 'previous'] as const) {
-        const series = data[field]
-        if (!series) continue
-        const { from, to } = expected[field]
-        if (
-          series.period.from !== from ||
-          series.period.to !== to ||
-          (series.availableFrom !== undefined &&
-            (series.availableFrom < from ||
-              series.availableFrom > to ||
-              field === 'previous' ||
-              data.previous !== null)) ||
-          // Days a source has not delivered yet end the series early, inside the window.
-          (series.availableTo !== undefined &&
-            (series.availableTo < from ||
-              series.availableTo >= to ||
-              series.days.some((row) => row.date > (series.availableTo ?? to)))) ||
-          series.days.some(
-            (row, i, days) =>
-              row.date < from || row.date > to || (i > 0 && row.date <= (days[i - 1]?.date ?? '')),
-          )
-        )
-          throw new ProviderError('invalid')
-      }
       if (query.selection && data.breakdown) throw new ProviderError('invalid')
       received = boundPeriod(data)
     } catch (error) {

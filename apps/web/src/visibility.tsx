@@ -25,12 +25,14 @@ import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { Pages, RemoveDocument, useSave } from './documents.tsx'
 import { ResultPanel } from './feature-state.tsx'
+import { ExportAnswers } from './visibility-answer-export.tsx'
+import { AnswerScope } from './visibility-summary-query.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
 import { campaignKey, type Campaign } from './visibility-data.ts'
 import { History } from './visibility-history.tsx'
 import { useVisibility } from './visibility-query.ts'
 import { VisibilityRuns } from './visibility-runs.tsx'
-import { ModelTable, PromptTable, TableTools, VisibilityOverview } from './visibility-tables.tsx'
+import { ModelTable, PromptTable, TableTools } from './visibility-tables.tsx'
 
 function label(value: Campaign) {
   return [value.brand, value.market, value.language.toUpperCase()].join(' · ')
@@ -313,7 +315,6 @@ function Entries({
   data,
   query,
   tracking,
-  overview,
   choose,
   selected,
   changePage,
@@ -324,7 +325,6 @@ function Entries({
   data: Data
   query: VisibilityQuery
   tracking: boolean
-  overview: boolean
   choose: (value: string) => void
   selected: string
   changePage: (n: number) => void
@@ -338,15 +338,6 @@ function Entries({
   const key = campaigns.has(selected) ? selected : ''
   const view = campaignData(data, key)
   const pages = <Pages page={query.page} change={changePage} limit={promptLimit} total={data.total} />
-  if (overview)
-    return (
-      <>
-        <Limit data={data} />
-        <VisibilityOverview data={data} />
-        {pages}
-        <Notes tracking />
-      </>
-    )
   const campaignControl = !!campaigns.size && (
     <div className="feature-row split vis-campaign">
       <div className="feature-row">
@@ -379,6 +370,7 @@ function Entries({
           <Tracking
             key={key}
             data={view}
+            campaign={campaigns.get(key)}
             view={viewTab}
             change={changeTab}
             controls={campaignControl}
@@ -413,7 +405,7 @@ function Entries({
   )
 }
 
-export function VisibilityList({ overview = false }: { overview?: boolean }) {
+function VisibilityList() {
   const { site, t, path, openSite, search: address } = usePage()
   const tracking = path === '/ki/tracking'
   const [mode, setMode] = useState<'all' | 'tracked'>(tracking ? 'tracked' : 'all')
@@ -432,7 +424,8 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
   const questions = result.data?.questions ?? []
   const first = questions[0]?.body
   const single = tracking && first && questions.every((q) => campaignKey(q.body) === campaignKey(first))
-  const preset = single ? first : questions.find((q) => campaignKey(q.body) === campaign)?.body
+  const chosen = questions.find((q) => campaignKey(q.body) === campaign)?.body
+  const preset = single ? first : chosen
   const empty = !filter.trim() && page === 1 && !result.data?.total
   const reset = (page = 1) => {
     setPage(page)
@@ -457,48 +450,51 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
     }
     changeTab(next)
   }
+  const scoped = tracking && viewTab === 'overview' && !!result.data?.total
   const manage = () => setDialog('manage')
   const create = () => setDialog('create')
   const close = () => setDialog(undefined)
   return (
     <div className="stack visibility-report">
-      {!overview && (
-        <PageHeader
-          title={t(tracking ? 'aiTracking' : 'aiPrompts')}
-          tabs={
-            tracking
-              ? {
-                  label: t('aiTracking'),
-                  selected: viewTab,
-                  change: switchTab,
-                  items: [
-                    { id: 'overview', label: t('vtOverview') },
-                    { id: 'matrix', label: t('vtQuestions'), count: String(result.data?.total ?? 0) },
-                    { id: 'changes', label: t('vtChanges') },
-                    { id: 'runs', label: t('vtRuns') },
-                  ],
-                }
-              : undefined
-          }
-          actions={
-            <>
-              {tracking && (
-                <Button onClick={() => openSite(site, '/ki/prompts')}>{t('visFilterAll')}</Button>
-              )}
-              {site.canStart && (
-                <Button
-                  variant={dialog || viewTab === 'runs' || empty ? 'plain' : 'primary'}
-                  icon="plus"
-                  onClick={tracking ? manage : create}
-                >
-                  {t(tracking ? 'visAddTracking' : 'visAdd')}
-                </Button>
-              )}
-            </>
-          }
-        />
-      )}
-      {!overview && !tracking && (!empty || mode === 'tracked') && (
+      <PageHeader
+        title={t(tracking ? 'aiTracking' : 'aiPrompts')}
+        tabs={
+          tracking
+            ? {
+                label: t('aiTracking'),
+                selected: viewTab,
+                change: switchTab,
+                items: [
+                  { id: 'overview', label: t('vtOverview') },
+                  { id: 'matrix', label: t('vtQuestions'), count: String(result.data?.total ?? 0) },
+                  { id: 'changes', label: t('vtChanges') },
+                  { id: 'runs', label: t('vtRuns') },
+                ],
+              }
+            : undefined
+        }
+        context={scoped && <AnswerScope campaign={chosen} />}
+        actions={
+          <>
+            {tracking && !!result.data?.observationsTotal && (
+              <ExportAnswers prompts={questions.map((q) => q.id)} />
+            )}
+            {tracking && (
+              <Button onClick={() => openSite(site, '/ki/prompts')}>{t('visFilterAll')}</Button>
+            )}
+            {site.canStart && (
+              <Button
+                variant={dialog || viewTab === 'runs' || empty ? 'plain' : 'primary'}
+                icon="plus"
+                onClick={tracking ? manage : create}
+              >
+                {t(tracking ? 'visAddTracking' : 'visAdd')}
+              </Button>
+            )}
+          </>
+        }
+      />
+      {!tracking && (!empty || mode === 'tracked') && (
         <div className="feature-row vis-filters split">
           <Segments
             label={t('aiPrompts')}
@@ -531,7 +527,6 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
               data={data}
               query={query}
               tracking={tracking}
-              overview={overview}
               selected={campaign}
               choose={choose}
               changePage={reset}

@@ -201,6 +201,21 @@ await test('the catalogue accepts the real requests of every product at the righ
       ),
     )
     check('visibility', at(ask.path), ask.body, '0.01')
+    if (kind === 'google_ai_overview') {
+      const [sent] = ask.body as Record<string, unknown>[]
+      assert.equal(sent?.resolve_poisoned_results, false)
+      const older = Object.fromEntries(
+        Object.entries(sent).filter(([key]) => key !== 'resolve_poisoned_results'),
+      )
+      check('visibility', at(ask.path), [older], '0.01')
+      assert.equal(
+        checkRequest('visibility', 'dataforseo', at(ask.path), [
+          { ...sent, resolve_poisoned_results: true },
+        ]),
+        null,
+        'the paid check is never sold',
+      )
+    }
   }
   const chat = await captured((send) =>
     askOpenRouterVisibility(

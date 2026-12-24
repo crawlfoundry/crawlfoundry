@@ -82,6 +82,12 @@ export async function titles(tx: Tx, s: Scope, host: string) {
   return result.rows.map((row) => z.object({ title: z.string() }).parse(row).title)
 }
 
+// Every change of the competitors of one website waits for the one before.
+export const hold = (tx: Tx, s: Scope) =>
+  tx.execute(
+    sql`SELECT pg_advisory_xact_lock(hashtext('cf.competitor'),hashtext(${s.site}::uuid::text))`,
+  )
+
 // Puts a host into a state and adds the source. Returns 'limit' when a new
 // confirmation finds the pool full. The limit trigger checks again in SQL.
 export async function change(
@@ -93,9 +99,7 @@ export async function change(
   label: string | null | undefined,
   limit: number,
 ): Promise<'ok' | 'limit'> {
-  await tx.execute(
-    sql`SELECT pg_advisory_xact_lock(hashtext('cf.competitor'),hashtext(${s.site}::uuid::text))`,
-  )
+  await hold(tx, s)
   const current = await entry(tx, s, host)
   if (state === 'confirmed' && current?.state !== 'confirmed') {
     const count = n.parse(

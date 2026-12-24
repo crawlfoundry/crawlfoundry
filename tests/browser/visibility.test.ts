@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { countAnswers } from '@crawlfoundry/core'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
@@ -47,6 +48,7 @@ await test('an existing observation distinguishes citations, additional sources 
       },
     }),
   )
+  await countAnswers(site.db, new AbortController().signal)
   await page.goto(page.url())
   await visible('Assistant A')
   await screens('ai-history')
@@ -85,7 +87,7 @@ await test('an existing observation distinguishes citations, additional sources 
   // The head of the tracking has the same words as the tab and stays until the next page is here.
   await page.getByRole('main').getByRole('heading', { name: 'Übersicht', exact: true }).waitFor()
   await page.getByRole('main').getByText('KI-Sichtbarkeit', { exact: true }).first().click()
-  await visible('Welcher Händler hat Rosen?')
+  await visible('Wie sichtbar bist du in KI?')
   await open('Werkzeuge')
   await page.getByRole('main').getByRole('button', { name: 'Prompt Explorer', exact: true }).click()
   await visible('Prüfungen sind hier noch nicht möglich')

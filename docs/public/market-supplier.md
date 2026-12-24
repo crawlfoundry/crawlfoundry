@@ -55,10 +55,14 @@ Use a file if the account may serve only one website or only some kinds of data.
 ```
 
 - `grantId` is a UUID of your own for the permission to store the data. Keep it and the login when you change the password.
-- `keywords` allows metrics, search results and scheduled rankings. `domainSnapshot` allows domain analyses, `marketLinks` backlinks, each with 1 to 1,000 rows per order. Leave out what is not permitted. AI answers from Google are not available with a file. They need the account under **Providers**.
+- `keywords` allows metrics, search results and scheduled rankings. `domainSnapshot` allows domain analyses, `marketLinks` backlinks, each with 1 to 1,000 rows per order. Leave out what is not permitted. AI answers from Google are not available with a file. They need the account under **Providers**. Answers from the ChatGPT and Gemini apps are not available as long as a file is set up, not even with an account under **Providers** next to it.
 - From `validUntil` on, in UTC milliseconds, there are no new orders. Check the rates before you extend it and raise `priceVersion` when they change.
 
 After a change, run the `providers` command again and check `services.market` in the status output. Settle open orders first.
+
+## Answers from the apps
+
+With the AI answers switched on, the account under **Providers** also orders answers from the ChatGPT and Gemini apps for scheduled runs. Before every order Crawl Foundry reads the price list of the account for free. It must name 0.0012 US dollars per question in the standard queue and 0.0024 US dollars with priority. With another price or an unreadable list nothing is ordered. The questions wait for at most six hours and cost nothing. An agreement for the hosted service names this product as `visibility_app`.
 
 ## Your own gateway
 

@@ -33,6 +33,12 @@ const visibility = `
  WHERE v.provider<>'local' AND v.receipt->>'simulated' IS DISTINCT FROM 'true'
    AND (v.sent_at IS NOT NULL OR v.finished_at IS NULL OR v.charged_cents>0)`
 
+// One entry in the operator's meter pays for all app answers of a call.
+const visibilityCalls = `
+ SELECT jsonb_build_array('visibility-call',d.id,d.run_id,d.provider,d.account_hash,d.sent_at,d.maximum_usd,d.cost_usd,
+   d.meter_cents,u.kind,u.maximum_cents,u.cost_cents)
+ FROM jobs.visibility_dispatch d LEFT JOIN app.provider_usage u ON u.id=d.id`
+
 // The send can precede both the reply and the reference saved with it.
 function explorer(hasReference: boolean) {
   const ref = hasReference
@@ -89,6 +95,7 @@ export async function usageJournal(db: Client) {
     adjustments: boolean
     keywordAdjustments: boolean
     visibility: boolean
+    calls: boolean
     reference: boolean
     agents: boolean
     bank: boolean
@@ -98,6 +105,7 @@ export async function usageJournal(db: Client) {
    to_regclass('jobs.area_adjustment') IS NOT NULL AS adjustments,
    to_regclass('jobs.keyword_adjustment') IS NOT NULL AS "keywordAdjustments",
    to_regclass('data.visibility_exploration') IS NOT NULL AND to_regclass('app.provider_usage') IS NOT NULL AS visibility,
+   to_regclass('jobs.visibility_dispatch') IS NOT NULL AS calls,
    to_regprocedure('data.exploration_reference(uuid,text)') IS NOT NULL AS reference,
    to_regclass('billing.agent_receipt') IS NOT NULL AS agents,
    to_regclass('billing.bank_entry') IS NOT NULL AS bank,
@@ -109,6 +117,7 @@ export async function usageJournal(db: Client) {
     found.adjustments && adjustment,
     found.keywordAdjustments && keywordAdjustment,
     found.visibility && visibility,
+    found.calls && visibilityCalls,
     found.visibility && explorer(found.reference),
     found.agents && agents,
     found.bank && bank,

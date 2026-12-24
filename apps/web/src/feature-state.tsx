@@ -10,6 +10,8 @@ export function useSiteQuery<T>(
   key: readonly unknown[],
   load: (signal: AbortSignal) => Promise<T>,
   enabled = true,
+  // Data that the server still completes without a new revision of the website is read again.
+  unfinished?: (data: T) => boolean,
 ) {
   const { site, generation } = usePage()
   return useQuery({
@@ -31,6 +33,8 @@ export function useSiteQuery<T>(
       ])
         ? previous
         : undefined,
+    refetchInterval: ({ state }) =>
+      state.data !== undefined && unfinished?.(state.data) ? 5000 : false,
     gcTime: 0,
     retry: false,
   })

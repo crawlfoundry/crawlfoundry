@@ -1,7 +1,7 @@
 import './visibility-explorer-layout.css'
 import { Pages } from './documents.tsx'
 import { Comparison, copy, modelTitle } from './visibility-explorer-comparison.tsx'
-import { promptLimit } from '@crawlfoundry/contracts/visibility'
+import { isLive, promptLimit } from '@crawlfoundry/contracts/visibility'
 import { Fragment, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Dialog, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
@@ -11,7 +11,7 @@ import type {
   ExplorationQuote,
   VisibilityState,
   VisibilityOffer,
-  VisibilityProvider,
+  LiveVisibilityProvider,
 } from '@crawlfoundry/contracts/visibility'
 import { displayDate, usePage, useSessionPage } from './context.ts'
 import { available, language, loadLanguage, useLanguage } from './language.ts'
@@ -156,7 +156,8 @@ function Library({ text, choose }: { text: string; choose: (body: Prompt) => voi
   )
 }
 
-function defaultProviders(offers: readonly VisibilityOffer[]): VisibilityProvider[] {
+type LiveOffer = VisibilityOffer & { provider: LiveVisibilityProvider }
+function defaultProviders(offers: readonly LiveOffer[]): LiveVisibilityProvider[] {
   const real = offers.filter((o) => o.paid).map((o) => o.provider)
   if (real.length) return real
   return offers.slice(0, 1).map((o) => o.provider)
@@ -247,9 +248,9 @@ function Explorer({
     },
   })
 
-  const offers = statusQuery.data?.offers ?? []
+  const offers = (statusQuery.data?.offers ?? []).filter(isLive)
   const explorations = statusQuery.data?.explorations ?? []
-  const [selectedProviders, setSelectedProviders] = useState<VisibilityProvider[] | null>(null)
+  const [selectedProviders, setSelectedProviders] = useState<LiveVisibilityProvider[] | null>(null)
   const activeProviders = (selectedProviders ?? defaultProviders(offers)).filter((p) =>
     offers.some((o) => o.provider === p),
   )
@@ -274,7 +275,7 @@ function Explorer({
   }
   const busy = command.pending || command.retryable
 
-  function toggleProvider(provider: VisibilityProvider) {
+  function toggleProvider(provider: LiveVisibilityProvider) {
     const base = activeProviders
     const exists = base.includes(provider)
     const next = exists ? base.filter((p) => p !== provider) : [...base, provider]
@@ -315,7 +316,7 @@ function Explorer({
           brand: quote.brand,
           market: quote.market,
           language: quote.language,
-          providers: quote.lines.map((l) => l.provider),
+          providers: quote.lines.filter(isLive).map((l) => l.provider),
           profiles: quote.lines.map((l) => l.profile),
           maximumCents: quote.totalMaximumCents,
           priceVersion: quote.priceVersion,

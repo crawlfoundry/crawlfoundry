@@ -10,6 +10,7 @@ export const purchaseProducts = [
   'domainSnapshot',
   'marketLinks',
   'visibility',
+  'visibility_app',
   'agent',
 ] as const
 // Private operator protocol. Contract text, login and file paths stay local.

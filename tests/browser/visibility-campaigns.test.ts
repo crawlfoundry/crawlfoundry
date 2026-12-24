@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
+import { countAnswers } from '@crawlfoundry/core'
 import { Visibility } from '@crawlfoundry/contracts/visibility'
 import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
@@ -144,6 +145,7 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
     citations: [],
     sources: ['https://tulpen.example/'],
   })
+  await countAnswers(site.db, new AbortController().signal)
   const url = site.origin + '/#/ki/tracking?site=' + site.fixture.a
   await page.goto(url)
   await visible('Gamma')
@@ -151,7 +153,7 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
   await scope.selectOption({ label: 'Garten · DE · DE' })
   await visible('50 %')
   const report = page.locator('.vt-report')
-  await report.getByText('1 von 2 Antworten', { exact: true }).first().waitFor()
+  await report.getByText('2 von 4 Antworten', { exact: true }).first().waitFor()
   assert.equal(await report.locator('.vis-prompts').count(), 0)
   await report.getByRole('slider').first().focus()
   await page.keyboard.press('Home')
@@ -225,8 +227,13 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
   assert.equal(await details.getAttribute('aria-expanded'), 'false')
   await page.setViewportSize({ width: 1440, height: 940 })
   await page.goto(site.origin + '/#/uebersicht?tab=ki&site=' + site.fixture.a)
-  await visible('Wo gibt es Rosen?')
-  assert.equal(await page.locator('.vis-metric .figure').first().innerText(), '2')
+  // No visitor source yet: the shared empty state comes first, the measured part follows.
+  await visible('Kommen Besucher über KI?')
+  await visible('Nennen dich KI-Assistenten?')
+  await visible('Gamma')
+  // Every answer of the period counts, not only the newest one of each assistant.
+  assert.equal(await page.locator('.oa-figure .figure').first().innerText(), '3')
+  await visible('von 5 Antworten nennen dich')
   await screens('ai-site-overview')
   await p.context.clearCookies()
   await page.goto(site.origin)

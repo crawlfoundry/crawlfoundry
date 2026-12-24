@@ -109,6 +109,7 @@ const reasons = {
   edition_exists: 'autoReasonEditionExists',
   no_prompts: 'vsReasonNoPrompts',
   sale_closed: 'vsReasonSaleClosed',
+  account_changed: 'vsReasonAccountChanged',
   no_answers: 'vsReasonNoAnswers',
 } as const
 export function runReason(reason: string, t: Translate): string {

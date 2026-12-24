@@ -5,11 +5,14 @@ import { useSessionPage } from './context.ts'
 import { domainProfileApi } from './domain-profile-api.ts'
 import { LoadProblem } from './evidence.tsx'
 
+// Thrown by a list the server refuses to hand out as a file.
+export class ExportDenied extends Error {}
+
 type Prepare = (signal: AbortSignal) => Promise<ExportPlan>
 
 // Permissions are per action and never cached. The request belongs to this
 // selection and session only, including any pages read before the final check.
-export function useMarketExport(scope?: unknown) {
+export function useMarketExport(scope?: unknown, refusal?: string) {
   const { data, site, t, generation, feed, path, search } = useSessionPage()
   const controller = useRef<AbortController | null>(null)
   const [pending, setPending] = useState(false)
@@ -50,7 +53,7 @@ export function useMarketExport(scope?: unknown) {
     }
     perform()
       .catch((error: unknown) => {
-        if (active()) setFailure(error)
+        if (active()) setFailure(error instanceof ExportDenied ? 'denied' : error)
       })
       .finally(() => {
         if (controller.current === request) {
@@ -61,7 +64,7 @@ export function useMarketExport(scope?: unknown) {
   }
   const problem =
     failure === 'denied' ? (
-      <Notice alert tone="red" title={t('forbidden')} />
+      <Notice alert tone="red" title={refusal ?? t('forbidden')} />
     ) : failure ? (
       <LoadProblem error={failure} />
     ) : null

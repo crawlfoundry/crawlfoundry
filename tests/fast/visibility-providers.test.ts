@@ -449,6 +449,53 @@ await test('an organic result cannot supply an AI answer, brand or charge receip
   assert.deepEqual(charges, [0, 1, 1])
 })
 
+await test('an AI Mode answer that returns only our tag is read and billed', async () => {
+  const registry = createVisibilityRegistry({
+    transports: {
+      google_ai_mode: (req) =>
+        Promise.resolve(
+          req.url.endsWith('/appendix/user_data')
+            ? priceReply()
+            : JSON.stringify({
+                status_code: 20000,
+                tasks: [
+                  {
+                    id: 'task',
+                    data: z.tuple([z.object({ tag: z.uuid() })]).parse(JSON.parse(req.body!))[0],
+                    status_code: 20000,
+                    cost: 0.004,
+                    result: [
+                      {
+                        items: [
+                          {
+                            type: 'ai_overview',
+                            items: [{ type: 'ai_overview_element', text: 'Lexware hilft.' }],
+                          },
+                        ],
+                      },
+                    ],
+                  },
+                ],
+              }),
+        ),
+    },
+  })
+  registry.configure(
+    { dataforseo: { login: 'dfs@example.com', password: 'test-password', eurPerUsd: '1' } },
+    { reserve: () => Promise.resolve('ok'), settle: () => Promise.resolve(true) },
+  )
+  const answer = await registry.ask(
+    'google_ai_mode',
+    samplePrompt,
+    randomUUID(),
+    () => Promise.resolve(true),
+    scope,
+  )
+  assert.equal(answer.kind, 'completed')
+  assert.equal(answer.response, 'Lexware hilft.')
+  assert.equal(answer.actualUsd, '0.004')
+})
+
 await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace scope and reconciles via id_list', async () => {
   let listedCost = '0.0040'
   const dfsConfig: VisibilityConfig = {
@@ -596,6 +643,96 @@ await test('DataForSEO AI Overview / AI Mode unwraps redirects, binds workspace 
     ),
     'pending',
   )
+})
+
+await test('an AI Overview is asked and accepted only without the paid check of the results', async () => {
+  let echoed: Record<string, unknown> = {}
+  let sent: Record<string, unknown> | undefined
+  const tag = 'req-unchecked'
+  const task = () => ({
+    id: 'task_7',
+    status_code: 20000,
+    cost: 0.004,
+    data: { tag, ...echoed },
+    result: [
+      {
+        items: [
+          {
+            type: 'ai_overview',
+            text: 'Lexware ist für KMU geeignet.',
+            references: [{ url: 'https://lexware.de/kmu' }],
+          },
+        ],
+      },
+    ],
+  })
+  const config: VisibilityConfig = {
+    dataforseo: { login: 'dfs@example.com', password: 'dfs-secret-password', eurPerUsd: '0.92' },
+    transports: {
+      google_ai_overview: (req) => {
+        if (req.url.endsWith('/appendix/user_data')) return Promise.resolve(priceReply())
+        if (req.url.endsWith('/v3/serp/id_list'))
+          return Promise.resolve(
+            JSON.stringify({
+              status_code: 20000,
+              tasks: [
+                {
+                  status_code: 20000,
+                  result: [{ id: 'task_7', status: 20000, cost: '0.004', tag, metadata: { tag } }],
+                },
+              ],
+            }),
+          )
+        if (req.method === 'POST')
+          sent = z.tuple([z.looseObject({})]).parse(JSON.parse(req.body ?? '[]'))[0]
+        return Promise.resolve(JSON.stringify({ status_code: 20000, tasks: [task()] }))
+      },
+    },
+  }
+  const ask = () =>
+    createVisibilityRegistry(config).ask(
+      'google_ai_overview',
+      samplePrompt,
+      tag,
+      () => Promise.resolve(true),
+      scope,
+    )
+  const again = (stored?: Record<string, unknown>) =>
+    reconcileDataForSeoVisibility(
+      config.dataforseo!,
+      'google_ai_overview',
+      samplePrompt,
+      tag,
+      Date.now(),
+      () => Promise.resolve(true),
+      config.transports?.google_ai_overview,
+      stored,
+    )
+
+  // The reply does not name it: accepted, and the gap is noted.
+  const silent = await ask()
+  assert.equal(sent?.resolve_poisoned_results, false)
+  assert.equal(silent.kind, 'completed')
+  assert.deepEqual(silent.receipt.sent, { resolve_poisoned_results: false })
+  assert.deepEqual(silent.receipt.unconfirmed, ['resolve_poisoned_results'])
+
+  echoed = { resolve_poisoned_results: false }
+  const named = await ask()
+  assert.equal(named.kind, 'completed')
+  assert.equal('unconfirmed' in named.receipt, false)
+
+  // Another value is no proof of this order. The purchase stays open instead of being repeated.
+  echoed = { resolve_poisoned_results: true }
+  const other = await ask()
+  assert.equal(other.kind, 'failed')
+  assert.equal(other.confirmedUnbilled, false)
+  assert.deepEqual(other.receipt?.sent, { resolve_poisoned_results: false })
+  assert.equal(await again(other.receipt), 'pending')
+
+  // Orders from before the change named nothing, so nothing is compared.
+  const old = await again({ provider: 'google_ai_overview' })
+  assert.ok(old && old !== 'pending' && old.kind === 'completed')
+  assert.equal('sent' in old.receipt, false)
 })
 
 await test('Pre-billing 401/403 HTTP errors are confirmedUnbilled whereas 500/network timeouts stay ambiguous', async () => {

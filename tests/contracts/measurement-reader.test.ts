@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { Stored } from '@crawlfoundry/contracts/documents'
+import { CitationsPage, VisibilityPeriod } from '@crawlfoundry/contracts/visibility-citations'
 import {
   ContentSummary,
   SearchDays,
@@ -201,6 +202,12 @@ await test('measurement readers deliver bounded saved data to REST and both clie
       ])
         await expectProblem(await get(bad, api), 400)
       for (const other of [b, c]) await expectProblem(await get(search, api, other), 404)
+      for (const path of ['visibility-period?span=7', 'visibility-citations?span=7&view=domains']) {
+        await ok(await get(path, api))
+        await expectProblem(await get(path, narrow), 403)
+        await expectProblem(await get(path, api, b), 404)
+        await expectProblem(await get(path + '&owner=rival', api), 400)
+      }
       for (const path of [visitors, visibility, content])
         await expectProblem(await get(path, narrow), 403)
       assert.equal(evidence.questions, 1)
@@ -228,7 +235,8 @@ await test('measurement readers deliver bounded saved data to REST and both clie
         assert.ok(
           tools.every((tool) => tool.annotations?.readOnlyHint && !tool.annotations.openWorldHint),
         )
-        const names = ['search_days', 'visitor_days', 'visibility_summary', 'content_summary']
+        const evidence = ['visibility_summary', 'visibility_period', 'visibility_citations']
+        const names = ['search_days', 'visitor_days', ...evidence, 'content_summary']
         assert.deepEqual(
           tools
             .map((tool) => tool.name)
@@ -237,8 +245,11 @@ await test('measurement readers deliver bounded saved data to REST and both clie
           names.sort(),
         )
         assert.deepEqual(
-          (await restricted.listTools()).tools.map((m) => m.name).filter((name) => names.includes(name)),
-          ['visibility_summary'],
+          (await restricted.listTools()).tools
+            .map((m) => m.name)
+            .filter((name) => names.includes(name))
+            .sort(),
+          evidence.sort(),
         )
         assert.ok(!(await old.listTools()).tools.some((m) => names.includes(m.name)))
         await assert.rejects(old.callTool(call))
@@ -251,12 +262,20 @@ await test('measurement readers deliver bounded saved data to REST and both clie
         const result = await full.callTool(call)
         assert.deepEqual(result.structuredContent, days)
         assert.deepEqual(result.content, [{ type: 'text', text: JSON.stringify(days) }])
+        // These two name models and linked pages. Questions, answers and titles stay inside.
+        const counted = ['visibility_period', 'visibility_citations']
+        const quiet = (data: unknown) =>
+          assert.doesNotMatch(
+            JSON.stringify(data),
+            /private (title|prompt|answer|draft|intention)|fixture|not-public|rosen|fingerprint|token|actor|sealed/i,
+          )
         const read = async (name: string, span = 7, cursor?: string) => {
           const answer = await full.callTool({
             name,
             arguments: { workspaceId: a, span, ...(cursor && { cursor }) },
           })
-          clean(answer)
+          if (counted.includes(name)) quiet(answer)
+          else clean(answer)
           return answer.structuredContent
         }
         const first = VisitorDays.parse(await read('visitor_days', 480))
@@ -268,6 +287,12 @@ await test('measurement readers deliver bounded saved data to REST and both clie
         )
         await expectProblem(await get(visitors + '&cursor=' + first.nextCursor, api), 400)
         assert.equal(VisibilitySummary.parse(await read('visibility_summary')).answers, 3)
+        const period = VisibilityPeriod.parse(await read('visibility_period'))
+        // An agent never learns who the competitors are, and it reads that something is left out.
+        assert.deepEqual([period.excluded, period.share.reason], ['restricted_answers', 'module'])
+        assert.equal(period.share.brands.length, 1)
+        const pages = CitationsPage.parse(await read('visibility_citations'))
+        assert.deepEqual([pages.counts.rival, pages.offer], [0, []])
         assert.equal(ContentSummary.parse(await read('content_summary')).reviews, 1)
         await expectProblem(await get(search, mcp), 401)
         assert.deepEqual(await baseline(), initial)

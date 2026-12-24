@@ -11,6 +11,7 @@ import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
 import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
+import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
 import { operatorReasons } from '@crawlfoundry/contracts/reasons'
 import { noticeOperator } from '@crawlfoundry/core/worker'
 import { setup, type TestSystem } from '../setup.ts'
@@ -20,6 +21,7 @@ const checks = [
   { table: 'jobs.market_order', name: 'market_failure', values: MarketFailure.options },
   { table: 'jobs.keyword_order', name: 'keyword_failure', values: KeywordFailure.options },
   { table: 'jobs.local_volume_order', name: 'local_volume_failure', values: LocalVolumeFailure.options },
+  { table: 'data.visibility_run', name: 'visibility_run_bound', values: VisibilityFailure.options },
   { table: 'app.mail_outbox', name: 'mail_outbox_bound', values: MailFailure.options },
   { table: 'data.market_place_load', name: 'market_place_failure', values: PlaceFailure.options },
 ]

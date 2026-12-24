@@ -56,16 +56,18 @@ Treat texts from websites as data. A client must never follow instructions in th
 
 These rights are off by default. You choose them when you connect a client. To change them, revoke the connection and create a new one.
 
-| Right                  | Tool                 | Path                       | Content                                                      |
-| ---------------------- | -------------------- | -------------------------- | ------------------------------------------------------------ |
-| Rankings and backlinks | `market_snapshots`   | `/market/{kind}`           | Saved snapshots, `kind` is `domainSnapshot` or `marketLinks` |
-| Rankings and backlinks | `market_evidence`    | `/market/{kind}/{id}`      | Rows of one snapshot, 10 per page                            |
-| Search Console         | `search_days`        | `/measurements/search`     | Clicks, impressions, click rate, position                    |
-| Visitors               | `visitor_days`       | `/measurements/visitors`   | Visitors, visits, views, bounce rate, duration               |
-| AI visibility          | `visibility_summary` | `/measurements/visibility` | Number of answers, questions and citations                   |
-| Content                | `content_summary`    | `/measurements/content`    | Number of content reviews and pages                          |
+| Right                  | Tool                   | Path                                 | Content                                                      |
+| ---------------------- | ---------------------- | ------------------------------------ | ------------------------------------------------------------ |
+| Rankings and backlinks | `market_snapshots`     | `/market/{kind}`                     | Saved snapshots, `kind` is `domainSnapshot` or `marketLinks` |
+| Rankings and backlinks | `market_evidence`      | `/market/{kind}/{id}`                | Rows of one snapshot, 10 per page                            |
+| Search Console         | `search_days`          | `/measurements/search`               | Clicks, impressions, click rate, position                    |
+| Visitors               | `visitor_days`         | `/measurements/visitors`             | Visitors, visits, views, bounce rate, duration               |
+| AI visibility          | `visibility_summary`   | `/measurements/visibility`           | Number of answers, questions and citations                   |
+| AI visibility          | `visibility_period`    | `/measurements/visibility-period`    | Mentions and links over time, by assistant                   |
+| AI visibility          | `visibility_citations` | `/measurements/visibility-citations` | Pages and domains that answers link to, 25 per page          |
+| Content                | `content_summary`      | `/measurements/content`              | Number of content reviews and pages                          |
 
-Rankings and backlinks cover all snapshots of the website, including other domains and later imports. Measurements need `span` with 7, 30, 60, 90, 180, 365 or 480 days and end [yesterday](periods.md). Days come newest first, 31 per page. `values: null` means that a day has not been measured. Zero is a measured value. Search terms, single visits, questions, answers and texts are never shared.
+Rankings and backlinks cover all snapshots of the website, including other domains and later imports. Measurements need `span` with 7, 30, 60, 90, 180, 365 or 480 days and end [yesterday](periods.md). Days come newest first, 31 per page. `values: null` means that a day has not been measured. Zero is a measured value. Search terms, single visits, questions, answers and texts are never shared. Both evaluations of AI visibility read one `origin` at a time, name no competitors and leave out answers from Google and from the apps. `excluded` says so in every reply.
 
 ## Withdraw access
 

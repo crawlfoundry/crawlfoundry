@@ -3,7 +3,7 @@ import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { setTimeout as delay } from 'node:timers/promises'
 import { Client } from 'pg'
-import { ConnectResult, DailyState, SourceState } from '@crawlfoundry/contracts/sources'
+import { ConnectResult, DailyState, PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
 import { OAuthStart } from '@crawlfoundry/contracts/google'
 import { daily, openDatabase } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
@@ -12,6 +12,7 @@ import { ok, featureClient } from '../features.ts'
 import { analyticsFixture } from '../tracking.ts'
 import { googleFixture } from '../google.ts'
 import { expectProblem } from '../client.ts'
+import { ProviderResponse } from '../../packages/core/src/providers/provider-http.ts'
 
 async function scheduled(handles: AsyncDisposableStack, site: Local) {
   const pg = new Client({ connectionString: site.urls.migrate })
@@ -59,6 +60,14 @@ await test('daily tracking requires explicit consent and is deliverable without 
   const apply = (version: string | null, action = 'enable') => ({ ...read, action, version })
   const schedule = async (body: unknown = read) =>
     DailyState.parse(await ok(await owner.call(path, body)))
+  const period = async () =>
+    (
+      await pg.query<{ key: string; fetched: string | null; failure: string | null }>(
+        `SELECT p.binding AS key,p.fetched_at AS fetched,p.failure FROM data.dashboard_period p
+         WHERE p.source=$1 AND p.span=30 AND p.selection='{}'::jsonb AND p.lease IS NULL`,
+        [id],
+      )
+    ).rows[0]
   const off = await schedule()
   assert.equal(off.mode, 'off')
   assert.equal(off.version, null)
@@ -156,20 +165,54 @@ await test('daily tracking requires explicit consent and is deliverable without 
       const status = SourceState.parse(await ok(await owner.call('sources/monitoring')))
       assert.ok(status.source?.fetchedAt && status.source.fetchedAt > fetchedAt)
       assert.equal(status.source.fetchedAt, saved.finishedAt)
-      assert.equal(calls.slice(afterConnect).filter((s) => s === 'auth/login').length, 1)
+      // The last 30 days follow the report, so members who may not load a period see them too.
+      await until(async () => !!(await period())?.fetched)
+      assert.equal(calls.slice(afterConnect).filter((s) => s === 'auth/login').length, 2)
+      const { key } = (await period())!
+      const reader = await featureClient(site, 'reader')
+      const request = { feature: 'monitoring', key, span: 30, refresh: false }
+      const seen = PeriodResult.parse(await ok(await reader.call('sources/period', request)))
+      assert.ok(seen.series?.kind === 'traffic' && 'ai' in seen.series)
+      assert.deepEqual([seen.issue, seen.stale], [null, false])
       await daily.dispatch(worker)
       assert.deepEqual(await schedule(), saved)
     },
   )
+  const earlier = () =>
+    pg.query(
+      'UPDATE data.daily_report SET scheduled_at=scheduled_at-$1, started_at=started_at-$1, finished_at=finished_at-$1',
+      [day],
+    )
+  await suite.test('a failed period keeps the report and the days stored before', async () => {
+    await earlier()
+    // The report holds the lease of the daily fetch, the period comes after it.
+    state.hold = async () => {
+      const { rowCount } = await pg.query(
+        'SELECT FROM data.daily_report WHERE source=$1 AND lease IS NULL',
+        [id],
+      )
+      if (rowCount) throw new ProviderResponse(503)
+    }
+    try {
+      await due(id)
+      await until(async () => !!(await period())?.failure)
+    } finally {
+      delete state.hold
+    }
+    assert.ok((await period())?.fetched)
+    const saved = await schedule()
+    assert.ok(saved.finishedAt && saved.finishedAt > Date.now() - 60_000)
+    assert.equal(saved.failure, null)
+    const current = SourceState.parse(await ok(await owner.call('sources/monitoring')))
+    assert.equal(current.source?.failure, null)
+    assert.equal(current.source?.fetchedAt, saved.finishedAt)
+  })
   await suite.test(
     'pausing a claimed report stops its remaining calls and preserves its last good measurements',
     async () => {
       const before = SourceState.parse(await ok(await owner.call('sources/monitoring')))
       const enabled = await schedule()
-      await pg.query(
-        'UPDATE data.daily_report SET scheduled_at=scheduled_at-$1, started_at=started_at-$1, finished_at=finished_at-$1',
-        [day],
-      )
+      await earlier()
       const gate = Promise.withResolvers<void>()
       let entered = false
       state.hold = () => {

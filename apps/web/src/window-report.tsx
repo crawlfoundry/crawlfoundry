@@ -247,6 +247,23 @@ export function useWindowReport(
   }
 }
 
+// The stored periods of a source, while its last report still belongs to the same account.
+export function sourcePeriods(
+  indicator: { history?: SavedPeriods | undefined; fetchedAt?: number | null | undefined } | undefined,
+  source: Connection | null | undefined,
+  canRefresh: boolean,
+): SavedPeriods | undefined {
+  const history = indicator?.history
+  return history &&
+    source &&
+    !history.previousAccount &&
+    !source.restored &&
+    !previousAccount(source) &&
+    source.fetchedAt === indicator.fetchedAt
+    ? { ...history, canRefresh: canRefresh && history.canRefresh }
+    : undefined
+}
+
 export function useSourceWindow(
   feature: SourceFeature,
   source: Connection | null | undefined,
@@ -258,16 +275,7 @@ export function useSourceWindow(
   // A page that loads its periods itself also replaces a source report of an older day.
   useSourceRenewal(page, auto ? [site] : [])
   const indicator = feature === 'googleSearch' ? site.indicators?.search : site.indicators?.traffic
-  const history = indicator?.history
-  const periods =
-    history &&
-    source &&
-    !history.previousAccount &&
-    !source.restored &&
-    !previousAccount(source) &&
-    source.fetchedAt === indicator.fetchedAt
-      ? { ...history, canRefresh: canRefresh && history.canRefresh }
-      : undefined
+  const periods = sourcePeriods(indicator, source, canRefresh)
   const window = useWindowReport(
     feature,
     source?.snapshot ?? undefined,

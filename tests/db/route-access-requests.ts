@@ -660,6 +660,14 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST site/documents/visibility-runs': { body: { action: 'status', prompt: x.promptId } },
     'POST site/documents/visibility-schedule': { body: {} },
     'POST site/documents/visibility': { body: { page: 1 } },
+    'POST site/documents/visibility-summary': { body: { period } },
+    'POST site/documents/visibility-citations': { body: { period } },
+    'POST site/documents/visibility-citation': {
+      body: { period, view: 'domains', item: 'garten.example' },
+    },
+    'POST site/documents/visibility-citation-export': { body: { period } },
+    'POST site/documents/visibility-answer-export': { body: { page: 1 } },
+    'POST site/documents/visibility-rivals': { body: { domains: [rival] } },
     'POST site/documents/market-offers': { body: selection },
     'POST site/documents/quote-market': { body: { selection, refresh: true } },
     'POST site/documents/market-series': { body: { page: 1 } },
@@ -720,6 +728,8 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'GET site/measurements/search': { query: '?span=30' },
     'GET site/measurements/visitors': { query: '?span=30' },
     'GET site/measurements/visibility': { query: '?span=30' },
+    'GET site/measurements/visibility-period': { query: '?span=30' },
+    'GET site/measurements/visibility-citations': { query: '?span=30' },
     'GET site/measurements/content': { query: '?span=30' },
     // Sources
     'POST site/sources/public-https/start': {

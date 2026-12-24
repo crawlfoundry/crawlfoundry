@@ -2,7 +2,7 @@ import { directPayer } from './visibility-payer.ts'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { AutomationSchedule } from '@crawlfoundry/contracts/automation'
-import { visibilityRunCents } from '@crawlfoundry/contracts/visibility'
+import { isAppProvider, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
 import type { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { Button, Check, Dialog, Field, Segments, Select } from '@crawlfoundry/ui'
 import { formatDay } from './analytics-labels.ts'
@@ -11,7 +11,13 @@ import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { euro } from './order-money.tsx'
 import { providerName } from './visibility-run-lines.tsx'
-import { amountText, price, startDraft, type Draft } from './visibility-schedule-plan.ts'
+import {
+  amountText,
+  missingProviders,
+  price,
+  startDraft,
+  type Draft,
+} from './visibility-schedule-plan.ts'
 import './visibility-schedule.css'
 
 type Form = {
@@ -84,31 +90,69 @@ function Questions({ page, draft, change }: Form) {
   )
 }
 
+// Where an answer comes from decides what it is worth.
+type Provider = VisibilitySchedulePage['offers'][number]['provider']
+const isGoogle = (p: Provider) => p === 'google_ai_overview' || p === 'google_ai_mode'
+const origins = [
+  { title: 'vsApps', note: 'vsAppsNote', has: isAppProvider },
+  { title: 'vsOriginGoogle', note: 'vsGoogleNote', has: isGoogle },
+  {
+    title: 'vsModels',
+    note: 'vsModelsNote',
+    has: (p: Provider) => !isAppProvider(p) && !isGoogle(p),
+  },
+] as const
+
 function Providers({ page, draft, change }: Form) {
   const { t, locale } = usePage()
   const { questions } = price(draft, page)
+  const { paused } = missingProviders(page)
   return (
     <section>
       <h3>{t('vsProviders')}</h3>
-      <div role="group" aria-label={t('vsProviders')}>
-        {page.offers.map((offer) => {
-          const checked = draft.providers.includes(offer.provider)
-          const { estimated, whole } = visibilityRunCents([offer], questions)
-          return (
-            <div key={offer.provider} className="vs-row">
-              <Check
-                label={providerName(offer.provider)}
-                note={offer.model}
-                checked={checked}
-                change={() => change({ providers: toggled(draft.providers, offer.provider) })}
-              />
-              <span className={checked ? 'vs-number' : 'vs-number sub'}>
-                {whole ? t('vsAbout', { amount: euro(estimated, locale) }) : t('vsFree')}
-              </span>
-            </div>
-          )
-        })}
-      </div>
+      {origins.map(({ title, note, has }) => {
+        const offers = page.offers.filter((offer) => has(offer.provider))
+        const unpriced = paused.filter(has)
+        if (!offers.length && !unpriced.length) return null
+        return (
+          <div key={title} className="vs-origin" role="group" aria-label={t(title)}>
+            <p>
+              <strong>{t(title)}</strong> <span className="sub">{t(note)}</span>
+            </p>
+            {offers.map((offer) => {
+              const app = isAppProvider(offer.provider)
+              const locked = page.locked.some((p) => p === offer.provider)
+              const checked = draft.providers.includes(offer.provider)
+              const { estimated, whole } = visibilityRunCents([offer], questions)
+              return (
+                <div key={offer.provider} className="vs-row">
+                  <Check
+                    label={providerName(offer.provider)}
+                    note={locked ? t('vsAppLocked') : app ? t('vsAppWait') : offer.model}
+                    checked={checked}
+                    disabled={locked}
+                    change={() => change({ providers: toggled(draft.providers, offer.provider) })}
+                  />
+                  <span className={checked ? 'vs-number' : 'vs-number sub'}>
+                    {whole ? t('vsAbout', { amount: euro(estimated, locale) }) : t('vsFree')}
+                  </span>
+                </div>
+              )
+            })}
+            {unpriced.map((provider) => (
+              <div key={provider} className="vs-row">
+                <Check
+                  label={providerName(provider)}
+                  note={t('vsPriceMissing')}
+                  checked={draft.providers.includes(provider)}
+                  change={() => change({ providers: toggled(draft.providers, provider) })}
+                />
+                <span className="vs-number sub">–</span>
+              </div>
+            ))}
+          </div>
+        )
+      })}
     </section>
   )
 }
@@ -206,6 +250,7 @@ function Amount({
 function Receipt({ page, draft, change }: Form) {
   const { t, locale } = usePage()
   const p = price(draft, page)
+  const apps = p.lines.some((line) => isAppProvider(line.provider))
   function hint() {
     if (p.problem)
       return (
@@ -213,7 +258,8 @@ function Receipt({ page, draft, change }: Form) {
           {t(p.problem.label, { amount: euro(p.problem.cents ?? 0, locale) })}
         </p>
       )
-    if (!draft.all || !draft.addNew) return <p className="sub">{t('vsOnlyDelivered')}</p>
+    // The apps have their own sentence below, because they are charged without a text too.
+    if (!draft.all || !draft.addNew) return apps ? null : <p className="sub">{t('vsOnlyDelivered')}</p>
     return <p className="sub">{p.room ? t('vsRoom', { count: p.room }) : t('vsNoRoom')}</p>
   }
   return (
@@ -258,6 +304,7 @@ function Receipt({ page, draft, change }: Form) {
         <p className="vs-warn">{t('vsMonthReach', { count: p.covered, total: p.runs })}</p>
       )}
       {hint()}
+      {apps && <p className="sub">{t('vsAppsPaid')}</p>}
     </div>
   )
 }

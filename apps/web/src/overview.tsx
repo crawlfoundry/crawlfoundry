@@ -17,7 +17,7 @@ import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { useSourceWindow } from './window-report.tsx'
 import { MonitorReport } from './monitor-report.tsx'
-import { VisibilityList } from './visibility.tsx'
+import { OverviewAi } from './overview-ai.tsx'
 import { useSource, useOverviewData } from './overview-sources.ts'
 import { OverviewCards } from './overview-cards.tsx'
 import { useOwnProfile } from './overview-profile.tsx'
@@ -38,10 +38,10 @@ import { BehaviorPanel } from './behavior.tsx'
 import { SpanPicker } from './period-header.tsx'
 import { showsOverviewPeriod } from './period.ts'
 
-// The period of all three tabs. A longer one shows what is stored and loads the rest.
-function OverviewPeriod() {
+// The period of all tabs. A longer one shows what is stored and loads the rest.
+function OverviewPeriod({ shown }: { shown?: boolean | undefined }) {
   const { t, search, site, go, path } = usePage()
-  if (!showsOverviewPeriod({ search, site })) return null
+  if (!(shown ?? showsOverviewPeriod({ search, site }))) return null
   return (
     <SpanPicker
       t={t}
@@ -54,13 +54,22 @@ function OverviewPeriod() {
 }
 
 type OverviewTabs = HeaderTabs<Tab>
-function Header({ actions, tabs }: { actions?: ReactNode; tabs: OverviewTabs }) {
+function Header({
+  actions,
+  tabs,
+  period,
+}: {
+  actions?: ReactNode
+  tabs: OverviewTabs
+  // Set by a tab that knows itself whether there is something to choose a period for.
+  period?: boolean
+}) {
   const { t, go } = usePage()
   return (
     <PageHeader
       title={t('overview')}
       tabs={tabs}
-      context={<OverviewPeriod />}
+      context={<OverviewPeriod shown={period} />}
       actions={
         <>
           <Button
@@ -313,14 +322,14 @@ export function Overview() {
       />
     )
   }
+  if (selected === 'ki' && visibility)
+    return (
+      <OverviewAi key={site.accessRevision} head={(period) => <Header tabs={tabs} period={period} />} />
+    )
   return (
     <div className="stack">
       <Header tabs={tabs} />
-      {selected === 'ki' && visibility ? (
-        <VisibilityList overview />
-      ) : (
-        <Notice title={t('notAvailable')} />
-      )}
+      <Notice title={t('notAvailable')} />
     </div>
   )
 }

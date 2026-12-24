@@ -144,13 +144,13 @@ export function validNative(config: MarketSupplier) {
   })
 }
 
+// The account from the settings of an installation, the same for all its websites.
+export const installationAccount = (grantId: string, login: string | undefined) =>
+  digest(JSON.stringify(['dataforseo/installation/v1', grantId, login]))
 export function accountScope(config: MarketSupplier) {
   // The hosted account is known by the scope its written agreement names.
   if (config.wallet) return config.wallet.scope
-  if (config.account)
-    return digest(
-      JSON.stringify(['dataforseo/installation/v1', config.account, config.dataforseo?.login]),
-    )
+  if (config.account) return installationAccount(config.account, config.dataforseo?.login)
   const { organizationId, workspaceId, customerId, grantId } = config
   return digest(
     JSON.stringify([

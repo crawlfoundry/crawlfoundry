@@ -9,8 +9,10 @@ import { decimal, units } from '../amount.ts'
 import { free, invoiceJson, taskId } from './dataforseo-protocol.ts'
 import { reportKind } from '@crawlfoundry/contracts/market-reports'
 import { isLinkLogin, relayAccount, type Order } from '../connect-relay/account.ts'
+import type { AppProvider } from '@crawlfoundry/contracts/visibility'
 import {
   apiRoot,
+  appProducts,
   discoveryProducts,
   mapsResultRoot,
   products,
@@ -80,6 +82,30 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string): Refusal | nu
       return 'rates'
   }
   return short()
+}
+
+// Both queues of an app must cost what the catalogue says, and fetching must be free. An entry in
+// any other form is no confirmation.
+const appRates = z.object({
+  llm_scraper: z.object({
+    task_post: rateList.extend({ priority_high: rateList.shape.priority_normal }),
+    task_get: z.object({ advanced: rateList }).optional(),
+  }),
+})
+function coversApp(raw: string, provider: AppProvider, maximumUsd: string): Refusal | null {
+  const { money, price } = reply.parse(invoiceJson(raw)).tasks[0].result[0]
+  const { engine, standard, priority } = appProducts[provider]
+  const api = z.record(z.string(), z.unknown()).parse(price.ai_optimization)
+  const { task_post: post, task_get: get } = appRates.parse(api[engine]).llm_scraper
+  const only = (rates: z.infer<typeof rateList>['priority_normal'], usd: string) =>
+    rates.length === 1 && rates[0]?.cost_type === 'per_request' && units(rates[0].cost) === units(usd)
+  if (
+    !only(post.priority_normal, standard) ||
+    !only(post.priority_high, priority) ||
+    (get && !only(get.advanced.priority_normal, '0'))
+  )
+    return 'rates'
+  return units(money.balance) < units(maximumUsd) ? 'balance' : null
 }
 
 // Status codes of the supplier, at the top or on the task. 20000 is success.
@@ -278,6 +304,36 @@ export function connectMetricsAccount(settings: Credentials, override?: Transpor
   }
 }
 
+// Orders and fetches answers from the apps. Up to 100 questions leave in one request, which gets a
+// minute. Nothing else can be bought with it.
+export function appAnswerAccount(settings: Credentials, override?: Transport) {
+  const { preflight, connect } = authorizedAccount(settings, () => false, override)
+  return {
+    covers: (provider: AppProvider, maximumUsd: string, authorize: Authorize) =>
+      preflight((raw) => coversApp(raw, provider, maximumUsd), authorize),
+    submit: (provider: AppProvider, body: string) =>
+      connect(
+        () => Promise.resolve(true),
+        60000,
+      )({
+        method: 'POST',
+        url: apiRoot + appProducts[provider].path + '/task_post',
+        headers: { 'content-type': 'application/json' },
+        body,
+      }),
+    read: (provider: AppProvider, id: string, authorize: Authorize) =>
+      connect(authorize)({
+        method: 'GET',
+        url: apiRoot + appProducts[provider].path + '/task_get/advanced/' + taskId.parse(id),
+      }),
+    finished: (provider: AppProvider, authorize: Authorize) =>
+      connect(authorize)({
+        method: 'GET',
+        url: apiRoot + appProducts[provider].path + '/tasks_ready',
+      }),
+  }
+}
+
 function authorizedAccount(
   settings: Credentials,
   entitled: (kind: ProductKey) => boolean,
@@ -298,6 +354,44 @@ function authorizedAccount(
   const connect = (authorize: Authorize, timeout?: number): Transport => {
     const send = transportFor(authorize, timeout)(override)
     return (req) => send({ ...req, headers: { ...req.headers, authorization } })
+  }
+  async function preflight(
+    covered: (raw: string) => Refusal | null,
+    canPreview: Authorize,
+  ): Promise<Refusal | null> {
+    // A check without an answer, such as a rate limit during a burst of parts,
+    // waits and asks again. An ambiguous tariff or a short balance ends the order.
+    let refusal: Refusal | null = 'busy'
+    limited = false
+    askedAt = undefined
+    for (let attempt = 0; attempt <= accountPace.retries.length; attempt++) {
+      if (attempt > 0) await accountPace.sleep(accountPace.retries[attempt - 1] ?? 0)
+      if (!override) await slot(pace)
+      let raw: string
+      try {
+        // Kept over tries that failed, so a supplier that never answers shows as silent.
+        askedAt ??= Date.now()
+        raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
+      } catch (error) {
+        // Without the permission to look, such as after the day changed, stop.
+        if (!(await canPreview())) return 'busy'
+        limited = error instanceof ProviderError && error.issue === 'quota'
+        if (limited) askedAt = undefined
+        continue
+      }
+      askedAt = undefined
+      try {
+        const status = statusOf(raw)
+        limited = status === 'limited'
+        if (status === 'throttled' || status === 'limited') continue
+        if (status !== 'ok') return status
+        refusal = covered(raw)
+      } catch {
+        refusal = 'rates'
+      }
+      break
+    }
+    return refusal
   }
   async function prepare(
     kind: ProductKey,
@@ -327,39 +421,12 @@ function authorizedAccount(
       }
     }
     checked = undefined
-    // A check without an answer, such as a rate limit during a burst of parts,
-    // waits and asks again. An ambiguous tariff or a short balance ends the order.
-    let refusal: Refusal | null = 'busy'
-    limited = false
-    askedAt = undefined
-    for (let attempt = 0; attempt <= accountPace.retries.length; attempt++) {
-      if (attempt > 0) await accountPace.sleep(accountPace.retries[attempt - 1] ?? 0)
-      if (!override) await slot(pace)
-      let raw: string
-      try {
-        // Kept over tries that failed, so a supplier that never answers shows as silent.
-        askedAt ??= Date.now()
-        raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
-      } catch (error) {
-        // Without the permission to look, such as after the day changed, stop.
-        if (!(await canPreview())) return 'busy'
-        limited = error instanceof ProviderError && error.issue === 'quota'
-        if (limited) askedAt = undefined
-        continue
-      }
-      askedAt = undefined
-      try {
-        const status = statusOf(raw)
-        limited = status === 'limited'
-        if (status === 'throttled' || status === 'limited') continue
-        if (status !== 'ok') return status
-        refusal = covers(raw, kind, maximumUsd)
-        if (!refusal && checkValid) checked = { raw, at: Date.now(), approved: units(maximumUsd) }
-      } catch {
-        refusal = 'rates'
-      }
-      break
-    }
+    // Only this order is remembered. Answers from the apps check the account every time.
+    const refusal = await preflight((raw) => {
+      const refused = covers(raw, kind, maximumUsd)
+      if (!refused && checkValid) checked = { raw, at: Date.now(), approved: units(maximumUsd) }
+      return refused
+    }, canPreview)
     if (refusal) return refusal
     return purchase()
   }
@@ -380,6 +447,8 @@ function authorizedAccount(
     }
   }
   const account = {
+    preflight,
+    connect,
     prepare,
     review,
     limited: () => limited,

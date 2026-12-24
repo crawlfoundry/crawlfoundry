@@ -61,6 +61,11 @@ export {
   storeDocument,
   deleteDocument,
 } from './documents.ts'
+export { countAnswers } from './visibility-evidence.ts'
+export { readVisibilitySummary } from './visibility-summary.ts'
+export { exportCitations, readCitationQuestions, readCitations } from './visibility-citations.ts'
+export { readAnswerExport } from './visibility-export.ts'
+export { adoptRivals } from './visibility-rivals.ts'
 export { visibilityService, type VisibilityService } from './visibility-runs.ts'
 export type { InstallationVisibility, VisibilityMeter } from './providers/visibility-providers.ts'
 export { getAuditInsights } from './audit-insights.ts'
@@ -70,7 +75,14 @@ export { getAuditCrawlLog } from './audit-crawl-log.ts'
 export * as auditPerformance from './audit-performance.ts'
 export { websiteContext, auditUrls, urlEvidence, auditFindings, compareAudits } from './reader.ts'
 export { marketCatalogue, marketEvidence } from './market-reader.ts'
-export { searchDays, visitorDays, visibilitySummary, contentSummary } from './measurement-reader.ts'
+export {
+  searchDays,
+  visitorDays,
+  visibilityCitationsPage,
+  visibilityPeriod,
+  visibilitySummary,
+  contentSummary,
+} from './measurement-reader.ts'
 export {
   getConnections,
   removeConnection,

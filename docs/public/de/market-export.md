@@ -20,6 +20,8 @@ Im Eigenbetrieb darf eine angemeldete Person Daten exportieren, die über das ei
 
 Wer Daten sieht, kann sie auch aus dem Browser kopieren. Eine zurückgezogene Freigabe holt Kopien nicht zurück. Begrenze deshalb Mitgliedschaften und geteilte Berichte.
 
+Antworten aus den Apps von ChatGPT und Gemini sind ebenfalls gekaufte Daten und folgen denselben Regeln.
+
 ## Eine Freigabe als Betreiber hinterlegen
 
 Prüfe zuerst, ob die schriftliche Vereinbarung mit dem Anbieter die Nutzung abdeckt. Der Befehl speichert nur einen Fingerabdruck der Datei. Die Vereinbarung beurteilen kann er nicht.

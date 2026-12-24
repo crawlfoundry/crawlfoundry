@@ -166,7 +166,7 @@ export function storeDocument(
   })
 }
 
-async function store(
+export async function store(
   tx: Tx,
   s: Scope,
   draft: SaveDocument,
@@ -228,7 +228,7 @@ export function visibility(
     if (query.prompt && !questions.length) return undefined
     const byId = new Map(questions.map((q) => [q.id, q.body]))
     let availableBytes = 512 * 1024
-    const observations = answers.map(({ id, body, localRun }) => {
+    const observations = answers.map(({ id, body, localRun, source }) => {
       if (body.kind !== 'answer') throw new Fault('internal_error')
       const { prompt, model, observedAt } = body
       const question = byId.get(prompt)
@@ -237,6 +237,7 @@ export function visibility(
       const counts = evidence(body, question.brand, s.domain, links)
       const observations = {
         id,
+        origin: source,
         ...(localRun && { localRun }),
         prompt,
         model,

@@ -73,6 +73,8 @@ const areas: [address: string, heading: string | RegExp][] = [
   [ws + '/ai/prompts', 'Prompts'],
   [ws + '/ai/explorer', 'Prompt Explorer'],
   [ws + '/ai/checker', 'KI-Checker'],
+  [ws + '/ai/citations', 'KI-Zitate'],
+  [ws + '/ai/citations/domains', 'KI-Zitate'],
   [ws + '/ai/tracking', 'KI-Sichtbarkeit'],
   [ws + '/settings', settings],
 ]

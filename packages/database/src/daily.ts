@@ -11,7 +11,8 @@ import {
   SourceFeature,
   type SourceFailure,
 } from '@crawlfoundry/contracts/sources'
-import type { ReportData } from '@crawlfoundry/contracts/monitoring'
+import { Day } from '@crawlfoundry/contracts/analytics'
+import type { DashboardSpan, PeriodSeries, ReportData } from '@crawlfoundry/contracts/monitoring'
 import { identifier, type Database, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { dailyQueue } from './queue.ts'
@@ -99,6 +100,39 @@ export function finish(db: Database, ticket: Ticket, outcome: ReportData | Sourc
   return db.entry(async (tx) => {
     const r = await tx.execute(sql`SELECT data.finish_daily(${key(ticket)},
    ${typeof outcome === 'string' ? null : JSON.stringify(outcome)}::jsonb,${typeof outcome === 'string' ? outcome : null}) AS ok`)
+    return r.rows[0]?.ok === true
+  })
+}
+
+// After its report a visitor source also stores one period, for members who may not load any.
+const PeriodLease = z.strictObject({ lease: z.uuid(), through: Day, measuredAt: z.int().positive() })
+export async function takePeriod(db: Database, ticket: Ticket, span: DashboardSpan) {
+  if (!files.includes('daily_periods.sql')) return null
+  return db.entry(async (tx) => {
+    const r = await tx.execute(
+      sql`SELECT data.take_daily_period(${ticket.id},${ticket.version},${span}) AS value`,
+    )
+    return PeriodLease.nullable().parse(r.rows[0]?.value)
+  })
+}
+export function periodActive(db: Database, ticket: Ticket, lease: string) {
+  return db.entry(async (tx) => {
+    const r = await tx.execute(
+      sql`SELECT data.continue_daily_period(${ticket.id},${ticket.version},${lease}) AS ok`,
+    )
+    return r.rows[0]?.ok === true
+  })
+}
+export function finishPeriod(
+  db: Database,
+  ticket: Ticket,
+  lease: string,
+  received: PeriodSeries | SourceFailure,
+) {
+  return db.entry(async (tx) => {
+    const r =
+      await tx.execute(sql`SELECT data.finish_daily_period(${ticket.id},${ticket.version},${lease},
+   ${typeof received === 'string' ? null : JSON.stringify(received)}::jsonb,${typeof received === 'string' ? received : null}) AS ok`)
     return r.rows[0]?.ok === true
   })
 }

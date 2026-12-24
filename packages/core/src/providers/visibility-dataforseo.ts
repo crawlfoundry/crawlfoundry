@@ -63,7 +63,7 @@ const TaskSchema = z.object({
   status_code: z.int(),
   status_message: z.string().optional(),
   cost: z.union([z.number(), z.string()]).optional(),
-  data: z.object({ tag: z.string() }),
+  data: z.object({ tag: z.string(), resolve_poisoned_results: z.unknown().optional() }),
   result: z
     .array(
       z.object({
@@ -344,12 +344,29 @@ function readSerpItems(task: z.infer<typeof TaskSchema>) {
   return { joined: textChunks.join('\n\n').trim(), rawCitations, rawSources, rawQueries }
 }
 
+// The supplier charges extra for checking results of others for manipulation, and does so unless told
+// otherwise. The offered price is without it. What was asked for stays with the answer, so that a later
+// look at the receipt compares with the order and not with today's rule.
+const unchecked = { resolve_poisoned_results: false } as const
+const ordered = (kind: 'google_ai_overview' | 'google_ai_mode') =>
+  kind === 'google_ai_overview' && { sent: unchecked }
+export type SentOptions = Record<string, unknown> | null | undefined
+const sentUnchecked = (receipt: SentOptions) =>
+  z.object({ sent: z.object({ resolve_poisoned_results: z.literal(false) }) }).safeParse(receipt).success
+
+// Missing is accepted and noted. Another value belongs to another order.
+function matchesOrder(task: z.infer<typeof TaskSchema>, sent: SentOptions) {
+  const named = task.data.resolve_poisoned_results
+  return !sentUnchecked(sent) || named === undefined || named === false
+}
+
 function parseSerpTask(
   kind: 'google_ai_overview' | 'google_ai_mode',
   model: string,
   task: z.infer<typeof TaskSchema>,
   prompt: Prompt,
   requestId: string,
+  sent: SentOptions,
   live?: unknown,
 ): ProviderOutcome {
   const actualUsd = [20100, 40601, 40602].includes(task.status_code) ? null : usdText(task.cost)
@@ -362,6 +379,12 @@ function parseSerpTask(
     supplier: providerReceipt('dataforseo', task.id, actualUsd),
     statusCode: task.status_code,
     costUsd: actualUsd,
+    ...(sentUnchecked(sent) && {
+      ...sent,
+      ...(task.data.resolve_poisoned_results === undefined && {
+        unconfirmed: Object.keys(unchecked),
+      }),
+    }),
   }
   if (task.status_code !== 20000) {
     const prebill = task.status_code >= 40000 && task.status_code < 50000 && task.status_code !== 40102
@@ -465,6 +488,7 @@ export async function askDataForSeoVisibility(
             language_code: prompt.language,
             depth: 10,
             load_async_ai_overview: true,
+            ...unchecked,
             tag: requestId,
           },
         ]
@@ -485,7 +509,8 @@ export async function askDataForSeoVisibility(
     send,
     timeoutMs: 60_000,
   })
-  if (!res.ok) return { kind: 'failed', ...res }
+  const sent = ordered(kind) || undefined
+  if (!res.ok) return { kind: 'failed', ...res, ...(sent && { receipt: { ...res.receipt, ...sent } }) }
 
   const parsed = ApiResponse.safeParse(res.json)
   const task = parsed.success ? parsed.data.tasks?.[0] : undefined
@@ -494,16 +519,17 @@ export async function askDataForSeoVisibility(
     parsed.data.status_code !== 20000 ||
     !task ||
     task.data.tag !== requestId ||
-    !consistentCharge(parsed.data, task)
+    !consistentCharge(parsed.data, task) ||
+    !matchesOrder(task, sent)
   ) {
     return {
       kind: 'failed',
       issue: 'unavailable',
       confirmedUnbilled: false,
-      receipt: { provider: kind, requestId },
+      receipt: { provider: kind, requestId, ...sent },
     }
   }
-  return parseSerpTask(kind, model, task, prompt, requestId, res.json)
+  return parseSerpTask(kind, model, task, prompt, requestId, sent, res.json)
 }
 
 function lookupStandardTask(json: unknown, requestId: string) {
@@ -548,6 +574,8 @@ export async function reconcileDataForSeoVisibility(
   startedAtMs: number,
   authorize: () => Promise<boolean>,
   send?: Transport,
+  // The stored receipt of this order. Without it the order is older than the rule or was interrupted.
+  sent?: SentOptions,
 ): Promise<ProviderOutcome | 'pending'> {
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
   const model =
@@ -590,14 +618,16 @@ export async function reconcileDataForSeoVisibility(
   const getParsed = ApiResponse.safeParse(taskGet.json)
   const task =
     getParsed.success && getParsed.data.status_code === 20000 ? getParsed.data.tasks?.[0] : undefined
-  if (!task || task.id !== match.id || task.data.tag !== requestId) return 'pending'
+  if (!task || task.id !== match.id || task.data.tag !== requestId || !matchesOrder(task, sent))
+    return 'pending'
   // A fallback list price is not evidence of this particular charge.
   const cost = usdText(task.cost)
   if (cost === null) return 'pending'
   if (match.cost !== undefined) {
     if (!listedAmountMatches(String(match.cost), cost)) return 'pending'
   }
-  const outcome = parseSerpTask(kind, model, task, prompt, requestId)
+  const kept = sentUnchecked(sent) ? { sent: unchecked } : undefined
+  const outcome = parseSerpTask(kind, model, task, prompt, requestId, kept)
   if (outcome.kind === 'failed' && (!outcome.confirmedUnbilled || units(cost) !== 0n)) return 'pending'
   return outcome
 }

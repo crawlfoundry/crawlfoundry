@@ -180,9 +180,23 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await page.goto(page.url())
   await visible('Einzelnen Zeitplan beenden')
   await click('Abfragen planen')
-  await dialog
-    .getByText('Mit deiner Zustimmung enden alle einzelnen Zeitpläne dieser Website.')
-    .waitFor()
+  const merging = dialog.getByText(
+    'Mit deiner Zustimmung enden alle einzelnen Zeitpläne dieser Website.',
+  )
+  await merging.waitFor()
+  // A change elsewhere, like an answer that was just counted, loads the page again behind the window.
+  const reloaded = page.waitForResponse((response) => response.url().endsWith('/documents/visibility'))
+  await ok(
+    await owner.call('documents/save', {
+      id: randomUUID(),
+      title: 'Notiz',
+      version: null,
+      maximumCents: 0,
+      body: { kind: 'note', content: 'Etwas anderes.', origin: null, tags: [], reviewed: true },
+    }),
+  )
+  await (await reloaded).finished()
+  await merging.waitFor()
   await page.keyboard.press('Escape')
   await click('Einzelnen Zeitplan beenden')
   await page.getByText('Einzelnen Zeitplan beenden').waitFor({ state: 'detached' })

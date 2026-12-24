@@ -46,6 +46,26 @@ export function formatDay(date: string, locale: Locale, year = true) {
     ...(year ? { year: 'numeric' } : {}),
   }).format(Date.parse(date))
 }
+// The day of a moment where the organization is, as formatDay takes it.
+export const dayIn = (at: number, timeZone: string) =>
+  new Intl.DateTimeFormat('en-CA', {
+    timeZone,
+    year: 'numeric',
+    month: '2-digit',
+    day: '2-digit',
+  }).format(at)
+// One measurement of a course (pointKey). The time only stands where a day holds several, in the
+// organization's time zone like the day.
+export function pointLabel(key: string, locale: Locale, timeZone: string, year = true) {
+  const [day = '', at] = key.split('#')
+  if (!at) return formatDay(day, locale, year)
+  const time = new Date(Number(at)).toLocaleTimeString(locale, {
+    timeZone,
+    hour: '2-digit',
+    minute: '2-digit',
+  })
+  return formatDay(day, locale, year) + ', ' + time
+}
 export function range(t: Translate, locale: Locale, period: Window) {
   return t('msPeriod', { from: formatDay(period.from, locale), to: formatDay(period.to, locale) })
 }

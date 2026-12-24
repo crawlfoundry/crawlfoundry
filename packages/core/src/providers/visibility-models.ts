@@ -6,6 +6,7 @@ import { decimal, scale, units } from '../amount.ts'
 import { Fault } from '../fault.ts'
 import { ceilingCents, quotePrice, usdCostCents } from '../pricing.ts'
 import { channelCents, type PurchaseChannel } from '../wallet-purchase.ts'
+import { appProducts } from './dataforseo-products.ts'
 
 // Maintained consumer-default model registry. Changing a provider's default
 // model ID or tariff is a single-line update in this configuration map.
@@ -228,6 +229,31 @@ export const VISIBILITY_MODEL_DEFAULTS = {
     unitFeeUsd: '0.004',
     estimatedUsd: '0.004',
     maximumUsd: '0.01',
+    inputUsdPer1M: '0',
+    cachedInputUsdPer1M: '0',
+    outputUsdPer1M: '0',
+  },
+  chatgpt_app: {
+    label: 'ChatGPT app',
+    defaultModel: 'chatgpt-app',
+    webSearch: true,
+    outputTokens: 4096,
+    unitFeeUsd: null,
+    // The two queues set their own price (appOffer).
+    estimatedUsd: appProducts.chatgpt_app.standard,
+    maximumUsd: appProducts.chatgpt_app.standard,
+    inputUsdPer1M: '0',
+    cachedInputUsdPer1M: '0',
+    outputUsdPer1M: '0',
+  },
+  gemini_app: {
+    label: 'Gemini app',
+    defaultModel: 'gemini-app',
+    webSearch: true,
+    outputTokens: 4096,
+    unitFeeUsd: null,
+    estimatedUsd: appProducts.gemini_app.standard,
+    maximumUsd: appProducts.gemini_app.standard,
     inputUsdPer1M: '0',
     cachedInputUsdPer1M: '0',
     outputUsdPer1M: '0',

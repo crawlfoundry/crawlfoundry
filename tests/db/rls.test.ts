@@ -52,6 +52,9 @@ await test('forced RLS with a real pooled login, denied same-tenant writes, cros
         role === 'app'
           ? 'SELECT data.deliver_report(gen_random_uuid())'
           : 'SELECT data.continue_daily(NULL,NULL,NULL)',
+        role === 'app'
+          ? 'SELECT data.daily_period_open(NULL,NULL,NULL,1)'
+          : 'SELECT data.take_daily_period(gen_random_uuid(),gen_random_uuid(),30)',
         'SELECT * FROM billing.wallet',
         'SELECT * FROM app.access_grant',
         'UPDATE app.workspace SET organization_id=gen_random_uuid()',

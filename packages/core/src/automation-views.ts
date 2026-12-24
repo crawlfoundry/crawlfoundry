@@ -107,7 +107,7 @@ export function automationViews(
     scope: Scope,
     config: Extract<CostPreviewRequest['scope'], { kind: 'visibility' }>,
   ) {
-    return (await getVisibility?.(tx, scope, config.providers))?.payer === 'wallet'
+    return (await getVisibility?.(tx, scope, config.providers))?.terms.payer === 'wallet'
   }
 
   async function list(tx: Tx, scopes: Scope[], workspace = false): Promise<ScheduleListResponse> {

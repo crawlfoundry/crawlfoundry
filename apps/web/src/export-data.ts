@@ -26,6 +26,10 @@ export type ExportArea<R> = {
   checks: (rows: R[]) => MarketExport[]
   sources: (rows: R[]) => Source[]
   content: (rows: R[], limit: number) => DocumentContent
+  // Why the check may refuse this list and what helps. Without it the general reason.
+  refused?: string
+  // The rows for programs, with fixed names and lists as lists.
+  json?: (rows: R[]) => unknown
 }
 
 export type PageRow = { id: string; cells: Record<string, Cell> }

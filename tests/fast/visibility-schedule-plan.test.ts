@@ -4,8 +4,10 @@ import { promptLimit, questionsWithin, visibilityRunCents } from '@crawlfoundry/
 import { AutomationSchedule, ScheduleRhythm } from '@crawlfoundry/contracts/automation'
 import { VisibilitySchedulePage, visibilityTotal } from '@crawlfoundry/contracts/visibility-schedule'
 import { computeNextRunAt } from '@crawlfoundry/core/automation-schedule'
+import { appProducts } from '../../packages/core/src/providers/dataforseo-products.ts'
 import {
   inTwelveMonths,
+  missingProviders,
   price,
   startDraft,
   waitingQuestions,
@@ -32,6 +34,8 @@ const page = (count: number) =>
     plans: [],
     runs: [],
     missing: [],
+    locked: [],
+    reconfirm: false,
   })
 
 await test('the suggested limit always covers the questions it was made for', () => {
@@ -125,6 +129,34 @@ await test('opened from one question, the window starts with it and keeps what r
   assert.deepEqual(startDraft(selected, first).chosen, [first, second])
   assert.deepEqual(startDraft(selected, third).providers, ['openai'])
   assert.equal(startDraft(existing({ prompts: 'tracked' }), third).all, true)
+
+  // An assistant without a price today must not leave the schedule unseen. An app that does not take
+  // the language leaves it, and the window says so.
+  const wide = existing({ prompts: 'tracked', providers: ['openai', 'perplexity', 'gemini_app'] })
+  assert.deepEqual(missingProviders({ ...wide, locked: ['gemini_app'] }), {
+    paused: ['perplexity'],
+    dropped: ['gemini_app'],
+  })
+  // It stays chosen, and nobody can agree before it was deselected.
+  const draft = startDraft({ ...wide, locked: ['gemini_app'] }, third)
+  assert.deepEqual(draft.providers, ['openai', 'perplexity'])
+  assert.equal(price(draft, wide).problem?.label, 'vsNeedPrice')
+  assert.equal(price({ ...draft, providers: ['openai'] }, wide).problem, null)
+  assert.deepEqual(missingProviders(selected), { paused: [], dropped: [] })
+
+  // The apps cost extra, so a new schedule never starts with them. A saved one keeps its choice.
+  const app = { ...lines[0], provider: 'chatgpt_app' }
+  const { offers } = VisibilitySchedulePage.parse({ ...data, offers: [...lines, app] })
+  assert.deepEqual(startDraft({ ...data, offers }).providers, ['openai', 'gemini'])
+  assert.deepEqual(startDraft({ ...data, offers }, third).providers, ['openai', 'gemini'])
+  const saved = existing({ prompts: 'tracked', providers: ['openai', 'chatgpt_app'] })
+  assert.deepEqual(startDraft({ ...saved, offers }).providers, ['openai', 'chatgpt_app'])
+})
+
+await test('an app answer costs exactly twice as much when it is ordered right away', () => {
+  // The window for missing answers says that they cost twice as much as in the schedule.
+  for (const { standard, priority } of Object.values(appProducts))
+    assert.equal(Number(priority), 2 * Number(standard))
 })
 
 const berlin = 'Europe/Berlin'

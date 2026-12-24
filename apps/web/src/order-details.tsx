@@ -332,12 +332,19 @@ export function orderHint(
           interrupted: 'visRunInterrupted',
           revoked: 'visRunRevoked',
           unresolved: 'visRunUnresolved',
+          empty: 'vsGapEmpty',
         } as const
       )[d.failure]
     return status === 'completed' && !d.answerId ? 'visRunRemoved' : null
   }
   if (d.channel === 'visibilityRun')
-    return status === 'unresolved' ? 'vsRestHint' : status === 'partial' ? 'vsPartialHint' : null
+    return status === 'unresolved'
+      ? 'vsRestHint'
+      : status !== 'partial'
+        ? null
+        : d.lines.some((line) => line.empty > 0)
+          ? 'vsPartialEmpty'
+          : 'vsPartialHint'
   if (d.channel === 'audit') {
     if (d.cancelRequested && status !== 'cancelled') return 'cancellingAudit'
     if (d.reason === 'access_changed') return 'accessChanged'

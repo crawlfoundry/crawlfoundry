@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { explorationAnswers } from '@crawlfoundry/contracts/ai-exploration'
 import { brandTable } from '@crawlfoundry/contracts/ai-tools-report'
-import { ExplorationProviderResult, VisibilityProvider } from '@crawlfoundry/contracts/visibility'
+import {
+  appProviders,
+  ExplorationProviderResult,
+  LiveVisibilityProvider,
+} from '@crawlfoundry/contracts/visibility'
 
 const result = (provider: string, change: object = {}) =>
   ExplorationProviderResult.parse({
@@ -26,8 +30,11 @@ const run = (results: ExplorationProviderResult[]) =>
   explorationAnswers({ results, createdAt: 1000, finishedAt: 2000 })
 
 await test('every provider of an old question stays readable under its own name', () => {
-  const answers = run(VisibilityProvider.options.map((provider) => result(provider)))
-  assert.equal(answers.length, VisibilityProvider.options.length)
+  const { options } = LiveVisibilityProvider
+  const answers = run(options.map((provider) => result(provider)))
+  assert.equal(answers.length, options.length)
+  // Answers of the apps arrive later, so the explorer never holds one.
+  for (const provider of appProviders) assert.throws(() => result(provider))
   assert.equal(new Set(answers.map((answer) => answer.engine)).size, answers.length)
   for (const answer of answers) {
     assert.deepEqual(

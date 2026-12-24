@@ -16,6 +16,8 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import { PlaceCode } from '@crawlfoundry/contracts/market-places'
 import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
+import { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
+import { Assistant, CitationOwner, CitationSort } from '@crawlfoundry/contracts/visibility-citations'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
 import {
   RankFlag,
@@ -298,6 +300,15 @@ export const searchSchema = z.object({
   kwLanguage: Market.shape.language.optional().catch(undefined),
   kwDevice: Market.shape.device.optional().catch(undefined),
   kwLocation: Market.shape.location.unwrap().optional().catch(undefined),
+  // AI citations: origin of the answers, assistant, kind of link, group, search and table.
+  ztView: z.literal('domains').optional().catch(undefined),
+  ztOrigin: AnswerOrigin.optional().catch(undefined),
+  ztSource: Assistant.optional().catch(undefined),
+  ztKind: z.literal('read').optional().catch(undefined),
+  ztOwner: CitationOwner.optional().catch(undefined),
+  ztText: z.string().max(200).optional().catch(undefined),
+  ztSort: CitationSort.optional().catch(undefined),
+  ztSize: z.enum(['25', '50', '100']).optional().catch(undefined),
   // Rankings table: quick filter, sort, page size and column filters (ADR 0010).
   rkShow: z
     .enum(['top10', 'up', 'down', 'new', 'lost', 'flagged', 'notFound'])
@@ -464,6 +475,7 @@ export const routes = [
   '/ki/explorer',
   '/ki/checker',
   '/ki/tracking',
+  '/ki/zitate',
   '/tools',
   '/einstellungen',
 ] as const
@@ -507,6 +519,7 @@ export const pageTitles = {
   '/ki/explorer': 'aiExplorer',
   '/ki/checker': 'aiCheck',
   '/ki/tracking': 'visibility',
+  '/ki/zitate': 'ztTitle',
   '/tools': 'tools',
 } as const satisfies Record<Route, Label>
 export const optionalPages: Partial<Record<Route, Feature>> = {
@@ -525,6 +538,7 @@ export const optionalPages: Partial<Record<Route, Feature>> = {
   '/ki/explorer': 'visibility',
   '/ki/checker': 'visibility',
   '/ki/tracking': 'visibility',
+  '/ki/zitate': 'visibility',
 }
 export type Go = (path: Route, search?: Search, replace?: boolean) => void
 export type Shell = {

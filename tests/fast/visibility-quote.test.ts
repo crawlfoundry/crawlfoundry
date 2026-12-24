@@ -46,6 +46,14 @@ await test('visibility approvals bind every prompt revision, actor, scope, payer
   const quote = await visibilityQuotes(key).quote(scope, target, offers, wallet, yes)
   assert.equal(quote.approval.expiresAt, now + 1500)
   assert.equal(quote.quantity, 2)
+  // What one answer costs at most, for each line of the window.
+  assert.equal(quote.answerMicros?.length, 2)
+  assert.ok(quote.answerMicros.every((amount) => amount > 0 && amount * 2 <= 70_000))
+  // The own account holds the amount on every limit, so a smaller limit refuses before the consent.
+  const affordable = async (limitRemainingCents: number) =>
+    (await visibilityQuotes(key).quote(scope, target, offers, { ...wallet, limitRemainingCents }, yes))
+      .affordable
+  assert.deepEqual([await affordable(6), await affordable(7)], [false, true])
   // Rounded once for the whole run, not for every answer.
   assert.equal(quote.approval.externalMaximumCents, 7)
   assert.equal(quote.totalMaximumCents, 0)

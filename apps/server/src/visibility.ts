@@ -1,4 +1,4 @@
-import { visibilityService } from '@crawlfoundry/core'
+import { countAnswers, visibilityService } from '@crawlfoundry/core'
 import type { SupplierSource } from '@crawlfoundry/core/market-supplier'
 import type { Database } from '@crawlfoundry/database'
 import { logError } from '@crawlfoundry/core/log'
@@ -29,7 +29,11 @@ export function visibilityJobs(
     }
   }
   // Unsent reservations must expire even after the last provider was removed.
-  const tasks = [repeated(service.runDue), repeated(service.runBatches)]
+  const tasks = [
+    repeated(service.runDue),
+    repeated(service.runBatches),
+    repeated((signal) => countAnswers(db, signal)),
+  ]
   const timer = setInterval(() => {
     for (const task of tasks) task.start()
   }, 5000)

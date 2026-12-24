@@ -115,6 +115,8 @@ export const pathTable = [
   '/o/$org/w/$ws/ai/explorer',
   '/o/$org/w/$ws/ai/checker',
   '/o/$org/w/$ws/ai/tracking',
+  '/o/$org/w/$ws/ai/citations',
+  '/o/$org/w/$ws/ai/citations/domains',
   '/o/$org/w/$ws/settings',
   '/o/$org/w/$ws/settings/$section',
 ] as const
@@ -353,6 +355,11 @@ function workspaceParts(
     return [...base, path]
   }
 
+  const localParts = () =>
+    object('areaDoc', 'document', take('arSurface') ? ['local', 'maps'] : ['local'])
+
+  const citationParts = () => (take('ztView') ? ['ai', 'citations', 'domains'] : ['ai', 'citations'])
+
   function competitorParts(): string[] {
     const view = text(rest.cpView)
     const a = text(rest.cpA)
@@ -391,7 +398,7 @@ function workspaceParts(
     case '/rankings':
       return ['rankings']
     case '/gebiet':
-      return object('areaDoc', 'document', take('arSurface') ? ['local', 'maps'] : ['local'])
+      return localParts()
     case '/backlinks': {
       const analysis = object('linkDoc', 'document', [])
       return analysis.length ? ['backlinks', 'analyses', ...analysis] : ['backlinks']
@@ -438,6 +445,8 @@ function workspaceParts(
       const tab = take('doTab')
       return tab && domainTabs.includes(tab) ? ['domain', tab] : ['domain']
     }
+    case '/ki/zitate':
+      return citationParts()
     case '/datenbank':
     case '/ki/explorer':
     case '/ki/checker':
@@ -761,6 +770,10 @@ function workspaceRoute(
   function aiRoute(): Route | undefined {
     if (a === 'checker' && !b) return '/ki/checker'
     if (a === 'prompts') return !c && object('entry', 'document', b) ? '/ki/prompts' : undefined
+    if (a === 'citations' && !c && (!b || b === 'domains')) {
+      if (b) search.ztView = 'domains'
+      return '/ki/zitate'
+    }
     if ((a === 'explorer' || a === 'tracking') && !b)
       return a === 'explorer' ? '/ki/explorer' : '/ki/tracking'
     return undefined

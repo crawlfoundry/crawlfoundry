@@ -16,9 +16,17 @@ import {
   VisibilitySummary,
   VisitorDays,
 } from '@crawlfoundry/contracts/reader'
+import {
+  CitationsInput,
+  CitationsPage,
+  VisibilityPeriod,
+  VisibilityPeriodInput,
+} from '@crawlfoundry/contracts/visibility-citations'
 import { measurementReader, type Database, type Principal, type Scope } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
 import { readerQuery } from './reader-query.ts'
+import { citationPage } from './visibility-citations.ts'
+import { periodSummary } from './visibility-summary.ts'
 
 type Stored = Awaited<ReturnType<typeof measurementReader.series>>
 const pageSize = 31
@@ -183,6 +191,27 @@ export function visibilitySummary(db: Database, actor: Principal, raw: ActivityI
       citationMatch: 'stored_host' as const,
       nextAction: counts.answers ? ('review_records' as const) : ('no_saved_records' as const),
     }
+  })
+}
+
+// The figures of the app for approved agents. Row security leaves out answers that may not leave
+// Crawl Foundry, and the competitors stay with the people who may open their module.
+const reach = { feature: 'visibility', excluded: 'restricted_answers' } as const
+export function visibilityPeriod(db: Database, actor: Principal, raw: VisibilityPeriodInput) {
+  const { origin, ...input } = VisibilityPeriodInput.parse(raw)
+  const { feature, excluded } = reach
+  return readerQuery(db, actor, { ...input, feature }, VisibilityPeriod, async (tx, s) => {
+    const { period } = activityWindow(s, input)
+    return { ...(await periodSummary(tx, s, { period, ...(origin && { origin }) })), excluded }
+  })
+}
+export function visibilityCitationsPage(db: Database, actor: Principal, raw: CitationsInput) {
+  const { workspaceId, span, origin, owner, ...listing } = CitationsInput.parse(raw)
+  const { feature, excluded } = reach
+  return readerQuery(db, actor, { workspaceId, feature }, CitationsPage, async (tx, s) => {
+    const { period } = activityWindow(s, { workspaceId, span })
+    const query = { ...listing, period, size: 25 as const, ...(origin && { origin }) }
+    return { ...(await citationPage(tx, s, { ...query, ...(owner && { owner }) })), excluded }
   })
 }
 

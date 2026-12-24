@@ -4,10 +4,14 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { z } from 'zod'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import { VisibilityAction, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
+import {
+  isLive,
+  VisibilityAction,
+  type LiveVisibilityProvider,
+} from '@crawlfoundry/contracts/visibility'
 import { storeDocument, visibilityService } from '@crawlfoundry/core'
 import { visibilityRuns } from '@crawlfoundry/database'
-import { moduleCommand } from '../../packages/core/src/modules.ts'
+import { moduleCommand, purchaseCommand } from '../../packages/core/src/modules.ts'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
 import { setup } from '../setup.ts'
 
@@ -155,8 +159,9 @@ await test('abandoned visibility runs and explorations close once against the or
         chargedCents: 1,
         actualUsd: '0.004',
       }
+      // As in the service: the payer comes before the website, otherwise the two wait for each other.
       const reconcile = () =>
-        moduleCommand('visibility', t.app, owner, a, (tx, s) =>
+        purchaseCommand('visibility', t.app, owner, a, (tx, s) =>
           visibilityRuns.reconcile(tx, s, run.id, { ...answer, status: 'completed' }),
         )
       assert.equal(
@@ -246,7 +251,7 @@ await test('abandoned visibility runs and explorations close once against the or
         return JSON.stringify({ status_code: 20000, tasks: [result] })
       }
       const api = visibilityService(t.app, { ...config, transports: { google_ai_overview: sender } })
-      async function approvalFor(client: typeof api, providers: VisibilityProvider[]) {
+      async function approvalFor(client: typeof api, providers: LiveVisibilityProvider[]) {
         const approval = (
           await client.change(
             owner,
@@ -345,7 +350,7 @@ await test('abandoned visibility runs and explorations close once against the or
       await account(497 - done.chargedCents, 0)
 
       // An unknown wallet charge must not block a later operator receipt.
-      const missing = offers?.find((o) => o.provider === 'gemini')
+      const missing = offers?.filter(isLive).find((o) => o.provider === 'gemini')
       assert.ok(missing && missing.maximumCents > 0)
       const lost = VisibilityAction.parse({
         ...request,

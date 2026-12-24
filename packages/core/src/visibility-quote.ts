@@ -108,6 +108,8 @@ export function visibilityQuotes(key: Buffer, channel: PurchaseChannel = 'selfho
         ? sumDecimalAmounts(paid.flatMap((o) => Array.from({ length: quantity }, () => o[field]!)))
         : null
     const { availableCents, limitRemainingCents } = wallet
+    // A run holds its amount on every limit, whoever pays (billing.hold_visibility_batch).
+    const held = totalMaximumCents + ('prompts' in order ? externalMaximumCents : 0)
     return {
       approval: { request, expiresAt, externalMaximumCents, signature },
       lines,
@@ -121,8 +123,11 @@ export function visibilityQuotes(key: Buffer, channel: PurchaseChannel = 'selfho
       limitRemainingCents,
       affordable:
         availableCents >= totalMaximumCents &&
-        (limitRemainingCents === null || limitRemainingCents >= totalMaximumCents) &&
+        (limitRemainingCents === null || limitRemainingCents >= held) &&
         (await available(lines, quantity)),
+      ...('prompts' in order && {
+        answerMicros: lines.map((o) => answerPrice(o, channel).maximumMicros),
+      }),
     }
   }
 

@@ -4,7 +4,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { OAuthStart } from '@crawlfoundry/contracts/google'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
 import { ConnectResult } from '@crawlfoundry/contracts/sources'
-import { importSite, policy, startAudit } from '@crawlfoundry/core'
+import { countAnswers, importSite, policy, startAudit } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { openDatabase } from '@crawlfoundry/database'
 import { sampleSource } from '@crawlfoundry/worker/sample'
@@ -120,10 +120,12 @@ export function overviewFixture(site: Site, owner: Owner) {
         model: 'Assistant A',
         observedAt: Date.now() - 5000,
         response: 'Garten hat Winterrosen.',
-        citations: [],
+        citations: ['https://garten.example/winterrosen'],
         sources: [],
         followUps: [],
       })
+      // Without a worker nobody counts the answer.
+      await countAnswers(site.db, new AbortController().signal)
     },
     links: () =>
       save('Empfehlungen', {

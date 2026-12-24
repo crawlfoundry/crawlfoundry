@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash, randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { AuditId, OperationId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { countAnswers } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { platformModels } from '../../packages/core/src/providers/agent-models.ts'
 import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
@@ -799,6 +800,18 @@ export async function routeObjects(
           ],
         )
     }
+    // An answer with a link, so the questions behind a website exist.
+    await document('Antwort', {
+      kind: 'answer',
+      prompt: promptId,
+      model: 'Assistent',
+      observedAt: at - 2 * 86_400_000,
+      response: 'Garten hat Hochbeete.',
+      citations: ['https://garten.example/hochbeete'],
+      sources: [],
+      followUps: [],
+    })
+    await countAnswers(t.app, new AbortController().signal)
     const releaseState = await call('GET', 'site/report-release/' + reportId)
     const team1 = await info()
     const source = (sources.source ?? {}) as Json

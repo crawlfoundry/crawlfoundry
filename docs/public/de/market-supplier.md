@@ -55,10 +55,14 @@ Verwende eine Datei, wenn das Konto nur für eine Website oder nur für einzelne
 ```
 
 - `grantId` ist eine eigene UUID für die Erlaubnis, die Daten zu speichern. Behalte sie und den Login, wenn du das Passwort wechselst.
-- `keywords` erlaubt Kennzahlen, Suchergebnisse und geplante Rankings. `domainSnapshot` erlaubt Domainanalysen, `marketLinks` Backlinks, jeweils mit 1 bis 1.000 Zeilen je Auftrag. Lass weg, was nicht erlaubt ist. KI-Antworten von Google gibt es mit einer Datei nicht. Dafür muss das Konto unter **Anbieter** stehen.
+- `keywords` erlaubt Kennzahlen, Suchergebnisse und geplante Rankings. `domainSnapshot` erlaubt Domainanalysen, `marketLinks` Backlinks, jeweils mit 1 bis 1.000 Zeilen je Auftrag. Lass weg, was nicht erlaubt ist. KI-Antworten von Google gibt es mit einer Datei nicht. Dafür muss das Konto unter **Anbieter** stehen. Antworten aus den Apps von ChatGPT und Gemini gibt es nicht, solange eine Datei eingerichtet ist, auch nicht neben einem Konto unter **Anbieter**.
 - Ab `validUntil`, angegeben in UTC-Millisekunden, gibt es keine neuen Aufträge. Prüfe vor einer Verlängerung die Preise und erhöhe `priceVersion`, wenn sie sich ändern.
 
 Führe nach einer Änderung den Befehl `providers` erneut aus und prüfe `services.market` in der Statusausgabe. Kläre vorher offene Aufträge.
+
+## Antworten aus den Apps
+
+Sind die KI-Antworten eingeschaltet, bestellt das Konto unter **Anbieter** auch Antworten aus den Apps von ChatGPT und Gemini für geplante Läufe. Vor jeder Bestellung liest Crawl Foundry kostenlos die Preisliste des Kontos. Sie muss 0,0012 US-Dollar je Frage in der normalen Warteschlange und 0,0024 US-Dollar mit Vorrang nennen. Bei einem anderen Preis oder einer unlesbaren Liste wird nichts bestellt. Die Fragen warten höchstens sechs Stunden und kosten nichts. Eine Vereinbarung für den gehosteten Dienst nennt dieses Produkt `visibility_app`.
 
 ## Eigenes Gateway
 

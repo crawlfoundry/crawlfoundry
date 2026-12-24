@@ -83,7 +83,6 @@ await test('overview offers the eight available tools without examples, links ea
     ['Zum Site Audit', 'audit/runs/1'],
     ['Zur Keyword-Datenbank', 'keywords/library'],
     ['Domains und Wettbewerber', 'competitors'],
-    ['Alle KI-Daten', 'overview/ai'],
     ['Zu den Backlinks', 'backlinks'],
   ] as const
   const home = new URL(page.url()).pathname
@@ -98,6 +97,19 @@ await test('overview offers the eight available tools without examples, links ea
     await action.waitFor()
   }
   assert.equal(calls.length, before)
+  // The daily visitor report names no AI services, so this tab fetches its own period.
+  const fetched = page.waitForResponse(
+    (response) =>
+      response.url().endsWith('/sources/period') &&
+      !!response.request().postData()?.includes('"refresh":true'),
+  )
+  await board.getByRole('button', { name: 'Alle KI-Daten', exact: true }).click()
+  await page.waitForURL((url) => url.pathname === home + '/overview/ai')
+  assert.equal((await fetched).status(), 200)
+  await visible('Nennen dich KI-Assistenten?')
+  await visible('Kommen Besucher über KI?')
+  const read = calls.length
+  assert.ok(read > before)
   await page.goto(site.origin + '/#/uebersicht?site=' + site.fixture.b)
   await setup.getByText('Besucher', { exact: true }).waitFor()
   assert.doesNotMatch(await board.innerText(), /rosen pflegen|verein\.example|Assistant A|alpenrad/)
@@ -127,6 +139,6 @@ await test('overview offers the eight available tools without examples, links ea
   assert.equal(await main.getByRole('button', { name: 'Beispiel prüfen' }).count(), 0)
   assert.equal(await tile('Backlinks').count(), 0)
   assert.equal(disabledReads, 0)
-  assert.equal(calls.length, before)
+  assert.equal(calls.length, read)
   p.clean()
 })

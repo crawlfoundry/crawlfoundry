@@ -11,7 +11,7 @@ import { MarketReport } from './market-reports.ts'
 import { MarketFailure } from './backlinks.ts'
 import { LocalVolumeFailure } from './local-volume.ts'
 import { reasonEnum } from './errors.ts'
-import { VisibilityTerms } from './visibility.ts'
+import { runProviderLimit, VisibilityTerms } from './visibility.ts'
 import { VisibilityRunLine, VisibilityRunStatus } from './visibility-schedule.ts'
 
 // Reasons of a visibility run with their family (visibility_providers.sql).
@@ -21,6 +21,8 @@ export const visibilityFailureFamily = {
   interrupted: 'transient',
   revoked: 'user',
   unresolved: 'transient',
+  // An app was paid and returned no text. Asking again is a new purchase.
+  empty: 'transient',
 } as const
 export const VisibilityFailure = reasonEnum(visibilityFailureFamily)
 export type VisibilityFailure = z.infer<typeof VisibilityFailure>
@@ -176,7 +178,7 @@ export const Order = z.discriminatedUnion('kind', [
       // One run of many questions. It is one purchase, whatever the number of answers.
       z.strictObject({
         channel: z.literal('visibilityRun'),
-        lines: z.array(VisibilityRunLine).max(8),
+        lines: z.array(VisibilityRunLine).max(runProviderLimit),
         payer: VisibilityTerms.shape.payer,
         finishedAt: instant.nullable(),
         maximumCents: cents,

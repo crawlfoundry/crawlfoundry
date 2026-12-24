@@ -9,11 +9,13 @@ import { automation, visibilityRuns, type Scope, type Tx } from '@crawlfoundry/d
 import { Fault } from './access.ts'
 
 // Today's prices of the chosen providers, null when one of them has none (visibilityService).
+// account: what sends the questions to the apps. It is stored beside the approval and never shown.
 export type VisibilityLookup = (
   tx: Tx,
   scope: Scope,
   providers: readonly VisibilityProvider[],
-) => Promise<VisibilityTerms | null>
+  agreeing?: { prompts: readonly string[] | null },
+) => Promise<{ terms: VisibilityTerms; account: string | null } | null>
 type AiScope = Extract<CreateScheduleInput['scope'], { kind: 'visibility' }>
 
 // How many questions a run asks today. Selected questions that are no longer tracked are skipped.
@@ -29,12 +31,14 @@ export async function visibilityEstimate(
   scope: Scope,
   config: AiScope,
   getVisibility: VisibilityLookup | undefined,
+  agreeing = false,
 ) {
-  const [terms, questions] = [
-    await getVisibility?.(tx, scope, config.providers),
+  const prompts = config.prompts === 'tracked' ? null : (config.promptIds ?? [])
+  const [offer, questions] = [
+    await getVisibility?.(tx, scope, config.providers, agreeing ? { prompts } : undefined),
     await trackedQuestions(tx, scope, config),
   ]
-  return { terms: terms ?? null, questions }
+  return { terms: offer?.terms ?? null, account: offer?.account ?? null, questions }
 }
 
 // One schedule covers the whole website, so the same answers are never bought twice. The member agrees
@@ -54,7 +58,7 @@ export async function agreeVisibility(
   const others = await automation.listSchedules(tx, scope, monthStart, monthEnd)
   if (others.some((other) => other.id !== except && other.toolKind === 'visibility'))
     throw new Fault('conflict')
-  const { terms, questions } = await visibilityEstimate(tx, scope, config, getVisibility)
+  const { terms, account, questions } = await visibilityEstimate(tx, scope, config, getVisibility, true)
   if (!terms) throw new Fault('unavailable')
   if (!questions) throw new Fault('invalid_request')
   const cost = visibilityRunCents(terms.lines, questions)
@@ -67,5 +71,6 @@ export async function agreeVisibility(
   return {
     config: { ...config, agreed: { ...terms, agreedAt: now, totalCents: total } },
     estimate: cost.estimated,
+    account,
   }
 }

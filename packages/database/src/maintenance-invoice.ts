@@ -114,6 +114,21 @@ const workspaceOrders = `
  WHERE w.organization_id=$1 AND v.workspace_id=$2 AND v.started_at>=$3 AND v.started_at<$4
    AND v.provider<>'local' AND v.receipt->>'simulated' IS DISTINCT FROM 'true'
    AND (v.sent_at IS NOT NULL OR v.finished_at IS NULL)
+   -- Their supplier amount and the operator's meter belong to the call that ordered them.
+   AND NOT jobs.visibility_app(v.provider)
+ UNION ALL
+ -- One call orders up to 100 app answers. Without a receipt its amount stays open.
+ SELECT 'visibility',d.id,0,0,d.cost_usd IS NULL,trim_scale(d.cost_usd)::text,u.cost_cents,u.maximum_cents,k.rate,
+    (d.meter_cents=0 OR u.id IS NOT NULL) AND (d.cost_usd IS NULL OR d.cost_usd=k.usd),k.lines
+ FROM jobs.visibility_dispatch d JOIN jobs.visibility_batch b ON b.id=d.run_id
+ CROSS JOIN LATERAL (SELECT max(v.eur_per_usd) rate,coalesce(sum(t.cost_usd),0) usd,
+     bool_or(v.receipt->>'simulated' IS NOT DISTINCT FROM 'true') simulated,
+     jsonb_agg(jsonb_build_object('provider','dataforseo','external',t.provider_id,'usd',trim_scale(t.cost_usd)::text)
+       ORDER BY t.place) FILTER (WHERE t.state<>'rejected') lines
+   FROM jobs.visibility_task t JOIN data.visibility_run v ON v.id=t.answer WHERE t.dispatch_id=d.id) k
+ LEFT JOIN app.provider_usage u ON u.id=d.id
+ WHERE b.organization_id=$1 AND b.workspace_id=$2 AND d.sent_at>=$3 AND d.sent_at<$4
+   AND d.cost_usd IS DISTINCT FROM 0 AND NOT k.simulated
  UNION ALL
  -- A run over many questions is paid once. Its answers above carry the supplier receipts.
  -- Answers without a receipt can be booked a second time within a day, under an ID of their own.

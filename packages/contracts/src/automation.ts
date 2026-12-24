@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { Cents, OperationId, OrganizationId, WorkspaceId } from './access.ts'
 import { OrderId, QuoteLine, RankDepth } from './keyword-orders.ts'
-import { promptLimit, VisibilityConsent, VisibilityProvider } from './visibility.ts'
+import { promptLimit, runProviderLimit, VisibilityConsent, VisibilityProvider } from './visibility.ts'
 
 export const DomainName = z.string().trim().min(1).max(255)
 export const UserId = z.string().trim().min(1).max(128)
@@ -134,7 +134,7 @@ export const VisibilityScopeConfig = z
     providers: z
       .array(VisibilityProvider)
       .min(1)
-      .max(8)
+      .max(runProviderLimit)
       .refine((list) => new Set(list).size === list.length),
     agreed: VisibilityConsent.optional(),
   })

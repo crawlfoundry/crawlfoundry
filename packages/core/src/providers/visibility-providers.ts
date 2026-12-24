@@ -1,20 +1,28 @@
 import { z } from 'zod'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
-import type { VisibilityOffer, VisibilityProvider } from '@crawlfoundry/contracts/visibility'
-import type { Scope, Tx } from '@crawlfoundry/database'
+import {
+  appProviders,
+  isAppProvider,
+  type VisibilityOffer,
+  type VisibilityProvider,
+} from '@crawlfoundry/contracts/visibility'
+import type { Scope, Tx, visibilityApp } from '@crawlfoundry/database'
 import type { Transport } from './provider-http.ts'
 import { ProviderResponse } from './provider-http.ts'
 import { ProviderError } from '../fault.ts'
+import { accountScope, installationAccount } from './dataforseo-config.ts'
 import type { SupplierSource } from './market-supplier.ts'
+import { appOffer, type AppAccount } from './visibility-app.ts'
 import { usdCostCents } from '../pricing.ts'
 import type { PurchaseChannel } from '../wallet-purchase.ts'
-import { units } from '../amount.ts'
+import { decimal, units } from '../amount.ts'
 import { AnthropicVisibilityConfig, askAnthropicVisibility } from './visibility-anthropic.ts'
 import {
   DataForSeoVisibilityConfig,
   askDataForSeoVisibility,
   reconcileDataForSeoVisibility,
+  type SentOptions,
 } from './visibility-dataforseo.ts'
 import { visibilityMaximumUsd } from './visibility-limits.ts'
 import { GeminiVisibilityConfig, askGeminiVisibility } from './visibility-gemini.ts'
@@ -27,6 +35,7 @@ import {
   openRouterMaximumUsd,
   openRouterTariff,
   routedModels,
+  usdToMaximumCents,
 } from './visibility-models.ts'
 import { extractBrands, type ProviderOutcome } from './visibility-normalize.ts'
 import { OpenAiVisibilityConfig, askOpenAiVisibility } from './visibility-openai.ts'
@@ -115,7 +124,11 @@ export type VisibilityBinding = {
 type OperatorKind = (typeof modelProviders)[number] | 'dataforseo'
 export type InstallationVisibility = {
   [K in OperatorKind]?: NonNullable<VisibilityProviders[K]> & { binding?: VisibilityBinding }
-} & { connect?: LinkedAnswers }
+} & {
+  connect?: LinkedAnswers
+  // False when nobody would order answers from the apps with this account (installationVisibility).
+  apps?: false
+}
 // Answers from the balance at Crawl Foundry, chosen separately for Google and for the models.
 export type LinkedAnswers = {
   binding: VisibilityBinding
@@ -157,7 +170,9 @@ export type VisibilityMeter = {
   }
 }
 const meterKind = (provider: VisibilityProvider) =>
-  provider === 'google_ai_overview' || provider === 'google_ai_mode' ? 'dataforseo' : provider
+  provider === 'google_ai_overview' || provider === 'google_ai_mode' || isAppProvider(provider)
+    ? 'dataforseo'
+    : provider
 
 export function createVisibilityRegistry(
   initial?: VisibilityConfig,
@@ -165,7 +180,8 @@ export function createVisibilityRegistry(
   channel: PurchaseChannel = 'selfhost',
 ) {
   let supplier = initialSupplier
-  let operator: InstallationVisibility = {}
+  let operator: Omit<InstallationVisibility, 'connect' | 'apps'> = {}
+  let apps = true
   let linked: (LinkedAnswers & { account: ReturnType<typeof answerAccount> }) | undefined
   let meter: VisibilityMeter | undefined
   const base: VisibilityProviders & {
@@ -190,7 +206,8 @@ export function createVisibilityRegistry(
   function configure(next: InstallationVisibility, nextMeter?: VisibilityMeter) {
     // The seller's OpenRouter account serves all customers and is paid from their balance. The makers'
     // own accounts are for one organization and are never resold.
-    const { connect, ...accounts } = next
+    const { connect, apps: ordered, ...accounts } = next
+    apps = ordered !== false
     operator = channel === 'selfhost' ? accounts : next.openrouter ? { openrouter: next.openrouter } : {}
     linked =
       channel === 'selfhost' && connect
@@ -351,6 +368,54 @@ export function createVisibilityRegistry(
     return offers
   }
 
+  // The account that orders answers from the apps. An installation needs its own one, the Cloud its
+  // hosted one. Data bought through Crawl Foundry has no such product.
+  function appAccount(
+    scope: Pick<Scope, 'site' | 'org' | 'customer'>,
+    now: number,
+  ): Omit<AppAccount, 'login' | 'password'> | undefined {
+    if (channel === 'connect' || !apps || linked?.google) return undefined
+    if (channel === 'selfhost') {
+      const account = normalized.dataforseo && dataForSeoFor(scope, now)
+      if (!account) return undefined
+      const { binding } = account
+      return {
+        hash: installationAccount(binding?.grantId ?? 'configured', account.login),
+        eurPerUsd: account.eurPerUsd ?? DEFAULT_EUR_PER_USD,
+        priceVersion: binding?.priceVersion ?? 1,
+        validUntil: binding?.validUntil ?? null,
+        simulated: account.simulated,
+        ...(operator.dataforseo && { binding }),
+      }
+    }
+    const source = typeof supplier === 'function' ? supplier(scope) : supplier
+    const account = supplierToDataForSeo(source, scope, now)
+    if (!source || !account) return undefined
+    return {
+      hash: accountScope(source),
+      eurPerUsd: account.eurPerUsd ?? DEFAULT_EUR_PER_USD,
+      priceVersion: source.priceVersion,
+      validUntil: source.validUntil,
+      simulated: source.simulated,
+    }
+  }
+  // Only for runs of many questions. Every other way uses offersForScope, which has no apps.
+  function appOffers(
+    scope: Pick<Scope, 'site' | 'org' | 'customer'>,
+    queue: visibilityApp.AppQueue,
+    priceVersion: number,
+    now = Date.now(),
+  ) {
+    const account = appAccount(scope, now)
+    if (!account) return null
+    return {
+      account: account.hash,
+      offers: appProviders.map((provider) =>
+        appOffer(account, provider, queue, { channel, priceVersion }),
+      ),
+    }
+  }
+
   const bindingOf = (kind: OperatorKind | 'connect') =>
     kind === 'connect' ? linked?.binding : operator[kind]?.binding
 
@@ -360,7 +425,12 @@ export function createVisibilityRegistry(
     for (const line of lines) {
       const kind = line.via ?? meterKind(line.provider)
       if (kind === 'local' || line.payer !== 'operator') continue
-      totals.set(kind, (totals.get(kind) ?? 0) + (line.externalMaximumCents ?? 0) * quantity)
+      // One order holds many questions and is rounded once.
+      const cents =
+        isAppProvider(line.provider) && line.maximumUsd && line.eurPerUsd
+          ? usdToMaximumCents(decimal(units(line.maximumUsd) * BigInt(quantity)), line.eurPerUsd)
+          : (line.externalMaximumCents ?? 0) * quantity
+      totals.set(kind, (totals.get(kind) ?? 0) + cents)
     }
     for (const [kind, maximum] of totals) {
       const binding = bindingOf(kind)
@@ -379,7 +449,8 @@ export function createVisibilityRegistry(
     expiresAt = Infinity,
   ): Promise<ProviderOutcome> {
     const current = () => offersForScope(scope).find((item) => item.provider === provider)
-    const offer = current()
+    // Answers from the apps are ordered by the market worker, never asked here.
+    const offer = isAppProvider(provider) ? undefined : current()
     if (!offer || (expectedProfile !== undefined && offer.profile !== expectedProfile))
       return { kind: 'failed', issue: 'access', confirmedUnbilled: true }
     const matches = () => Date.now() < expiresAt && current()?.profile === offer.profile
@@ -594,6 +665,9 @@ export function createVisibilityRegistry(
         if (!dfs) return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
         return askDataForSeoVisibility(dfs, provider, prompt, requestId, authorize, send)
       }
+      case 'chatgpt_app':
+      case 'gemini_app':
+        return { kind: 'failed', issue: 'access', confirmedUnbilled: true }
       case 'local': {
         if (!localRunner) return { kind: 'failed', issue: 'unavailable', confirmedUnbilled: true }
         try {
@@ -665,6 +739,7 @@ export function createVisibilityRegistry(
     authorize: () => Promise<boolean>,
     scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
     expectedProfile?: string,
+    sent?: SentOptions,
   ): Promise<ProviderOutcome | 'pending' | null> {
     if (offersForScope(scope).find((o) => o.provider === provider)?.via === 'connect')
       return lookAgain(provider, prompt, requestId, authorize, scope, expectedProfile)
@@ -692,6 +767,7 @@ export function createVisibilityRegistry(
             (await originalMeter?.current?.('dataforseo', requestId, cap, binding)) === true)) &&
         current()?.profile === offer.profile,
       send,
+      sent,
     )
     if (result === 'pending' || offer.payer !== 'operator') return result
     if (!originalMeter || !offer.eurPerUsd || cap === undefined) return 'pending'
@@ -725,6 +801,7 @@ export function createVisibilityRegistry(
     setSupplier,
     configure,
     offersForScope,
+    appOffers,
     available,
     ask,
     reconcile,

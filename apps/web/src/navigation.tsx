@@ -372,6 +372,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
         {item('/rankings', 'trend')}
         {item('/gebiet', 'target')}
         {item('/ki/tracking', 'target')}
+        {item('/ki/zitate', 'report')}
         <div className="nav-label">{t('siteGroup')}</div>
         {item('/audit', 'audit')}
         {item('/content', 'pages')}

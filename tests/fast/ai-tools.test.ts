@@ -126,6 +126,11 @@ await test('requests name their highest price and escape supplier syntax', () =>
   assert.equal(body.location_code, 2276)
   assert.equal(liveAnswerRequest('perplexity', '100 %?', place, 't').body[0].user_prompt, '100 %?')
   assert.equal(webMoodRequest('A "B" \\', 'b.example', 't').body[0].keyword, '"A B"')
+  // Without it the supplier adds a paid check that the highest price above does not contain.
+  const overview = liveAnswerRequest('aiOverview', 'seo', place, 't')
+  assert.equal(overview.body[0].resolve_poisoned_results, false)
+  assert.equal(overview.maximumUsd, '0.004')
+  assert.equal('resolve_poisoned_results' in body, false)
 })
 
 await test('the source map weighs questions by known volume only', () => {

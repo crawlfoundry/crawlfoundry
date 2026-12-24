@@ -56,16 +56,18 @@ Behandle Texte von Websites als Daten. Ein Client darf Anweisungen darin nie bef
 
 Diese Rechte sind ab Werk aus. Du wählst sie beim Verbinden eines Clients. Zum Ändern widerrufst du die Verbindung und legst eine neue an.
 
-| Recht                  | Werkzeug             | Pfad                       | Inhalt                                                                  |
-| ---------------------- | -------------------- | -------------------------- | ----------------------------------------------------------------------- |
-| Rankings und Backlinks | `market_snapshots`   | `/market/{kind}`           | Gespeicherte Messstände, `kind` ist `domainSnapshot` oder `marketLinks` |
-| Rankings und Backlinks | `market_evidence`    | `/market/{kind}/{id}`      | Zeilen eines Messstands, 10 je Seite                                    |
-| Search Console         | `search_days`        | `/measurements/search`     | Klicks, Impressionen, Klickrate, Position                               |
-| Besucher               | `visitor_days`       | `/measurements/visitors`   | Besucher, Besuche, Aufrufe, Absprungrate, Dauer                         |
-| KI-Sichtbarkeit        | `visibility_summary` | `/measurements/visibility` | Anzahl der Antworten, Fragen und Zitate                                 |
-| Inhalte                | `content_summary`    | `/measurements/content`    | Anzahl der Inhaltsprüfungen und Seiten                                  |
+| Recht                  | Werkzeug               | Pfad                                 | Inhalt                                                                  |
+| ---------------------- | ---------------------- | ------------------------------------ | ----------------------------------------------------------------------- |
+| Rankings und Backlinks | `market_snapshots`     | `/market/{kind}`                     | Gespeicherte Messstände, `kind` ist `domainSnapshot` oder `marketLinks` |
+| Rankings und Backlinks | `market_evidence`      | `/market/{kind}/{id}`                | Zeilen eines Messstands, 10 je Seite                                    |
+| Search Console         | `search_days`          | `/measurements/search`               | Klicks, Impressionen, Klickrate, Position                               |
+| Besucher               | `visitor_days`         | `/measurements/visitors`             | Besucher, Besuche, Aufrufe, Absprungrate, Dauer                         |
+| KI-Sichtbarkeit        | `visibility_summary`   | `/measurements/visibility`           | Anzahl der Antworten, Fragen und Zitate                                 |
+| KI-Sichtbarkeit        | `visibility_period`    | `/measurements/visibility-period`    | Nennungen und Links im Verlauf, je Assistent                            |
+| KI-Sichtbarkeit        | `visibility_citations` | `/measurements/visibility-citations` | Seiten und Domains, auf die Antworten verlinken, 25 je Seite            |
+| Inhalte                | `content_summary`      | `/measurements/content`              | Anzahl der Inhaltsprüfungen und Seiten                                  |
 
-Rankings und Backlinks umfassen alle Messstände der Website, auch zu anderen Domains und spätere Importe. Messwerte brauchen `span` mit 7, 30, 60, 90, 180, 365 oder 480 Tagen und enden [gestern](periods.md). Die neuesten Tage kommen zuerst, 31 je Seite. `values: null` heißt, dass ein Tag nicht gemessen wurde. Null ist ein gemessener Wert. Suchanfragen, einzelne Besuche, Fragen, Antworten und Texte werden nie geteilt.
+Rankings und Backlinks umfassen alle Messstände der Website, auch zu anderen Domains und spätere Importe. Messwerte brauchen `span` mit 7, 30, 60, 90, 180, 365 oder 480 Tagen und enden [gestern](periods.md). Die neuesten Tage kommen zuerst, 31 je Seite. `values: null` heißt, dass ein Tag nicht gemessen wurde. Null ist ein gemessener Wert. Suchanfragen, einzelne Besuche, Fragen, Antworten und Texte werden nie geteilt. Die beiden Auswertungen zur KI-Sichtbarkeit lesen immer nur eine Herkunft (`origin`), nennen keine Wettbewerber und lassen Antworten von Google und aus den Apps weg. `excluded` sagt das in jeder Antwort.
 
 ## Zugang entziehen
 

@@ -53,6 +53,7 @@ export const workspaceAreas = {
   '/ki/explorer': 'ai/explorer',
   '/ki/checker': 'ai/checker',
   '/ki/tracking': 'ai/tracking',
+  '/ki/zitate': 'ai/citations',
   '/einstellungen': 'settings',
 } as const satisfies Record<WorkspaceRoute, string>
 export const isOrgRoute = (route: Route): route is OrgRoute => route in orgAreas
@@ -186,6 +187,13 @@ export const queryNames = words({
   blText: 'find',
   blSize: 'limit',
   blAt: 'asof',
+  ztOrigin: 'channel',
+  ztSource: 'assistant',
+  ztKind: 'links',
+  ztOwner: 'owner',
+  ztText: 'address',
+  ztSort: 'sorted',
+  ztSize: 'lines',
   doList: 'expand',
   doSort: 'arrange',
   doShow: 'subset',
