@@ -18,7 +18,9 @@ export type BacklinkCheck = {
 }
 
 // The supplier rates authority from 0 to 1000 and suspicion from 0 to 100.
-export const strongFrom = 40
+// A domain is called strong from 60 on, everywhere. The rating counts from ratedFrom.
+export const strongFrom = 60
+export const ratedFrom = 40
 export const suspectFrom = 50
 const freshDays = 90
 const authority = (rank: number | undefined) => (rank === undefined ? null : Math.round(rank / 10))
@@ -174,7 +176,7 @@ export function backlinkReport(data: BacklinkCheck) {
     to: (all[i + 1] ?? 101) - 1,
     count: rated.filter((row) => row.authority! >= from && row.authority! < (all[i + 1] ?? 101)).length,
   }))
-  const strong = filterDomains(domains, 'strong').length
+  const strong = rated.filter((row) => row.authority! >= ratedFrom).length
   const suspect = filterDomains(domains, 'suspect').length
   const total = data.totals.domains ?? null
   const history = (data.history ?? []).flatMap((row) =>

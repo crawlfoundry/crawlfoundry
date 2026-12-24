@@ -180,28 +180,27 @@ function QueryCard({
               <strong>{t(name)}</strong>
               <span className="sub">{tileHint(id, hint, source?.parts ?? [])}</span>
               {id === 'rivals' && source && source.detail.length > 0 && (
-                <Select
-                  label={t('b3RivalDepth')}
-                  className="select bl3-depth"
-                  value={fetch.daily ? 'daily' : 'monthly'}
-                  disabled={busy}
-                  options={[
-                    {
-                      value: 'monthly',
-                      label: t('b3RivalMonthly', { price: euro(source.maximumCents, locale) }),
-                    },
-                    {
-                      value: 'daily',
-                      label: t('b3RivalDaily', {
-                        price: euro(sumCents([...source.parts, ...source.detail]), locale),
-                      }),
-                    },
-                  ]}
-                  change={(value) => {
-                    fetch.setDaily(value === 'daily')
-                    fetch.toggle('rivals', true)
-                  }}
-                />
+                <>
+                  <Select
+                    label={t('b3RivalDepth')}
+                    className="select bl3-depth"
+                    value={fetch.daily ? 'daily' : 'monthly'}
+                    disabled={busy}
+                    options={[
+                      { value: 'monthly', label: t('b3RivalMonthly') },
+                      { value: 'daily', label: t('b3RivalDaily') },
+                    ]}
+                    change={(value) => {
+                      fetch.setDaily(value === 'daily')
+                      fetch.toggle('rivals', true)
+                    }}
+                  />
+                  <span className="sub bl3-depth-note">
+                    {t('b3RivalDailyNote', {
+                      price: euro(sumCents([...source.parts, ...source.detail]), locale),
+                    })}
+                  </span>
+                </>
               )}
             </div>
           )

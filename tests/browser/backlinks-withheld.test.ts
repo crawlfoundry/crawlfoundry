@@ -77,6 +77,8 @@ await test('a stored list without a release is explained and only bought on purp
     await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + target)
     await note.waitFor()
     assert.equal(await tile('Verweisende Domains').isChecked(), false, target)
+    // A stored list is named, so nothing says that none is stored.
+    assert.equal(await page.getByText('Noch kein gespeicherter Stand').count(), 0, target)
   }
   await page.goto(site.origin + '/#/backlinks?site=' + ws + '&blDomain=' + foreign + '&blTable=domains')
   await page

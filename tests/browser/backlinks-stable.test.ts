@@ -68,6 +68,10 @@ await test('backlink situation: parts arriving during a fetch never shift the la
         }),
       parts,
     )
+  // Exact, not rounded: a fraction of a pixel moves everything below it.
+  const chart = () =>
+    page.locator('.bl2-chart').evaluate((element) => element.getBoundingClientRect().height)
+  const empty = await chart()
   const before = await boxes()
   assert.ok(
     before.every(([, top]) => top !== null),
@@ -128,6 +132,7 @@ await test('backlink situation: parts arriving during a fetch never shift the la
       name + ' moved: ' + JSON.stringify({ before, after }),
     )
   }
+  assert.equal(await chart(), empty, 'chart height')
   assert.deepEqual(changed.slice(0, 3), [], 'headings moved or appeared: ' + JSON.stringify(first))
   // Saved daily parts are never offered for sale again.
   assert.equal(await page.getByRole('button', { name: /Tagesverlauf abrufen/ }).count(), 0)

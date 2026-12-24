@@ -471,16 +471,19 @@ export function SituationSections({
                       ? 'b2StepBroken'
                       : 'b2StepSpam',
                 ),
-                detail: t(
-                  step.id === 'lost'
-                    ? 'b2StepLostHint'
-                    : step.id === 'broken'
-                      ? 'b2StepBrokenHint'
-                      : 'b2StepSpamHint',
-                  {
-                    count: number(step.detail, locale),
-                  },
-                ),
+                detail:
+                  step.id === 'lost' && !step.detail
+                    ? ''
+                    : t(
+                        step.id === 'lost'
+                          ? 'b2StepLostHint'
+                          : step.id === 'broken'
+                            ? 'b2StepBrokenHint'
+                            : 'b2StepSpamHint',
+                        {
+                          count: number(step.detail, locale),
+                        },
+                      ),
                 count: step.count,
                 go: stepGo[step.id],
               },

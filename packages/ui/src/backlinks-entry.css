@@ -332,6 +332,10 @@
 .bl3-bar.visits > span {
   background: var(--viz-source-visitors);
 }
+.bl3-source .bl3-two > .sub,
+.bl3-checks .bl3-two > .sub {
+  white-space: normal;
+}
 .bl3-stale {
   color: var(--viz-warn-text);
   font-weight: 600;
@@ -654,4 +658,7 @@ dialog:has(.bl3-import) {
   margin-top: 4px;
   width: 100%;
   font-size: 0.8rem;
+}
+.bl3-tile .bl3-depth select {
+  padding: 6px 26px 6px 8px;
 }

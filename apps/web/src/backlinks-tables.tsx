@@ -400,9 +400,7 @@ export function BacklinkList({
         <span className="bl2-clip">{row.anchor ?? <span className="sub">{t('b2NoText')}</span>}</span>
       )),
       col<BacklinkAnchorRow>('kind', t('b2AnchorKind'), (row) => (
-        <span className={'bl2-kind ' + row.kind}>
-          {t(('b2Kind' + row.kind[0]!.toUpperCase() + row.kind.slice(1)) as 'b2KindBrand')}
-        </span>
+        <span>{t(('b2Kind' + row.kind[0]!.toUpperCase() + row.kind.slice(1)) as 'b2KindBrand')}</span>
       )),
       col<BacklinkAnchorRow>('links', t('b2Links'), (row) => number(row.links, locale), true),
       col<BacklinkAnchorRow>(

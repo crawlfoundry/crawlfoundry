@@ -4,6 +4,7 @@ import {
   backlinkReport,
   domainFilters,
   filterDomains,
+  ratedFrom,
   strongFrom,
   suspectFrom,
   type BacklinkCheck,
@@ -352,6 +353,7 @@ export function BacklinkCheckResult({
           domains: number(report.total),
           domain: data.domain,
           strong: strength.strong,
+          from: ratedFrom,
         })}
       </Question>
       <Question

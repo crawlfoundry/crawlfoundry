@@ -31,6 +31,7 @@ await test('backlink situation: empty start with prices, own sections, lists, de
   const fetch = page.getByRole('button', { name: /^Abrufen · / }).first()
   await fetch.waitFor()
   assert.match((await fetch.textContent()) ?? '', /\d,\d\d\s€/)
+  await visible('Noch kein gespeicherter Stand')
   await verifyLayout(page, 'backlinks empty')
   await page.screenshot({ path: shots + 'leer-hell.png', fullPage: true })
 

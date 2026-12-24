@@ -1,4 +1,5 @@
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { strongFrom } from '@crawlfoundry/contracts/backlink-check'
 import {
   pageKey,
   type BacklinkModule,
@@ -30,6 +31,7 @@ export const authorityOf = (rank: number | undefined) =>
   rank === undefined || rank <= 0 ? null : Math.round(clamp(rank / 10, 0, 100))
 
 // Thresholds of the link strength (0 to 100) and its signals, as in the previous product.
+// What the pages call a strong domain is strongFrom, not a limit of this calculation.
 export const thresholds = {
   strong: 70,
   developing: 40,
@@ -483,6 +485,36 @@ function twelveMonths({ data, at }: Read) {
   return monthly(data, windowEnding(Date.parse(at) - dayMs, 365))
 }
 
+type Totals = NonNullable<ReturnType<typeof totalsOf>>
+type ScoreFacts = readonly [Profile, Insights]
+function scoreFacts(read: Read, t: Totals, upTo: string, points: BacklinkPoint[] | null): ScoreFacts {
+  const profile = {
+    authority: t.authority,
+    domains: t.domains,
+    links: t.links,
+    nofollow: t.nofollow,
+    spam: t.spam,
+    broken: t.broken,
+    ips: t.ips,
+  }
+  return [profile, insights(read, upTo, points)]
+}
+// Which figures of a check are known, in a fixed order.
+const measured = (facts: ScoreFacts) =>
+  facts.flatMap((part) => Object.values(part).map((value) => value !== null)).join()
+
+// The check before the period grows within its own window. Two checks compare only when
+// the same figures were measured in both.
+function scoreChange(read: Read, facts: ScoreFacts, earlier: Totals | null) {
+  if (!earlier) return null
+  const { from, to } = read.window.current
+  const span = (Date.parse(to) - Date.parse(from)) / dayMs + 1
+  const window = windowEnding(Date.parse(earlier.date) - dayMs, span)
+  const prior = scoreFacts(read, earlier, earlier.date, course({ ...read, window })?.points ?? null)
+  if (measured(facts) !== measured(prior)) return null
+  return clamp(linkScore(...facts).total - linkScore(...prior).total, -100, 100)
+}
+
 function insights(read: Read, upTo: string, growthFrom: BacklinkPoint[] | null): Insights {
   const referrers = newest(read.data.reports.referrers, upTo)
   const anchors = newest(read.data.reports.anchors, upTo)
@@ -736,15 +768,6 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
   const anchorsDoc = newest(reports.anchors, at)
   const referrersDoc = newest(reports.referrers, at)
   const summary = totalsDoc?.report.rows[0]
-  const profile = (t: NonNullable<ReturnType<typeof totalsOf>>): Profile => ({
-    authority: t.authority,
-    domains: t.domains,
-    links: t.links,
-    nofollow: t.nofollow,
-    spam: t.spam,
-    broken: t.broken,
-    ips: t.ips,
-  })
   // An error page counts only while links still point to it: count and links agree.
   const brokenPages =
     pagesDoc?.report.rows.filter((row) => (row.status ?? 0) >= 400 && row.links > 0) ?? []
@@ -755,9 +778,8 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
         ? brokenPages.reduce((sum, row) => sum + row.links, 0)
         : brokenLinks.length
       : null
-  const score = totals && linkScore(profile(totals), insights(read, at, shape?.points ?? null), wasted)
-  const priorScore =
-    earlierTotals && linkScore(profile(earlierTotals), insights(read, earlierTotals.date, null))
+  const facts = totals && scoreFacts(read, totals, at, shape?.points ?? null)
+  const score = facts && linkScore(...facts, wasted)
   const domains = map(read)
   const { authority, spamDomains, spamLinks } = referrerOverview(referrersDoc)
   const steps: BacklinkView['steps'] = []
@@ -765,7 +787,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
     steps.push({
       id: 'lost',
       count: domains.lost.length,
-      detail: domains.lost.filter((row) => (row.authority ?? 0) >= thresholds.lostStrong).length,
+      detail: domains.lost.filter((row) => (row.authority ?? 0) >= strongFrom).length,
     })
   if (pagesDoc || linksDoc) {
     const count = pagesDoc ? brokenPages.length : new Set(brokenLinks.map((link) => link.to)).size
@@ -802,10 +824,7 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
     },
     course: shape,
     months: shape?.unit === 'day' ? twelveMonths(read) : null,
-    score: score && {
-      ...score,
-      change: priorScore ? clamp(score.total - priorScore.total, -100, 100) : null,
-    },
+    score: score && { ...score, change: scoreChange(read, facts, earlierTotals) },
     map: domains.rows
       .toSorted(
         (a, b) => (a.state === 'lost' ? 1 : 0) - (b.state === 'lost' ? 1 : 0) || b.links - a.links,

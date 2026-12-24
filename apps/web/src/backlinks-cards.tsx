@@ -106,7 +106,9 @@ export function SourcesCard({
           <WithheldNote prices={prices.data} />
           <div className="bl2-source-sum">
             <span className="sub">
-              {stand ? t('b2Stand', { date: longDay(stand, locale) }) : t('b2NoStand')}
+              {stand
+                ? t('b2Stand', { date: longDay(stand, locale) })
+                : !prices.data.withheld.length && t('b2NoStand')}
             </span>
             <strong>
               {t('b2Sum')} {euro(fetch.total, locale)}
@@ -145,7 +147,7 @@ export function NextSteps({ steps }: { steps: Step[] }) {
                 </span>
                 <span className="bl2-step-text">
                   <strong>{step.title}</strong>
-                  <span className="sub">{step.detail}</span>
+                  {step.detail && <span className="sub">{step.detail}</span>}
                 </span>
                 <b className="bl2-num">{step.value ?? number(step.count, locale)}</b>
                 <Icon name="next" />

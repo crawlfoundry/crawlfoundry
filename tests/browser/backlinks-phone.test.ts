@@ -34,6 +34,20 @@ async function unreadable(locator: Locator, clipped = false) {
   }, clipped)
 }
 
+// The texts of a choice or the hint of an empty field that are wider than the space for them.
+const tooLong = (control: Locator) =>
+  control.evaluate((element) => {
+    const style = getComputedStyle(element)
+    const pen = document.createElement('canvas').getContext('2d')!
+    pen.font = style.font
+    const room = element.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight)
+    const texts =
+      element instanceof HTMLSelectElement
+        ? [...element.options].map((option) => option.text)
+        : [(element as HTMLInputElement).placeholder]
+    return texts.filter((text) => !text || pen.measureText(text).width > room)
+  })
+
 await test('backlinks on a phone: every list, the earlier checks and the purchase review stay readable', async () => {
   await using p = await product(undefined, undefined, undefined, { marketPurchases: true })
   const { site, page, dialog, visible } = p
@@ -86,10 +100,41 @@ await test('backlinks on a phone: every list, the earlier checks and the purchas
   const remove = await check.getByRole('button', { name: /^Prüfung von .* löschen$/ }).boundingBox()
   assert.ok(card && remove)
   if (remove.x + remove.width > card.x + card.width) problems.push('check button: outside its card')
+  for (const control of ['.bl3-depth select', '.bl3-merged .bl2-search input'])
+    for (const text of await tooLong(page.locator(control))) problems.push('too long: ' + text)
+  // What the daily comparison adds and costs is known before it is chosen.
+  const tile = page.locator('.bl3-tile').filter({ has: page.locator('.bl3-depth') })
+  const note = tile.locator('.bl3-depth-note')
+  await read('daily note', note)
+  if (await note.count()) {
+    const named = (await note.innerText()).match(/\d+,\d\d\s€/)?.[0]
+    await tile.locator('select').selectOption({ label: 'Täglich' })
+    assert.equal(named, await tile.locator('.bl3-price').innerText())
+    await tile.locator('select').selectOption({ label: 'Monatlich' })
+  }
+
+  // The link map keeps its title whole and its months apart.
+  const map = page.locator('.bl2-map')
+  await map.locator('svg circle').first().waitFor()
+  await read('map title', map.getByRole('heading'))
+  const months = await map.locator('svg text').evaluateAll((texts) => {
+    const boxes = texts.map((text) => text.getBoundingClientRect())
+    const low = Math.max(...boxes.map((box) => box.top))
+    return boxes
+      .filter((box) => low - box.top < 4)
+      .map(({ left, right }) => ({ left, right }))
+      .toSorted((a, b) => a.left - b.left)
+  })
+  assert.ok(months.length > 2)
+  if (months.some((box, i) => i > 0 && box.left < months[i - 1]!.right + 2))
+    problems.push('map months: on top of each other')
   await verifyLayout(page, 'backlinks phone entry')
 
   // The purchase review names every part, its requests, its domain and its price.
   await page.goto(start + '&blDomain=blumenhaus.example')
+  const hints = page.locator('.bl2-source-hint')
+  await hints.first().waitFor()
+  for (const hint of await hints.all()) await read('source hint', hint)
   await page
     .getByRole('button', { name: /^Abrufen · / })
     .first()
@@ -112,5 +157,17 @@ await test('backlinks on a phone: every list, the earlier checks and the purchas
   const wide = page.locator('.bl2-table tbody tr').first()
   await wide.locator('.col-domains').waitFor()
   assert.equal(await wide.locator('.bl2-phone').isVisible(), false)
+  // Every kind of anchor has the same size. The brand is no logo.
+  const sizes = await page
+    .locator('.bl2-table td.col-kind span')
+    .evaluateAll((kinds) => kinds.map((kind) => getComputedStyle(kind).fontSize))
+  assert.ok(sizes.length > 1)
+  assert.equal(new Set(sizes).size, 1, 'anchor kinds: ' + sizes.join(', '))
+  // The own sources and the earlier checks name their whole date.
+  await page.goto(start)
+  await page.locator('.bl3-source').first().waitFor()
+  for (const place of ['.bl3-source .bl3-two', '.bl3-checks .bl3-two'])
+    for (const text of await page.locator(place).all()) await read(place, text)
+  assert.deepEqual(problems, [])
   p.clean()
 })

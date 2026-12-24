@@ -21,6 +21,8 @@ The entry page shows each referring domain once, keyed by its registrable domain
 
 - The supplier rank from 0 to 1000 becomes an authority from 0 to 100. Rank 0 means unknown, never the weakest value.
 - The link strength weighs strength (40%), quality (25%), momentum (20%) and diversity (15%). A part without data stays out and the others share its weight. `thresholds` in [`backlinks-analysis.ts`](../packages/core/src/backlinks-analysis.ts) holds the limits.
+- A domain is called strong from an authority of 60 on: in the histogram, the list, the lost domains, exports and the free check. `strongFrom` in the contract is this limit. The quality part of the link strength counts referring domains from 40 on, the alert about lost domains from 30 on. No text calls those strong.
+- The change of the link strength compares two complete calculations. The earlier check takes its growth from the period before it. If one of the two lacks a figure the other one has, no change is shown.
 - A missing row in a partial list proves no loss. Only complete lists of the same domain are compared.
 
 ## Purchases

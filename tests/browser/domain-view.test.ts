@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { mkdir } from 'node:fs/promises'
 import { test } from 'node:test'
+import type { Locator } from 'playwright'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { MarketQuote } from '@crawlfoundry/contracts/market-orders'
 import { DomainStatus } from '@crawlfoundry/contracts/domain-profile'
@@ -360,6 +361,36 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
     assert.match((await reading('Wettbewerber')).trim(), numbers)
     assert.ok(!(await wide()).includes('Wettbewerber'), view + ' fits on a phone')
   }
+  // No number is cut at the edge of its card or leaves its tile.
+  const cut = (area: Locator) =>
+    area.evaluateAll((nodes) =>
+      nodes
+        .filter((node) => {
+          const range = document.createRange()
+          range.selectNodeContents(node)
+          const { left, right } = range.getBoundingClientRect()
+          for (let box = node.parentElement; box; box = box.parentElement) {
+            const edge = box.getBoundingClientRect()
+            const style = getComputedStyle(box)
+            const tile = box.matches('.dv-kpi')
+            if (!tile && style.overflowX === 'visible') continue
+            const start = edge.left + (tile ? parseFloat(style.paddingLeft) : 0)
+            const end = edge.right - (tile ? parseFloat(style.paddingRight) : 0)
+            if (left < start - 1 || right > end + 1) return true
+          }
+          return false
+        })
+        .map((node) => node.textContent),
+    )
+  await open('')
+  for (const title of ['Top-Keywords', 'Top-Seiten']) {
+    const numbers = card(title).locator('tbody td.number:visible')
+    await numbers.first().waitFor()
+    assert.deepEqual(await cut(numbers), [], title + ' shows whole numbers on a phone')
+  }
+  const figures = page.locator('.dv-kpi .dv-num:visible')
+  await figures.first().waitFor()
+  assert.deepEqual(await cut(figures), [], 'key figures stay inside their tile on a phone')
   // Page movements show the balance and what it is made of.
   await open('&doTab=rankings')
   await card('Seiten-Bewegungen').locator('tbody tr').first().waitFor()

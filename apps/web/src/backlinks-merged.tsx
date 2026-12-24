@@ -388,12 +388,7 @@ export function MergedList({
       <div className="table-filters compact bl2-tools">
         <div className="table-filter-row" role="group" aria-label={t('b2Filters')}>
           <span className="bl2-search">
-            <Field
-              type="search"
-              label={t('b3FindMerged', { count: number(data.overlap.merged, locale) })}
-              value={text}
-              change={setText}
-            />
+            <Field type="search" label={t('b3FindMerged')} value={text} change={setText} />
           </span>
           <span className="table-quick" role="group" aria-label={t('b2Filters')}>
             {mergedFilters.map((id) => (

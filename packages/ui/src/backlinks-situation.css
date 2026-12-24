@@ -37,6 +37,9 @@
   min-height: 53px;
   flex-wrap: nowrap;
 }
+.bl2-map .panel-title h2 {
+  flex: none;
+}
 .bl2-note {
   font-size: 0.82rem;
   text-align: right;
@@ -542,9 +545,6 @@
 }
 .bl2-source-hint {
   font-size: 0.8rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .bl2-source-sum {
   display: flex;

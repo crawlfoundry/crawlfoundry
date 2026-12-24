@@ -1,3 +1,4 @@
+import { strongFrom } from '@crawlfoundry/contracts/backlink-check'
 import type {
   BacklinkAnchorRow,
   BacklinkDomainRow,
@@ -60,8 +61,6 @@ export type MergedSources = {
 
 type State = 'active' | 'new' | 'lost' | 'conflict'
 const order = { new: 0, lost: 1, conflict: 2, active: 3 }
-// From this authority on the product calls a domain strong.
-const strong = 40
 const authorityBands: Parameters<typeof bandItems>[0] = [
   ['60–100', 60, 100, 1],
   ['40–59', 40, 59, 2],
@@ -183,7 +182,7 @@ function domainContent(context: Context, extra: string, visits: boolean, sources
     const fresh = of('new')
     const lost = of('lost')
     const rated = live.filter((row) => row.authority !== null)
-    const best = rated.filter((row) => (row.authority ?? 0) >= strong)
+    const best = rated.filter((row) => (row.authority ?? 0) >= strongFrom)
     const linked = sumOf(live, (row) => row.links)
     const top = [...live].sort((a, b) => (b.links ?? 0) - (a.links ?? 0))
     const statements: Statement[] = []
@@ -202,7 +201,7 @@ function domainContent(context: Context, extra: string, visits: boolean, sources
       })
     if (best.length)
       statements.push({
-        title: t('exbStrongTitle', { count: best.length, authority: strong }),
+        title: t('exbStrongTitle', { count: best.length, authority: strongFrom }),
         text: t('exbStrongText', { share: share(best.length, rated.length, locale) }),
       })
     if (top[0]?.links && linked)
@@ -237,7 +236,7 @@ function domainContent(context: Context, extra: string, visits: boolean, sources
               {
                 label: t('exbStrong'),
                 value: n(best.length),
-                note: t('exbStrongNote', { authority: strong }),
+                note: t('exbStrongNote', { authority: strongFrom }),
               },
             ]
           : []),

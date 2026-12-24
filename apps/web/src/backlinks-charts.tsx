@@ -624,7 +624,9 @@ export function LinkMap({ view, open }: { view: BacklinkView; open: (domain: str
     [view, height, plot],
   )
   const periodX = fieldX(Date.parse(view.period.from))
-  const ticks = Array.from({ length: 4 }, (_, i) => start + ((i + 1) * span) / 5)
+  // As many months as fit beside each other and beside "today".
+  const months = Math.min(4, Math.max(1, Math.floor((plot - band - gap) / 56) - 1))
+  const ticks = Array.from({ length: months }, (_, i) => start + ((i + 1) * span) / (months + 1))
   const tickLabel = (time: number) =>
     new Date(time).toLocaleDateString(locale, { month: 'short', year: '2-digit', timeZone: 'UTC' })
   const counts = {

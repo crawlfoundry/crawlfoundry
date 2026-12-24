@@ -1,4 +1,5 @@
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { strongFrom } from '@crawlfoundry/contracts/backlink-check'
 import {
   BacklinkCheckRemoval,
   BacklinkCheckRemoved,
@@ -210,7 +211,8 @@ export function readTable(read: TableRead): BacklinkTable {
           all: () => true,
           new: (row) => row.state === 'new',
           lost: (row) => row.state === 'lost',
-          strong: (row) => (row.authority ?? 0) >= thresholds.strongDomain,
+          // The domains the authority card counts: a lost one is no longer a strong source.
+          strong: (row) => row.state !== 'lost' && (row.authority ?? 0) >= strongFrom,
           spam: (row) => (row.spam ?? 0) >= thresholds.spam,
         },
         {

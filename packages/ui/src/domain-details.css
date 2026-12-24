@@ -297,6 +297,8 @@ a.dv-url:hover {
   .dv-fit {
     contain: none;
     min-height: 0;
+    /* The table inside ends at the edge of the card and cuts there itself. */
+    overflow: visible;
   }
 }
 .dv-card-anchor {

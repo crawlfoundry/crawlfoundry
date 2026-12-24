@@ -221,8 +221,8 @@ export const toolsMessages = {
     '{rating, select, good {Strong.} medium {Medium.} other {Weak.}}',
   ],
   tkStrengthText: [
-    '{domains} Domains verlinken auf {domain}, davon {strong, plural, =0 {keine} other {#}} mit hoher Autorität.',
-    '{domains} domains link to {domain}, {strong, plural, =0 {none} other {#}} of them with high authority.',
+    '{domains} Domains verlinken auf {domain}, davon {strong, plural, =0 {keine} other {#}} mit einer Autorität ab {from}.',
+    '{domains} domains link to {domain}, {strong, plural, =0 {none} other {#}} of them with an authority of {from} or more.',
   ],
   tkGrowth: [
     '{rating, select, good {Ja.} medium {Kaum.} other {Nein.}}',

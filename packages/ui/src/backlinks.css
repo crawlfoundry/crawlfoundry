@@ -450,12 +450,6 @@
     margin-top: 3px;
     font-size: 0.8rem;
   }
-  /* The class of a brand anchor is also the one of the logo. */
-  .bl2-phone .bl2-kind {
-    display: inline;
-    font-size: inherit;
-    font-weight: inherit;
-  }
   .bl2-table .bl2-meter {
     display: none;
   }

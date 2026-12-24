@@ -167,8 +167,9 @@ await test('a backlink document counts lost domains apart from existing ones', (
   const content = area.content(rows, 100)
   assert.deepEqual(
     content.figures.map((f) => f.value),
-    ['4', '1 / 1', '2'],
+    ['4', '1 / 1', '1'],
   )
+  assert.equal(content.figures[2]?.note, 'Autorität ab 60')
   assert.equal(content.figures[0]?.note, '12 Links')
   assert.equal(content.scope, 'Verweisende Domains')
   assert.equal(
@@ -184,8 +185,8 @@ await test('a backlink document counts lost domains apart from existing ones', (
     content.lead?.rows.map((row) => row.id),
     ['weg.example'],
   )
-  // Two of three rated domains. The unrated one is not counted as weak.
-  assert.match(content.statements[2]?.text ?? '', /67\s%/)
+  // One of three rated domains. The unrated one is not counted as weak.
+  assert.match(content.statements[2]?.text ?? '', /33\s%/)
   assert.deepEqual(area.checks(rows), [
     { kind: 'backlinks', table: 'domains', domain, date: '2026-12-19' },
   ])

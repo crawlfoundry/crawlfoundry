@@ -57,7 +57,7 @@ await test('joins single links to their referring domain', () => {
   // A link that is gone adds no domain.
   assert.deepEqual(
     filterDomains(report.domains, 'strong').map((row) => row.domain),
-    ['strong.example', 'single.example'],
+    ['strong.example'],
   )
   assert.deepEqual(
     filterDomains(report.domains, 'fresh').map((row) => row.domain),
