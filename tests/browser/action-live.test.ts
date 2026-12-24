@@ -260,6 +260,8 @@ await test('finished changes wait in their own column until they are live on the
   await page.goto(page.url())
   const cards = column.locator('.task-card')
   await cards.nth(5).waitFor()
+  // The cards come with the tasks, their stages with a request of its own.
+  await cards.filter({ hasText: 'Beschreibung ergänzt' }).waitFor()
   // What waits for this person stands on top, what moves by itself at the end.
   const lines = async () =>
     (await cards.locator('.ac-open strong').allInnerTexts()).map((text, i) => [text, i] as const)
