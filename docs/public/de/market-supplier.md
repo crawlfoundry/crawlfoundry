@@ -53,7 +53,7 @@ Verwende eine Datei, wenn das Konto nur für eine Website oder nur für einzelne
 ```
 
 - `grantId` ist eine eigene UUID für die Erlaubnis, die Daten zu speichern. Behalte sie und den Login, wenn du das Passwort wechselst.
-- `keywords` erlaubt Kennzahlen, Suchergebnisse und geplante Rankings. `domainSnapshot` erlaubt Domainanalysen, `marketLinks` Backlinks, jeweils mit 1 bis 1.000 Zeilen je Auftrag. Lass weg, was nicht erlaubt ist.
+- `keywords` erlaubt Kennzahlen, Suchergebnisse und geplante Rankings. `domainSnapshot` erlaubt Domainanalysen, `marketLinks` Backlinks, jeweils mit 1 bis 1.000 Zeilen je Auftrag. Lass weg, was nicht erlaubt ist. KI-Antworten von Google gibt es mit einer Datei nicht. Dafür muss das Konto unter **Anbieter** stehen.
 - Ab `validUntil`, angegeben in UTC-Millisekunden, gibt es keine neuen Aufträge. Prüfe vor einer Verlängerung die Preise und erhöhe `priceVersion`, wenn sie sich ändern.
 
 Führe nach einer Änderung den Befehl `providers` erneut aus und prüfe `services.market` in der Statusausgabe. Kläre vorher offene Aufträge.

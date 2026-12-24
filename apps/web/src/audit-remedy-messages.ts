@@ -506,8 +506,8 @@ export const auditRemedyMessages = {
     'Send the final title, canonical link and robots directive in the HTML response and keep scripts from changing them.',
   ],
   fix_rendered_links_delta: [
-    'Gib Navigation und Inhaltslinks als <a href>-Elemente schon im HTML aus.',
-    'Render navigation and content links as <a href> elements in the HTML response.',
+    "Gib Navigation und Inhaltslinks als '<a href>'-Elemente schon im HTML aus.",
+    "Render navigation and content links as '<a href>' elements in the HTML response.",
   ],
   fix_render_script_error: [
     'Behebe die Skriptfehler und Hydrationswarnungen, damit die Seite ohne Interaktion vollständig rendert.',

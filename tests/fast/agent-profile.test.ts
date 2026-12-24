@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { ProviderKind } from '@crawlfoundry/contracts/provider-settings'
 import { logOutput } from '@crawlfoundry/core/log'
 import { providerHub } from '@crawlfoundry/core/provider-settings'
-import type { Database } from '@crawlfoundry/database'
+import type { Database, Tx } from '@crawlfoundry/database'
 import { readChat } from '../../packages/core/src/providers/agent-models.ts'
 
 await test('an unreadable answer keeps only an independent supplier receipt and never estimates its USD', () => {
@@ -60,7 +60,11 @@ await test('the agent opens only OpenRouter and reads the price channel without 
       monthlyLimitCents: 0,
     },
   }))
-  const stub: Pick<Database, 'entry'> = { entry: <T>() => Promise.resolve(rows as T) }
+  // The agent asks only for the rows, everyone else also for the resting account.
+  const answer = { value: rows, rows, resting: [] }
+  const reply = { rows: [answer] } as never
+  const reader: Pick<Tx, 'execute'> = { execute: () => reply }
+  const stub: Pick<Database, 'entry'> = { entry: (run) => run(reader as Tx) }
   const db = stub as Database
   const opened: string[] = []
   t.mock.method(logOutput, 'write', (line: string) => {
@@ -76,7 +80,8 @@ await test('the agent opens only OpenRouter and reads the price channel without 
   assert.ok(agent.keywordProfile()?.channel)
   assert.deepEqual(agent.profile().ai, {})
 
+  // The market service also reads the suggestion source, but no key of an AI model.
   opened.length = 0
   await providerHub(db, { providerKey }).refresh()
-  assert.deepEqual(opened, ['dataforseo'])
+  assert.deepEqual(opened, ['dataforseo', 'autocomplete'])
 })

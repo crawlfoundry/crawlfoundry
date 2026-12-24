@@ -6,6 +6,7 @@ import { useSessionPage, type SessionPage } from './context.ts'
 import type { Customer } from './customers-data.ts'
 import { orgApi } from './organization-api.ts'
 import type { OrganizationPage } from './organization-context.ts'
+import { pendingView } from './paths.ts'
 
 // The clients of the organizations this person works in, or of one of them.
 // PostgreSQL decides which clients and websites a view holds, so nothing here
@@ -58,7 +59,7 @@ export function organizationPage<T extends OrgView>(
   view: T,
   reload: () => Promise<unknown>,
 ): OrganizationPage<T> {
-  const { feed, go, data } = page
+  const { feed, data } = page
   return {
     ...page,
     view,
@@ -66,7 +67,9 @@ export function organizationPage<T extends OrgView>(
       try {
         const result = await orgApi(data.identity.session, view.organization).change(command)
         if (command.action === 'leave') {
-          go('/dashboard', {}, true)
+          // The restart ends this session's view, and a visit that waits for its code
+          // with it. The address module keeps the target for the next one (paths.ts).
+          pendingView.set('/dashboard', {})
           feed.restart()
         } else {
           feed.refresh()

@@ -36,6 +36,9 @@ export function PeriodPicker<T extends string>({
   const select = useRef(100)
   // Width of the head when the segments folded: a wider head tries them again.
   const foldedAt = useRef(Infinity)
+  const recheck = useRef<(fold: () => void) => void>(undefined)
+  // Set up once: an observer that starts anew while observers report would only be
+  // answered in the next frame, which the browser reports as an error.
   useLayoutEffect(() => {
     const own = ref.current
     const bar = own?.closest<HTMLElement>('.page-bar') ?? own?.parentElement
@@ -87,7 +90,7 @@ export function PeriodPicker<T extends string>({
       )
         setNarrow(false)
     }
-    check(() => setNarrow(true))
+    recheck.current = check
     // An observer runs outside of React, which would fold in a later task. Until then the
     // row had no room and the head showed its tabs in a second one. Folding at once lets
     // the head fit again before anything is painted. Unfolding may wait.
@@ -101,7 +104,8 @@ export function PeriodPicker<T extends string>({
       size.disconnect()
       fit.disconnect()
     }
-  }, [narrow])
+  }, [])
+  useLayoutEffect(() => recheck.current?.(() => setNarrow(true)), [narrow])
   const current = options.find((o) => o.value === value)
   return (
     <div className="period-picker" role="group" aria-label={label} ref={ref} data-narrow={narrow}>

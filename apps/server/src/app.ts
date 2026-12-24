@@ -267,6 +267,8 @@ export async function createApp(options: ServerOptions) {
     },
   }
   const { sourceKey, hub, google, sources, send } = await installationSources(options)
+  // Refuses a database without an installation epoch, so it comes before anything that keeps running.
+  const installation = connectService(db, sourceKey, origin, hub.refresh, options.connectLink)
   const updates = await events(services, options.events)
   let settling: Promise<void> | undefined
   const connectTimer =
@@ -500,7 +502,6 @@ export async function createApp(options: ServerOptions) {
   app.route('/', providerRoutes(services, providerSettingsService(db, sourceKey, hub), hosted))
   // Refuses everyone where nothing is sold.
   app.route('/', connectCloudRoutes(services, connectCloudService(db)))
-  const installation = connectService(db, sourceKey, origin, hub.refresh, options.connectLink)
   app.route('/', connectInstallationRoutes(services, installation))
   app.route(
     '/',

@@ -28,9 +28,10 @@ type State =
   | { phase: 'missing' }
   | { phase: 'failed' }
   | { phase: 'ready'; guest: GithubGuest }
-const failed = (error: unknown): State => ({
-  phase: error instanceof RequestError && error.code === 'not_found' ? 'missing' : 'failed',
-})
+// A server whose operator has turned GitHub off knows no such address and forbids it.
+const gone = (error: unknown) =>
+  error instanceof RequestError && (error.code === 'not_found' || error.code === 'forbidden')
+const failed = (error: unknown): State => ({ phase: gone(error) ? 'missing' : 'failed' })
 const open = (): Promise<State> => {
   const ticket = GithubGuestTicket.safeParse(secret ? { secret } : {})
   if (!ticket.success) return Promise.resolve({ phase: 'missing' })

@@ -4,7 +4,7 @@ import { globSync, readFileSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import { dirname, extname, join, relative, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { build } from 'esbuild'
+import { build, stop } from 'esbuild'
 
 // The bundler is short-lived. Cleaning up its memory less often saves a quarter of its time.
 process.env.GOGC ??= '400'
@@ -148,5 +148,7 @@ export async function bundleTests(files, outdir) {
     plugins: [source()],
   })
   await Promise.all(services.values())
+  // The bundler would keep more than half a gigabyte until the run ends.
+  await stop()
   return output
 }

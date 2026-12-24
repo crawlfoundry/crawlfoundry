@@ -18,7 +18,7 @@ await test('a member without any website gets from the empty dashboard to a chec
     [owner.subject, org],
   )
 
-  await page.goto(site.origin + '/dashboard')
+  await page.goto(site.origin + '/')
   await visible('Keine Website verfügbar')
   await screens('without-site-dashboard')
   const main = page.getByRole('main')
@@ -41,8 +41,9 @@ await test('a member without any website gets from the empty dashboard to a chec
     owner.subject,
     org,
   ])
-  await page.goto(site.origin + '/dashboard')
+  await page.goto(site.origin + '/')
   await visible('Keine Website verfügbar')
+  await page.getByRole('heading', { name: 'Dashboard', exact: true }).waitFor()
   assert.equal(await way.count(), 0)
   await page.goto(site.origin + '/tools/check')
   await visible('Keine Website verfügbar')

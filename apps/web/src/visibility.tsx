@@ -279,7 +279,7 @@ function NoTracking({ manage }: { manage: () => void }) {
               icon="bot"
               action={
                 site.canStart && (
-                  <Button icon="eye" onClick={manage}>
+                  <Button variant="primary" icon="eye" onClick={manage}>
                     {t('visStartTracking')}
                   </Button>
                 )
@@ -487,9 +487,7 @@ export function VisibilityList({ overview = false }: { overview?: boolean }) {
               )}
               {site.canStart && (
                 <Button
-                  variant={
-                    dialog || viewTab === 'runs' || (empty && mode !== 'tracked') ? 'plain' : 'primary'
-                  }
+                  variant={dialog || viewTab === 'runs' || empty ? 'plain' : 'primary'}
                   icon="plus"
                   onClick={tracking ? manage : create}
                 >

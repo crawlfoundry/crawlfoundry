@@ -70,13 +70,16 @@ function isLocalOnly(config: VisibilityConfig): config is LocalVisibility {
   return 'local' in config && config.local === true
 }
 
+// Only an account that sells for the balance. The own account of an installation answers through its
+// settings, where the operator allows AI answers and sets the limit.
 function supplierToDataForSeo(
   source: SupplierSource | undefined,
   scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
   now = Date.now(),
 ): (DataForSeoVisibilityConfig & { binding: VisibilityBinding }) | undefined {
   const supplier = typeof source === 'function' ? scope && source(scope) : source
-  if (!supplier || supplier.validUntil <= now || !supplier.dataforseo) return undefined
+  if (!supplier || !supplier.wallet || supplier.validUntil <= now || !supplier.dataforseo)
+    return undefined
   if (
     scope &&
     (supplier.workspaceId !== scope.site ||

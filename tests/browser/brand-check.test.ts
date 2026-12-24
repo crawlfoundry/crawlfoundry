@@ -82,7 +82,17 @@ await test('the free evaluation never borrows counts, buys or writes a prompt un
   const brand = page.getByRole('textbox', { name: 'Marke', exact: true })
   assert.equal(await brand.inputValue(), '')
   assert.ok(await page.getByRole('button', { name: check, exact: true }).isDisabled())
-  assert.doesNotMatch(await page.locator('main').innerText(), /Alpenrad|Beispiel|ChatGPT/)
+  // The faded shape behind the empty state names its columns, but holds no value and no brand.
+  const main = page.locator('main')
+  const shape = (await main.locator('.es-backdrop').allInnerTexts()).join('\n')
+  assert.match(shape, /ChatGPT/)
+  assert.doesNotMatch(shape, /\d/)
+  assert.doesNotMatch(await main.innerText(), /Alpenrad|Beispiel/)
+  // The free evaluation has no result yet: no number, no assistant and no answer.
+  const own = page.locator('.brand-check')
+  await own.getByText(free, { exact: true }).waitFor()
+  assert.doesNotMatch(await own.innerText(), /\d|ChatGPT|Gemini|Perplexity/)
+  assert.equal(await page.locator('.bc-report, .bc-answer').count(), 0)
   await brand.fill('Nordlicht Studio')
   const target = page.getByRole('combobox', { name: 'Website auswählen' })
   assert.equal(await target.inputValue(), '')

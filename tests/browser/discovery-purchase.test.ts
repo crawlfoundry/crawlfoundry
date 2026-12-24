@@ -6,6 +6,7 @@ import {
   ConfirmDiscovery,
   DiscoveryPreview,
   DiscoveryQuote,
+  FanoutModels,
   QuoteDiscovery,
 } from '@crawlfoundry/contracts/keyword-discovery'
 
@@ -100,6 +101,8 @@ await test('Discovery charges only the reviewed price after an explicit click', 
       if (path === '/')
         return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
       if (path.endsWith('/competitors')) return route.fulfill({ json: { competitors: [] } })
+      if (path.endsWith('/fanout-models') && req.method() === 'GET')
+        return route.fulfill({ json: FanoutModels.parse({ models: [] }) })
       if (path.endsWith('/orders')) {
         if (req.method() === 'GET') return route.fulfill({ json: { run: 7, orders: [] } })
         const order = ConfirmDiscovery.parse(req.postDataJSON())

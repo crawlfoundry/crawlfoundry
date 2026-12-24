@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -12,7 +13,7 @@ import { entryBuild } from '../../apps/web/src/build-hint.ts'
 
 const origin = 'http://127.0.0.1:3100'
 const host = '127.0.0.1:3100'
-const db = {} as Database
+const db = { installationEpoch: randomUUID() } as Database
 const auth: Sessions = {
   login: () => Promise.resolve([]),
   logout: () => Promise.resolve([]),

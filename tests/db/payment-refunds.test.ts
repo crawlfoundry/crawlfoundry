@@ -1,0 +1,630 @@
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { setTimeout as delay } from 'node:timers/promises'
+import { paymentService, polarSimulator, runPayments } from '@crawlfoundry/core/payments'
+import { payments } from '@crawlfoundry/database'
+import { setup } from '../setup.ts'
+import { preparePayments } from './payment-setup.ts'
+
+await test('payment refunds', async (s) => {
+  await using t = await setup({}, { own: true })
+  await using x = await preparePayments(t)
+
+  await s.test(
+    'our own sales keep the promised tax, a refund waits for the operator and reaches the provider once',
+    async () => {
+      const stripe = { id: randomUUID(), provider: 'stripe', reference: 'acct_refund' }
+      await x.save(stripe.id, 0, 'stripe', 'test', stripe.reference, 'operator')
+      await x.enable(stripe.id)
+      await assert.rejects(x.order(stripe.id, 1000))
+      const before = await x.state()
+      const start = Number(before.availableCents)
+      const id = await x.order(stripe.id, 1000, true)
+      assert.equal(await x.purchase(stripe, id, { net: 1000, tax: 200 }).pay(), 'quarantined')
+      const p = x.purchase(stripe, id, { net: 1000, tax: 190 })
+      assert.equal(await p.pay(), 'applied')
+      const mine = await x.signed(x.owner)
+      assert.equal(await x.run(t.app, mine, 'request_refund', x.org, id, 1, 1001), 'unavailable')
+      assert.equal(await x.run(t.app, mine, 'request_refund', x.org, id, 1, 300), 'ok')
+      assert.equal((await x.state()).availableCents, start + 700)
+      await assert.rejects(x.run(t.app, mine, 'decide_refund', id, 2, 'true', 'selbst'))
+      await t.admin.query(
+        "UPDATE billing.payment_delivery SET done_at=1,outcome='ignored' WHERE done_at IS NULL",
+      )
+      assert.equal(await x.run(t.app, x.other, 'decide_refund', id, 2, 'true', 'ungenutzt'), 'ok')
+      assert.equal(await x.run(t.app, x.other, 'decide_refund', id, 2, 'true', 'ungenutzt'), 'conflict')
+      const job = (await x.run(x.worker, null, 'claim_delivery')) as {
+        refund: { id: string; grossCents: number; netCents: number }
+      }
+      assert.deepEqual(
+        { gross: job.refund.grossCents, net: job.refund.netCents },
+        { gross: 357, net: 300 },
+      )
+      assert.equal(await p.refund(357, null, job.refund.id), 'applied')
+      const end = await x.state()
+      assert.deepEqual([end.availableCents, end.blockedCents], [start + 700, before.blockedCents])
+      const { rows } = await t.admin.query(
+        'SELECT billing.qualifying_payment(c) AS q,refund_hold,refund_approved_at FROM billing.checkout c WHERE id=$1',
+        [id],
+      )
+      assert.deepEqual(rows, [{ q: false, refund_hold: null, refund_approved_at: null }])
+    },
+  )
+
+  await s.test(
+    'a card that no longer takes money back: the operator pays by transfer, once and never next to the provider',
+    async () => {
+      const stripe = { id: randomUUID(), provider: 'stripe', reference: 'acct_card' }
+      await x.save(stripe.id, 0, 'stripe', 'test', stripe.reference, 'operator')
+      await x.enable(stripe.id)
+      const start = Number((await x.state()).availableCents)
+      const id = await x.order(stripe.id, 1000, true)
+      const p = x.purchase(stripe, id, { net: 1000, tax: 190 })
+      assert.equal(await p.pay(), 'applied')
+      const mine = await x.signed(x.owner)
+      const row = async () =>
+        (
+          await t.admin.query<{ version: number; refund_hold: string; refunded_gross: number }>(
+            'SELECT version,refund_hold,refunded_gross FROM billing.checkout WHERE id=$1',
+            [id],
+          )
+        ).rows[0]!
+      const ask = async (cents: number) =>
+        x.run(t.app, mine, 'request_refund', x.org, id, (await row()).version, cents)
+      const decide = async (yes: boolean) =>
+        x.run(t.app, x.other, 'decide_refund', id, (await row()).version, String(yes), 'geprüft')
+      const transfer = async (hash: string, by = x.other) =>
+        x.run(
+          t.app,
+          by,
+          'refund_by_transfer',
+          id,
+          (await row()).version,
+          hash.repeat(64),
+          'Karte abgelaufen',
+        )
+
+      assert.equal(await transfer('d'), 'conflict')
+      assert.equal(await ask(300), 'ok')
+      assert.equal(await decide(true), 'ok')
+      // The provider may still pay this refund out.
+      assert.equal(await transfer('d'), 'conflict')
+      assert.equal(await p.failed('re_card', (await row()).refund_hold), 'applied')
+      assert.equal((await x.state()).availableCents, start + 1000)
+
+      assert.equal(await ask(300), 'ok')
+      await assert.rejects(transfer('d', x.owner))
+      assert.equal(await transfer('d'), 'ok')
+      assert.equal(await transfer('d'), 'conflict')
+      assert.deepEqual(
+        { ...(await row()), version: 0 },
+        { version: 0, refund_hold: null, refunded_gross: 357 },
+      )
+      assert.equal((await x.state()).availableCents, start + 700)
+      // One transfer on the bank statement pays one refund.
+      assert.equal(await ask(100), 'ok')
+      assert.equal(await transfer('d'), 'bank_used')
+      assert.equal(await decide(false), 'ok')
+      assert.equal((await x.state()).availableCents, start + 700)
+      // A refund made at the provider comes on top.
+      assert.equal(await p.refund(119), 'applied')
+      assert.equal((await row()).refunded_gross, 476)
+      assert.equal((await x.state()).availableCents, start + 600)
+      assert.equal(await p.refund(1190), 'quarantined')
+      const bills = await t.admin.query(
+        'SELECT kind,net,gross FROM billing.invoice WHERE checkout_id=$1 ORDER BY gross DESC',
+        [id],
+      )
+      assert.deepEqual(bills.rows, [
+        { kind: 'invoice', net: 1000, gross: 1190 },
+        { kind: 'correction', net: -100, gross: -119 },
+        { kind: 'correction', net: -300, gross: -357 },
+      ])
+    },
+  )
+
+  await s.test(
+    'a refund by transfer waits for a payment that is being booked without holding the wallet',
+    async () => {
+      const stripe = { id: randomUUID(), provider: 'stripe', reference: 'acct_order' }
+      await x.save(stripe.id, 0, 'stripe', 'test', stripe.reference, 'operator')
+      await x.enable(stripe.id)
+      const sold = await x.order(stripe.id, 1000, true)
+      assert.equal(await x.purchase(stripe, sold, { net: 1000, tax: 190 }).pay(), 'applied')
+      const bank = randomUUID()
+      assert.deepEqual(
+        await x.run(
+          t.app,
+          x.other,
+          'operator_payment',
+          x.org,
+          x.owner.subject,
+          bank,
+          1000,
+          1190,
+          '9'.repeat(64),
+          Date.now() - 1000,
+          'Überweisung',
+        ),
+        { id: bank },
+      )
+      const mine = await x.signed(x.owner)
+      const version = async (id: string) =>
+        (
+          await t.admin.query<{ version: number }>('SELECT version FROM billing.checkout WHERE id=$1', [
+            id,
+          ])
+        ).rows[0]!.version
+      for (const [id, answer] of [
+        [
+          sold,
+          (v: number) =>
+            x.run(t.app, x.other, 'refund_by_transfer', sold, v, '8'.repeat(64), 'Karte abgelaufen'),
+        ],
+        [bank, (v: number) => x.run(t.app, x.other, 'decide_refund', bank, v, 'true', 'überwiesen')],
+      ] as const) {
+        assert.equal(
+          await x.run(t.app, mine, 'request_refund', x.org, id, await version(id), 1000),
+          'ok',
+        )
+        const now = await version(id)
+        // A message about the same payment has its lock and asks for the wallet next.
+        await t.admin.query('BEGIN')
+        await t.admin.query(
+          "SELECT pg_advisory_xact_lock(hashtext('cf.payment.id'),hashtext(payment_id)) FROM billing.checkout WHERE id=$1",
+          [id],
+        )
+        const waiting = answer(now)
+        try {
+          for (let i = 0; ; i++) {
+            const { rowCount } = await t.admin.query(
+              'SELECT FROM pg_stat_activity WHERE pg_backend_pid()=ANY(pg_blocking_pids(pid))',
+            )
+            if (rowCount) break
+            assert.ok(i < 200, 'The refund did not wait for the payment')
+            await delay(25)
+          }
+          await t.admin.query('SELECT FROM billing.wallet WHERE organization_id=$1 FOR UPDATE NOWAIT', [
+            x.org,
+          ])
+        } finally {
+          await t.admin.query('ROLLBACK')
+          await waiting.catch(() => {})
+        }
+        assert.equal(await waiting, 'ok')
+      }
+      await x.state()
+    },
+  )
+
+  await s.test(
+    'every refund is booked on its own, one that comes back returns the balance and can be asked for again',
+    async () => {
+      const stripe = { id: randomUUID(), provider: 'stripe', reference: 'acct_back' }
+      await x.save(stripe.id, 0, 'stripe', 'test', stripe.reference, 'operator')
+      await x.enable(stripe.id)
+      const start = Number((await x.state()).balanceCents)
+      const id = await x.order(stripe.id, 1000, true)
+      const p = x.purchase(stripe, id, { net: 1000, tax: 190 })
+      assert.equal(await p.pay(), 'applied')
+      const left = async () => Number((await x.state()).balanceCents) - start
+      assert.equal(await p.refund(357, null, undefined, 're_a'), 'applied')
+      assert.equal(await p.refund(119, null, undefined, 're_b'), 'applied')
+      assert.equal(await left(), 600)
+      assert.equal(await p.failed('re_a'), 'applied')
+      assert.equal(await left(), 900)
+      // Read before it failed, posted after.
+      await p.failed('re_a')
+      await p.refund(357, null, undefined, 're_a')
+      assert.equal(await left(), 900)
+      assert.equal(await p.failed('re_late'), 'ignored')
+      assert.equal(await p.refund(119, null, undefined, 're_late'), 'ignored')
+      // The same amount again is a new refund.
+      assert.equal(await p.refund(357, null, undefined, 're_c'), 'applied')
+      assert.equal(await left(), 600)
+      const { rows } = await t.admin.query(
+        'SELECT refunded_gross,returned_net FROM billing.checkout WHERE id=$1',
+        [id],
+      )
+      assert.deepEqual(rows, [{ refunded_gross: 476, returned_net: 400 }])
+      const bills = await t.admin.query(
+        'SELECT reason,net,gross FROM billing.invoice WHERE checkout_id=$1 ORDER BY issued_at,gross',
+        [id],
+      )
+      assert.deepEqual(
+        bills.rows.map((b: { reason: string | null; net: number; gross: number }) => [
+          b.reason,
+          b.net,
+          b.gross,
+        ]),
+        [
+          [null, 1000, 1190],
+          ['refund', -300, -357],
+          ['refund', -100, -119],
+          ['refund_failed', 300, 357],
+          ['refund', -300, -357],
+        ],
+      )
+    },
+  )
+
+  await s.test(
+    'a refund the provider refuses returns to the operator, one that left anyway is still booked',
+    async () => {
+      const polar = { id: randomUUID(), provider: 'polar', reference: 'org-refused' }
+      await x.save(polar.id, 0, 'polar', 'test', polar.reference, 'polar')
+      await x.enable(polar.id)
+      const start = Number((await x.state()).availableCents)
+      const id = await x.order(polar.id, 1000)
+      const p = x.purchase(polar, id, { net: 1000, tax: 190 })
+      assert.equal(await p.pay(), 'applied')
+      // Polar has returned the whole tax. The amount shown for the rest never drops below zero.
+      assert.equal(await p.refund(190, 0), 'applied')
+      const mine = await x.signed(x.owner)
+      const row = async () =>
+        (
+          await t.admin.query<{ version: number; refund_hold: string }>(
+            'SELECT version,refund_hold FROM billing.checkout WHERE id=$1',
+            [id],
+          )
+        ).rows[0]!
+      const ask = async (cents: number) =>
+        x.run(t.app, mine, 'request_refund', x.org, id, (await row()).version, cents)
+      const decide = async (yes: boolean) =>
+        x.run(t.app, x.other, 'decide_refund', id, (await row()).version, String(yes), 'geprüft')
+      const waiting = async () =>
+        (
+          (await x.run(t.app, x.other, 'operator_payments')) as {
+            refunds: { id: string; grossCents: number; failed: boolean }[]
+          }
+        ).refunds.find((r) => r.id === id)
+      type Job = {
+        id: string
+        attempts: number
+        refund: { id: string; paymentId: string; netCents: number; grossCents: number } | null
+      } | null
+      const claim = async () => (await x.run(x.worker, null, 'claim_delivery')) as Job
+      await t.admin.query(
+        "UPDATE billing.payment_delivery SET done_at=1,outcome='ignored' WHERE done_at IS NULL",
+      )
+
+      assert.equal(await ask(100), 'ok')
+      assert.partialDeepStrictEqual(await waiting(), { grossCents: 119, failed: false })
+      const { refund_hold: hold } = await row()
+      assert.equal(await decide(true), 'ok')
+      assert.equal(await waiting(), undefined)
+      const job = await claim()
+      assert.deepEqual(job?.refund, { id: hold, paymentId: p.paymentId, netCents: 100, grossCents: 119 })
+      // Polar has no idempotency key, so the next attempt keeps its distance.
+      const {
+        rows: [due],
+      } = await t.admin.query<{ wait: number }>(
+        'SELECT (due_at-extract(epoch FROM clock_timestamp())*1000)::int AS wait FROM billing.payment_delivery WHERE id=$1',
+        [job.id],
+      )
+      assert.ok(due!.wait > 240_000)
+      await x.run(x.worker, null, 'finish_delivery', job.id, 'failed')
+      assert.partialDeepStrictEqual(await waiting(), { grossCents: 119, failed: true })
+      assert.equal((await x.state()).availableCents, start + 900)
+      // Approving again repeats the same request, not a second one.
+      assert.equal(await decide(true), 'ok')
+      assert.equal(await claim(), null)
+      await t.admin.query('UPDATE billing.payment_delivery SET due_at=1 WHERE id=$1', [job.id])
+      assert.partialDeepStrictEqual(await claim(), { id: job.id, attempts: 1, refund: { id: hold } })
+      await x.run(x.worker, null, 'finish_delivery', job.id, 'failed')
+      assert.equal(await decide(false), 'ok')
+      assert.equal((await x.state()).availableCents, start + 1000)
+      // The provider had paid it out after all.
+      assert.equal(await p.refund(119, 100, hold, 're_lost'), 'applied')
+      assert.equal((await x.state()).availableCents, start + 900)
+
+      // A dispute arrives while the next refund is under way. Winning frees only the rest.
+      assert.equal(await ask(300), 'ok')
+      const { refund_hold: next } = await row()
+      assert.equal(await decide(true), 'ok')
+      assert.equal(await p.dispute('dispute', 'dp_between'), 'applied')
+      assert.equal(await p.refund(357, 300, next, 're_between'), 'applied')
+      assert.equal(await p.dispute('win', 'dp_between'), 'applied')
+      const end = await x.state()
+      assert.deepEqual([end.availableCents, end.debtCents], [start + 600, 0])
+    },
+  )
+
+  await s.test(
+    'a refund made at the provider next to a requested one: both are booked and nothing stays on hold',
+    async () => {
+      const polar = { id: randomUUID(), provider: 'polar', reference: 'org-both' }
+      await x.save(polar.id, 0, 'polar', 'test', polar.reference, 'polar')
+      await x.enable(polar.id)
+      const { availableCents, blockedCents } = await x.state()
+      const start = Number(availableCents)
+      const id = await x.order(polar.id, 1000)
+      const p = x.purchase(polar, id, { net: 1000, tax: 190 })
+      assert.equal(await p.pay(), 'applied')
+      const mine = await x.signed(x.owner)
+      const row = async () =>
+        (
+          await t.admin.query<{
+            version: number
+            refund_hold: string | null
+            refund_cents: number
+            returned_net: number
+          }>('SELECT version,refund_hold,refund_cents,returned_net FROM billing.checkout WHERE id=$1', [
+            id,
+          ])
+        ).rows[0]!
+      const request = async (cents: number) => {
+        assert.equal(
+          await x.run(t.app, mine, 'request_refund', x.org, id, (await row()).version, cents),
+          'ok',
+        )
+        assert.equal(
+          await x.run(t.app, x.other, 'decide_refund', id, (await row()).version, 'true', 'geprüft'),
+          'ok',
+        )
+        return (await row()).refund_hold!
+      }
+      const settled = async (returned: number) => {
+        assert.deepEqual(
+          { ...(await row()), version: 0 },
+          { version: 0, refund_hold: null, refund_cents: 0, returned_net: returned },
+        )
+        const now = await x.state()
+        assert.deepEqual(
+          [now.availableCents, now.blockedCents, now.debtCents],
+          [start + 1000 - returned, blockedCents, 0],
+        )
+      }
+      // The older one is read first and takes its part out of the hold.
+      const first = await request(600)
+      assert.equal(await p.refund(119, 100, undefined, 're_by_hand'), 'applied')
+      assert.equal(await p.refund(714, 600, first, 're_first'), 'applied')
+      await settled(700)
+      // The provider returned less than requested. The rest is free again.
+      const second = await request(200)
+      assert.equal(await p.refund(119, 100, second, 're_second'), 'applied')
+      await settled(800)
+    },
+  )
+
+  await s.test(
+    'a refund that comes back during a dispute, or weeks after everything was returned, is not lost',
+    async () => {
+      const polar = { id: randomUUID(), provider: 'polar', reference: 'org-return' }
+      await x.save(polar.id, 0, 'polar', 'test', polar.reference, 'polar')
+      await x.enable(polar.id)
+      const start = Number((await x.state()).availableCents)
+      // Nothing of a disputed payment is usable. What came back is booked on that payment and waits for the end of the case.
+      const ends = async (id: string, end: 'win' | 'lose', free: number) => {
+        const p = x.purchase(polar, id, { net: 1000, tax: 190 })
+        assert.equal(await p.pay(), 'applied')
+        assert.equal(await p.refund(357, 300, undefined, 're_' + end), 'applied')
+        assert.equal(await p.dispute('dispute', 'dp_' + end), 'applied')
+        assert.equal(await p.failed('re_' + end), 'applied')
+        assert.equal((await x.state()).availableCents, free)
+        const { rows } = await t.admin.query(
+          'SELECT f.available::integer,f.blocked::integer,f.reversed::integer,f.eligible FROM billing.funding($1) f WHERE f.tranche=$2',
+          [x.org, id],
+        )
+        assert.deepEqual(rows, [{ available: 300, blocked: 700, reversed: 0, eligible: false }])
+        assert.equal(await p.dispute(end, 'dp_' + end), 'applied')
+      }
+      await ends(await x.order(polar.id, 1000), 'win', start)
+      assert.equal((await x.state()).availableCents, start + 1000)
+      await ends(await x.order(polar.id, 1000), 'lose', start + 1000)
+      const lost = await x.state()
+      assert.deepEqual([lost.availableCents, lost.debtCents], [start + 1000, 0])
+
+      const id = await x.order(polar.id, 1000)
+      const p = x.purchase(polar, id, { net: 1000, tax: 190 })
+      assert.equal(await p.pay(), 'applied')
+      assert.equal(await p.refund(1190, 1000, undefined, 're_all'), 'applied')
+      const checks = async () => {
+        await x.run(x.worker, null, 'schedule_checks')
+        return (
+          await t.admin.query(
+            "DELETE FROM billing.payment_delivery WHERE delivery_key LIKE 'daily:%' AND object=$1",
+            ['cs_' + id],
+          )
+        ).rowCount
+      }
+      assert.equal(await checks(), 1)
+      assert.equal(await p.failed('re_all'), 'applied')
+      assert.equal((await x.state()).availableCents, start + 2000)
+      await t.admin.query(
+        'UPDATE billing.checkout SET created_at=created_at-15638400000,expires_at=expires_at-15638400000,paid_at=paid_at-15638400000 WHERE id=$1',
+        [id],
+      )
+      assert.equal(await checks(), 0)
+    },
+  )
+
+  await s.test(
+    'closing an organization asks for every unused purchase back, the operator decides each one',
+    async () => {
+      const polar = { id: randomUUID(), provider: 'polar', reference: 'org-closing' }
+      await x.save(polar.id, 0, 'polar', 'test', polar.reference, 'polar')
+      await x.enable(polar.id)
+      const bought = await x.order(polar.id, 2000)
+      assert.equal(await x.purchase(polar, bought, { net: 2000, tax: 380 }).pay(), 'applied')
+      const bank = randomUUID()
+      assert.deepEqual(
+        await x.run(
+          t.app,
+          x.other,
+          'operator_payment',
+          x.org,
+          x.owner.subject,
+          bank,
+          1000,
+          1190,
+          'e'.repeat(64),
+          Date.now() - 1000,
+          'Überweisung',
+        ),
+        { id: bank },
+      )
+
+      const before = await x.state()
+      const unused = await t.admin.query<{ cents: number }>(
+        `SELECT sum(f.available)::int AS cents FROM billing.funding($1) f JOIN billing.checkout c ON c.id=f.tranche
+       WHERE c.provider<>'sample' AND c.refund_hold IS NULL AND c.dispute IN ('none','won')`,
+        [x.org],
+      )
+      const total = unused.rows[0]!.cents
+      assert.ok(total >= 3000)
+      await assert.rejects(x.run(t.app, await x.signed(x.reader), 'request_refund_rest', x.org))
+      const mine = await x.signed(x.owner)
+      await assert.rejects(x.run(t.app, mine, 'request_refund_rest', x.foreignOrg))
+      assert.equal(await x.run(t.app, mine, 'request_refund_rest', x.org), total)
+      assert.equal(await x.run(t.app, mine, 'request_refund_rest', x.org), 0)
+      const held = await x.state()
+      assert.deepEqual(
+        [held.availableCents, held.blockedCents],
+        [Number(before.availableCents) - total, Number(before.blockedCents) + total],
+      )
+
+      const { rows: open } = await t.admin.query<{ id: string; version: number; cents: number }>(
+        'SELECT id,version,refund_cents AS cents FROM billing.checkout WHERE organization_id=$1 AND refund_hold IS NOT NULL',
+        [x.org],
+      )
+      assert.equal(
+        open.reduce((sum, c) => sum + c.cents, 0),
+        total,
+      )
+      // Polar returns its own sales. We never pay them out by transfer.
+      const sold = open.find((c) => c.id === bought)!
+      assert.equal(sold.cents, 2000)
+      assert.equal(
+        await x.run(
+          t.app,
+          x.other,
+          'refund_by_transfer',
+          sold.id,
+          sold.version,
+          'f'.repeat(64),
+          'falscher Weg',
+        ),
+        'conflict',
+      )
+      for (const c of open)
+        assert.equal(
+          await x.run(
+            t.app,
+            x.other,
+            'decide_refund',
+            c.id,
+            c.version,
+            String(c.id === bank),
+            'geprüft',
+          ),
+          'ok',
+        )
+      const end = await x.state()
+      assert.deepEqual(
+        [end.availableCents, end.blockedCents, end.balanceCents],
+        [Number(before.availableCents) - 1000, before.blockedCents, Number(before.balanceCents) - 1000],
+      )
+    },
+  )
+})
+
+// The whole way through the adapter: Polar refuses for an hour, takes the refund the
+// second time, returns it weeks later, and the customer asks once more.
+await test('a refund survives a provider that refuses and a bank that sends it back', async () => {
+  await using t = await setup({}, { own: true })
+  await using x = await preparePayments(t)
+  const sim = polarSimulator()
+  const { polar } = sim.providers()
+  const key = randomBytes(32)
+  const service = paymentService(t.app, { origin: 'https://app.example', key, providers: { polar } })
+  const accountId = randomUUID()
+  const saved = await service.save(x.other, {
+    id: accountId,
+    provider: 'polar',
+    mode: 'test',
+    version: 0,
+    enable: true,
+    key: sim.key,
+    product: sim.product,
+  })
+  assert.equal(saved.result, 'ok')
+  const buyer = await x.signed(x.owner)
+  const before = Number((await x.state()).availableCents)
+  const made = await service.start(buyer, x.org, {
+    requestId: randomUUID(),
+    accountId,
+    netCents: 2000,
+    grossCents: null,
+    business: true,
+    locale: 'de',
+  })
+  assert.ok(made.ok)
+  const session = made.url.split('/').at(-1)!
+  const order = sim.pay(session)
+  const pass = async () => {
+    await t.admin.query('UPDATE billing.payment_delivery SET due_at=1 WHERE done_at IS NULL')
+    await runPayments(x.worker, key, { polar })
+  }
+  const check = async () => {
+    await t.admin.query("DELETE FROM billing.payment_delivery WHERE kind='check'")
+    await payments.scheduleChecks(x.worker)
+    await pass()
+  }
+  const free = async () => Number((await x.state()).availableCents) - before
+  const item = async () => (await service.view(buyer, x.org, 1)).items.find((i) => i.id === made.id)!
+  const ask = async (netCents: number) => {
+    const { version } = await item()
+    assert.equal((await service.refund(buyer, x.org, made.id, { version, netCents })).result, 'ok')
+  }
+  const approve = async () => {
+    const { refunds } = await service.board(x.other)
+    const { result } = await service.command(x.other, {
+      action: 'decideRefund',
+      id: made.id,
+      version: refunds[0]!.version,
+      approve: true,
+      note: 'geprüft',
+    })
+    assert.equal(result, 'ok')
+  }
+  await check()
+  assert.equal(await free(), 2000)
+  sim.correctTax(order)
+  await check()
+  assert.equal(await free(), 2000)
+
+  await ask(500)
+  await approve()
+  for (let i = 0; i < 8; i++) {
+    sim.faults.push(403)
+    await pass()
+  }
+  sim.faults.length = 0
+  const [refused] = (await service.board(x.other)).refunds
+  assert.deepEqual([refused?.id, refused?.failed], [made.id, true])
+  assert.equal(await free(), 1500)
+  await approve()
+  await pass()
+  const sent = () => [...sim.refunds.values()].filter((r) => r.amount === 500)
+  assert.equal(sent().length, 1)
+  assert.deepEqual(
+    [(await item()).refundedNetCents, (await item()).pendingCents, await free()],
+    [500, 0, 1500],
+  )
+
+  sim.refundTo(sent()[0]!.id, 'failed')
+  await check()
+  assert.deepEqual([(await item()).refundedNetCents, await free()], [0, 2000])
+  await ask(500)
+  await approve()
+  await pass()
+  await check()
+  assert.equal(sent().length, 2)
+  assert.deepEqual(
+    [(await item()).refundedNetCents, (await item()).pendingCents, await free()],
+    [500, 0, 1500],
+  )
+  assert.equal((await service.board(x.other)).reviews.length, 0)
+})

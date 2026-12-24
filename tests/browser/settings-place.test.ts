@@ -2,11 +2,12 @@
 // same frame, former addresses lead there and every role sees only its own entries.
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { Dashboard } from '@crawlfoundry/contracts/audit'
 import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
-const organization = ['Allgemein', 'Module', 'Verbindungen', 'Exporte']
+const organization = ['Allgemein', 'Module', 'Verbindungen', 'GitHub', 'Exporte']
 const website = [
   'Allgemein',
   'Crawler',
@@ -57,6 +58,7 @@ await test('all settings share one place, keep former addresses and follow the r
     ['Organisation Studio Nord', 'Allgemein', root, 'org-general'],
     ['Organisation Studio Nord', 'Module', root + '/modules', 'org-modules'],
     ['Organisation Studio Nord', 'Verbindungen', root + '/connections', 'org-connections'],
+    ['Organisation Studio Nord', 'GitHub', root + '/github', 'org-github'],
     ['Organisation Studio Nord', 'Exporte', root + '/exports', 'org-exports'],
     ['Website garten.example', 'Allgemein', site1 + '/general', 'site-general'],
     ['Website garten.example', 'Crawler', site1 + '/crawler', 'site-crawler'],
@@ -178,19 +180,46 @@ await test('all settings share one place, keep former addresses and follow the r
   await click('Dunkle Darstellung')
   await pictures('dark')
 
-  // Editors and readers get their own entries only, by link and by address.
-  const denied = [root, root + '/modules', root + '/exports', '/admin', site1 + '/access'] as const
-  for (const profile of ['editor', 'reader'] as const) {
+  const signIn = async (profile: 'owner' | 'editor' | 'reader') => {
     const login = await context.request.post(site.origin + '/api/v1/demo', {
       headers: { origin: site.origin },
       data: { profile },
     })
     assert.equal(login.status(), 200)
+  }
+  // What the server says to the signed-in person, with a valid session and access.
+  const github = async () => {
+    const answer = await context.request.get(site.origin + '/api/v1/dashboard')
+    const { identity, directory } = Dashboard.parse(await answer.json())
+    const team = directory?.organizations.find((row) => row.organizationId === org)
+    assert.ok(team)
+    const response = await context.request.get(
+      site.origin + '/api/v1/organizations/' + org + '/github',
+      {
+        headers: { 'X-Crawl-Session': identity.session, 'X-Crawl-Access': team.accessRevision },
+      },
+    )
+    return response.status()
+  }
+  assert.equal(await github(), 200)
+
+  // Editors and readers get their own entries only, by link and by address.
+  const denied = [
+    root,
+    root + '/modules',
+    root + '/github',
+    root + '/exports',
+    '/admin',
+    site1 + '/access',
+  ] as const
+  for (const profile of ['editor', 'reader'] as const) {
+    await signIn(profile)
+    assert.equal(await github(), 403, profile + ' reads no GitHub accounts')
     await page.goto(site.origin + site1)
     await ready('Allgemein')
     await visible('Name der Website')
     const names = await nav.getByRole('link').allInnerTexts()
-    for (const name of ['Module', 'Zugriff'])
+    for (const name of ['Module', 'GitHub', 'Zugriff'])
       assert.ok(!names.includes(name), profile + ' does not see ' + name)
     assert.deepEqual(await entries('Persönlich'), personal)
     assert.equal(await page.getByRole('button', { name: 'Adresse ändern' }).count(), 0)
@@ -204,7 +233,13 @@ await test('all settings share one place, keep former addresses and follow the r
         /^(Dieses Ziel ist nicht verfügbar|Verbindungen nach Website|Noch keine Website)/,
       )
       await refused.first().waitFor()
-      for (const name of ['Name ändern', 'Aktivieren', 'Deaktivieren', 'Leseschlüssel erstellen'])
+      for (const name of [
+        'Name ändern',
+        'Aktivieren',
+        'Deaktivieren',
+        'Konto hinzufügen',
+        'Leseschlüssel erstellen',
+      ])
         assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, profile + path)
     }
     // The other areas of the organization stay where they were.
@@ -217,5 +252,23 @@ await test('all settings share one place, keep former addresses and follow the r
       fullPage: true,
     })
   }
+
+  // Whoever manages single websites also reaches the GitHub accounts, but nothing that
+  // belongs to administrators.
+  await signIn('owner')
+  await app.grant(site.fixture.editor.subject, {
+    role: 'member',
+    scope: 'site',
+    level: 'manage',
+    billing: false,
+    targets: [a],
+  })
+  await signIn('editor')
+  assert.equal(await github(), 200)
+  await page.goto(site.origin + root + '/github')
+  await ready('GitHub')
+  await visible('GitHub ist auf dem Server ausgeschaltet')
+  assert.deepEqual(await entries('Organisation Studio Nord'), ['Verbindungen', 'GitHub'])
+  assert.equal(await page.getByRole('button', { name: 'Konto hinzufügen', exact: true }).count(), 0)
   clean()
 })

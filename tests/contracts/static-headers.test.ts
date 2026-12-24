@@ -1,11 +1,13 @@
 // Header contract of the app shell, bundled files and API answers (ADR 0010).
 // Runs the real server app against a temporary web build, without a database.
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 import { brotliDecompressSync, gunzipSync } from 'node:zlib'
+import { z } from 'zod'
 import { Fault } from '@crawlfoundry/core'
 import { Problem } from '@crawlfoundry/contracts/access'
 import type { Database } from '@crawlfoundry/database'
@@ -15,6 +17,7 @@ import { accepted } from '../../apps/server/src/static.ts'
 
 const origin = 'http://127.0.0.1:3100'
 const host = '127.0.0.1:3100'
+const db = { installationEpoch: randomUUID() } as Database
 const auth: Sessions = {
   login: () => Promise.resolve([]),
   logout: () => Promise.resolve([]),
@@ -29,6 +32,7 @@ const css = 'body{color:#111;margin:0}\n'.repeat(200)
 
 await test('the shell, bundled files and API answers keep their cache, compression and security headers', async (suite) => {
   const dir = mkdtempSync(join(tmpdir(), 'cf-static-'))
+  suite.after(() => rmSync(dir, { recursive: true, force: true }))
   const service = await (async () => {
     mkdirSync(join(dir, 'assets'))
     writeFileSync(join(dir, 'index.html'), shellHtml)
@@ -38,7 +42,7 @@ await test('the shell, bundled files and API answers keep their cache, compressi
     writeFileSync(join(dir, 'assets', 'tiny-AbCdEf12.js'), 'export {}\n')
     writeFileSync(join(dir, 'assets', 'plain.js'), script)
     return createApp({
-      db: {} as Database,
+      db,
       auth,
       origin,
       demo: () => Promise.resolve([]),
@@ -211,12 +215,11 @@ await test('the shell, bundled files and API answers keep their cache, compressi
     })
   } finally {
     await service.close()
-    rmSync(dir, { recursive: true, force: true })
   }
 })
 
 await test('without a web build every path outside the API is a JSON 404', async () => {
-  const service = await createApp({ db: {} as Database, auth, origin, events: { listen: false } })
+  const service = await createApp({ db, auth, origin, events: { listen: false } })
   try {
     for (const path of ['/', '/audit', '/assets/index-Abc123XY.js']) {
       const response = await service.app.fetch(new Request(origin + path, { headers: { host } }))
@@ -226,4 +229,12 @@ await test('without a web build every path outside the API is a JSON 404', async
   } finally {
     await service.close()
   }
+})
+
+// A refused start returns nothing to close. A timer left behind would keep this file running.
+await test('a database without an installation epoch refuses the start and leaves nothing running', async () => {
+  await assert.rejects(
+    createApp({ db: {} as Database, auth, origin, events: { listen: false } }),
+    (error) => error instanceof z.ZodError,
+  )
 })

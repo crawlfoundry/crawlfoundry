@@ -158,8 +158,11 @@ await test('every area opens on its own with its heading, its layout and its sty
         window.requestIdleCallback = () => 0
       })
       if (address.startsWith('/connect/'))
-        await page.route('**/api/v1/connect-requests/' + request, (route) =>
-          route.fulfill({
+        await page.route('**/api/v1/connect-requests/' + request, async (route) => {
+          // An answer without it comes from another release, and the page asks to be reloaded.
+          const release = await page.locator('meta[name=cf-release]').getAttribute('content')
+          await route.fulfill({
+            headers: { 'X-Crawl-Release': release ?? '' },
             json: {
               id: request,
               origin: 'https://seo.example',
@@ -168,8 +171,8 @@ await test('every area opens on its own with its heading, its layout and its sty
               state: 'open',
               renews: null,
             } satisfies PairRequest,
-          }),
-        )
+          })
+        })
       const response = await page.goto(site.origin + address, { waitUntil: 'load' })
       assert.equal(response?.status(), 200, address)
       const title = typeof heading === 'string' ? new RegExp('^' + heading + '$') : heading

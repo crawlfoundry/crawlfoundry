@@ -28,6 +28,7 @@ import { ProviderResponse } from '../../packages/core/src/providers/provider-htt
 import { invoiceEvidence } from '../../packages/database/src/maintenance-invoice.ts'
 import { setup } from '../setup.ts'
 import { chatGpt, distantTime, gemini, simulatedSuppliers } from '../visibility-suppliers.ts'
+import { history, past } from './spending-fixture.ts'
 
 const signal = new AbortController().signal
 
@@ -462,5 +463,38 @@ await test('one AI schedule covers all questions and providers of a website', as
       bookings.reduce((sum, o) => sum + o.walletCapturedCents, 0),
       spent.rows[0]!.cents,
     )
+  })
+
+  await suite.test('a run on the own supplier account appears once with its dollars', async () => {
+    const end = Date.now() - 3_600_000
+    const { ownRun } = history(t.admin, {
+      organization: org,
+      workspace: a,
+      customer: t.fixture.customerA,
+      epoch: t.epoch,
+      actor: owner.subject,
+    })
+    const id = await past(t.admin, () => ownRun(end - 60_000, end))
+    const request = SpendingJobsRequest.parse({
+      zone: 'Europe/Berlin',
+      asOf: Date.now(),
+      sort: 'time',
+      descending: true,
+      page: 1,
+      size: 500,
+      tool: 'visibility',
+    })
+    const { rows } = await t.app.read(owner, (tx) => readSpendingJobs(tx, org, request))
+    const dollars = rows.filter((row) => row.usd !== null)
+    assert.equal(dollars.length, 1)
+    assert.partialDeepStrictEqual(dollars[0], {
+      operationId: id,
+      workspaceId: a,
+      result: 'partial',
+      trigger: { by: 'schedule' },
+      cents: null,
+      usd: '0.006',
+      undeliveredUsd: '0.002',
+    })
   })
 })

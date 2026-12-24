@@ -116,6 +116,14 @@ function TransferList({
     warn(undefined)
     try {
       const answer = await orgApi(data.identity.session, org).transfer(change)
+      // The new website changes what this session may see, so the page may have started
+      // anew before the answer arrived. The way to the website stays the same.
+      if (
+        answer.action === 'accept' &&
+        feed.getSnapshot().phase !== 'login' &&
+        currentAddress() === origin
+      )
+        go('/dashboard', { org: org.organizationId })
       if (feed.getSnapshot().generation !== generation) return
       if (answer.action === 'issue') select({ mode: 'issued', issued: answer })
       else if (answer.action === 'preview' && change.action === 'preview') {
@@ -130,8 +138,6 @@ function TransferList({
       } else select()
       refresh()
       if (answer.action !== 'issue') feed.refresh()
-      if (answer.action === 'accept' && currentAddress() === origin)
-        go('/dashboard', { org: org.organizationId })
     } catch (e) {
       if (feed.getSnapshot().generation !== generation) return
       if (e instanceof RequestError && e.code === 'unauthorized') {

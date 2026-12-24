@@ -51,7 +51,7 @@ const database: Hint[] = [
 ]
 const reports: Hint[] = [
   [
-    '.stack:has(> .rp-index, > .rs-first, > .empty-state) > .page-head .page-actions .btn.primary',
+    '.stack:has(> .rp-index, > .rs-first, > .empty-state) > .page-head [data-help="new-report"]',
     'hpNewReport',
   ],
   ['.rp-index tbody button.link', 'hpReports'],

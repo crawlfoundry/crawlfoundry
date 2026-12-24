@@ -417,6 +417,8 @@ function Catalog({ range }: { range: Range }) {
   )
   // Without a term in the period there is nothing to choose or search.
   const bare = query.data?.total === 0 && !text.trim() && page === 1 && !id
+  // The empty state then carries the primary action.
+  const vacant = query.isSuccess && !id && !text.trim()
   const choose: PickRecord = (areaDoc) => go(path, { ...search, areaDoc })
   return (
     <div className="stack ar-tracking">
@@ -427,7 +429,7 @@ function Catalog({ range }: { range: Range }) {
             <div className="feature-row">
               {canManage && (
                 <Button
-                  variant="primary"
+                  variant={vacant ? 'plain' : 'primary'}
                   icon="clock"
                   title={t('arSetupNew')}
                   onClick={() => setSetup({ kind: 'new' })}

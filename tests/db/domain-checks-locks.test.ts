@@ -106,7 +106,12 @@ await test('a purchase stops other purchases and removals, never a row that refe
     await refused
     assert.deepEqual(await wallet(), { balance: 1000, reserved: 0 })
 
+    // Who comes back may not spend until someone allows it (member_spending.sql).
     await admin(member(true), [org, reader.subject])
+    const early = await quote(reader)
+    assert.deepEqual(await accept(early.id, reader), { state: 'limit' })
+    assert.deepEqual(await wallet(), { balance: 1000, reserved: 0 })
+    await admin('SELECT billing.member_limit($1,$2,2147483647)', [org, reader.subject])
     const { id } = await quote(reader)
     const open = await hold(id)
     const bought = accept(id, reader)
@@ -172,6 +177,8 @@ await test('a purchase stops other purchases and removals, never a row that refe
 
   await suite.test('a website that changes its customer needs a new price', async () => {
     const { a, customerA, customerB } = t.fixture
+    // A website only moves to a customer with a name.
+    await admin("UPDATE app.customer SET name='Gartenbau Nord' WHERE id=$1", [customerB])
     const ask = {
       kind: 'prompt',
       domain: 'garten.example',
@@ -217,7 +224,8 @@ await test('a purchase stops other purchases and removals, never a row that refe
     const late = accept(old.id, owner, 1)
     await until(1)
     commit.resolve()
-    assert.ok(!('error' in (await change)))
+    const result = await change
+    assert.ok(!('error' in result), JSON.stringify(result))
     assert.deepEqual(await late, { state: 'conflict' })
     assert.deepEqual(await payer(old.id), { customer: customerA, state: 'quoted', holds: 0 })
     // Asking again changes nothing. A bought check still opens for its old customer.

@@ -1,9 +1,10 @@
 // node tools/test.mjs [fast|contracts|db|release|browser|file ...] [--parallel=n] [--upgrade] [--web]
 // A few long-lived processes run all files, each against its own copy of the shared test
 // database. A file that fails there runs again on its own, and only that result counts.
-// --parallel is the number of processors to keep busy. Without it, free memory limits them
-// as well. --web builds the web app first.
-import { fork, spawn } from 'node:child_process'
+// --parallel is the number of processors to keep busy. Without it, one in ten stays free, so
+// no test runs into a time limit, and free memory limits them as well. --web builds the web
+// app first.
+import { fork, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
 import { globSync } from 'node:fs'
 import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
@@ -21,7 +22,7 @@ const flag = args.find((arg) => arg.startsWith('--parallel='))
 const wanted = args.filter((arg) => arg !== flag && arg !== '--upgrade' && arg !== '--web')
 // Each test database then starts as a restored copy of the previous schema.
 if (args.includes('--upgrade')) process.env.CF_TEST_UPGRADE = '1'
-let parallel = flag ? Number(flag.split('=')[1]) : availableParallelism()
+let parallel = flag ? Number(flag.split('=')[1]) : Math.max(1, Math.round(availableParallelism() * 0.9))
 if (!Number.isInteger(parallel) || parallel < 1 || wanted.some((arg) => arg.startsWith('--')))
   throw new Error(
     'Usage: node tools/test.mjs [fast|contracts|db|release|browser|file ...] [--parallel=n] [--upgrade] [--web]',
@@ -44,13 +45,31 @@ const logs = join(staging, 'logs')
 await mkdir(logs, { recursive: true })
 const history = join(staging, 'times.json')
 const times = await readFile(history, 'utf8').then(JSON.parse, () => ({}))
-// Long files first, so none of them starts when everything else has finished.
-const queue = files.toSorted((a, b) => (times[b] ?? 60_000) - (times[a] ?? 60_000))
 const kind = (file) => (/^(apps|packages)\//.test(file) ? 'fast' : basename(dirname(file)))
 const needsDatabase = files.some((file) => kind(file) !== 'fast')
 // How busy one file keeps the computer, together with its database and browser, in tenths
-// of a processor. It needs about as many tenths of a gigabyte.
-const weight = (file) => (kind(file) === 'browser' ? 14 : 8)
+// of a processor. Measured over a tenth of all files. It needs about as many tenths of a
+// gigabyte.
+const inBrowser = (file) => kind(file) === 'browser'
+const weight = (file) => (inBrowser(file) ? 13 : 10)
+// Long files first, so none of them starts when everything else has finished. Files with a
+// browser are spread evenly over the run. Side by side they would need the most memory at
+// once and leave no small files for the rest of the processors.
+const expected = (file) => times[file] ?? (inBrowser(file) ? 15_000 : 5000)
+function spread(list) {
+  const sorted = list.toSorted((a, b) => expected(b) - expected(a))
+  const whole = sorted.reduce((sum, file) => sum + expected(file), 0)
+  let before = 0
+  return sorted.map((file) => {
+    const place = before / whole
+    before += expected(file)
+    return { file, place }
+  })
+}
+const queue = [true, false]
+  .flatMap((browser) => spread(files.filter((file) => inBrowser(file) === browser)))
+  .sort((a, b) => a.place - b.place)
+  .map(({ file }) => file)
 const failed = []
 const retried = []
 let stocking = true
@@ -61,7 +80,8 @@ async function keepStock() {
   const { sharedPostgres } = await import(pathToFileURL(bundled(resolve(stockFile))).href)
   await using server = await sharedPostgres()
   while (stocking) {
-    await server.stock(parallel)
+    // Every process keeps the copies it has used, so few new ones are needed at a time.
+    await server.stock(Math.ceil(parallel / 2))
     await delay(200)
   }
 }
@@ -77,7 +97,7 @@ const collect = (child, output = []) => {
 
 // The first failure an output names. Without one, its end says why the process stopped.
 const failure = (text) => {
-  const start = text.search(/failing tests:|Failed test: /)
+  const start = text.indexOf('Failed test: ')
   return start < 0 ? text.slice(-4000) : text.slice(start, start + 4000)
 }
 
@@ -91,18 +111,8 @@ async function report(file, begin, output, bad) {
   if (bad) failed.push({ file, output: text })
 }
 
-async function alone(file) {
-  const begin = performance.now()
-  const script = file.endsWith('.ts') ? bundled(resolve(file)) : file
-  const child = spawn(process.execPath, ['--test-reporter=spec', script], { env, windowsHide: true })
-  const output = collect(child)
-  const [code] = await once(child, 'close')
-  // A process ended by a signal has no code.
-  await report(file, begin, output, code !== 0)
-}
-
-function host() {
-  const child = fork(resolve('tools/test-host.mjs'), {
+function host(...args) {
+  const child = fork(resolve('tools/test-host.mjs'), args, {
     execArgv: [
       '--test-reporter=' + pathToFileURL(resolve('tools/test-reporter.mjs')).href,
       '--test-reporter-destination=stdout',
@@ -115,52 +125,116 @@ function host() {
   return { child, output: collect(child), closed }
 }
 
-// Returns whether the process can take another file.
-async function shared({ child, output, closed }, file) {
-  const begin = performance.now()
-  // What an earlier file left behind can fail this one, so its late output belongs here too.
-  const earlier = output.splice(0)
-  const ended = new AbortController()
-  const answer = Promise.race([
-    once(child, 'message', ended).then(([result]) => result),
-    once(child, 'exit', ended).then(() => undefined),
-  ])
-  child.send({ file: pathToFileURL(bundled(resolve(file))).href })
-  const result = await answer
-  ended.abort()
-  if (result?.tests && !result.failures) {
-    await report(file, begin, output, false)
-    return result.memory < 1e9
+// Ends a process with everything it has started. Its last output can arrive after its answer.
+async function end({ child, closed }) {
+  const running = child.exitCode === null && child.signalCode === null
+  if (running && process.platform === 'win32')
+    spawnSync('taskkill', ['/T', '/F', '/PID', String(child.pid)], { windowsHide: true })
+  else if (running) {
+    const table = spawnSync('ps', ['-A', '-o', 'pid=,ppid='], { encoding: 'utf8' }).stdout ?? ''
+    const started = Map.groupBy(
+      table
+        .trim()
+        .split('\n')
+        .map((line) => line.trim().split(/\s+/).map(Number)),
+      ([, parent]) => parent,
+    )
+    const kill = (pid) => {
+      for (const [below] of started.get(pid) ?? []) kill(below)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {
+        // It has ended meanwhile.
+      }
+    }
+    // The database package answers the ordinary signal itself and would keep the process.
+    kill(child.pid)
   }
-  // The database package answers the ordinary signal itself and would keep the process.
-  // Its last output can arrive after its answer.
-  child.kill('SIGKILL')
   await Promise.race([closed, delay(1000)])
-  const text = Buffer.concat([...earlier, ...output]).toString()
-  const log = join(logs, `${kind(file)}-${basename(file)}.shared.log`)
-  await writeFile(log, text)
-  retried.push({ file, log, output: text })
-  console.log(`redo ${((performance.now() - begin) / 1000).toFixed(1).padStart(6)}s ${file}`)
-  await alone(file)
-  return false
+}
+
+// Node keeps a process open as long as a test has no result. A file that reports nothing for
+// this long waits for something that never comes and would hold up the whole run. The longest
+// files take about a minute, also with everything else running beside them.
+const patience = (file) => Math.max(180_000, 5 * (times[file] ?? 0))
+// Whether the file has passed, and the memory its process then needs.
+async function ask({ child, output }, file) {
+  const limit = patience(file)
+  const ended = new AbortController()
+  const { signal } = ended
+  let timer
+  const quiet = new Promise((done) => {
+    const heard = () => {
+      clearTimeout(timer)
+      timer = setTimeout(done, limit, `Ended after ${limit / 1000} seconds without any result`)
+    }
+    heard()
+    for (const stream of [child.stdout, child.stderr]) {
+      stream.on('data', heard)
+      signal.addEventListener('abort', () => stream.off('data', heard))
+    }
+  })
+  child.send({ file: pathToFileURL(file.endsWith('.ts') ? bundled(resolve(file)) : resolve(file)).href })
+  const result = await Promise.race([
+    once(child, 'message', { signal }).then(([answer]) => answer),
+    once(child, 'exit', { signal }).then(() => 'The process ended before the file was finished'),
+    quiet,
+  ])
+  ended.abort()
+  clearTimeout(timer)
+  if (typeof result === 'string') output.push(Buffer.from('\n' + result + '\n'))
+  return { passed: result.failures === 0, memory: result.memory }
 }
 
 const idle = []
+// The process used last, so there are never more of them than necessary. One that has a
+// browser already goes to a file that needs it. If there is none, splice takes the last.
+function reuse(file) {
+  const [found] = idle.splice(
+    idle.findLastIndex((process) => process.browser === inBrowser(file)),
+    1,
+  )
+  return found
+}
+// Node returns little memory, so a process that has grown is replaced.
+const grown = 700e6
 async function run(file) {
-  if (!file.endsWith('.ts')) return alone(file)
-  // The process used last, so there are never more of them than necessary.
-  const current = idle.pop() ?? host()
-  if (await shared(current, file)) idle.push(current)
-  else current.child.kill('SIGKILL')
+  let begin = performance.now()
+  if (file.endsWith('.ts')) {
+    const current = reuse(file) ?? host()
+    current.browser ||= inBrowser(file)
+    // What an earlier file left behind can fail this one, so its late output belongs here too.
+    const earlier = current.output.splice(0)
+    const { passed, memory } = await ask(current, file)
+    if (passed) {
+      await report(file, begin, current.output, false)
+      if (memory < grown) idle.push(current)
+      else await end(current)
+      return
+    }
+    await end(current)
+    const text = Buffer.concat([...earlier, ...current.output]).toString()
+    const log = join(logs, `${kind(file)}-${basename(file)}.shared.log`)
+    await writeFile(log, text)
+    retried.push({ file, log, output: text })
+    console.log(`redo ${((performance.now() - begin) / 1000).toFixed(1).padStart(6)}s ${file}`)
+    begin = performance.now()
+  }
+  const own = host('alone')
+  const { passed } = await ask(own, file)
+  await end(own)
+  await report(file, begin, own.output, !passed)
 }
 
 async function runAll() {
   const running = new Set()
   let busy = 0
   while (queue.length || running.size) {
-    const index = queue.findIndex((file) => !running.size || busy + weight(file) <= parallel * 10)
-    if (index >= 0) {
-      const [file] = queue.splice(index, 1)
+    // The next file may exceed the limit by half of its weight, so the average meets it. None
+    // is preferred for being small, or the large ones would be left over.
+    const [file] = queue
+    if (file && (!running.size || busy + weight(file) / 2 <= parallel * 10)) {
+      queue.shift()
       busy += weight(file)
       const task = run(file).then(() => {
         busy -= weight(file)

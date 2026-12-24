@@ -1,0 +1,403 @@
+// The form of a check: the field, its options, who pays and the way to the confirmed price.
+import { useState, type ReactNode } from 'react'
+import { aiEngines, type AiEngine } from '@crawlfoundry/contracts/ai-tools'
+import {
+  type CheckRequest,
+  partCents,
+  placeKey,
+  roundUp,
+  type CheckKind,
+  type CheckTerms,
+} from '@crawlfoundry/contracts/domain-checks'
+import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
+import type { OrganizationId } from '@crawlfoundry/contracts/access'
+import type { Organization } from '@crawlfoundry/contracts/organization'
+import { Button, CheckTile, Dialog, Field, Panel, Select } from '@crawlfoundry/ui'
+import {
+  brandOf,
+  checkPlaces,
+  payerLabel,
+  draftPlace,
+  engineCents,
+  estimate,
+  linkAmounts,
+  linkPartCents,
+  linkParts,
+  placeName,
+  requestOf,
+  type Draft,
+  type LinkPart,
+} from './checks-data.ts'
+import { OfferDialog } from './checks-dialogs.tsx'
+import { useSessionPage, type Search } from './context.ts'
+import type { KnownSite } from './brand-input.ts'
+import { DomainAnswer } from './domain-field.tsx'
+import { foundDomain } from './domain-input.ts'
+import type { Label } from './messages.ts'
+import { euro } from './order-money.tsx'
+import { SiteField } from './site-field.tsx'
+import { useEngineName } from './tools-parts.tsx'
+
+export const leads: Record<CheckKind, { label: Label; hint: Label; empty: Label; value: Label }> = {
+  links: { label: 'blDomain', hint: 'ckDomainHint', empty: 'ckEmptyLinks', value: 'ckValueLinks' },
+  mentions: {
+    label: 'blDomain',
+    hint: 'ckDomainHint',
+    empty: 'ckEmptyMentions',
+    value: 'ckValueMentions',
+  },
+  brand: {
+    label: 'tlBrandOrSite',
+    hint: 'tlBrandOrSite',
+    empty: 'ckEmptyBrand',
+    value: 'ckValueBrand',
+  },
+  prompt: {
+    label: 'ckQuestion',
+    hint: 'ckQuestionHint',
+    empty: 'ckEmptyPrompt',
+    value: 'ckValuePrompt',
+  },
+}
+
+const Labeled = ({ name, children }: { name: string; children: ReactNode }) => (
+  <div className="dc-label">
+    <span aria-hidden="true">{name}</span>
+    {children}
+  </div>
+)
+
+export function Price({ cents }: { cents: number }) {
+  const { t, locale } = useSessionPage()
+  const price = euro(cents, locale)
+  return (
+    <span className="dc-price">
+      <span className="dc-long">{t('ckAtMost', { price })}</span>
+      <span className="dc-short" aria-hidden="true">
+        {t('ckAtMostShort', { price })}
+      </span>
+    </span>
+  )
+}
+
+// Where the checks stand: all of an organization under Tools or those of one website.
+export type Area = {
+  site: WorkspaceOverview | null
+  route: '/tools' | '/ki/explorer'
+  query: (number: number) => Search
+  open: (number: number) => void
+  back: () => void
+}
+
+// The websites of the paying organization come first in every field.
+export function useOwnSites(team: Organization): KnownSite[] {
+  const { data } = useSessionPage()
+  return data.sites.filter((site) => site.organizationId === team.organizationId)
+}
+
+export type Form = {
+  sites: KnownSite[]
+  kind: CheckKind
+  draft: Draft
+  change: (part: Partial<Draft>) => void
+  terms: CheckTerms
+  tried: boolean
+}
+
+// The one field of a tool with its button. Both stay in one row, so the empty state keeps
+// its height.
+export function Lead({
+  form: { kind, draft, change, terms, sites },
+  submit,
+  label,
+  primary,
+}: {
+  form: Form
+  submit: () => void
+  label: Label
+  primary: boolean
+}) {
+  const { t } = useSessionPage()
+  const texts = leads[kind]
+  return (
+    <form
+      className="dc-lead"
+      onSubmit={(event) => {
+        event.preventDefault()
+        submit()
+      }}
+    >
+      {kind === 'prompt' ? (
+        <Field
+          type="text"
+          label={t(texts.label)}
+          placeholder={t(texts.hint)}
+          value={draft.lead}
+          maxLength={500}
+          change={(lead) => change({ lead })}
+        />
+      ) : (
+        <SiteField
+          label={t(texts.label)}
+          placeholder={t(texts.hint)}
+          value={draft.lead}
+          change={(lead) => change({ lead, name: '' })}
+          sites={sites}
+        />
+      )}
+      <Button
+        type="submit"
+        variant={primary ? 'primary' : 'plain'}
+        disabled={!draft.lead.trim() || terms.blocked !== null || !terms.mayBuy}
+      >
+        {t(label)}
+        <Price cents={estimate(terms.prices, kind, draft)} />
+      </Button>
+    </form>
+  )
+}
+
+export function LeadAnswer({ form }: { form: Form }) {
+  const { t } = useSessionPage()
+  const { kind, draft, change, tried } = form
+  return tried && (kind === 'links' || kind === 'mentions') ? (
+    <DomainAnswer t={t} value={draft.lead} tried change={(lead) => change({ lead })} />
+  ) : null
+}
+
+export function Options({
+  form,
+  payers,
+  children,
+}: {
+  form: Form
+  payers: Payers
+  children?: ReactNode
+}) {
+  const { t, locale } = useSessionPage()
+  const engineName = useEngineName()
+  const { kind, draft, change, terms, sites } = form
+  const { prices } = terms
+  const place = draftPlace(kind, draft, locale)
+  const price = (cents: number) => t('ckAtMostShort', { price: euro(roundUp(cents), locale) })
+  // The last tile stays on. A check without a part has no result.
+  const flip = <T,>(list: T[], item: T) =>
+    list.includes(item)
+      ? list.length > 1
+        ? list.filter((entry) => entry !== item)
+        : list
+      : [...list, item]
+  const field = (key: 'topic' | 'facts', name: Label, hint: Label) => (
+    <Field
+      type="text"
+      label={t(name)}
+      placeholder={t(hint)}
+      value={draft[key]}
+      maxLength={key === 'facts' ? 2000 : 80}
+      change={(value) => change({ [key]: value })}
+    />
+  )
+  return (
+    <Panel className="dc-query">
+      {children}
+      <div className="dc-options">
+        {kind === 'mentions' && field('topic', 'ckTopic', 'ckTopicHint')}
+        {kind === 'prompt' && (
+          <Labeled name={t('tlBrandOrSite')}>
+            <SiteField
+              label={t('tlBrandOrSite')}
+              placeholder={t('ckOptional')}
+              value={draft.brand}
+              change={(brand) => change({ brand, name: '' })}
+              sites={sites}
+            />
+          </Labeled>
+        )}
+        {kind === 'brand' && field('facts', 'ckFacts', 'ckFactsHint')}
+        {kind === 'links' ? (
+          <Labeled name={t('ckAmount')}>
+            <Select
+              label={t('ckAmount')}
+              value={String(draft.amount)}
+              options={linkAmounts.map((amount) => ({
+                value: String(amount),
+                label: t('ckUpTo', { count: amount.toLocaleString(locale) }),
+              }))}
+              change={(value) => change({ amount: Number(value) })}
+            />
+          </Labeled>
+        ) : (
+          <Labeled name={t('ckPlace')}>
+            <Select
+              label={t('ckPlace')}
+              value={placeKey(place)}
+              options={checkPlaces.map((item) => ({
+                value: placeKey(item),
+                label: placeName(item, locale),
+              }))}
+              change={(value) =>
+                change({ place: checkPlaces.find((item) => placeKey(item) === value) ?? null })
+              }
+            />
+          </Labeled>
+        )}
+        <Payer {...payers} payer={terms.payer} />
+      </div>
+      {kind === 'links' && (
+        <div className="dc-tiles" role="group" aria-label={t('ckAmount')}>
+          {linkParts.map((part: LinkPart) => (
+            <CheckTile
+              key={part}
+              disabled={part === 'overview'}
+              checked={draft.parts.includes(part)}
+              name={t(
+                (
+                  {
+                    overview: 'ckOverview',
+                    referrers: 'ckReferrers',
+                    links: 'ckLinks',
+                    pages: 'ckPages',
+                  } as const
+                )[part],
+              )}
+              hint={t(
+                (
+                  {
+                    overview: 'ckOverviewHint',
+                    referrers: 'ckReferrersHint',
+                    links: 'ckLinksHint',
+                    pages: 'ckPagesHint',
+                  } as const
+                )[part],
+              )}
+              price={price(linkPartCents(prices, part, draft.amount))}
+              change={() => change({ parts: flip(draft.parts, part) })}
+            />
+          ))}
+        </div>
+      )}
+      {(kind === 'brand' || kind === 'prompt') && (
+        <div
+          className={'dc-tiles engines' + (kind === 'brand' ? ' seven' : '')}
+          role="group"
+          aria-label={t('ckEngines')}
+        >
+          {aiEngines.map((engine: AiEngine) => (
+            <CheckTile
+              key={engine}
+              checked={draft.engines.includes(engine)}
+              name={engineName(engine)}
+              price={price(engineCents(prices, kind, engine))}
+              change={() => change({ engines: flip(draft.engines, engine) })}
+            />
+          ))}
+          {kind === 'brand' && (
+            <CheckTile
+              checked={draft.mood}
+              name={t('ckMood')}
+              price={price(partCents(prices, 'webMood'))}
+              change={() => change({ mood: !draft.mood })}
+            />
+          )}
+        </div>
+      )}
+    </Panel>
+  )
+}
+
+export type Payers = {
+  teams: Organization[]
+  team: Organization
+  // Neither the address nor the person named the organization.
+  open: boolean
+  choose: (id: OrganizationId) => void
+}
+
+export function Payer({ teams, team, choose, payer }: Payers & Pick<CheckTerms, 'payer'>) {
+  const { t } = useSessionPage()
+  const label = t(payerLabel(payer))
+  if (teams.length < 2) return null
+  return (
+    <Labeled name={label}>
+      <Select
+        label={label}
+        value={team.organizationId}
+        options={teams.map((item) => ({ value: item.organizationId, label: item.name }))}
+        change={choose}
+      />
+    </Labeled>
+  )
+}
+
+// Everything between the form and the confirmed price.
+export function usePurchase(
+  form: Form,
+  team: Organization,
+  area: Area,
+  setTried: (on: boolean) => void,
+) {
+  const { t, locale } = useSessionPage()
+  const { kind, draft, change, terms, sites } = form
+  const [step, setStep] = useState<'topic' | 'name' | CheckRequest>()
+  const [guess, setGuess] = useState('')
+  const close = () => setStep(undefined)
+  const request = requestOf(kind, draft, locale, sites, area.site?.workspaceId)
+  const about = brandOf(kind, draft, sites)
+  const start = () => {
+    setTried(!request)
+    setGuess(about?.brand ?? '')
+    setStep(
+      kind === 'mentions' && !draft.topic.trim() && foundDomain(draft.lead)
+        ? 'topic'
+        : // A name read from an address is a guess, so the person sees it once.
+          request && kind === 'brand' && about?.guessed && !draft.name
+          ? 'name'
+          : request,
+    )
+  }
+  const name = kind === 'brand' ? about?.brand : foundDomain(draft.lead)
+  const title = kind === 'prompt' ? t('ckAskTitle') : t('ckTitle', { name: name ?? draft.lead })
+  const dialog =
+    step === 'topic' || step === 'name' ? (
+      <Dialog title={title} close={close} closeLabel={t('close')}>
+        <form
+          className="dc-dialog"
+          onSubmit={(event) => {
+            event.preventDefault()
+            if (step === 'topic') return setStep(request)
+            change({ name: guess })
+            setStep(requestOf(kind, { ...draft, name: guess }, locale, sites, area.site?.workspaceId))
+          }}
+        >
+          {step === 'topic' ? (
+            <>
+              <p>{t('ckTopicAsk')}</p>
+              <Field
+                type="text"
+                label={t('ckTopic')}
+                placeholder={t('ckTopicHint')}
+                maxLength={80}
+                value={draft.topic}
+                change={(topic) => change({ topic })}
+              />
+            </>
+          ) : (
+            <Field type="text" label={t('tlBrandName')} maxLength={80} value={guess} change={setGuess} />
+          )}
+          <div className="dc-actions">
+            <Button onClick={close}>{t('cancel')}</Button>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={step === 'topic' ? !request : !guess.trim()}
+            >
+              {t('ckContinue')}
+            </Button>
+          </div>
+        </form>
+      </Dialog>
+    ) : step ? (
+      <OfferDialog title={title} request={step} {...{ team, terms, close }} open={area.open} />
+    ) : null
+  return { start, dialog }
+}

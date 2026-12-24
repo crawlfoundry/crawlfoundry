@@ -461,6 +461,7 @@ export const files = [
   'admin_sites_modules.sql',
   'visibility_plan_refusal.sql',
   'payment_providers.sql',
+  'payment_orders.sql',
   'customer_invoice.sql',
   'stripe_refund_rounds.sql',
   'visibility_schedules.sql',

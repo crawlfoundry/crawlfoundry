@@ -84,10 +84,14 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
           'app.automation_policy',
           'app.installation',
           'billing.compute_price',
+          // The one switch that pauses the deletion of old invoices, off at the start.
+          'billing.invoice_retention',
           'billing.limit_default',
           'cf_schema.change',
           // An unused identity sequence, which always has its start value.
           'jobs.computer_call_seq_seq',
+          // How many requests each supplier gets at the same time.
+          'jobs.supplier_lane',
           'pgboss.queue',
           'pgboss.version',
         ],

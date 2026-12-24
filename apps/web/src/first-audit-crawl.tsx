@@ -126,27 +126,28 @@ function useAreas(enabled: boolean) {
     .slice(0, areaChoices)
 }
 
-// One question: the whole website or a part of it. Everything else comes from the
-// crawler settings of the website. A website without a public address takes its
-// HTML export instead.
+// One question: the whole website, a part of it or an HTML export, for pages that
+// are not live or that the crawler cannot reach. Everything else comes from the
+// crawler settings. A website without a public address only takes its export.
 function NewCrawl({ state }: { state: State }) {
   const { t, site, client, locale } = usePage()
   const { key, setKey, busy, setError } = state
   const { publicAction } = usePublicStart(busy || site.operations.some((job) => underway(job.status)))
   const { files, changeFiles, close, start, notice, retry } = useStartDialog(state)
-  const [whole, setWhole] = useState(true)
+  const [extent, setExtent] = useState<'whole' | 'part' | 'files'>('whole')
+  const whole = extent === 'whole'
   const [picked, setPicked] = useState<string[]>([])
   const [other, setOther] = useState('')
   // Plan 13a. Off by default: the workspace host and its www twin only.
   const [subdomains, setSubdomains] = useState(false)
   const status = useSiteQuery(['site-crawl'], (signal) => client.crawlStatus(signal), site.canStart)
-  const areas = useAreas(!!key && !whole)
+  const areas = useAreas(!!key && extent === 'part')
   const defaults = status.data?.defaults
   const rendering = status.data?.rendering && defaults ? defaults.rendering : 'off'
   const price = useCrawlPrice(rendering)
   if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
   const origin = status.data?.origin ?? null
-  const upload = status.isSuccess && !origin
+  const upload = extent === 'files' || (status.isSuccess && !origin)
   const own = whole ? undefined : areaPath(other, site.domain)
   const include = whole ? [] : [...new Set([...picked, ...(own ? [own] : [])])]
   const ready = upload
@@ -158,13 +159,19 @@ function NewCrawl({ state }: { state: State }) {
     setKey(crypto.randomUUID())
     setError(undefined)
   }
+  // Files picked for an export never stay selected behind another answer.
+  const choose = (next: typeof extent) => {
+    setExtent(next)
+    changeFiles(undefined)
+  }
   const submit = () => {
-    if (!ready || !defaults) return
+    if (!ready) return
     if (upload) {
       if (files)
         start((key) => client.importSite(key, { pageLimit: exportPageLimit, mode: 'export', ...files }))
       return
     }
+    if (!defaults) return
     const { maxDepth, exclude } = defaults
     const scoped = include.length > 0 || exclude.length > 0 || maxDepth !== null
     start((key) =>
@@ -221,36 +228,45 @@ function NewCrawl({ state }: { state: State }) {
         <Dialog title={t('crNew')} close={close} closeLabel={t('close')}>
           <div className="stack fa-confirm">
             {crawlTarget()}
+            {status.isSuccess && !origin ? (
+              <Notice tone="amber" title={t('crNoSite')} />
+            ) : (
+              <fieldset className="fa-extent" disabled={busy}>
+                <legend className="sr">{t('crExtent')}</legend>
+                <ChoiceCard
+                  name="crawl-extent"
+                  icon="globe"
+                  title={t('crWhole')}
+                  description={
+                    defaults
+                      ? t('crWholeHint', { limit: defaults.pageLimit.toLocaleString(locale) })
+                      : t(status.isError ? 'crWholePlain' : 'loading')
+                  }
+                  checked={whole}
+                  change={() => choose('whole')}
+                />
+                <ChoiceCard
+                  name="crawl-extent"
+                  icon="folder"
+                  title={t('crPart')}
+                  description={t('crPartHint')}
+                  checked={extent === 'part'}
+                  change={() => choose('part')}
+                />
+                <ChoiceCard
+                  name="crawl-extent"
+                  icon="document"
+                  title={t('crFiles')}
+                  description={t('crFilesHint', { limit: exportPageLimit })}
+                  checked={extent === 'files'}
+                  change={() => choose('files')}
+                />
+              </fieldset>
+            )}
             {upload ? (
-              <>
-                <Notice tone="amber" title={t('crNoSite')} />
-                <FileSelection limit={exportPageLimit} disabled={busy} change={changeFiles} />
-              </>
+              <FileSelection limit={exportPageLimit} disabled={busy} change={changeFiles} />
             ) : (
               <>
-                <fieldset className="fa-extent" disabled={busy}>
-                  <legend className="sr">{t('crExtent')}</legend>
-                  <ChoiceCard
-                    name="crawl-extent"
-                    icon="globe"
-                    title={t('crWhole')}
-                    description={
-                      defaults
-                        ? t('crWholeHint', { limit: defaults.pageLimit.toLocaleString(locale) })
-                        : t(status.isError ? 'crWholePlain' : 'loading')
-                    }
-                    checked={whole}
-                    change={() => edit(() => setWhole(true))}
-                  />
-                  <ChoiceCard
-                    name="crawl-extent"
-                    icon="folder"
-                    title={t('crPart')}
-                    description={t('crPartHint')}
-                    checked={!whole}
-                    change={() => edit(() => setWhole(false))}
-                  />
-                </fieldset>
                 {whole ? (
                   <Check
                     label={t('crSubdomains', { domain: site.domain.replace(/^www\./, '') })}

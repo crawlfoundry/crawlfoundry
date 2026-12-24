@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
+import { createRequire } from 'node:module'
 import { Hono } from 'hono'
 import { AuditSummary, JobMessage, StartInput } from '@crawlfoundry/contracts/audit'
 import { Cents, Problem, Signal } from '@crawlfoundry/contracts/access'
@@ -94,15 +95,37 @@ await test('unknown acceptance follows one, five, thirty minutes, hourly, and ex
   }
 })
 await test('both ICU catalogs render the same set of variables and support real plurals', () => {
-  for (const [key, [de, en]] of Object.entries(messages)) {
-    // The text of a plural branch, as in "one {Page}", is no placeholder.
-    const fields = (s: string) =>
-      Array.from(
-        s.matchAll(/(?<!(?:=\d+|\b(?:zero|one|two|few|many|other)) )\{(\w+)[,}]/g),
-        (m) => m[1],
-      ).sort()
-    assert.deepEqual(fields(de), fields(en), key)
+  // The parser of the app itself, because the text of a branch looks like a placeholder.
+  type Part = {
+    type: number
+    value: string
+    options?: Record<string, { value: Part[] }>
+    children?: Part[]
   }
+  const { IntlMessageFormat } = createRequire(new URL('../../apps/web/package.json', import.meta.url))(
+    'intl-messageformat',
+  ) as { IntlMessageFormat: new (text: string, locale: string) => { getAst(): Part[] } }
+  const [literal, select, pound] = [0, 5, 7]
+  const fields = (parts: Part[]): string[] =>
+    parts.flatMap(({ type, value, options = {}, children = [] }) => [
+      ...(type === literal || type === pound ? [] : [value]),
+      // The cases of a choice are values of the program, so both languages need the same ones.
+      ...(type === select ? Object.keys(options).map((option) => value + '=' + option) : []),
+      ...Object.values(options).flatMap((option) => fields(option.value)),
+      ...fields(children),
+    ])
+  const variables = (text: string, locale: string) =>
+    fields(new IntlMessageFormat(text, locale).getAst()).sort()
+  assert.deepEqual(variables('{kind, select, a {News} other {{n} <b>{x}</b>}}', 'en'), [
+    'b',
+    'kind',
+    'kind=a',
+    'kind=other',
+    'n',
+    'x',
+  ])
+  for (const [key, [de, en]] of Object.entries(messages))
+    assert.deepEqual(variables(de, 'de'), variables(en, 'en'), key)
   assert.equal(translator('de')('count', { sites: 1, orgs: 2 }), '1 Website · 2 Organisationen')
   assert.equal(translator('en')('rows', { count: 0 }), '0 jobs')
 })

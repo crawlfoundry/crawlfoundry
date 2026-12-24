@@ -651,7 +651,36 @@ LANGUAGE sql IMMUTABLE STRICT SET search_path=pg_catalog,pg_temp AS $$
  SELECT CASE WHEN kind='visibility' THEN (hashtextextended(sid::text,0) & 9223372036854775807)%3600000 ELSE 0 END
 $$;
 
-REVOKE ALL ON FUNCTION billing.hold_visibility_batch(jobs.visibility_batch,uuid,integer,bigint),
+-- The part of the spending report about whole runs, one row per run. Dollars appear only where the
+-- installation paid the supplier of the market data itself.
+CREATE FUNCTION billing.spending_visibility(team uuid,from_ms bigint,as_of bigint)
+RETURNS TABLE(id uuid,tool text,site uuid,customer uuid,who text,planned boolean,link text,client text,
+ started bigint,ended bigint,result text,unit text,size bigint,direct boolean,usd numeric,lost numeric)
+LANGUAGE sql STABLE SET search_path=pg_catalog,pg_temp AS $$
+ WITH own AS MATERIALIZED (SELECT app.service_mode()='selfhost' AS supplier), booked AS MATERIALIZED (
+   SELECT DISTINCT e.source_id FROM billing.ledger_event e
+   WHERE e.organization_id=team AND e.source='visibility' AND e.at>=from_ms AND e.at<=as_of
+ )
+ SELECT b.id,'visibility',b.workspace_id,NULL::uuid,b.actor,b.source='schedule',NULL::text,NULL::text,b.measured_at,
+   CASE WHEN b.finished_at<=as_of THEN b.finished_at END,
+   CASE WHEN g.missing>0 THEN 'unclear' WHEN n.delivered=n.asked THEN 'delivered' WHEN n.delivered>0 THEN 'partial'
+     WHEN b.rest_cents IS NOT NULL THEN 'unclear' ELSE 'none' END,
+   NULL::text,NULL::bigint,b.payer='operator',g.usd,CASE WHEN g.usd IS NOT NULL THEN coalesce(g.lost,0) END
+ FROM own JOIN jobs.visibility_batch b ON b.organization_id=team AND CASE b.payer
+     WHEN 'wallet' THEN EXISTS(SELECT FROM booked k WHERE k.source_id IN (b.id,b.rest_id))
+     ELSE own.supplier AND b.measured_at>=from_ms-86400000 AND b.measured_at<=as_of END
+ CROSS JOIN LATERAL (SELECT count(*) AS asked,count(*) FILTER(WHERE a.state='delivered') AS delivered
+   FROM jobs.visibility_ask a WHERE a.run_id=b.id) n
+ CROSS JOIN LATERAL (SELECT sum(q.actual_usd::numeric) AS usd,sum(q.actual_usd::numeric) FILTER(WHERE q.failure IS NOT NULL) AS lost,
+     count(*) FILTER(WHERE q.finished_at IS NULL OR q.failure='unresolved') AS missing
+   FROM jobs.visibility_ask a JOIN data.visibility_run q ON q.workspace_id=b.workspace_id AND q.prompt=a.prompt
+     AND q.provider=a.provider AND q.plan=b.id
+   WHERE a.run_id=b.id AND b.payer='operator' AND a.provider IN ('google_ai_overview','google_ai_mode')
+     AND q.sent_at IS NOT NULL AND q.receipt->>'simulated' IS DISTINCT FROM 'true') g
+ WHERE b.payer='wallet' OR g.usd>0 OR g.missing>0
+$$;
+
+REVOKE ALL ON FUNCTION billing.spending_visibility(uuid,bigint,bigint),billing.hold_visibility_batch(jobs.visibility_batch,uuid,integer,bigint),
  billing.close_visibility_batch(jobs.visibility_batch,uuid,integer,integer,bigint),jobs.visibility_terms_valid(jsonb),
  jobs.visibility_consent_valid(jsonb,jsonb),jobs.visibility_site_open(uuid),jobs.open_visibility_batch(text,uuid,uuid,text,uuid,uuid[],integer,jsonb,integer,bigint),
  jobs.admit_automation_visibility(jobs.automation_schedule,uuid,bigint,bigint,bigint,bigint),
@@ -788,23 +817,7 @@ $new$),
    $new$WHERE NOT EXISTS(SELECT FROM jobs.visibility_batch b WHERE b.id=r.plan)
      AND r.provider IN ('google_ai_overview','google_ai_mode') AND r.maximum_cents=0$new$),
   ('billing.spending_usage(uuid,bigint,bigint)',$old$ SELECT r.id,'agent',r.workspace_id$old$,
-   $new$ SELECT b.id,'visibility',b.workspace_id,NULL,b.actor,b.source='schedule',NULL,NULL,b.measured_at,
-   CASE WHEN b.finished_at<=as_of THEN b.finished_at END,
-   CASE WHEN g.missing>0 THEN 'unclear' WHEN n.delivered=n.asked THEN 'delivered' WHEN n.delivered>0 THEN 'partial'
-     WHEN b.rest_cents IS NOT NULL THEN 'unclear' ELSE 'none' END,
-   NULL,NULL,b.payer='operator',g.usd,CASE WHEN g.usd IS NOT NULL THEN coalesce(g.lost,0) END
- FROM own JOIN jobs.visibility_batch b ON b.organization_id=team AND CASE b.payer
-     WHEN 'wallet' THEN EXISTS(SELECT FROM booked k WHERE k.source='visibility' AND k.source_id IN (b.id,b.rest_id))
-     ELSE own.supplier AND b.measured_at>=from_ms-86400000 AND b.measured_at<=as_of END
- CROSS JOIN LATERAL (SELECT count(*) AS asked,count(*) FILTER(WHERE a.state='delivered') AS delivered
-   FROM jobs.visibility_ask a WHERE a.run_id=b.id) n
- CROSS JOIN LATERAL (SELECT sum(q.actual_usd::numeric) AS usd,sum(q.actual_usd::numeric) FILTER(WHERE q.failure IS NOT NULL) AS lost,
-     count(*) FILTER(WHERE q.finished_at IS NULL OR q.failure='unresolved') AS missing
-   FROM jobs.visibility_ask a JOIN data.visibility_run q ON q.workspace_id=b.workspace_id AND q.prompt=a.prompt
-     AND q.provider=a.provider AND q.plan=b.id
-   WHERE a.run_id=b.id AND b.payer='operator' AND a.provider IN ('google_ai_overview','google_ai_mode')
-     AND q.sent_at IS NOT NULL AND q.receipt->>'simulated' IS DISTINCT FROM 'true') g
- WHERE b.payer='wallet' OR g.usd>0 OR g.missing>0
+   $new$ SELECT v.* FROM billing.spending_visibility(team,from_ms,as_of) v
  UNION ALL
  SELECT r.id,'agent',r.workspace_id$new$),
   ('billing.spending_month(uuid,bigint)',$old$   SELECT r.finished_at,r.charged_cents FROM cap JOIN billing.visibility_hold h$old$,

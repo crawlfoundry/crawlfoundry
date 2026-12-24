@@ -5,6 +5,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { local } from '../../tools/local.ts'
+import { account, add } from '../site-transfer.ts'
 import { launch } from './browser.ts'
 import { serveBundle } from './bundle.ts'
 
@@ -132,6 +133,16 @@ await test('a page loads its own screen and language, others on demand, and the 
       return { narrow: picker?.dataset.narrow, wrapped: fits.has('wrap') }
     })
     assert.deepEqual(head, { narrow: 'true', wrapped: false })
+
+    // A new website changes what the session may see, and the page starts anew. A navigation
+    // that still waits for its code arrives all the same.
+    const owner = await account(site, 'owner')
+    const content = await hold('content')
+    await area('/content').click()
+    await add(owner, 'neu.example')
+    await page.waitForURL('**/content')
+    content()
+    await page.locator('main .page-bar').waitFor()
 
     // Without the file of the chosen language the page starts in the other one.
     await page.route('**/assets/texts-en-*.js', (route) => route.abort())

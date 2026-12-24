@@ -10,7 +10,6 @@ import {
   useEffect,
   useLayoutEffect,
   useMemo,
-  useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
@@ -50,14 +49,7 @@ import type { PasswordResetPage } from './password-reset.tsx'
 import { Login } from './login.tsx'
 import { useAppReturn } from './admin-return.ts'
 import { Layout, AccountLayout } from './navigation.tsx'
-import {
-  available,
-  chosenLocale,
-  language,
-  loadAnyLanguage,
-  loadLanguage,
-  stored,
-} from './language.ts'
+import { available, chosenLocale, language, loadAnyLanguage, loadLanguage, stored } from './language.ts'
 import { LanguageMissing } from './language-missing.tsx'
 import type { Locale } from './messages.ts'
 import { currentPlace } from './organization-places.ts'
@@ -190,6 +182,9 @@ function useScreenIntent() {
 // A navigation keeps the current screen until the code of the next one is here. Without
 // an answer the next screen shows its own loading state.
 const patience = 400
+// Counts them for the whole tab. An action can change what the session may see, and the
+// page then starts anew while its navigation still waits for code.
+const visits = { current: 0 }
 
 const queries = new QueryClient({
   defaultOptions: { queries: { retry: false, refetchOnWindowFocus: false } },
@@ -375,16 +370,12 @@ function Personal({
   const { t } = shell
   const location = useLocation()
   useScreenIntent()
-  const visits = useRef(0)
-  // Going back or forward cancels a visit that still waits for its code, and so does the end
-  // of this session.
+  // Going back or forward cancels a visit that still waits for its code. The end of the
+  // session does so too (App).
   useEffect(() => {
     const cancel = () => void visits.current++
     window.addEventListener('popstate', cancel)
-    return () => {
-      cancel()
-      window.removeEventListener('popstate', cancel)
-    }
+    return () => window.removeEventListener('popstate', cancel)
   }, [])
   // The version changes whenever a number table or a slug lookup arrives.
   const addresses = useSyncExternalStore(
@@ -665,6 +656,7 @@ function App() {
   const path = useLocation({ select: (location) => location.pathname })
   useEffect(() => {
     if (state.phase !== 'ready') addressStore.clear()
+    if (state.phase === 'login') visits.current++
   }, [state.phase])
   const version = useSyncExternalStore(invitationLink.subscribe, invitationLink.getVersion)
   const resetVersion = useSyncExternalStore(resetLink.subscribe, resetLink.getVersion)

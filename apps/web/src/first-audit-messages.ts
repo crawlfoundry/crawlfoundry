@@ -347,6 +347,11 @@ export const firstAuditMessages = {
   crWholePlain: ['Alle Seiten, die wir finden', 'Every page we find'],
   crPart: ['Nur ein Teil', 'Only a part'],
   crPartHint: ['Zum Beispiel nur der Blog', 'For example only the blog'],
+  crFiles: ['HTML-Dateien hochladen', 'Upload HTML files'],
+  crFilesHint: [
+    'Zum Beispiel vor der Veröffentlichung, bis zu {limit} Seiten',
+    'For example before they go live, up to {limit} pages',
+  ],
   crAreas: ['Bereiche aus dem letzten Crawl', 'Areas of the last crawl'],
   crArea: ['Bereich', 'Area'],
   crOtherArea: ['Anderer Bereich', 'Another area'],

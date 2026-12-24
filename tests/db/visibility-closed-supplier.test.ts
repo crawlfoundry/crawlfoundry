@@ -7,17 +7,19 @@ import { test } from 'node:test'
 import { z } from 'zod'
 import { Cents } from '@crawlfoundry/contracts/access'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { SpendingJobsRequest } from '@crawlfoundry/contracts/spending-report'
 import { VisibilityAction, visibilityRunCents } from '@crawlfoundry/contracts/visibility'
 import { automationService, storeDocument, visibilityService } from '@crawlfoundry/core'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import { listScopes } from '@crawlfoundry/database'
+import { listScopes, readSpendingJobs } from '@crawlfoundry/database'
 import { setPurchaseChannel } from '../../packages/database/src/purchase-channel.ts'
 import { fingerprint } from '../cloud-metrics.ts'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { installation } from '../connect-installation.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { distantTime } from '../visibility-suppliers.ts'
+import { history, past } from './spending-fixture.ts'
 
 const signal = new AbortController().signal
 const refused = { code: 'conflict', details: { reason: 'sale_closed' } }
@@ -384,6 +386,40 @@ await test(
       assert.deepEqual(await s.wallet(), { balance: before.balance - run.costCents, reserved: 0 })
       assert.deepEqual(s.calls, { dataforseo: 4, openrouter: 2 })
       await unchanged()
+    })
+
+    // The counterpart for an own supplier account is in visibility-schedules.test.ts.
+    await suite.test('the Cloud reports the cents of a run, never its dollars', async () => {
+      const { runs } = await page()
+      const { rows: known } = await cash.query<{ paid: boolean }>(
+        "SELECT sum(actual_usd::numeric)>0 AS paid FROM data.visibility_run WHERE provider='google_ai_overview'",
+      )
+      assert.deepEqual(known, [{ paid: true }])
+      const end = Date.now() - 3_600_000
+      const { ownRun } = history(cash, {
+        organization: s.org,
+        workspace: a,
+        customer: s.scope.customer,
+        epoch: s.epoch,
+        actor: owner.subject,
+      })
+      await past(cash, () => ownRun(end - 60_000, end))
+      const request = SpendingJobsRequest.parse({
+        zone: 'Europe/Berlin',
+        asOf: Date.now(),
+        sort: 'time',
+        descending: true,
+        page: 1,
+        size: 500,
+        tool: 'visibility',
+      })
+      const { rows } = await app.read(owner, (tx) => readSpendingJobs(tx, s.org, request))
+      assert.equal(runs.length, 2)
+      assert.equal(rows.length, 2)
+      assert.deepEqual(
+        new Map(rows.map((row) => [row.operationId as string, [row.cents, row.usd]])),
+        new Map(runs.map((run) => [run.id, [run.costCents, null]])),
+      )
     })
   },
 )

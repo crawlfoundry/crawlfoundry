@@ -379,7 +379,13 @@ function ReportsIndex() {
               </Button>
             )}
             {site.canStart && (
-              <Button variant="primary" icon="plus" onClick={() => setCreating(true)}>
+              // The empty state below carries the primary action.
+              <Button
+                variant={empty ? 'plain' : 'primary'}
+                icon="plus"
+                data-help="new-report"
+                onClick={() => setCreating(true)}
+              >
                 {t('rpCreate')}
               </Button>
             )}

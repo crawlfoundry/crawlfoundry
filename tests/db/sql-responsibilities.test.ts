@@ -29,10 +29,11 @@ await test('automation admissions and inventory expose only their original entry
       'admit_automation_report',
       'inventory_facts',
       'audit_link_depths',
+      'spending_visibility',
     ]
     const helpers = await admin.query<{ proname: string }>(
       `
-      SELECT proname FROM pg_proc p WHERE pronamespace::regnamespace::text IN ('jobs','data')
+      SELECT proname FROM pg_proc p WHERE pronamespace::regnamespace::text IN ('billing','jobs','data')
         AND proname=ANY($1) AND NOT prosecdef AND proowner='cf_migrate'::regrole
         AND NOT EXISTS (SELECT FROM unnest(ARRAY['cf_app','cf_worker','cf_auth']) login
           WHERE has_function_privilege(login,p.oid,'execute'))

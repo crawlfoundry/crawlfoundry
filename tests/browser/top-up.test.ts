@@ -230,7 +230,7 @@ await test('the operator decides on refunds, and a dispute is shown until it is 
   )
 
   // The bank asks about the second purchase. A test database only locks its amount,
-  // tests/db/payment-providers.test.ts checks that a real installation stops all spending.
+  // tests/db/payment-sales.test.ts checks that a real installation stops all spending.
   const { id, order } = await shop.buy(2000)
   const row = list.getByRole('row').filter({ hasText: /20,00\s*€/ })
   const dispute = async (status: string, dispute: 'open' | 'lost' | 'won', known?: string) => {

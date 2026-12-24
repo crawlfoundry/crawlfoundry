@@ -4,12 +4,14 @@ import { openDatabase } from '@crawlfoundry/database'
 import { policy } from '@crawlfoundry/core'
 import { account, add, submit, finish } from '../site-transfer.ts'
 import { featureClient, ok } from '../features.ts'
+import { pictures } from './browser.ts'
+import { serveBundle } from './bundle.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { addClient } from './clients.ts'
 import { product } from './product.ts'
 
 await test('two organizations review an actual website transfer and a former tab loses the site', async () => {
-  await using app = await product()
+  await using app = await product(undefined, undefined, undefined, { open: false })
   const { site, page, dialog, click, accept, screens } = app
   const { b, foreignOrg } = site.fixture
   const a = await add(await account(site, 'owner'), 'transfer.example')
@@ -20,13 +22,13 @@ await test('two organizations review an actual website transfer and a former tab
     viewport: { width: 1440, height: 940 },
   })
   const errors: string[] = []
-  await receiver.route(
-    (url) => url.origin !== site.origin,
-    async (route) => {
+  await serveBundle(receiver, site.origin)
+  // No name but the local one resolves (product.ts). A route for that would turn off the cache.
+  receiver.on('request', (req) => {
+    const url = new URL(req.url())
+    if (!['blob:', 'data:'].includes(url.protocol) && url.origin !== site.origin)
       errors.push('Unexpected request')
-      await route.abort('blockedbyclient')
-    },
-  )
+  })
   const login = await receiver.request.post(site.origin + '/api/v1/login', {
     headers: { origin: site.origin },
     data: { email: 'other@demo.example', password: site.password },
@@ -43,65 +45,80 @@ await test('two organizations review an actual website transfer and a former tab
   const worker = await openDatabase({ url: site.urls.worker, role: 'worker', epoch: site.epoch, policy })
   await using cleanup = new AsyncDisposableStack()
   cleanup.defer(() => worker.close())
-  const job = await submit(client, a)
-  const report = await finish(worker, client, a, job)
-  await ok(
-    await client.call(
-      'settings',
-      { name: 'Bisheriger interner Name', language: 'de', market: 'DE', pageLimit: 17, revision: 0 },
-      a,
-    ),
-  )
-  await ok(
-    await client.call(
-      'keywords/import',
-      {
-        market: 'DE',
-        language: 'de',
-        device: 'desktop',
-        location: null,
-        engine: 'google',
-        source: 'manual',
-        list: 'Frühling',
-        tracked: true,
-        maximumCents: 0,
-        entries: [{ phrase: 'Blumensamen', topic: 'Garten' }],
-      },
-      a,
-    ),
-  )
-  await ok(
-    await client.call(
-      'documents/save',
-      {
-        id: crypto.randomUUID(),
-        title: 'Private Notiz',
-        version: null,
-        maximumCents: 0,
-        body: {
-          kind: 'report',
-          period: { from: '2026-03-01', to: '2026-03-02' },
-          intro: 'Team',
-          sections: [{ heading: 'Audit', date: '2026-03-02', text: 'Notes', source: 'Report' }],
+  // What the website holds, while the receiving owner creates the code in the other browser.
+  const fill = async () => {
+    const job = await submit(client, a)
+    const report = await finish(worker, client, a, job)
+    await ok(
+      await client.call(
+        'settings',
+        {
+          name: 'Bisheriger interner Name',
+          language: 'de',
+          market: 'DE',
+          pageLimit: 17,
+          crawl: { rendering: 'auto', maxDepth: null, exclude: [] },
+          revision: 0,
         },
-      },
-      b,
-    ),
-  )
-  await target.goto(settings)
-  await press('Empfangscode erstellen')
-  const code = await receiverDialog.getByLabel('Empfangscode', { exact: true }).inputValue()
-  assert.match(code, /^[A-Za-z0-9_-]{43}$/)
-  assert.ok(!target.url().includes(code))
-  await verifyLayout(target, 'one-time code')
-  await accessibility(target)
-  await receiverDialog.getByText('Schließen', { exact: true }).click()
-  await target.reload()
-  await target.getByRole('button', { name: 'Code zurückziehen' }).waitFor()
-  assert.equal(await target.getByLabel('Empfangscode', { exact: true }).count(), 0)
-  await press('Dunkle Darstellung')
-  await press('Sprache wechseln · EN')
-  await target.getByRole('button', { name: 'Revoke code' }).waitFor()
+        a,
+      ),
+    )
+    await ok(
+      await client.call(
+        'keywords/import',
+        {
+          market: 'DE',
+          language: 'de',
+          device: 'desktop',
+          location: null,
+          engine: 'google',
+          source: 'manual',
+          list: 'Frühling',
+          tracked: true,
+          maximumCents: 0,
+          entries: [{ phrase: 'Blumensamen', topic: 'Garten' }],
+        },
+        a,
+      ),
+    )
+    await ok(
+      await client.call(
+        'documents/save',
+        {
+          id: crypto.randomUUID(),
+          title: 'Private Notiz',
+          version: null,
+          maximumCents: 0,
+          body: {
+            kind: 'report',
+            period: { from: '2026-03-01', to: '2026-03-02' },
+            intro: 'Team',
+            sections: [{ heading: 'Audit', date: '2026-03-02', text: 'Notes', source: 'Report' }],
+          },
+        },
+        b,
+      ),
+    )
+    return { job, report }
+  }
+  const issue = async () => {
+    await target.goto(settings)
+    await press('Empfangscode erstellen')
+    const code = await receiverDialog.getByLabel('Empfangscode', { exact: true }).inputValue()
+    assert.match(code, /^[A-Za-z0-9_-]{43}$/)
+    assert.ok(!target.url().includes(code))
+    await verifyLayout(target, 'one-time code')
+    await accessibility(target)
+    await receiverDialog.getByText('Schließen', { exact: true }).click()
+    await target.reload()
+    await target.getByRole('button', { name: 'Code zurückziehen' }).waitFor()
+    assert.equal(await target.getByLabel('Empfangscode', { exact: true }).count(), 0)
+    await press('Dunkle Darstellung')
+    await press('Sprache wechseln · EN')
+    await target.getByRole('button', { name: 'Revoke code' }).waitFor()
+    return code
+  }
+  const [{ job, report }, code] = await Promise.all([fill(), issue()])
   const preview = async (id: string) => {
     await page.goto(access(id))
     await click('Website übergeben')
@@ -161,12 +178,23 @@ await test('two organizations review an actual website transfer and a former tab
   for (const width of [1440, 1024, 768, 375]) {
     await target.setViewportSize({ width, height: 800 })
     await verifyLayout(target, 'review ' + width)
-    if (width === 1440 || width === 375)
+    if (pictures && (width === 1440 || width === 375))
       await target.screenshot({
         path: '.agent-work/staging/browser/site-transfer-inbox-' + width + '.png',
       })
   }
   await accessibility(target)
+  // The new access reaches the page before the answer does. The page starts anew and still
+  // leads to the received website.
+  await target.route(
+    '**/site-transfers',
+    async (route) => {
+      const response = await route.fetch()
+      await receiverDialog.waitFor({ state: 'hidden' })
+      await route.fulfill({ response })
+    },
+    { times: 1 },
+  )
   await acceptSite.click()
   await receiverDialog.waitFor({ state: 'hidden' })
   await target

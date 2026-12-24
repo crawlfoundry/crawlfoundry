@@ -267,5 +267,27 @@ export function history(db: Client, place: Place) {
     if (input.cents) await book('visibility', id, input.start, input.cents, input.end)
     return id
   }
-  return { book, audit, keywords, market, query }
+  // A run of the AI schedule that the installation paid at its own supplier account: one answer, one failure.
+  async function ownRun(start: number, end: number) {
+    const id = randomUUID()
+    await db.query(
+      `INSERT INTO jobs.visibility_batch(id,source,organization_id,workspace_id,actor,request,payer,price_version,markup,
+         state,maximum_cents,budget_micros,cost_cents,measured_at,finished_at)
+       VALUES($1,'schedule',$2,$3,$4,$5,'operator',1,1,'settled',2,20000,1,$6,$7)`,
+      [id, place.organization, place.workspace, place.actor, randomUUID(), start, end],
+    )
+    const answers = [
+      await query({ start, end, usd: '0.004', planned: true }),
+      await query({ start, end, usd: '0.002', planned: true, failure: 'invalid' }),
+    ]
+    await db.query('UPDATE data.visibility_run SET plan=$1 WHERE id=ANY($2)', [id, answers])
+    await db.query(
+      `INSERT INTO jobs.visibility_ask(run_id,prompt,provider,model,supplier,state,maximum_micros,actual_micros,touched_at)
+       SELECT plan,prompt,provider,model,'dataforseo',CASE WHEN failure IS NULL THEN 'delivered' ELSE 'failed' END,
+         10000,0,$2::bigint FROM data.visibility_run WHERE plan=$1`,
+      [id, end],
+    )
+    return id
+  }
+  return { book, audit, keywords, market, query, ownRun }
 }
