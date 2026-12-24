@@ -1,6 +1,9 @@
 packages:
   - apps/*
   - packages/*
+# Its script only links the binary. Without it the start takes 20 ms longer.
+ignoredBuiltDependencies:
+  - tsc-rs
 onlyBuiltDependencies:
   - esbuild
   - '@embedded-postgres/windows-x64'

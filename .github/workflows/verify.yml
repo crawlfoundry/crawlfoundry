@@ -50,6 +50,7 @@ jobs:
           corepack pnpm check:licenses
           corepack pnpm measure:types
           corepack pnpm check
+          corepack pnpm types:reference
           corepack pnpm build
           corepack pnpm test:contracts
           node tools/test.mjs contracts --upgrade

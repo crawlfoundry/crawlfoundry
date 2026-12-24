@@ -33,6 +33,7 @@ Optional sources are private files in the same directory. Restart after a change
 | Command                             | Scope                                                                                                                                                  |
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `pnpm check`                        | Formatting, strict TypeScript, type-aware lint, documentation links, resolved imports, negative compiler, lint and bundler cases                       |
+| `pnpm types`                        | Strict TypeScript with the fast `tsc-rs`, also part of `pnpm check`. `pnpm types:reference` repeats the check with the original compiler, as CI does.  |
 | `pnpm verify`                       | Fast checks, production web bundle, HTTP and MCP contracts, database and browser suites                                                                |
 | `pnpm test:db`                      | Snapshot drift, migrations, isolated PostgreSQL clusters, contention, termination, authorization and recovery                                          |
 | `pnpm test:restore`                 | Rebuild and replay the integration suites on a copy of the previous schema. A separate populated backup checks revoked identities and removed records. |
