@@ -12,6 +12,8 @@ The database verifies the evidence against the dispatched tags and counts distin
 
 Run `node --test tests/contracts/keyword-orders.test.ts tests/contracts/keyword-work.test.ts tests/db/keyword-recovery.test.ts` with the repository's pinned Node version.
 
+Update, December 2026: an order for rankings can include one second measurement. The confirmed plan names its quantity and maximum. The worker orders it in the transaction that settles the first order, with the consent and access stamps of that order. `jobs.keyword_order.verifies` is unique, so repeated deliveries never buy twice. Any refusal rolls back the second order only and leaves the loss unconfirmed. Held back measurements count as delivered and are charged normally.
+
 ## Deutsch
 
 Ein Audit braucht ein Prüfziel, Seitenlimits und Belege. Ein Keyword-Auftrag umfasst bestätigte Messeinheiten. Beide haben eigene Warteschlangen und Verläufe. Sie teilen sich Zahler, gemeinsame Limits, Sperrfolge und Wiederholungsschutz. Das Angebot bindet Identität, Website, Kunde, Zugriffsrechte, Preisversion, Ablauf und Höchstbetrag. Identische Kennzahlen werden für mehrere Geräte gemeinsam abgerufen. Ein Ranking erfordert eine neue Messung für das gewählte Gerät.
@@ -21,3 +23,5 @@ Der Worker speichert den geplanten Versand vor dem Abruf. Er kann Belege über d
 Die Datenbank vergleicht die Nachweise mit den Versandkennungen und zählt jede vollständig gelieferte Messeinheit einmal. Bei unvollständigen Werten zeigt der Auftrag eine Teillieferung. Belastung und Freigabe erfolgen in derselben Transaktion. Einkauf und bestätigter Kundenpreis bleiben getrennt. Für echte Keyword-Käufe ist im Eigenbetrieb ein ausdrücklich aktiviertes [DataForSEO-Profil](../public/market-supplier.md) nötig. Domain-, Link- und Keyword-Aufträge teilen sich das Tagesbudget. Offene Kosten bleiben über die UTC-Tagesgrenze hinaus berücksichtigt. Der Worker bindet Versand und Belegabgleich an dasselbe Konto und dieselbe Freigabe. Ohne Profil gibt es keinen echten Versand.
 
 Die Prüfung läuft mit der festgelegten Node-Version über `node --test tests/contracts/keyword-orders.test.ts tests/contracts/keyword-work.test.ts tests/db/keyword-recovery.test.ts`.
+
+Ergänzung, Dezember 2026: Ein Auftrag für Rankings kann eine zweite Messung einschließen. Der bestätigte Plan nennt Menge und Höchstbetrag. Der Worker bestellt sie in der Transaktion, die den ersten Auftrag abschließt, mit dessen Zustimmung und Zugriffsständen. `jobs.keyword_order.verifies` ist eindeutig, wiederholte Zustellungen kaufen deshalb nie doppelt. Eine Ablehnung verwirft nur den zweiten Auftrag, der Verlust bleibt unbestätigt. Zurückgehaltene Messungen gelten als geliefert und werden normal berechnet.

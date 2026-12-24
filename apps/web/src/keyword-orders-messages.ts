@@ -124,6 +124,9 @@ export const keywordOrderMessages = {
   ],
   koBase: ['Grundpreis', 'Base fee'],
   koEstimatedBase: ['Geschätzter Grundpreis', 'Estimated base fee'],
+  koLineCount: ['{label} · {count, number}', '{label} · {count, number}'],
+  koLineCountUpTo: ['{label} · bis {count, number}', '{label} · up to {count, number}'],
+  koNewLookups: ['Neue Abfragen', 'New lookups'],
   koLookup: ['Preis je neuer Abfrage', 'Per new lookup'],
   koEstimatedLookup: ['Schätzung je neuer Abfrage', 'Per new lookup (estimated)'],
   koPageBilling: [

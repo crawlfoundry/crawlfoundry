@@ -19,6 +19,7 @@ import {
   originLabel,
 } from './keyword-library-data.ts'
 import { intentTone } from './keyword-library-filters.tsx'
+import { DoubtNote } from './rank-doubt.tsx'
 import { StageBar } from './keyword-library-rail.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import type { Translate } from './messages.ts'
@@ -248,7 +249,9 @@ export function KeywordTable({
       return (
         <span className="kt-pos">
           <b>{organic}</b>
-          {change === 'new' ? (
+          {row.doubt && row.doubt.state !== 'shallow' ? (
+            <DoubtNote doubt={row.doubt} />
+          ) : change === 'new' ? (
             <span className="kt-move up">{t('klNew')}</span>
           ) : change ? (
             <span className={'kt-move ' + (change > 0 ? 'up' : 'down')}>

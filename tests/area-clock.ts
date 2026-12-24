@@ -19,6 +19,7 @@ export async function clockOf(db: Client) {
     'area_due',
     'area_claim',
     'area_step',
+    'area_start',
     'area_close',
     'missing_area_points',
     'lock_area_redelivery',

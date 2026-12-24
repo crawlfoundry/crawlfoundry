@@ -4,13 +4,30 @@ The rankings pages read summaries, charts and tables from the server. Every requ
 
 ## What is stored
 
-- A **ranking point** holds one keyword on one UTC day: position, checked depth, ranking URL, features of the result page, the search volume known at that time and the number of own pages. The newest measurement of the day wins, also between supplier and manual measurements.
+- A **ranking point** holds one keyword on one UTC day: position, checked depth, ranking URL, features of the result page, the national search volume known at that time and the number of own pages. The newest measurement of the day wins, also between supplier and manual measurements.
+- An own volume or click price of a **keyword with a place** is true for that place only. Points, table and history skip it (`marketSql`, `data.rank_known_volume`, `data.rank_capture`) and use bought data or keyword research instead. Agents get no volume for it (`data.evidence_rankings`).
 - **Day sums** hold measured and ranked keywords, position groups and volumes per website, day and segment (device, market, language, location, topic). They change in the same transaction as the reading.
 - **State steps** hold the change of the state per day and segment, so a chart adds up steps instead of reading the history.
 - **Host sums** hold keywords, top 3, top 10, positions and clicks per competitor host. The worker computes them within about a minute. A host needs at least two keywords and 0.5% of the day's keywords. The own website always counts. Fixed competitors keep their line.
 - Each keyword also keeps its two newest measurements.
 
 Filters for lists, tracked keywords or a phrase read the points directly. Supplier measurements stay visible only while the data profile that bought them is active.
+
+## Unconfirmed losses
+
+A measurement without the own website is not stored if the known position lies within its reach. It is held in `data.rank_doubt` and never reaches points, sums, states or alerts. Every read keeps the last position and adds `doubt`. While a case is `checking` or `open`, the keyword has no change and no status, so it counts neither as a winner nor as a loser, new or lost.
+
+| State       | Meaning                                                                             |
+| ----------- | ----------------------------------------------------------------------------------- |
+| `checking`  | The second measurement runs.                                                        |
+| `open`      | One of the next regular measurements decides, without a second purchase.            |
+| `shallow`   | Pages were missing before the position or the search was changed. Nothing is known. |
+| `refuted`   | A newer position ended the case.                                                    |
+| `confirmed` | The loss counts, with the time of the confirming measurement.                       |
+
+The ordered depth comes first. If the known position lies deeper than the order checked, the measurement knows nothing about it: always `shallow`, never a case, a confirmation or a second measurement.
+
+An order triggers at most one second measurement, in the transaction that settles it and within the confirmed maximum. If a schedule run is refused with `denied` because the money covers only the first measurement, the same date is tried exactly once more without the second one. It never confirms after its schedule run has ended. If a list ended early, a regular measurement confirms from the seventh calendar day (UTC) on. The same holds if every ordered page arrived, but with fewer organic results than the old position (`whole`), for example eight results on page 1 and an old position 9. No second measurement is bought then, because the same search shows the same list. A place without a readable owner never confirms.
 
 ## The state of a day
 

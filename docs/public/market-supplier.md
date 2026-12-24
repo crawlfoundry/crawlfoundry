@@ -14,7 +14,9 @@ Look at stored results and [licensed data](market-library.md) first, because eve
 - The daily limit follows the UTC day. Keyword orders also have a limit over the last 24 hours, so a new order can be blocked although the day still has budget.
 - A schedule runs weekly or monthly with 2 to 12 runs. It needs its own approval with a maximum per run and in total. You can pause or end it at any time. Requests already sent are still invoiced.
 
-Rankings are bought with a depth of 10 or 100 positions. Google sometimes shows fewer results. The page then shows the depth that was really measured.
+Rankings are bought with a depth of 10 to 100 positions in steps of ten. Google sometimes shows fewer results. The page then shows the depth that was really measured.
+
+New ranking orders and schedules also pay for one more result page per keyword, which protects against shortened lists. If a keyword suddenly disappears, it may be measured a second time. The quote lists both as separate items and its maximum includes them. A second measurement that is not needed costs nothing.
 
 ## After an interruption
 

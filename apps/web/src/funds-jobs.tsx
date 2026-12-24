@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { OrderKind } from '@crawlfoundry/contracts/orders'
 import {
@@ -266,6 +266,20 @@ export function SpendingJobList(page: Props) {
     ...(both ? [[t('fundsSuppliers'), cost(job, 'usd')] as [string, string]] : []),
     ...(Number(job.undeliveredUsd) > 0
       ? [[t('fundsUndelivered'), usd(job.undeliveredUsd!, locale)] as [string, string]]
+      : []),
+    ...(Number(job.openUsd) > 0
+      ? [
+          [
+            t('fundsOpenPart'),
+            <Fragment key="open">
+              {t('fundsPartOpen', {
+                amount: usd(job.usd ?? '0', locale),
+                open: usd(job.openUsd!, locale),
+              })}
+              <div className="sub">{t(page.linked ? 'fundsOpenLinked' : 'fundsOpenOwn')}</div>
+            </Fragment>,
+          ] as [string, ReactNode],
+        ]
       : []),
     [t('fundsSize'), jobSize(t, job)],
     [t('fundsBy'), startedBy(t, job)],

@@ -3,6 +3,7 @@ import { z } from 'zod'
 import { AuditJobInput, Operation } from '@crawlfoundry/contracts/audit'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { SnapshotInfo } from '@crawlfoundry/contracts/documents'
+import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { OrderBundle } from '@crawlfoundry/contracts/market-orders'
 import { MarketReport } from '@crawlfoundry/contracts/market-reports'
@@ -35,7 +36,7 @@ const ranking = z.object({
   operation_id: z.uuid(),
   at: instant,
   kind: z.enum(['serp', 'tracking']),
-  depth: z.union([z.literal(10), z.literal(100)]),
+  depth: RankDepth,
   running: z.boolean(),
   charged: z.int().nullable(),
   external: z.string().nullable(),

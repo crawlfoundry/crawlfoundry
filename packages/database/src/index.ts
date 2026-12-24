@@ -6,7 +6,14 @@ export {
   type MissedPurchase,
   type MissedRanking,
 } from './order-attention.ts'
-export { openDatabase, StorageError, type Database, type Principal, type Tx } from './connection.ts'
+export {
+  openDatabase,
+  sqlState,
+  StorageError,
+  type Database,
+  type Principal,
+  type Tx,
+} from './connection.ts'
 export { setDatabaseLog, type DatabaseEvent, type DatabaseLog } from './log.ts'
 export { listScopes, sessionScope, bind, site, type Scope } from './access.ts'
 export * as evidence from './evidence.ts'
@@ -26,6 +33,7 @@ export * as suggestions from './suggestions.ts'
 export * as marketOrders from './market-orders.ts'
 export * as purchaseChannels from './purchase-channel.ts'
 export * as marketSeries from './market-series.ts'
+export * as marketPlaces from './market-places.ts'
 export * as auditPreferences from './audit-preferences.ts'
 export {
   marketQueue,
@@ -34,6 +42,8 @@ export {
   keywordQueue,
   automationQueue,
   discoveryQueue,
+  placeQueue,
+  placeAttempts,
   agentQueue,
   enqueueAgentRun,
 } from './queue.ts'

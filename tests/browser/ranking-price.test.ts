@@ -56,7 +56,7 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
       await pending
       const oldPrice = (await start.innerText()).includes('0,03')
       assert.deepEqual({ oldPrice, result: await outcome() }, { oldPrice: false, result: 'review' })
-      await dialog.getByRole('button', { name: 'Für 0,06 € messen' }).waitFor()
+      await dialog.getByRole('button', { name: 'Für höchstens 0,06 € messen' }).waitFor()
     } finally {
       ranks.fake.beforePrice = undefined
       const resumed = page.waitForResponse('**/rankings/measure/price')
@@ -73,12 +73,66 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
       const before = terms.fake.confirmed.length
       assert.equal(await outcome(), 'review')
       assert.equal(terms.fake.confirmed.length, before)
-      await dialog.getByRole('button', { name: 'Für 0,04 € messen' }).click()
+      await dialog.getByRole('button', { name: 'Für höchstens 0,04 € messen' }).click()
       await dialog.waitFor({ state: 'hidden' })
       assert.equal(terms.fake.confirmed.at(-1)?.body.maximumCents, 4)
       assert.equal(headers.at(-1), undefined)
     },
   )
+
+  await suite.test('the preview lists the item, the payer and the remaining balance', async () => {
+    await one()
+    terms.fake.changeQuote = (q) =>
+      KeywordQuote.parse({
+        ...q,
+        maximumCents: 4,
+        breakdown: { request: '0', lookup: '0.0331' },
+        availability: {
+          checkedAt: Date.now(),
+          availableCents: 4820,
+          giftCents: 0,
+          reason: null,
+        },
+      })
+    assert.equal(await outcome(), 'review')
+    const facts = (await dialog.innerText()).replace(/\s+/g, ' ')
+    for (const text of ['Messung · 1 × 0,0331 €', '0,04 €', 'höchstens', 'Guthaben von', '48,20 €'])
+      assert.ok(facts.includes(text), text)
+    assert.ok(!facts.includes('USD'))
+  })
+
+  await suite.test('a balance that is too low offers the top-up and never the purchase', async () => {
+    await one()
+    terms.fake.changeQuote = (q) =>
+      KeywordQuote.parse({
+        ...q,
+        availability: {
+          checkedAt: Date.now(),
+          availableCents: 1,
+          giftCents: 0,
+          reason: 'balance',
+        },
+      })
+    assert.equal(await outcome(), 'review')
+    await dialog.getByRole('button', { name: 'Guthaben aufladen' }).waitFor()
+    assert.equal(await dialog.getByRole('button', { name: /messen$/ }).count(), 0)
+  })
+
+  await suite.test('an expired price has to be calculated again before it can be bought', async () => {
+    await one()
+    const before = terms.fake.confirmed.length
+    terms.fake.changeQuote = (q) =>
+      KeywordQuote.parse({ ...q, maximumCents: 4, expiresAt: Date.now() - 1000 })
+    assert.equal(await outcome(), 'review')
+    const renew = dialog.getByRole('button', { name: 'Preis neu berechnen' })
+    await renew.waitFor()
+    await dialog.getByText('abgelaufen').waitFor()
+    terms.fake.changeQuote = (q) => KeywordQuote.parse({ ...q, maximumCents: 5 })
+    await renew.click()
+    await dialog.getByRole('button', { name: 'Für höchstens 0,05 € messen' }).waitFor()
+    assert.equal(terms.fake.confirmed.length, before)
+    terms.fake.changeQuote = undefined
+  })
 
   await suite.test('a matching small price still orders directly', async () => {
     await one()
@@ -140,7 +194,7 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
     terms.fake.changeQuote = undefined
     await page.goto(base)
     assert.equal(await outcome(head), 'review')
-    await dialog.getByRole('button', { name: 'Für 3,03 € messen' }).click()
+    await dialog.getByRole('button', { name: 'Für höchstens 3,03 € messen' }).click()
     await dialog.waitFor({ state: 'hidden' })
     assert.deepEqual(
       terms.fake.confirmed.slice(before).map((entry) => entry.body.maximumCents),
@@ -209,7 +263,7 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
       await page.goto(base)
       await (await loaded).finished()
       await main.getByRole('button', { name: /^Messen\s*3,03\s€$/ }).click()
-      const confirm = dialog.getByRole('button', { name: 'Für 0,03 € messen' })
+      const confirm = dialog.getByRole('button', { name: 'Für höchstens 0,03 € messen' })
       await confirm.waitFor()
       if (issue === 'network') await dialog.getByText(/Bestätigung konnte nicht geprüft/).waitFor()
       assert.deepEqual(headers.slice(offset), ['303', '303'])

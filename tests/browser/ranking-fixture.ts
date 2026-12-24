@@ -291,6 +291,7 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
           withMetrics: 6,
           withSerp: 0,
           topTen: 0,
+          unconfirmed: 0,
           lists: ['Kern'],
           items,
           page: 1,

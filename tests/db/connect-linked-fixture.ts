@@ -119,6 +119,7 @@ export async function linkedInstallation(
   })
   const { view } = await service.act(operator, { action: 'collect' })
   assert.ok(view.link)
+  const link = view.link.id
   const share = view.organizations.find((o) => o.id === team)
   assert.ok(share)
   const shared = await service.act(operator, {
@@ -149,6 +150,14 @@ export async function linkedInstallation(
       )
     ).rows[0]!
   const held = () => value<number>(own.admin, 'coalesce(sum(reserved),0)::int FROM billing.counter')
+  // The operator ends the connection. What is bought from now on needs another account.
+  const end = async () => {
+    const { issue } = await service.act(operator, { action: 'end', link })
+    assert.equal(issue, null)
+    await hub.refresh()
+    const now = await hub.scopeOf(a)
+    return now && hub.supplier(now)
+  }
   return {
     own,
     cloud,
@@ -160,5 +169,6 @@ export async function linkedInstallation(
     sale,
     wallet,
     held,
+    end,
   }
 }

@@ -1,6 +1,6 @@
 import { hashKey } from '@tanstack/react-query'
 import type { Site } from '@crawlfoundry/contracts/access'
-import type { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import { rankDepths, type KeywordQuote, type QuoteLine } from '@crawlfoundry/contracts/keyword-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import type {
   MeasurePrice,
@@ -10,6 +10,7 @@ import type {
 } from '@crawlfoundry/contracts/rankings'
 
 export type Depth = MeasurePrice['depth']
+export const depths = rankDepths
 export type Versions = ReadonlyMap<string, RankingRow['version']>
 export type Preview = { key: readonly unknown[]; data: MeasurePrice; byCount: boolean }
 export type Operator = MeasureQuotes['operatorCost']
@@ -57,6 +58,47 @@ export function remainingQuotes(quotes: KeywordQuote[]) {
   }
 }
 
+// The items of an offer with their finished amounts. An offer has one quote per
+// 100 keywords, so the amounts of the same item are added, never multiplied.
+export type OfferLine = {
+  id: QuoteLine['id']
+  quantity: number
+  unit: string | undefined
+  cents: number | null
+  usd: string | null
+}
+export function offerLines(quotes: KeywordQuote[]): OfferLine[] {
+  const quantity = quotes.reduce(
+    (sum, q) => sum + q.items.filter((item) => item.unit === item.id).length,
+    0,
+  )
+  const operator = operatorTotal(quotes)
+  const items = quotes.map((q) => q.lines ?? [])
+  if (items.length && items.every((lines) => lines.length))
+    return (['measurement', 'protection', 'recheck'] as const).flatMap((id) => {
+      const same = items.flatMap((lines) => lines.filter((line) => line.id === id))
+      const [first] = same
+      if (!first) return []
+      const usd = same.flatMap((line) => line.externalUsd ?? [])
+      return {
+        id,
+        quantity: same.reduce((sum, line) => sum + line.quantity, 0),
+        unit: first.unit,
+        cents: same.reduce((sum, line) => sum + line.cents, 0),
+        usd: usd.length ? sumUsd(usd) : null,
+      }
+    })
+  return [
+    {
+      id: 'measurement',
+      quantity,
+      unit: quotes[0]?.breakdown?.lookup,
+      cents: operator ? operator.cents : quotes.reduce((sum, q) => sum + q.maximumCents, 0),
+      usd: operator?.usd ?? null,
+    },
+  ]
+}
+
 // A matching preview allows the existing personal threshold to apply. A
 // missing or changed preview still permits review of the binding offer.
 export function matchesPrice(
@@ -77,6 +119,7 @@ export function matchesPrice(
     data.keywords === billable &&
     data.orders === quotes.length &&
     data.maximumCents === offer.maximumCents &&
+    (data.rechecks ?? 0) === quotes.reduce((sum, q) => sum + (q.recheck?.quantity ?? 0), 0) &&
     quotes.every(
       (q) => q.depth === data.depth && q.channel === data.channel && q.simulated === data.simulated,
     ) &&

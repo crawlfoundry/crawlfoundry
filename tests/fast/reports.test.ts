@@ -204,6 +204,7 @@ await test('tracking totals come from the full library and AI counts only the la
     withSerp: 32,
     positionPeriod: { from: readAt - 86400000 * 10, to: readAt - 86400000 },
     topTen: 7,
+    unconfirmed: 3,
     lists: [],
     items: [],
     page: 1,
@@ -236,6 +237,7 @@ await test('tracking totals come from the full library and AI counts only the la
   assert.ok(rankings && ai)
   assert.match(rankings.section.text, /32 of 42 tracked keywords/)
   assert.match(rankings.section.text, /top ten organic results for 7/)
+  assert.match(rankings.section.text, /3 keywords were missing from the last measurement/)
   assert.deepEqual(rankings.period, { from: '2026-02-26', to: '2026-03-07' })
   assert.equal(rankings.section.date, '2026-03-07')
   assert.deepEqual(
@@ -747,6 +749,7 @@ await test('standard report sections carry fixed part types while legacy and man
     withSerp: 5,
     positionPeriod: { from: Date.parse(current.from), to: Date.parse(current.to) },
     topTen: 2,
+    unconfirmed: 0,
     lists: [],
     items: [],
     page: 1,

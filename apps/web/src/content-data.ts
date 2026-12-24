@@ -211,7 +211,7 @@ export const words = (value: string) =>
 // whether an article answers the question, or whether the answer is correct.
 export function titleEvidence(rows: Result[], target: string, title: string | null, phrase: string) {
   const organic = rows.filter((item) => item.organic !== null)
-  const rank = organic.find((item) => item.url === target)?.organic ?? null
+  const rank = organic.find((item) => !item.cut && item.url === target)?.organic ?? null
   const preceding = organic.filter((item) => !rank || (item.organic && item.organic < rank)).slice(0, 5)
   const questions = preceding.filter((item) => item.title?.includes('?'))
   const query = words(phrase).join(' ')

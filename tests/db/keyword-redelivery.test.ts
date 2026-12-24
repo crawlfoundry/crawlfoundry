@@ -60,7 +60,6 @@ await test('supplement settled rankings only through their original GET, without
         result:
           | {
               datetime: string
-              spell: unknown
               items: { url: string; page: number }[]
               pages_count: number
             }[]
@@ -87,7 +86,7 @@ await test('supplement settled rankings only through their original GET, without
       const result = task.result?.[0]
       if (result && mode === 'group') originalTimes.set(task.data.keyword, result.datetime)
       if (result && (mode === 'initial' || (mode === 'group' && key !== 'Bestand')))
-        result.spell = { corrected: 'unrelated' }
+        Object.assign(result, { language_code: 'xx' })
       if (result && mode === 'settled') {
         result.datetime = originalTimes.get(task.data.keyword)!
         if (key === 'Kurz') {
@@ -194,14 +193,20 @@ await test('supplement settled rankings only through their original GET, without
   assert.equal(await redeliverKeywordOrder(worker, job, source, () => Promise.resolve(false)), null)
   assert.equal(restored.length, 0)
   const raced = await Promise.all([run(), run()])
-  assert.deepEqual(raced.filter(Boolean), [{ checked: 1, saved: 1, partial: 1, unavailable: 0 }])
+  assert.deepEqual(raced.filter(Boolean), [{ checked: 1, saved: 1, partial: 0, unavailable: 0 }])
   assert.equal(await run(), null)
   assert.equal(restored.length, 1)
   assert.deepEqual(await settled(job.id), before)
   assert.deepEqual(await journal(), original)
   assert.deepEqual(
-    (await db.query('SELECT depth,position FROM data.keyword_reading WHERE order_id=$1', [job.id])).rows,
-    [{ depth: 4, position: 3 }],
+    (
+      await db.query(
+        "SELECT depth,position,value->'unknown' AS unknown FROM data.keyword_reading WHERE order_id=$1",
+        [job.id],
+      )
+    ).rows,
+    // The unreadable fifth place keeps its number, the list around it counts.
+    [{ depth: 10, position: 3, unknown: [5] }],
   )
   assert.equal(
     (

@@ -6,6 +6,7 @@ import {
   type Library,
   type Origin,
   type Position,
+  type RankDoubt,
   type Statistics,
 } from '@crawlfoundry/contracts/keywords'
 import type { Locale } from './messages.ts'
@@ -65,8 +66,15 @@ export function currency(price: Statistics['cpc'] | undefined, locale: Locale) {
       )
     : '–'
 }
-export function rankChange({ position, previous }: Pick<KeywordRow, 'position' | 'previous'>) {
+// A held back loss: the newest measurement did not contain the website, a further one decides.
+export const undecided = (doubt: RankDoubt | undefined) => !!doubt && doubt.state !== 'shallow'
+export function rankChange({
+  position,
+  previous,
+  doubt,
+}: Pick<KeywordRow, 'position' | 'previous' | 'doubt'>) {
   if (
+    undecided(doubt) ||
     !position ||
     position.organic === null ||
     !previous ||

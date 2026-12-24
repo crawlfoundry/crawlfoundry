@@ -4,6 +4,14 @@
 .rk .rk-num {
   font-variant-numeric: tabular-nums;
 }
+/* The note below a position whose loss is not confirmed yet. */
+.rk-doubt {
+  display: block;
+  white-space: nowrap;
+}
+.rk-doubt-short {
+  display: none;
+}
 .rk-label {
   color: var(--sub);
   font-size: 0.8rem;
@@ -611,4 +619,10 @@ dialog:has(.rk-add) {
 .rk-heat-cell.own {
   outline: 2px solid var(--text, currentColor);
   outline-offset: -2px;
+}
+
+@container (max-width: 1008px) {
+  .rk-doubt-short {
+    display: inline;
+  }
 }

@@ -4,12 +4,12 @@ Rankings zeigt, wo deine Website bei Google für deine beobachteten Keywords ste
 
 ## Einmal oder nach Zeitplan messen
 
-1. Markiere Keywords in **Rankings** und öffne **Messen**. Wähle eine Tiefe von 10 oder 100 Positionen.
+1. Markiere Keywords in **Rankings** und öffne **Messen**. Gemessen wird bis Position 100. Beim **Hinzufügen von Keywords** und im Zeitplan wählst du eine Tiefe von 10 bis 100 Positionen in Zehnerschritten und siehst zu jeder Stufe den Preis.
 2. Prüfe den Preis und bestätige eine einzelne Messung oder wähle **Zeitplan einrichten**.
 3. Lege für einen Zeitplan Rhythmus, Uhrzeit und Zeitzone fest, dazu einen Höchstbetrag je Lauf und je Monat. Beide sind Pflicht. Ein teurerer Lauf startet nicht und nennt den Grund.
 4. Mit **Endet am** hört der Zeitplan nach diesem Tag auf. **Wieder aktivieren** setzt ihn mit neuem oder ohne Enddatum fort.
 
-Ein Zeitplan kann auch alle beobachteten Keywords, die mit Stern oder ein Schlagwort umfassen, auf Wunsch nur für ein Gerät oder Land. Keywords mit einem Ort wie `Munich,Bavaria,Germany` werden dort gemessen. Ein Auftrag umfasst höchstens 100 Keywords, größere Auswahlen werden zu mehreren Aufträgen desselben Laufs. Der Lauf startet nur, wenn alle zusammen im Höchstbetrag bleiben.
+Ein Zeitplan kann auch alle beobachteten Keywords, die mit Stern oder ein Schlagwort umfassen, auf Wunsch nur für ein Gerät oder Land. Keywords mit einem Ort wie `Munich,Bavaria,Germany` werden dort gemessen. Ein Suchvolumen, das du für so ein Keyword selbst einträgst, gilt nur für diesen Ort. Rankings zeigen das nationale Suchvolumen und lassen es weg. Ein Auftrag umfasst höchstens 100 Keywords, größere Auswahlen werden zu mehreren Aufträgen desselben Laufs. Der Lauf startet nur, wenn alle zusammen im Höchstbetrag bleiben.
 
 Ein Zeitplan nutzt die Rechte und das Budget der Person, die ihn angelegt hat. **Jetzt ausführen** startet einen zusätzlichen Lauf und verschiebt den nächsten Termin nicht. War die Installation aus, zeigt der Zeitplan die Lücke und macht mit dem nächsten Termin weiter. Verpasste Termine werden nicht nachgeholt. Alle Zeitpläne einer Website stehen unter **Geplant**.
 
@@ -19,9 +19,27 @@ Eine Messung dauert meist einige Minuten. Der Knopf **Messung läuft** zählt di
 
 Fehlen nach einer Stunde noch einzelne Keywords, endet die Messung ohne sie. Ist gar nichts angekommen, endet sie nach drei Stunden. Die fehlenden Keywords kannst du danach mit neuer Preisbestätigung nachmessen. Ist der Anbieter oder die eigene Verbindung nicht erreichbar, versucht es die Messung bis zu 24 Stunden lang weiter.
 
+## Wenn ein Ranking verschwindet
+
+Google liefert manchmal eine gekürzte Ergebnisliste. Jede Messung wird mit einem Schutz davor bestellt, der eine Ergebnisseite mehr kostet. Die Kaufvorschau nennt ihn als eigenen Posten.
+
+Fehlt deine Website, obwohl sie innerhalb der gemessenen Tiefe eine Position hatte, wird dasselbe Keyword **einmal nachgemessen**. Die Vorschau nennt diese mögliche zweite Messung und rechnet sie in den Höchstbetrag ein. Berechnet wird sie nur, wenn sie stattfindet. Bis zur Entscheidung siehst du die letzte Position mit einem Hinweis. Reicht das Geld nur für die erste Messung, läuft ein Zeitplan ohne die zweite.
+
+| Hinweis                     | Was passiert                                                  |
+| --------------------------- | ------------------------------------------------------------- |
+| Verlust wird geprüft        | Die zweite Messung läuft.                                     |
+| Verlust unbestätigt         | Eine der nächsten regulären Messungen entscheidet.            |
+| Nur bis Position … gemessen | Die Liste endete vor der alten Position. Die Position bleibt. |
+
+Wird die Seite wieder gefunden, war nichts verloren. Fehlt sie erneut, zählt der Verlust und ein Zeitplan kann ihn melden. Eine Liste, die wirklich früh endet, bestätigt einen Verlust ab dem siebten Tag. Eine Messung, die nicht bis zur alten Position reicht, entscheidet nie, denn sie kann nicht wissen, ob die Seite dort noch steht.
+
+## Vorschläge aufnehmen
+
+Öffne **Keywords hinzufügen** und wähle **Vorschläge**. Du siehst Keywords, für die deine Website schon rankt, aus der Domain-Übersicht, mit Position und geschätzten Klicks im Monat. Die 20 stärksten neuen sind vorausgewählt. Das Ansehen ist kostenlos.
+
 ## Alarme
 
-Schalte im Zeitplan **Schwellenwert erreicht** ein und wähle verlorene Plätze oder verlorene Sichtbarkeit. Jeder Lauf wird mit dem vorigen Lauf mit denselben Einstellungen verglichen, der erste meldet deshalb nichts. Fällt ein Keyword aus der gemessenen Tiefe, zählt der Verlust bis zu deren Ende. Bei unvollständigen Läufen wird die Sichtbarkeit nicht verglichen.
+Schalte im Zeitplan **Schwellenwert erreicht** ein und wähle verlorene Plätze oder verlorene Sichtbarkeit. Jeder Lauf wird mit dem vorigen Lauf mit denselben Einstellungen verglichen, der erste meldet deshalb nichts. Fällt ein Keyword aus der gemessenen Tiefe und bestätigt die zweite Messung das, zählt der Verlust bis zu deren Ende. Bei unvollständigen Läufen wird die Sichtbarkeit nicht verglichen.
 
 ## Ergebnisse lesen
 

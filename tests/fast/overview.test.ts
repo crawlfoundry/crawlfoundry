@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Connection } from '@crawlfoundry/contracts/sources'
 import { AuditSummary } from '@crawlfoundry/contracts/audit'
+import { Library } from '@crawlfoundry/contracts/keywords'
 import { translator } from '../../apps/web/src/messages.ts'
 import { missingAreas, overviewTiles } from '../../apps/web/src/overview-data.ts'
 
@@ -108,4 +109,70 @@ await test('a failed read counts neither as set up nor as missing, and rankings 
   ])
   const saved = { audit: null, keywords: { value: 3, unit: '', rows: [] }, rankings: null }
   assert.deepEqual(missingAreas(saved), ['rankings', 'audit'])
+})
+
+await test('the rankings tile colours no change while a loss is not confirmed', () => {
+  const at = Date.UTC(2026, 11, 20)
+  const measured = (organic: number, observedAt: number) => ({
+    source: 'provider',
+    observedAt,
+    depth: 10,
+    absolute: organic,
+    organic,
+    url: 'https://garden.example/',
+  })
+  const row = (
+    phrase: string,
+    before: number,
+    now: number,
+    doubt?: 'checking' | 'open' | 'shallow',
+  ) => ({
+    id: crypto.randomUUID(),
+    phrase,
+    market: 'DE',
+    language: 'de',
+    device: 'mobile',
+    engine: 'google',
+    location: null,
+    tracked: true,
+    lists: [],
+    tags: [],
+    source: 'csv',
+    topic: null,
+    createdAt: at,
+    updatedAt: at,
+    version: 1,
+    metrics: null,
+    position: measured(now, at + 2),
+    previous: measured(before, at + 1),
+    ...(doubt && { doubt: { state: doubt, observedAt: at + 3, depth: 10 } }),
+  })
+  const tile = (...items: ReturnType<typeof row>[]) => {
+    const rankings = Library.parse({
+      workspaceId: crypto.randomUUID(),
+      revision: 1,
+      total: items.length,
+      tracked: items.length,
+      withMetrics: 0,
+      withSerp: items.length,
+      topTen: items.length,
+      unconfirmed: 0,
+      lists: [],
+      items,
+      page: 1,
+      costCents: 0,
+    })
+    const site = { latest: null, modules: ['keywords' as const] }
+    const { rankings: card } = overviewTiles(t, 'de', site, { keywords: rankings, rankings })
+    assert.ok(card && typeof card !== 'string')
+    return card.rows.map((cells) => [cells[0], cells[2]])
+  }
+  assert.deepEqual(tile(row('Offen', 9, 2, 'open'), row('Wird geprüft', 2, 9, 'checking')), [
+    ['Offen', undefined],
+    ['Wird geprüft', undefined],
+  ])
+  assert.deepEqual(tile(row('Kurze Liste', 6, 4, 'shallow'), row('Gefallen', 3, 5)), [
+    ['Kurze Liste', 'teal'],
+    ['Gefallen', 'red'],
+  ])
 })

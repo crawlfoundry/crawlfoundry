@@ -31,15 +31,16 @@ const list = z.object({
     z.object({
       ...free,
       path: z.tuple([z.literal('v3'), z.string(), z.literal('id_list')]),
-      result_count: z.int().nonnegative().lt(limit),
+      result_count: z.int().nonnegative().max(limit),
       result: z
         .array(row)
-        .max(limit - 1)
+        .max(limit)
         .nullable()
         .transform((rows) => rows ?? []),
     }),
   ]),
 })
+type Line = z.infer<typeof row>
 type Receipt = {
   id: string
   tag: string
@@ -106,6 +107,79 @@ function listedPath(path: PurchasePath, url: string, status: string) {
   )
 }
 
+// One page of the list. A full page cannot prove that a tag is missing or unique.
+async function readPage(
+  send: Transport,
+  api: Parameters<typeof receiptUrl>[0],
+  datetime_from: string,
+  datetime_to: string,
+) {
+  const raw = await send({
+    method: 'POST',
+    url: receiptUrl(api),
+    ...asJson([{ datetime_from, datetime_to, limit, include_metadata: true }]),
+  }).catch(() => null)
+  if (raw === null) return 'unavailable'
+  const task = list.parse(invoiceJson(raw)).tasks[0]
+  if (task.path[1] !== api || task.result_count !== task.result.length)
+    throw new Error('Invalid receipt list')
+  return task.result.length < limit ? task.result : 'full'
+}
+
+// Null when a row contradicts the order or a task or tag appears twice.
+function assign(
+  lines: readonly (Line | Pick<Line, 'id'>)[],
+  path: PurchasePath,
+  wanted: ReadonlySet<string>,
+  from: string,
+  until: string,
+) {
+  const expected = Object.values(products).find((p) => p.path === path)?.metadata
+  if (!expected) return null
+  const ids = new Set<string>()
+  const found = new Map<string, Receipt>()
+  for (const line of lines) {
+    if (ids.has(line.id)) return null
+    ids.add(line.id)
+    if (!('metadata' in line)) continue
+    const { id, url, status, metadata, datetime_posted } = line
+    const tag = metadata.tag
+    if (typeof tag !== 'string' || !wanted.has(tag)) continue
+    if (
+      found.has(tag) ||
+      !listedPath(path, url, status) ||
+      Object.entries(expected).some(([key, value]) => metadata[key] !== value) ||
+      datetime_posted < from ||
+      datetime_posted > until ||
+      datetime_posted !== utc(Date.parse(datetime_posted))
+    )
+      return null
+    found.set(tag, { id, tag, status, costUsd: line.cost, metadata })
+  }
+  return found
+}
+
+async function priced(send: Transport, receipts: Receipt[]) {
+  for (const receipt of receipts) {
+    const cost = await amount(send, receipt)
+    if (!cost) return null
+    receipt.costUsd = cost
+  }
+  return receipts
+}
+
+const wantedTags = (tags: readonly string[], sentAt: number) => {
+  const wanted = new Set(tags)
+  return Number.isSafeInteger(sentAt) &&
+    sentAt > 0 &&
+    tags.length > 0 &&
+    tags.length < limit &&
+    tags.every((tag) => tagSchema.safeParse(tag).success) &&
+    wanted.size === tags.length
+    ? wanted
+    : null
+}
+
 // id_list is a free POST. It recovers evidence of a purchase, never the lost
 // Labs/Backlinks Live payload. A full page cannot prove uniqueness.
 export async function findReceipts(
@@ -117,18 +191,9 @@ export async function findReceipts(
   missing?: () => void,
 ): Promise<Receipt[] | null> {
   try {
-    if (
-      !Number.isSafeInteger(sentAt) ||
-      sentAt <= 0 ||
-      !tags.length ||
-      tags.length >= limit ||
-      tags.some((tag) => !tagSchema.safeParse(tag).success)
-    )
-      return null
-    const wanted = new Set(tags)
-    if (wanted.size !== tags.length) return null
+    const wanted = wantedTags(tags, sentAt)
     const expected = Object.values(products).find((p) => p.path === path)?.metadata
-    if (!expected) return null
+    if (!wanted || !expected) return null
     const now = Date.now()
     const datetime_from = utc(sentAt - 120_000)
     const postedUntil = utc(Math.min(now, sentAt + 600_000))
@@ -141,52 +206,95 @@ export async function findReceipts(
     if (datetime_from >= datetime_to) return null
     // Distinguish an unavailable listing or no matching tag from an
     // ambiguous or contradictory row. Only the former permits a later read.
-    if (!admit(expected.api, now)) {
-      missing?.()
-      return null
-    }
-    let raw: string
-    try {
-      raw = await send({
-        method: 'POST',
-        url: receiptUrl(expected.api),
-        ...asJson([{ datetime_from, datetime_to, limit, include_metadata: true }]),
-      })
-    } catch {
-      missing?.()
-      return null
-    }
-    const task = list.parse(invoiceJson(raw)).tasks[0]
-    if (task.path[1] !== expected.api || task.result_count !== task.result.length) return null
-    const ids = new Set<string>()
-    const found = new Map<string, Receipt>()
-    for (const line of task.result) {
-      const { id, url, status, metadata, datetime_posted } = line
-      if (ids.has(id)) return null
-      ids.add(id)
-      const tag = metadata.tag
-      if (typeof tag !== 'string' || !wanted.has(tag)) continue
-      if (
-        found.has(tag) ||
-        !listedPath(path, url, status) ||
-        Object.entries(expected).some(([key, value]) => metadata[key] !== value) ||
-        datetime_posted < datetime_from ||
-        datetime_posted > postedUntil ||
-        datetime_posted !== utc(Date.parse(datetime_posted))
-      )
-        return null
-      found.set(tag, { id, tag, status, costUsd: line.cost, metadata })
-    }
+    const lines = admit(expected.api, now)
+      ? await readPage(send, expected.api, datetime_from, datetime_to)
+      : 'unavailable'
+    if (lines === 'unavailable') missing?.()
+    if (typeof lines === 'string') return null
+    const found = assign(lines, path, wanted, datetime_from, postedUntil)
+    if (!found) return null
     if (!found.size) missing?.()
     if (found.size !== wanted.size) return null
-    const ordered = tags.map((tag) => found.get(tag)!)
-    for (const receipt of ordered) {
-      const cost = await amount(send, receipt)
-      if (!cost) return null
-      receipt.costUsd = cost
-    }
-    return ordered
+    return await priced(
+      send,
+      tags.map((tag) => found.get(tag)!),
+    )
   } catch {
     return null
   }
+}
+
+// Parts of a list that were read completely, kept for the next try. The guard of ten
+// reads a minute would otherwise never let a large list be read to its end.
+type Part = { readAt: number; lines: (Line | Pick<Line, 'id'>)[] | 'full' }
+const parts = new Map<string, Part>()
+const hour = 3_600_000
+
+export type ReceiptSearch =
+  | { state: 'found'; receipts: Receipt[] }
+  // Read to its end: a tag is not listed, or its row does not fit the order.
+  | { state: 'missing' }
+  | { state: 'conflict' }
+  // The list or a price cannot be read now. Says nothing about the purchase.
+  | { state: 'unread' }
+
+// Splits a full period until each answer is complete. `after` refuses parts that were
+// read before this time, `account` keeps the lists of two accounts apart.
+export async function searchReceipts(
+  send: Transport,
+  path: PurchasePath,
+  tags: readonly string[],
+  sentAt: number,
+  { account, after = 0 }: { account: string; after?: number },
+): Promise<ReceiptSearch> {
+  const unread = { state: 'unread' } as const
+  const wanted = wantedTags(tags, sentAt)
+  const api = Object.values(products).find((p) => p.path === path)?.metadata.api
+  if (!wanted || !api) return unread
+  const second = (ms: number) => Math.floor(ms / 1000) * 1000
+  const first = second(sentAt - 120_000)
+  const last = second(sentAt + 600_000)
+  for (const [key, part] of parts)
+    if (part.readAt <= Date.now() - (part.lines === 'full' ? 24 * hour : hour)) parts.delete(key)
+  const read = async (from: number, to: number): Promise<Exclude<Part['lines'], 'full'> | null> => {
+    const now = Date.now()
+    if (from > now) return []
+    const key = [account, path, tags[0], sentAt, from, to].join('|')
+    let part = parts.get(key)
+    if (!part || (part.lines !== 'full' && part.readAt < after)) {
+      if (!admit(api, now)) return null
+      // A period of one second is asked for with the next one, whose rows do not count.
+      const until = from === to ? to + 1000 : Math.min(to, now)
+      const lines = await readPage(send, api, utc(from), utc(until)).catch(() => 'unavailable' as const)
+      if (lines === 'unavailable') return null
+      part = {
+        readAt: now,
+        lines:
+          lines === 'full'
+            ? lines
+            : lines
+                .filter((line) => from !== to || line.datetime_posted <= utc(to))
+                .map((line) => (wanted.has(String(line.metadata.tag)) ? line : { id: line.id })),
+      }
+      // New rows can still appear in a period that has only just ended.
+      if (lines === 'full' || to + 60_000 <= now) parts.set(key, part)
+    }
+    if (part.lines !== 'full') return part.lines
+    if (from === to) return null
+    const middle = from + Math.floor((to - from) / 2000) * 1000
+    const left = await read(from, middle)
+    const right = left && (await read(middle + 1000, to))
+    return right && [...left, ...right]
+  }
+  const lines = await read(first, last)
+  if (!lines) return unread
+  const found = assign(lines, path, wanted, utc(first), utc(last))
+  if (!found) return { state: 'conflict' }
+  if (found.size !== wanted.size) return { state: 'missing' }
+  const receipts = await priced(
+    send,
+    // A copy, because the price is written into the receipt.
+    tags.map((tag) => ({ ...found.get(tag)! })),
+  ).catch(() => null)
+  return receipts ? { state: 'found', receipts } : unread
 }

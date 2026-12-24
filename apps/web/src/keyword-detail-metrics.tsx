@@ -1,7 +1,9 @@
 import type { ReactNode } from 'react'
 import { Bars, Meter, TimeChart, UrlLink, type SeriesPoint } from '@crawlfoundry/ui'
-import type { Detail, KeywordRow } from '@crawlfoundry/contracts/keywords'
+import type { Detail, KeywordRow, Searched } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
+import { SearchedNote, useDoubtText } from './rank-doubt.tsx'
+import { CutAddress } from './cut-address.tsx'
 import {
   clickRates,
   currency,
@@ -91,6 +93,34 @@ function course<T>(items: T[], at: (item: T) => number, value: (item: T) => numb
 
 export function difficultyTone(value: number) {
   return value >= 50 ? 'hard' : value >= 25 ? 'mid' : 'easy'
+}
+
+function PositionFoot({ row, searched }: { row: KeywordRow; searched: Searched | undefined }) {
+  const { t } = usePage()
+  const doubtText = useDoubtText()
+  const { doubt, position } = row
+  if (!position) return null
+  if (doubt)
+    return (
+      <>
+        <span className="sub">
+          {doubtText({ doubt, position: position.organic ?? null, measuredAt: position.observedAt })}
+        </span>
+        <SearchedNote searched={doubt.searched} />
+      </>
+    )
+  return (
+    <>
+      {position.url ? (
+        <UrlLink url={position.url} />
+      ) : position.organic !== null ? (
+        <CutAddress />
+      ) : (
+        <span className="sub">{t('kwNoHit', { n: position.depth })}</span>
+      )}
+      <SearchedNote searched={searched} />
+    </>
+  )
 }
 
 export function MetricCards({
@@ -205,13 +235,7 @@ export function MetricCards({
             <span className="kt-move up">{t('klNew')}</span>
           ) : null
         }
-        foot={
-          row.position?.url ? (
-            <UrlLink url={row.position.url} />
-          ) : row.position ? (
-            <span className="sub">{t('kwNoHit', { n: row.position.depth })}</span>
-          ) : null
-        }
+        foot={<PositionFoot row={row} searched={data?.results?.value.searched} />}
       />
       <Card
         label={t('klCost')}

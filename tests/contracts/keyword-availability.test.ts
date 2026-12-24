@@ -157,7 +157,14 @@ await test('direct allowance spans both order types, survives a new epoch and is
   const planned = await runs(direct).createSchedule(owner, a, {
     toolKind: 'tracking',
     name: 'Stängel',
-    scope: { kind: 'tracking', depth: 10, filter: 'selected', keywordIds: [stem[0]!.id], fresh: true },
+    scope: {
+      kind: 'tracking',
+      depth: 10,
+      filter: 'selected',
+      keywordIds: [stem[0]!.id],
+      fresh: true,
+      protect: true,
+    },
     rhythm: { frequency: 'daily', timeOfDay: '07:00', timezone: 'UTC', startDate: '2026-01-01' },
     capPerRunCents: Cents.parse(5),
     capPerMonthCents: Cents.parse(50),

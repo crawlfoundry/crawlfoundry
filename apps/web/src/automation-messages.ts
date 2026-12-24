@@ -54,7 +54,7 @@ export const automationMessages = {
     '{count, plural, one {# page} other {# pages}}',
   ],
   autoMaxPages: ['Seitenlimit', 'Page limit'],
-  autoTrackingDepth: ['Suchttiefe', 'Search depth'],
+  autoTrackingDepth: ['Suchtiefe', 'Search depth'],
   autoTrackingTarget: ['Keyword-Auswahl', 'Keyword scope'],
   autoTrackingAll: ['Alle getrackten Keywords', 'All tracked keywords'],
   autoTrackingStarred: ['Priorisierte Keywords', 'Priority keywords'],

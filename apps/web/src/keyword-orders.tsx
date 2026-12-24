@@ -6,6 +6,7 @@ import type {
   KeywordQuote,
   Measurement,
   QuoteRequest,
+  RankDepth,
 } from '@crawlfoundry/contracts/keyword-orders'
 import { usePage } from './context.ts'
 import { errorLabel, RequestError } from './api.ts'
@@ -160,7 +161,7 @@ function OrderDialog({
   const mixed = new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
   const tracked = rows.every((row) => row.tracked)
   const initial: Measurement = tracking && tracked ? 'tracking' : mixed ? 'serp' : 'metrics'
-  const [options, choose] = useState<{ kind: Measurement; depth: 10 | 100; fresh: boolean }>({
+  const [options, choose] = useState<{ kind: Measurement; depth: RankDepth; fresh: boolean }>({
     kind: initial,
     depth: 10,
     fresh: initial === 'tracking',
@@ -286,7 +287,7 @@ function OrderDialog({
         toolKind="tracking"
         preset={{
           keywordIds: rows.map((row) => row.id),
-          depth: trackingQuote.depth === 100 ? 100 : 10,
+          depth: trackingQuote.depth ?? 10,
           capPerRunCents: trackingQuote.maximumCents,
         }}
         close={() => schedule(false)}

@@ -551,6 +551,39 @@ await test('rankings data depth', async (suite) => {
       assert.equal(await code(() => service.table(other, a, query)), 'not_found')
     },
   )
+
+  await suite.test('a shortened address keeps the place and is no page of the website', async () => {
+    const [cut] = (
+      await importKeywords(t.app, owner, a, keywords([{ phrase: 'Zaun streichen', topic: null }]))
+    ).ids
+    assert.ok(cut)
+    const value = serp({ 4: 'https://garten.example/', 6: page('zaun') })
+    const [first, start] = [value.results[1], value.results[3]]
+    assert.ok(first && start)
+    Object.assign(first, { url: 'https://rival2.example/', cut: true })
+    Object.assign(start, { cut: true })
+    await read(cut, at(today - 1), value)
+    const table = await service.table(owner, a, { ...base, sort: 'phrase' })
+    const row = table.items.find((r) => r.id === cut)
+    assert.deepEqual([row?.position, row?.url], [4, null])
+    const stored = await t.admin.query<{ own_urls: number; cut: number }>(
+      `SELECT p.own_urls,(SELECT count(*)::int FROM data.rank_hit h WHERE h.keyword_id=p.keyword_id AND h.cut) AS cut
+       FROM data.rank_point p WHERE p.keyword_id=$1`,
+      [cut],
+    )
+    assert.deepEqual(stored.rows, [{ own_urls: 1, cut: 2 }])
+    const history = await service.history(owner, a, cut, { period: base.period })
+    const point = history.points.at(-1)
+    assert.deepEqual(
+      point?.top10.filter((hit) => hit.cut).map((hit) => [hit.position, hit.host]),
+      [
+        [2, 'rival2.example'],
+        [4, 'garten.example'],
+      ],
+    )
+    const doubled = await service.cannibalization(owner, a, base)
+    assert.ok(!doubled.items.some((item) => item.id === cut))
+  })
 })
 
 function pageItem() {

@@ -1,5 +1,5 @@
 import { keywordChecks } from './market-export-data.ts'
-import { intentKey, originLabel, readingLabel, type Entry } from './keyword-library-data.ts'
+import { intentKey, originLabel, readingLabel, undecided, type Entry } from './keyword-library-data.ts'
 import {
   type Chart,
   type ExportArea,
@@ -169,6 +169,13 @@ function columnsOf(t: Translate): ExportColumn<Entry>[] {
       'date',
       14,
       saved((s) => isoTime(s.position?.observedAt)),
+    ),
+    column(
+      'unconfirmed_loss_at',
+      t('rkLossOpen'),
+      'date',
+      18,
+      saved((s) => (undecided(s.doubt) ? isoTime(s.doubt?.observedAt) : null)),
     ),
   ]
 }

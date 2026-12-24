@@ -272,6 +272,7 @@ await test('files keep every column and check exactly the exported keywords', ()
     'depth',
     'position_source',
     'position_at',
+    'unconfirmed_loss_at',
   ])
   const value = (key: string) => cells?.[head?.indexOf(key) ?? -1]
   assert.deepEqual(
@@ -279,6 +280,20 @@ await test('files keep every column and check exactly the exported keywords', ()
     ['commercial', 'mobile', 'high'],
   )
   assert.deepEqual([value('cpc'), value('position_at')], [1.25, new Date(observedAt).toISOString()])
+  assert.equal(value('unconfirmed_loss_at'), null)
+  // An open loss leaves the change empty and names the day it was noticed.
+  const lossAt = observedAt + 86400000
+  const [, held] = csvTable(area.columns, [
+    keyword('pergola', {
+      position: position(2),
+      previous: { ...position(6), observedAt: observedAt - 86400000 },
+      doubt: { state: 'open', observedAt: lossAt, depth: 10 },
+    }),
+  ])
+  assert.deepEqual(
+    ['position', 'change', 'unconfirmed_loss_at'].map((key) => held?.[head?.indexOf(key) ?? -1]),
+    [2, null, new Date(lossAt).toISOString()],
+  )
   const people = clipboardTable(area.columns, rows, 'de')
   assert.ok(people.includes('Vergleich') && people.includes('Mobil') && people.includes('1,25'))
   assert.ok(people.includes(localDay(new Date(observedAt).toISOString()).split('-').reverse().join('.')))

@@ -1,6 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { normalize } from '@crawlfoundry/contracts/keywords'
+import { normalize, RankDoubt } from '@crawlfoundry/contracts/keywords'
+import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
 import type {
   KeywordTableQuery,
   Period,
@@ -15,6 +16,10 @@ import {
   keywordCte,
   stateCtes,
   baselineCtes,
+  doubtCte,
+  lossSql,
+  lostCte,
+  statusSql,
   stateSql,
   n,
   RawState,
@@ -46,14 +51,14 @@ export async function summary(tx: Tx, s: Scope, period: Period, filter: RankingF
   const result = await tx.execute(sql`WITH ${keywordCte(s, filter)},
       ${stateCtes('cur', s, w.to)},
       ${stateCtes('prv', s, w.previousTo)},
-      ${baselineCtes(s, 'previous', w.from)}
+      ${baselineCtes(s, 'previous', w.from)},${lostCte(s)}
     SELECT (SELECT count(*) FROM kw WHERE kw.tracked OR kw.id IN (SELECT keyword_id FROM cur)) AS keywords,
       (SELECT ${stateSql} FROM cur x) AS current,
       (SELECT ${stateSql} FROM prv x) AS previous,
       (SELECT count(*) FROM cur JOIN prv USING (keyword_id)) AS comparable,
       (SELECT jsonb_object_agg(st,cnt) FROM (
-        SELECT data.rank_status(c.pos,c.depth,b.bpos,b.bdepth,b.bday IS NOT NULL) AS st,count(*) AS cnt
-        FROM cur c LEFT JOIN baseline b USING (keyword_id) GROUP BY 1) y) AS since_last,
+        SELECT ${statusSql} AS st,count(*) AS cnt
+        FROM cur c LEFT JOIN baseline b ON b.keyword_id=c.keyword_id ${lossSql} GROUP BY 1) y) AS since_last,
       (SELECT max(observed_at) FROM cur) AS last_at`)
   return z
     .object({
@@ -262,7 +267,8 @@ export const RawRow = z.object({
   bdepth: z.coerce.number().int().nullable(),
   burl: z.string().nullable(),
   status: z.string().nullable(),
-  measurement: z.enum(['measured', 'measuring', 'never']),
+  measurement: z.enum(['measured', 'unconfirmed', 'measuring', 'never']),
+  doubt: RankDoubt.nullish(),
   change: z.coerce.number().int().nullable(),
   volume: z.coerce.number().int().nullable(),
   flags: z.array(z.string()),
@@ -296,10 +302,10 @@ export type RowsInput = Pick<KeywordTableQuery, 'period' | 'filter' | 'baseline'
 // Flags in their order of importance (contracts RankFlag). A drop is a loss
 // of at least ten positions. Top 10 is left when the earlier measurement was
 // in the top 10 and the current one ranks lower or found nothing in a check
-// through position 10 at least.
+// through position 10 at least or in a confirmed loss.
 const flagSql = sql`array_remove(ARRAY[
     CASE WHEN r.status='lost' THEN 'leftTop100' END,
-    CASE WHEN r.bpos<=10 AND (r.pos>10 OR (r.pos IS NULL AND r.depth>=10)) THEN 'leftTop10' END,
+    CASE WHEN r.bpos<=10 AND (r.pos>10 OR (r.pos IS NULL AND (r.depth>=10 OR r.confirmed))) THEN 'leftTop10' END,
     CASE WHEN r.pos-r.bpos>=10 THEN 'drop' END,
     CASE WHEN r.pos IS NOT NULL AND r.bpos IS NOT NULL AND r.rurl<>r.burl THEN
       CASE WHEN data.rank_page(r.rurl)<>data.rank_page(r.burl) THEN 'urlChanged' END END,
@@ -343,25 +349,32 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean }) {
   if (q.volume?.max !== undefined) where.push(sql`r.volume<=${q.volume.max}`)
   const byVolume = q.withVolume || q.sort === 'volume' || q.sort === 'traffic' || q.volume !== undefined
   const byCpc = q.sort === 'cpc'
+  // An unconfirmed loss keeps the old position but is no change until it is decided.
+  const undecided = sql`coalesce(d.state IN ('checking','open'),false)`
   const metrics = byVolume || byCpc ? sql`, metrics AS MATERIALIZED (${marketSql(s, null)})` : sql``
   return sql`WITH ${keywordCte(s, q.filter)},
       ${stateCtes('cur', s, w.to)},
-      ${baselineCtes(s, q.baseline, w.from)}${metrics},
+      ${baselineCtes(s, q.baseline, w.from)}${metrics},${doubtCte(s, w.to)},${lostCte(s)},
       measuring AS MATERIALIZED (SELECT DISTINCT keyword_id FROM data.rank_measuring(${s.site})), r0 AS (
       SELECT k.id,k.version,k.phrase,k.normalized,k.market,k.language,k.device,k.location,k.topic,k.lists,
         k.tracked,k.target_page,c.day,c.profile,c.observed_at,c.pos,c.depth,c.url AS rurl,coalesce(c.own_urls,0) AS own_urls,
-        b.bday,b.bprofile,b.bat,b.bpos,b.bdepth,b.burl,
-        CASE WHEN c.keyword_id IS NOT NULL THEN data.rank_status(c.pos,c.depth,b.bpos,b.bdepth,b.bday IS NOT NULL) END
-          AS status,
-        CASE WHEN m.keyword_id IS NOT NULL THEN 'measuring' WHEN c.keyword_id IS NOT NULL THEN 'measured' ELSE 'never' END
+        b.bday,b.bprofile,CASE WHEN b.bpos IS NULL THEN coalesce(z.before_at,b.bat) ELSE b.bat END AS bat,
+        coalesce(b.bpos,z.before_position) AS bpos,b.bdepth,b.burl,z.before_position IS NOT NULL AS confirmed,
+        CASE WHEN c.keyword_id IS NOT NULL AND NOT ${undecided} THEN ${statusSql} END AS status,
+        CASE WHEN d.keyword_id IS NOT NULL THEN jsonb_strip_nulls(jsonb_build_object('state',d.state,
+          'observedAt',d.observed_at,'depth',d.hits,'searched',d.searched))
+          END AS doubt,
+        CASE WHEN ${undecided} THEN 'unconfirmed' WHEN m.keyword_id IS NOT NULL THEN 'measuring' WHEN c.keyword_id IS NOT NULL THEN 'measured' ELSE 'never' END
           AS measurement,
-        CASE WHEN c.pos IS NOT NULL AND b.bpos IS NOT NULL THEN b.bpos-c.pos END AS change,
+        CASE WHEN c.pos IS NOT NULL AND b.bpos IS NOT NULL AND NOT ${undecided} THEN b.bpos-c.pos END AS change,
         ${byVolume ? sql`v.volume` : sql`NULL::bigint`} AS volume,
         ${byCpc ? sql`v.cpc_minor` : sql`NULL::integer`} AS cpc_minor
       FROM kw LEFT JOIN cur c ON c.keyword_id=kw.id
       JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=kw.id
       LEFT JOIN ${baselineName(q.baseline)} b ON b.keyword_id=kw.id
       LEFT JOIN measuring m ON m.keyword_id=kw.id
+      LEFT JOIN doubt d ON d.keyword_id=kw.id AND c.pos IS NOT NULL AND d.observed_at>c.observed_at
+      ${lossSql}
       ${byVolume || byCpc ? sql`LEFT JOIN metrics v ON v.keyword_id=kw.id` : sql``}
       WHERE kw.tracked OR c.keyword_id IS NOT NULL
     ), r AS MATERIALIZED (SELECT r.*,${flagSql} AS flags FROM r0 r)
@@ -487,8 +500,14 @@ export async function sparklines(tx: Tx, s: Scope, period: Period, ids: string[]
 
 // Read the two sources once. Pick a timestamp for each metric independently:
 // a newer CPC without a volume must not displace a known search volume.
+// Rankings show national data. An own value of a keyword with a place is true
+// there only, so these keywords use their newest bought reading.
 function marketSql(s: Scope, ids: string[] | null) {
   const only = ids ? sql`${sql.param(ids)}::uuid[]` : sql`NULL::uuid[]`
+  const local = sql`ARRAY(SELECT DISTINCT r.keyword_id FROM data.keyword_reading r
+    JOIN data.keyword k ON k.workspace_id=r.workspace_id AND k.id=r.keyword_id AND k.location<>''
+    WHERE r.workspace_id=${s.site} AND r.kind='metrics' AND r.source<>'provider'
+      ${ids ? sql`AND r.keyword_id=ANY(${only})` : sql``})`
   return sql`SELECT coalesce(m.keyword_id,d.keyword_id) AS keyword_id,
     CASE WHEN d.volume IS NULL OR (m.volume IS NOT NULL AND m.observed_at>=d.measured_at)
       THEN m.volume ELSE d.volume END AS volume,
@@ -499,7 +518,14 @@ function marketSql(s: Scope, ids: string[] | null) {
       CASE WHEN jsonb_typeof(value->'volume')='number' THEN (value->>'volume')::bigint END AS volume,
       CASE WHEN jsonb_typeof(value#>'{cpc,minor}')='number' THEN (value#>>'{cpc,minor}')::integer END AS minor,
       value#>>'{cpc,currency}' AS currency
-    FROM data.keyword_metrics(${s.site},${only})
+    FROM (
+      SELECT keyword_id,observed_at,value FROM data.keyword_metrics(${s.site},${only})
+      WHERE keyword_id<>ALL(${local})
+      UNION ALL
+      (SELECT DISTINCT ON (keyword_id) keyword_id,observed_at,value
+        FROM data.keyword_metrics(${s.site},${local},true) WHERE source='provider'
+        ORDER BY keyword_id,observed_at DESC)
+    ) national
   ) m FULL JOIN (
     SELECT k.id AS keyword_id,d.measured_at,d.volume,d.cpc_minor,d.cpc_currency
     FROM data.keyword k JOIN data.discovery_metric d ON d.workspace_id=k.workspace_id
@@ -622,13 +648,21 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
         local: z.string().nullable(),
         results: n,
         profile: z.string(),
-        top10: z.array(z.object({ position: n, host: z.string(), url: z.string(), own: z.boolean() })),
+        top10: z.array(
+          z.object({
+            position: n,
+            host: z.string(),
+            url: z.string(),
+            own: z.boolean(),
+            cut: z.boolean(),
+          }),
+        ),
       }),
     )
     .parse(
       (
         await tx.execute(sql`SELECT p.*,coalesce((SELECT jsonb_agg(jsonb_build_object('position',h.organic,
-              'host',h.host,'url',h.url,'own',${ownSql(s, sql`h.host`)}) ORDER BY h.organic)
+              'host',h.host,'url',h.url,'cut',h.cut,'own',${ownSql(s, sql`h.host`)}) ORDER BY h.organic)
             FROM data.rank_hit h WHERE h.workspace_id=${s.site} AND h.keyword_id=${id} AND h.day=p.day
               AND h.profile=p.profile AND h.organic<=10),'[]') AS top10
           FROM (SELECT DISTINCT ON (p.day) p.day,p.observed_at,p."position" AS pos,p.depth,p.url,p.ai,
@@ -677,7 +711,7 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
     (
       await tx.execute(sql`SELECT h.day,h.url,min(h.organic) AS pos FROM data.rank_hit h
           WHERE h.workspace_id=${s.site} AND h.keyword_id=${id} AND h.day BETWEEN ${w.from} AND ${w.to}
-            AND h.organic IS NOT NULL AND ${ownSql(s, sql`h.host`)}
+            AND h.organic IS NOT NULL AND NOT h.cut AND ${ownSql(s, sql`h.host`)}
           GROUP BY h.day,h.url`)
     ).rows,
   )
@@ -689,7 +723,7 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
 export async function orderMissing(tx: Tx, s: Scope, order: string) {
   const result = await tx.execute(sql`SELECT data.rank_order_missing(${s.site},${order}) AS missing`)
   return z
-    .object({ depth: z.union([z.literal(10), z.literal(100)]), ids: z.array(z.uuid()) })
+    .object({ depth: RankDepth, ids: z.array(z.uuid()) })
     .nullable()
     .parse(result.rows[0]?.missing ?? null)
 }

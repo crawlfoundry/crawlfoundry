@@ -157,7 +157,7 @@ await test('one area approval binds the actual account, grid, session, expiry an
   // The shorter tariff lifetime wins. A wallet price rounds once per run and
   // cannot authorize a different tariff with the same cent amount.
   await t.admin.query('UPDATE billing.wallet SET balance=17 WHERE organization_id=$1', [org])
-  const wallet = exampleRates({ validUntil: Date.now() + 120000 })
+  const wallet = exampleRates({ serp10: '0.0119', validUntil: Date.now() + 120000 })
   card = wallet
   const paid = { ...request, capPerRunCents: Cents.parse(20), capTotalCents: Cents.parse(20) }
   const offer = await service.preview(owner, a, paid)

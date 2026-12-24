@@ -47,6 +47,7 @@ import {
   defaultRulesForCreator,
   type RateLookup,
   runSlot,
+  SecondNotCovered,
 } from './automation-runs.ts'
 
 export {
@@ -406,20 +407,27 @@ function scheduleCommands(
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
   ): Promise<AutomationRunRecord> {
-    return purchaseCommand(actor, workspaceId, scheduleId, async (tx, scope, existing, queue) => {
-      const n = Date.now()
-      const claim = await runSlot(tx, queue, existing, n, n, scope, getRates, getMarket)
-      if (claim.decision === 'deferred') throw new Fault('unavailable')
-      if (!('runId' in claim)) throw new Fault('conflict')
-      // The order and its receipt must succeed together. Never substitute an
-      // estimate or risk reporting a failed command after a committed order.
-      await automation.recordRequester(tx, claim.runId)
-      const { startMs, endMs } = monthWindowMs(n, existing.rhythm.timezone)
-      const updated = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
-      const receipt = updated?.recentRuns.find((run) => run.id === claim.runId)
-      if (!receipt) throw new Fault('conflict')
-      return receipt
-    })
+    const run = (second: boolean) =>
+      purchaseCommand(actor, workspaceId, scheduleId, async (tx, scope, existing, queue) => {
+        const n = Date.now()
+        const claim = await runSlot(tx, queue, existing, n, n, scope, getRates, getMarket, second)
+        if (claim.decision === 'deferred') throw new Fault('unavailable')
+        if (!('runId' in claim)) throw new Fault('conflict')
+        // The order and its receipt must succeed together. Never substitute an
+        // estimate or risk reporting a failed command after a committed order.
+        await automation.recordRequester(tx, claim.runId)
+        const { startMs, endMs } = monthWindowMs(n, existing.rhythm.timezone)
+        const updated = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
+        const receipt = updated?.recentRuns.find((run) => run.id === claim.runId)
+        if (!receipt) throw new Fault('conflict')
+        return receipt
+      })
+    try {
+      return await run(true)
+    } catch (error) {
+      if (!(error instanceof SecondNotCovered)) throw error
+      return run(false)
+    }
   }
   return { createSchedule, updateSchedule, pauseSchedule, resumeSchedule, deleteSchedule, runNow }
 }

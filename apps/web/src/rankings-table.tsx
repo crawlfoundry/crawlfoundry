@@ -29,7 +29,9 @@ import {
   type RankingTable,
 } from '@crawlfoundry/contracts/rankings'
 import { usePage, type Search } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { RowChange } from './rankings-cards.tsx'
+import { DoubtNote, useDoubtText } from './rank-doubt.tsx'
 import {
   deltaAddress,
   flagLabels,
@@ -184,6 +186,7 @@ export function RankingsTable({
     select(next)
   }
   const sortable = () => 0
+  const doubtText = useDoubtText()
   const measuredFormat = new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' })
   const sortLabel = (column: string) => t('kdSortBy', { column })
   // A history needs two measurements and at least one position: a line of
@@ -194,7 +197,7 @@ export function RankingsTable({
   // keyword gets their room.
   const filled: Record<string, (row: RankingRow) => boolean> = {
     history: charted,
-    url: (row) => row.url !== null,
+    url: (row) => row.url !== null || row.position !== null,
     volume: (row) => row.volume !== null,
     cpc: (row) => row.cpc !== null,
     traffic: (row) => row.traffic !== null,
@@ -283,9 +286,10 @@ export function RankingsTable({
             –
           </span>
         ) : (
-          <b className="rk-num" title={when}>
-            {row.position}
-          </b>
+          <span title={doubtText(row) ?? when}>
+            <b className="rk-num">{row.position}</b>
+            <DoubtNote doubt={row.doubt} />
+          </span>
         )
       },
     },
@@ -334,6 +338,8 @@ export function RankingsTable({
             )}
             <UrlLink url={row.url} />
           </span>
+        ) : row.position !== null ? (
+          <CutAddress />
         ) : (
           <span className="rk-nil">–</span>
         ),
@@ -684,6 +690,7 @@ function filterSetup(
   const measured = search.rkMeasured
   const measurementLabels = {
     measured: t('rkMeasured'),
+    unconfirmed: t('rkLossOpen'),
     measuring: t('rkMeasuring'),
     never: t('rkNeverMeasured'),
   } as const

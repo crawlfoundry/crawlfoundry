@@ -203,6 +203,12 @@ await test('the Cloud sells local checks from the balance', async () => {
     `UPDATE jobs.area_run SET accepted_at=accepted_at-86400000,next_check=1,lease_until=NULL WHERE id=$1`,
     [lost!.id],
   )
+  await cash.query('UPDATE jobs.area_batch SET sent_at=sent_at-86400001 WHERE run_id=$1', [lost!.id])
+  await work()
+  // The hour of tries that follows the day is over as well.
+  await cash.query('UPDATE jobs.area_run SET late_at=late_at-3600000,next_check=1 WHERE id=$1', [
+    lost!.id,
+  ])
   await work()
   assert.equal(posts, 2)
   assert.deepEqual(await wallet(), { balance: 999, reserved: 0 })
@@ -212,7 +218,7 @@ await test('the Cloud sells local checks from the balance', async () => {
     'SELECT state,cost_cents AS cost FROM jobs.area_run WHERE id=$1',
     [lost!.id],
   )
-  assert.deepEqual(ended, { state: 'unresolved', cost: 0 })
+  assert.deepEqual(ended, { state: 'failed', cost: 0 })
   answer = 'reply'
 
   // Another organization finds nothing and pays nothing.

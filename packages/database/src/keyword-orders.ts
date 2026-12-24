@@ -166,6 +166,22 @@ export async function measured(
     .parse(result.rows[0]?.pending)
   return { measured: new Map(items.map((item) => [item.id, item.at])), pending: new Set(pending) }
 }
+// Keywords whose known position a measurement of this depth could miss. Only
+// these can cause a second measurement. A keyword with an open doubt cannot.
+export async function vulnerable(
+  tx: Tx,
+  site: string,
+  ids: readonly string[],
+  scope: string,
+  channel: RateCard['channel'],
+  depth: number,
+): Promise<ReadonlySet<KeywordId>> {
+  if (!ids.length) return new Set()
+  const result = await tx.execute(
+    sql`SELECT data.rank_recheck_candidates(${site},${sql.param(ids)}::uuid[],${scope},${channel},${depth}) AS id`,
+  )
+  return new Set(result.rows.map((row) => KeywordId.parse(row.id)))
+}
 export async function offer(tx: Tx, s: Scope, plan: OrderPlan) {
   const result = await tx.execute(
     sql`SELECT jobs.offer_keywords(${s.site},${JSON.stringify(plan)}::jsonb) AS ok`,
@@ -219,7 +235,16 @@ export async function decide(
   return decision
 }
 
-export async function enqueue(tx: Tx, queue: Database['queue'], message: KeywordDelivery) {
-  const queued = await queue.send(keywordQueue, message, { id: message.id, db: fromDrizzle(tx, sql) })
+export async function enqueue(
+  tx: Tx,
+  queue: Database['queue'],
+  message: KeywordDelivery,
+  delaySeconds?: number,
+) {
+  const queued = await queue.send(keywordQueue, message, {
+    id: message.id,
+    db: fromDrizzle(tx, sql),
+    ...(delaySeconds ? { startAfter: delaySeconds } : {}),
+  })
   if (queued !== message.id) throw new Error('Keyword delivery was not recorded')
 }

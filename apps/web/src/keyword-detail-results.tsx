@@ -12,6 +12,7 @@ import {
 import { RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { usePage } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { readingLabel } from './keyword-library-data.ts'
 import { featureNames, stateNames } from './rank-features-fields.tsx'
 import { detailPagerText } from './keyword-detail-pager.ts'
@@ -66,10 +67,17 @@ export function SearchResults({
   const result = data.results
   // Newer measurements keep title and description of page 1 as page elements.
   const elements = new Map<string, PageElement>()
-  for (const e of result?.value.page ?? []) if (e.url && !elements.has(e.url)) elements.set(e.url, e)
+  // Matched by place, because shortened addresses of one host are the same.
+  const places = new Map<number, PageElement>()
+  for (const e of result?.value.page ?? []) {
+    if (e.url && !elements.has(e.url)) elements.set(e.url, e)
+    if (e.organic !== null) places.set(e.organic, e)
+  }
   const hits: Hit[] = (result?.value.results ?? []).map((r) => {
     const host = new URL(r.url).hostname.replace(/^www\./, '')
-    const element = elements.get(r.url)
+    const element =
+      (r.organic === null ? undefined : places.get(r.organic)) ??
+      (r.cut ? undefined : elements.get(r.url))
     return {
       ...r,
       title: r.title ?? element?.title ?? null,
@@ -151,7 +159,7 @@ type Figures = {
 }
 function Move({ hit, figures }: { hit: Hit; figures: Figures }) {
   const { t } = usePage()
-  if (!figures.compared || hit.organic === null) return <span className="kt-nil">·</span>
+  if (!figures.compared || hit.organic === null || hit.cut) return <span className="kt-nil">·</span>
   const prior = figures.before.get(hit.url)
   if (prior == null) return <span className="kt-move up">{t('klNew')}</span>
   const change = prior - hit.organic
@@ -201,7 +209,7 @@ function HitTable({ hits, figures }: { hits: Hit[]; figures: Figures }) {
                 <span className="kp-hit">
                   <b>{hit.title ?? readable(hit.url, hit.host)}</b>
                   <span className="kp-hit-url">
-                    <UrlLink url={hit.url} host />
+                    {hit.cut ? <CutAddress host={hit.host} /> : <UrlLink url={hit.url} host />}
                     {hit.own && <Badge tone="blue">{site.domain}</Badge>}
                   </span>
                 </span>
@@ -336,18 +344,26 @@ function GooglePage({
                     <span className="kp-google-host">
                       <b>{hit.host}</b>
                       <span className="sub">
-                        <bdi>{decodeURIComponent(new URL(hit.url).pathname)}</bdi>
+                        {hit.cut ? (
+                          <CutAddress />
+                        ) : (
+                          <bdi>{decodeURIComponent(new URL(hit.url).pathname)}</bdi>
+                        )}
                       </span>
                     </span>
                   </span>
-                  <a
-                    href={hit.url}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="kp-google-title"
-                  >
-                    {hit.title ?? readable(hit.url, hit.host)}
-                  </a>
+                  {hit.cut ? (
+                    <span className="kp-google-title">{hit.title ?? hit.host}</span>
+                  ) : (
+                    <a
+                      href={hit.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="kp-google-title"
+                    >
+                      {hit.title ?? readable(hit.url, hit.host)}
+                    </a>
+                  )}
                   {hit.text && <p className="kp-google-text">{hit.text}</p>}
                 </div>
                 <dl className="kp-google-side">

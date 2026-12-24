@@ -108,7 +108,7 @@ function QuietPurchases({ state, changes }: SectionProps) {
       <div>
         {t('kdQuietPurchases')}
         <div className="sub">
-          {t('kdQuietPurchasesHint', { limit: euro(purchases.limitCents, locale) })}
+          {t('kdQuietPurchasesHint', { limit: euro(purchases.limitCents, locale) })} {t('ppRecheckNote')}
         </div>
         {changes.notice('purchases')}
       </div>

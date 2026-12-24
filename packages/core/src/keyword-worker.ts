@@ -1,5 +1,6 @@
 import { isDeepStrictEqual } from 'node:util'
 import { KeywordDelivery, RateCard, type KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
+import { listed } from '@crawlfoundry/contracts/keywords'
 import { keywordWork as work, marketOrders, type Database } from '@crawlfoundry/database'
 import type { Transport } from './providers/provider-http.ts'
 import type { KeywordDataBatch, KeywordDataOutcome } from './providers/keyword-data.ts'
@@ -10,8 +11,9 @@ import { keywordAccount, recoverKeywords } from './providers/dataforseo-keywords
 import { unbilledFault } from './providers/dataforseo-protocol.ts'
 import { cloudBinding, isCloudCard } from './cloud-metrics.ts'
 import { cloudReview } from './cloud-review.ts'
-import { batch, basis, pricedUnits, rateScope, validatePlan } from './keyword-quote.ts'
+import { batch, orderedUsd, rateScope, validatePlan } from './keyword-quote.ts'
 import { resume, update } from './keyword-receipt.ts'
+import { recheckFor } from './keyword-recheck.ts'
 import { connectOrder } from './connect-worker.ts'
 import { liveConnectSource, type ConnectClient } from './connect.ts'
 import { reportOutage } from './operator-notice.ts'
@@ -192,7 +194,7 @@ async function poll(
 // organic positions it lists, like any shorter list.
 export function unproven(item: KeywordDataOutcome): KeywordDataOutcome {
   if (!item.serp?.ended) return item
-  const serp = { ...item.serp, depth: item.serp.results.length }
+  const serp = { ...item.serp, depth: listed(item.serp) }
   delete serp.ended
   return { ...item, state: 'partial', serp }
 }
@@ -256,7 +258,7 @@ async function runOrder(
   // 45 + 40 = 85 seconds, below the lease of 90.
   let limit = signal
   const save = (value: KeywordDataBatch | null, at = claim.sentAt) =>
-    work.save(db, job, generation, update(claim, at, value))
+    work.save(db, job, generation, update(claim, at, value), undefined, undefined, recheckFor(plan))
   if (
     provider?.connect &&
     plan.rates.connectTest &&
@@ -359,10 +361,9 @@ async function runOrder(
     const request = batch(plan, targets)
     let submit: Transport | null | undefined = provider.simulate
     if (account) {
-      const maximum = isCloudCard(provider.rates)
-        ? basis(provider.rates, q.kind, q.depth, pricedUnits(q.items).length).purchase.total
-        : q.externalUsd
-      if (!maximum) return end('tariff')
+      if (!isCloudCard(provider.rates) && !q.externalUsd) return end('tariff')
+      // Without the possible second measurement, which reserves its own amount.
+      const maximum = orderedUsd(plan)
       const checked = await bounded(signal, () =>
         account.prepare(q.kind, maximum, authorize, () =>
           Promise.resolve(!signal.aborted && purchaseWindow(Date.now())),

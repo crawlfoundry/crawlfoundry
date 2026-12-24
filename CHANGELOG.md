@@ -21,6 +21,12 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Filter saved keywords by position, volume, potential, difficulty, CPC, competition, change to the previous month, intent, priority and topic. You see how your keywords spread over each figure and how many match before you apply the filter, and saved views keep it.
 - Measure rankings once or on a schedule, for a country or a single place. See positions, visibility, pages, competitors and special search results. A running measurement counts the checked keywords, and one late result no longer holds back the others. [Measure rankings](docs/public/rankings.md).
 - Measure how a website ranks across a city and look at the result on a map. [Local rankings](docs/public/area-tracking.md).
+- A ranking that suddenly disappears is measured a second time before it counts as lost. Until then you keep seeing the last position with a note. The possible second measurement is part of the price you confirm and is only charged when it happens. If the money covers only the first one, a schedule runs without the second instead of stopping.
+- Google sometimes delivers shortened result lists. Every ranking measurement is ordered with protection against them, which costs one more result page. Measurements that this saves are charged at the normal price.
+- Choose the depth of a measurement in steps of ten, from the top 10 to the top 100. The price preview lists measurement, protection and possible second measurement.
+- Add keywords your website already ranks for from the **Suggestions** in the rankings. Reading them is free.
+- If Google searched for something else than your keyword, the keyword shows it. A result whose address cannot be published keeps its place and shows only the website.
+- Large local measurements finish much faster because several lookups run at once. If a receipt is missing, the measurement still delivers all other points, and the costs page shows the open part separately.
 
 ### Domains, backlinks and AI visibility
 
@@ -99,6 +105,12 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Filtere gespeicherte Keywords nach Position, Volumen, Potenzial, Schwierigkeit, CPC, Wettbewerb, Veränderung zum Vormonat, Intention, Priorität und Thema. Du siehst, wie sich deine Keywords auf jeden Wert verteilen und wie viele passen, schon vor dem Anwenden. Gespeicherte Ansichten behalten den Filter.
 - Miss Rankings einmalig oder nach Zeitplan, für ein Land oder einen einzelnen Ort. Du siehst Positionen, Sichtbarkeit, Seiten, Wettbewerber und besondere Suchergebnisse. Eine laufende Messung zählt die geprüften Keywords, und ein verspätetes Ergebnis hält die anderen nicht mehr auf. [Rankings messen](docs/public/de/rankings.md).
 - Miss, wie eine Website in einer ganzen Stadt rankt, und sieh dir das Ergebnis auf einer Karte an. [Lokale Rankings](docs/public/de/area-tracking.md).
+- Verschwindet ein Ranking plötzlich, wird es ein zweites Mal gemessen, bevor es als verloren gilt. Bis dahin siehst du die letzte Position mit einem Hinweis. Die mögliche zweite Messung steckt im bestätigten Preis und wird nur berechnet, wenn sie stattfindet. Reicht das Geld nur für die erste, läuft ein Zeitplan ohne die zweite, statt auszufallen.
+- Google liefert manchmal gekürzte Ergebnislisten. Jede Ranking-Messung wird mit einem Schutz davor bestellt, der eine Ergebnisseite mehr kostet. Dadurch gerettete Messungen werden normal berechnet.
+- Wähle die Tiefe einer Messung in Zehnerschritten, von den Top 10 bis zu den Top 100. Die Kaufvorschau nennt Messung, Schutz und mögliche zweite Messung.
+- Nimm Keywords, für die deine Website schon rankt, über die **Vorschläge** in die Rankings auf. Das Ansehen ist kostenlos.
+- Hat Google nach etwas anderem als deinem Keyword gesucht, steht das beim Keyword. Ein Treffer, dessen Adresse nicht veröffentlicht werden darf, behält seinen Platz und zeigt nur die Website.
+- Große lokale Messungen werden deutlich schneller fertig, weil mehrere Abfragen gleichzeitig laufen. Fehlt ein Beleg, liefert die Messung alle übrigen Punkte, und unter „Kosten“ steht der offene Teil getrennt.
 
 ### Domains, Backlinks und KI-Sichtbarkeit
 

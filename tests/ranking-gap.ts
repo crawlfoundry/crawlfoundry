@@ -9,9 +9,9 @@ import { envelope, posted, rankings } from './keyword-supplier.ts'
 export const search = rankings()
 // Accepts every keyword and refuses those that contain the word, unbilled.
 export const refusing =
-  (word: string): Transport =>
+  (word: string, simulate: Transport = search.simulate): Transport =>
   async (request) => {
-    const raw = await search.simulate(request)
+    const raw = await simulate(request)
     if (request.method !== 'POST') return raw
     const { tasks } = JSON.parse(raw) as { tasks: { cost: number; status_code: number }[] }
     const index = posted(request).findIndex((task) => task.keyword?.includes(word))

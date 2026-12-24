@@ -24,6 +24,7 @@ import { pendingDiscovery } from './maintenance-discovery.ts'
 import { pendingAgents, reconcileAgent, type AgentPricing } from './maintenance-agent.ts'
 import { agentSeller } from './maintenance-agent-contract.ts'
 import { invoiceEvidence, invoiceRef } from './maintenance-invoice.ts'
+import { shortLists } from './maintenance-rankings.ts'
 import {
   cloudFunding,
   continueConnectBook,
@@ -59,6 +60,7 @@ export async function maintain(url: string, epoch: string, input: Command, prici
   if (cmd.action === 'check-statement') return statementEvidence(url, epoch, cmd)
   if (cmd.action === 'check-invoice' && cmd.grant)
     return administer(url, (db) => invoiceEvidence(db, cmd, epoch), 'read-only')
+  if (cmd.action === 'rankings-short-lists') return administer(url, shortLists, 'read-only')
   return administer(url, async (db) => {
     const checked = await db.query<{ paused: boolean; enabled: boolean }>(
       "SELECT paused,enabled, set_config('cf.epoch',epoch::text,true),set_config('cf.policy',policy,true) FROM app.installation WHERE epoch=$1 FOR UPDATE",
@@ -97,6 +99,7 @@ async function executeMaintenance(
         | 'candidates'
         | 'check-statement'
         | 'preflight'
+        | 'rankings-short-lists'
         | 'recovery-roles'
         | 'replay'
         | 'retire'
@@ -385,6 +388,8 @@ async function workspaceEvidence(
            AND c.customer_id=r.customer_id AND c.epoch=r.epoch AND c.approval_hash=r.approval_hash
            AND c.simulated IS FALSE AND r.cost_cents>0 AND r.state IN ('partial','failed','ready')
            AND r.position_index=c.units_per_run
+           AND cardinality(r.documents)*c.points_count=c.units_per_run
+           AND NOT EXISTS(SELECT FROM billing.connect_order o WHERE o.id=r.id)
            AND r.accepted_at>floor(extract(epoch FROM statement_timestamp())*1000)-30::bigint*86400000
            AND jobs.area_denial(c,c.approved_rates,floor(extract(epoch FROM statement_timestamp())*1000)::bigint) IS NULL
            AND jobs.missing_area_points(r) IS NOT NULL`

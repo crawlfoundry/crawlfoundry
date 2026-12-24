@@ -165,7 +165,21 @@ await test('the queue submits rankings once, then a different worker polls recei
   }
   const current = targets.map((row) => ({ ...row, version: 2 }))
   assert.equal((await offer(current, { kind: 'serp', depth: 10 })).maximumCents, 0)
-  assert.equal((await offer(current, { kind: 'tracking', depth: 10, fresh: true })).maximumCents, 4)
+  // Both keywords now have a position, so the maximum also covers one possible second measurement each.
+  const again = await offer(current, { kind: 'tracking', depth: 10, fresh: true })
+  const cents = (...ids: string[]) =>
+    again.lines?.filter((line) => ids.includes(line.id)).reduce((sum, line) => sum + line.cents, 0)
+  assert.equal(cents('measurement', 'protection'), 4)
+  assert.equal(cents('recheck'), 4)
+  assert.deepEqual(
+    again.lines?.map((line) => [line.id, line.quantity]),
+    [
+      ['measurement', 2],
+      ['protection', 2],
+      ['recheck', 2],
+    ],
+  )
+  assert.equal(again.maximumCents, 8)
 })
 
 await test('a result that never arrives ends after an hour and no longer holds back the others', async () => {

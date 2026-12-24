@@ -451,6 +451,21 @@ export function providerHub(
     }
     return entry ?? undefined
   }
+  // Only to collect what was bought: neither an expired price nor a product that was
+  // switched off makes the account that bought it disappear.
+  const collectors = new Map<string, MarketSupplier>()
+  function collector(s: ProviderScope, throughLink: boolean) {
+    const account = [profile.dataforseo, former].find((a) => a?.opened && linked(a) === throughLink)
+    if (!account) return undefined
+    const id = JSON.stringify([account.grantId, account.version, s.org, s.site, s.customer])
+    const known = collectors.get(id)
+    if (known) return known
+    const settings = { ...account.settings, keywords: true }
+    const found = workspaceSupplier({ ...account, settings }, s)
+    if (collectors.size >= 1000) collectors.clear()
+    collectors.set(id, found)
+    return found
+  }
   const { hosted } = fallback
   if (hosted && db.serviceMode !== 'cloud') throw new Fault('forbidden')
   const supplier = (s: ProviderScope) =>
@@ -505,6 +520,7 @@ export function providerHub(
     // An order ends with the account it was bought with.
     supplierOf: (s: ProviderScope, throughLink: boolean) =>
       profile.dataforseo && linked(profile.dataforseo) === throughLink ? supplier(s) : formerSupplier(s),
+    collector,
     formerScope() {
       const found = formerSupplier({ org: nil, site: nil, customer: nil })
       return found && supplierScope(found)

@@ -197,7 +197,7 @@ export async function record(
     depth: reading.kind === 'serp' ? reading.value.depth : null,
     position: best?.organic ?? null,
     absolute: best?.absolute ?? null,
-    landing: best?.url ?? null,
+    landing: best && !best.cut ? best.url : null,
   }))
   const values = (rows: typeof input) => sql`jsonb_to_recordset(${JSON.stringify(rows)}::jsonb)
     AS v(n integer,id uuid,key text,kind text,source text,at bigint,value jsonb,depth integer,position integer,absolute integer,landing text)`

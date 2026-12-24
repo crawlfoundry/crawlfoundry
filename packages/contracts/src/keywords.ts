@@ -164,21 +164,37 @@ export const Result = z.strictObject({
   organic: z.int().min(1).max(100).nullable(),
   url: PublicPage.transform((value) => new URL(value).href).pipe(PublicPage),
   title: label(200).nullable(),
+  // The path may not be published: url names only the host and is no page.
+  cut: z.literal(true).optional(),
 })
 export type Result = z.infer<typeof Result>
 const results = z.array(Result).min(1).max(100)
 // Public search phrases of the page: "people also ask" questions and related
 // searches. Readings before 2026-12 carry neither.
 const serpPhrases = z.array(label(200)).max(20).optional()
+// What the search engine did with the phrase. adjusted: it changed the search in
+// a way we do not know, handled like a correction.
+export const Searched = z.strictObject({
+  kind: z.enum(['replaced', 'included', 'none', 'adjusted']),
+  phrase: label(200).optional(),
+})
+export type Searched = z.infer<typeof Searched>
 // depth is the checked depth. Usually every organic position up to it is
 // listed. ended: the search engine had no more results, verified by the
 // provider (fewer pages crawled than ordered and settled at the lower cost),
 // so the list is complete up to depth with fewer organic results.
+// whole: every ordered page arrived, but with fewer organic results than places. The
+// list says nothing about the places after its last result.
+// unknown: organic places whose owner could not be read. They count as listed,
+// and nobody knows whether one of them is the own page.
 export const Results = z
   .strictObject({
     depth: z.int().min(1).max(100),
     results,
     ended: z.literal(true).optional(),
+    whole: z.literal(true).optional(),
+    unknown: z.array(z.int().min(1).max(100)).min(1).max(99).optional(),
+    searched: Searched.optional(),
     features: SerpFeatures.optional(),
     // Every element type of the page and the hosts behind AI overview,
     // featured snippet and local pack. Readings before 2026-12-18 carry neither.
@@ -192,14 +208,24 @@ export const Results = z
   .refine((v) => {
     let organic = 0,
       absolute = 0
+    const unknown = new Set(v.unknown)
+    if (unknown.size !== (v.unknown?.length ?? 0) || (v.ended && v.whole)) return false
+    const skip = () => {
+      while (unknown.delete(organic + 1)) organic++
+    }
     for (const result of v.results) {
+      skip()
       if (result.absolute <= absolute || (result.organic !== null && result.organic !== ++organic))
         return false
       absolute = result.absolute
     }
-    return organic === v.depth || (v.ended === true && organic < v.depth)
+    skip()
+    return unknown.size === 0 && (organic === v.depth || (v.ended === true && organic < v.depth))
   })
 export type Results = z.infer<typeof Results>
+// The organic places a list really names. An inferred end never adds to them.
+export const listed = (v: Pick<Results, 'results' | 'unknown'>) =>
+  v.results.filter((result) => result.organic !== null).length + (v.unknown?.length ?? 0)
 const readingSource = z.enum(['file', 'manual', 'provider'])
 const measured = z.strictObject({
   observedAt: time,
@@ -706,6 +732,17 @@ export const Position = z.strictObject({
   compact: z.literal(true).optional(),
 })
 export type Position = z.infer<typeof Position>
+// A measurement after the shown position did not contain the website. It is held
+// back until a second one agrees (docs/rankings-read.md). depth: the results it
+// proves. shallow: the list ended above the shown position and says nothing.
+export const RankDoubt = z.strictObject({
+  state: z.enum(['shallow', 'checking', 'open']),
+  observedAt: time,
+  depth: z.int().min(1).max(100),
+  // The search engine changed the query of this measurement.
+  searched: Searched.optional(),
+})
+export type RankDoubt = z.infer<typeof RankDoubt>
 export const KeywordRow = Keyword.extend({
   history: z.array(Position).max(12).optional(),
   // Latest reading per UTC day for the tracked keyword matrix.
@@ -722,6 +759,8 @@ export const KeywordRow = Keyword.extend({
   metrics: Reading.options[0].nullable(),
   position: Position.nullable(),
   previous: Position.nullable(),
+  // Absent without a held back measurement.
+  doubt: RankDoubt.optional(),
 })
 export type KeywordRow = z.infer<typeof KeywordRow>
 export const pageSize = 20
@@ -734,6 +773,8 @@ export type KeywordLookup = z.infer<typeof KeywordLookup>
 export const KeywordMatches = z.strictObject({
   workspaceId: WorkspaceId,
   ids: z.array(KeywordId.nullable()).min(1).max(importLimit),
+  // In the order of ids: which of them are observed in the rankings.
+  tracked: z.array(z.boolean()).max(importLimit).optional(),
 })
 export const ContentRankings = z.strictObject({
   workspaceId: WorkspaceId,
@@ -765,6 +806,8 @@ export const Library = z.strictObject({
   withMetrics: count,
   withSerp: count,
   topTen: count,
+  // Keywords whose newest measurement missed them and is held back, see RankDoubt.
+  unconfirmed: count,
   positionPeriod: z.strictObject({ from: time, to: time }).optional(),
   lists: z.array(ListName).max(listLimit),
   topics: z.array(Description).max(500).optional(),

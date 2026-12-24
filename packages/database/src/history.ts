@@ -492,6 +492,16 @@ export const files = [
   'domain_withheld.sql',
   'agent_model_tests.sql',
   'keyword_measured.sql',
+  'rank_short_lists.sql',
+  'rank_protection.sql',
+  'rank_doubt.sql',
+  'rank_depth_steps.sql',
+  'rank_cut_addresses.sql',
+  'rank_place_volume.sql',
+  'rank_place_evidence.sql',
+  'market_place.sql',
+  'area_window.sql',
+  'area_open_costs.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

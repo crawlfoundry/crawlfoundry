@@ -7,6 +7,7 @@ import type {
   TrafficReport,
 } from '@crawlfoundry/contracts/monitoring'
 import { linksFor } from './backlinks-data.ts'
+import { undecided } from './keyword-library-data.ts'
 import { measuredWindow } from './monitor-report-data.ts'
 import { translator, type Label, type Locale } from './messages.ts'
 import {
@@ -460,7 +461,10 @@ function enrich(
     ]
   }
   if (chapter.chapter === 'rankShare') {
-    const rows = (data.keywords?.items ?? []).filter((r) => r.position?.organic && r.previous?.organic)
+    // Nobody knows the change of a keyword whose loss is not confirmed yet.
+    const rows = (data.keywords?.items ?? []).filter(
+      (r) => r.position?.organic && r.previous?.organic && !undecided(r.doubt),
+    )
     const moved = rows
       .map((r) => ({ r, delta: (r.previous?.organic ?? 0) - (r.position?.organic ?? 0) }))
       .filter((m) => m.delta !== 0)

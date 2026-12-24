@@ -117,7 +117,7 @@ export function rankedPages(detail: Detail, comparison: Comparison, row: Compari
     pages.every(
       ({ hit }, i) =>
         (hit?.organic ?? null) === latest.ranks[i] &&
-        (!latest.urls || (hit?.url ?? null) === latest.urls[i]) &&
+        (!latest.urls || (hit && !hit.cut ? hit.url : null) === latest.urls[i]) &&
         (!latest.absolute || (hit?.absolute ?? null) === latest.absolute[i]),
     )
     ? pages

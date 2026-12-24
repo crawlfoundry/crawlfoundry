@@ -31,7 +31,7 @@ await test('saved quote and history open the same older results and Escape retur
   await click('Daten abrufen')
   const kind = dialog.getByRole('combobox', { name: 'Daten abrufen' })
   await kind.selectOption('serp')
-  await accept('Top 100')
+  await dialog.getByRole('combobox', { name: 'Geprüfte Tiefe' }).selectOption('100')
   const response = page.waitForResponse(base + 'quotes')
   await accept('Preis prüfen')
   const quote = KeywordQuote.parse(await (await response).json())

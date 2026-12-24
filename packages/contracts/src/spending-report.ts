@@ -140,6 +140,8 @@ export const SpendingJob = z
     heldCents: Cents.nullable(),
     usd: DecimalAmount.nullable(),
     undeliveredUsd: DecimalAmount.nullable(),
+    // At most this much more, for parts without a receipt. In no sum, never called paid.
+    openUsd: DecimalAmount.nullable(),
   })
   .refine((job) => (job.workspaceId === null) === (job.domain === null))
   .refine((job) => (job.result === 'running') === (job.endedAt === null))

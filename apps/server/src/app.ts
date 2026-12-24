@@ -36,6 +36,7 @@ import { organizationRoutes } from './routes/organizations.ts'
 import { accessRequestRoutes } from './routes/access-requests.ts'
 import { sharedReportRoutes } from './routes/shared-reports.ts'
 import { keywordRoutes } from './routes/keywords.ts'
+import { placeRoutes } from './routes/places.ts'
 import { keywordDiscoveryRoutes } from './routes/keyword-discovery.ts'
 import { rankingRoutes } from './routes/rankings.ts'
 import { competitorRoutes } from './routes/competitors.ts'
@@ -431,6 +432,10 @@ export async function createApp(options: ServerOptions) {
     (connect?.side === 'local'
       ? connect.rates
       : { profile: () => hub.keywordProfile(), rates: hub.rates })
+  app.route(
+    '/',
+    placeRoutes(services, () => !!hub.checkAccount()),
+  )
   app.route(
     '/',
     keywordRoutes(

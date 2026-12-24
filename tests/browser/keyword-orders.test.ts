@@ -305,10 +305,13 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await accept('Zurück')
   await kind.selectOption('tracking')
   assert.equal(await dialog.getByRole('checkbox').count(), 0)
-  await accept('Top 100')
+  await dialog.getByRole('combobox', { name: 'Geprüfte Tiefe' }).selectOption('100')
   mode = 'normal'
   await accept('Preis prüfen')
-  await dialog.getByText(/0,11 USD/).waitFor()
+  await dialog
+    .getByText(/0,11 USD/)
+    .first()
+    .waitFor()
   await dialog.getByText('1 USD = 0,95 EUR').waitFor()
   await dialog.getByText('Reservierung im Tagesbudget').waitFor()
   assert.deepEqual(requests.at(-1), {
@@ -324,7 +327,10 @@ await test('detail applies quote expiry, cached data, depth, scope and own-accou
   await click('Get data')
   await dialog.getByRole('combobox').selectOption('serp')
   await accept('Check price')
-  await dialog.getByText(/0\.02 USD/).waitFor()
+  await dialog
+    .getByText(/0\.02 USD/)
+    .first()
+    .waitFor()
   await dialog.getByText('1 USD = 0.95 EUR').waitFor()
   await dialog.getByText('Daily budget reservation').waitFor()
   assert.equal(requests.at(-1)?.depth, 10)

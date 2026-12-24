@@ -26,6 +26,7 @@ export type Spend = {
   held?: number
   usd?: string | null
   undelivered?: string
+  open?: string
 }
 type Money = { wallet: boolean; supplier: boolean; month?: SpendingReport['month'] }
 
@@ -75,6 +76,7 @@ export function spendingAnswers(organizationId: string, money: Money, list: Spen
       heldCents: (spend.held ?? null) as SpendingJob['heldCents'],
       usd: spend.usd ?? null,
       undeliveredUsd: spend.undelivered ?? null,
+      openUsd: spend.open ?? null,
     }
   })
   const unpaid = jobs.filter((job) => job.undeliveredUsd !== null)

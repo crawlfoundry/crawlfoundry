@@ -445,6 +445,15 @@ export async function lockPayer(tx: Tx, s: Scope, scheduleId: ScheduleId) {
   await tx.execute(sql`SELECT jobs.lock_automation_payer(${s.site},${scheduleId})`)
 }
 
+// What a run of this ranking schedule may still cost under its own limits. Null
+// without limits. The claim checks them again under its lock.
+export async function trackingRoom(tx: Tx, scheduleId: ScheduleId, slotAt: number) {
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_tracking_room(${scheduleId},${slotAt})::float8 AS cents`,
+  )
+  return z.number().int().nullable().parse(result.rows[0]?.cents)
+}
+
 export async function claimAndAdmitSlot(
   tx: Tx,
   queue: Database['queue'],

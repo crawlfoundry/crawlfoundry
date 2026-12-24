@@ -3,9 +3,11 @@ import { z } from 'zod'
 import {
   completeStatistics,
   normalize,
+  PublicPage,
   Results,
   Statistics,
   type PageElement,
+  type Searched,
 } from '@crawlfoundry/contracts/keywords'
 import { outboundPolicy } from '@crawlfoundry/contracts/network'
 import { PagePath } from '@crawlfoundry/contracts/fetch'
@@ -151,7 +153,7 @@ const search = items.extend({
   keyword: z.string().max(512),
   type: z.literal('organic'),
   datetime: utc,
-  spell: z.null().optional(),
+  spell: z.unknown().optional(),
   device: z.enum(['desktop', 'mobile']).optional(),
 })
 const entry = z.object({
@@ -192,10 +194,12 @@ function firstPage(rows: z.infer<typeof entry>[]): PageElement[] {
     if (at > 200) break
     absolute = at
     // A URL whose host contradicts the stated domain is not attributed.
-    const found = publicUrl(row.url, row.domain)
+    const found = resultPage(row.url, row.domain)
     const host = found && new URL(found.url).hostname
     const page =
-      found && (typeof row.domain !== 'string' || row.domain.toLowerCase() === host) ? found : null
+      found && (found.cut || typeof row.domain !== 'string' || row.domain.toLowerCase() === host)
+        ? found
+        : null
     out.push({
       type: row.type,
       absolute: at,
@@ -204,7 +208,7 @@ function firstPage(rows: z.infer<typeof entry>[]): PageElement[] {
           ? row.rank_group
           : null,
       title: line(row.title, 200),
-      url: page?.url ?? null,
+      url: page && !page.cut ? page.url : null,
       host: page ? (host ?? null) : null,
       text: line(row.description ?? row.text, 300),
     })
@@ -239,6 +243,34 @@ export function publicUrl(raw: unknown, indexedDomain?: unknown) {
       return
   }
   return { url: parsed.origin + parsed.pathname, reduced: /[?#]/.test(raw) }
+}
+
+// url names the page, or with cut only the host because the path may not be
+// published. A cut address is never the start page and never becomes a link.
+export type ResultPage = { url: string; reduced: boolean; cut: boolean }
+const authority = /^https?:\/\/([^/?#]+)/i
+// Redirects of the search engine itself hide the owner of the result.
+const redirect = /^https?:\/\/(?:www\.)?google\.[a-z.]{2,6}\/(?:goto|url|aclk)(?:[/?#]|$)/i
+const bareHost = (host: string) => host.replace(/^www\./, '')
+
+// The page of a search result. null: the owner of the place is unknown.
+export function resultPage(raw: unknown, indexedDomain?: unknown): ResultPage | null {
+  if (typeof raw !== 'string' || redirect.test(raw)) return null
+  const clean = publicUrl(raw, indexedDomain)
+  if (clean && PublicPage.safeParse(clean.url).success) return { ...clean, cut: false }
+  const host = authority.exec(raw)?.[1]
+  if (!host || /[\\\s\p{Cc}@]/u.test(host)) return null
+  // A path that no parser accepts must not hide a host that is fine.
+  const parsed = URL.parse(raw) ?? URL.parse(raw.slice(0, raw.indexOf(host) + host.length))
+  if (!parsed || parsed.username || parsed.password || !AllowedOrigin.safeParse(parsed.origin).success)
+    return null
+  if (typeof indexedDomain === 'string') {
+    const indexed = URL.parse('https://' + indexedDomain.trim())?.hostname
+    if (!indexed || bareHost(indexed) !== bareHost(parsed.hostname)) return null
+  }
+  const url = parsed.origin + '/'
+  if (!PublicPage.safeParse(url).success) return null
+  return { url, reduced: /[?#]/.test(raw), cut: true }
 }
 
 // The supplier's rows are readable, but our own rules publish none of them. Reading
@@ -284,17 +316,48 @@ export function serpPhrases(rows: readonly { type: string; items?: unknown }[], 
   return out
 }
 
+const spell = z.object({ type: z.unknown().optional(), keyword: z.unknown().optional() })
+const spellKinds: Record<string, Searched['kind']> = {
+  showing_results_for: 'replaced',
+  including_results_for: 'included',
+  no_results_found_for: 'none',
+}
+
+// null: the own phrase was searched, also when only a suggestion was shown or
+// when it differs in letter case or character form.
+export function readSpell(raw: unknown, own: string): Searched | null {
+  if (raw === null || raw === undefined) return null
+  const { type, keyword } = spell.safeParse(raw).data ?? {}
+  if (type === 'did_you_mean') return null
+  const phrase = serpPhrase.safeParse(keyword).data?.replace(/\s+/gu, ' ')
+  const kind = typeof type === 'string' && Object.hasOwn(spellKinds, type) ? spellKinds[type] : undefined
+  const same = phrase !== undefined && normalize(phrase) === normalize(own)
+  // No results for the own phrase means that others were shown instead.
+  if (same && kind !== 'none') return null
+  return { kind: kind ?? 'adjusted', ...(phrase !== undefined && !same && { phrase }) }
+}
+
 // Keep the rejection local to the adapter. Never include a URL, phrase,
 // provider message or untrusted value in a diagnostic or a receipt.
 const reject = (code: string, count = 0, state: 'failed' | 'partial' = 'partial') =>
   ({ code, count, state }) as const
 
-function readOrganic(data: z.infer<typeof search>, depth: number) {
+// Ten results on the last page can also be a list the supplier delivered short.
+// Only a last page with clearly fewer results than every page before it ends the list.
+function lastPageEnds(pages: readonly number[]) {
+  const last = pages.at(-1) ?? 0
+  return pages.length > 1 && last <= 7 && pages.slice(0, -1).every((hits) => hits > last)
+}
+
+function readOrganic(data: z.infer<typeof search>) {
   const rows = data.items ?? []
   if (rows.length !== data.items_count) return reject('item_count', rows.length)
   if (!rows.length) return { state: 'empty' } as const
   const results = []
   const verified = []
+  const unknown: number[] = []
+  // Organic results of each delivered page.
+  const pages: number[] = []
   let reduced = false
   let lastPage = 0
   for (const row of rows) {
@@ -305,30 +368,19 @@ function readOrganic(data: z.infer<typeof search>, depth: number) {
       if (!item.page || item.page < lastPage || item.page > lastPage + 1 || item.page > data.pages_count)
         return reject('page_sequence', verified.length)
       lastPage = item.page
+      pages[lastPage - 1] ??= 0
     }
     verified.push(item)
     if (item.type !== 'organic') continue
-    if (item.rank_group !== results.length + 1) return reject('rank_sequence', results.length)
-    const page = publicUrl(item.url, item.domain)
+    const place: number = results.length + unknown.length + 1
+    if (item.rank_group !== place) return reject('rank_sequence', results.length)
+    if (lastPage) pages[lastPage - 1] = (pages[lastPage - 1] ?? 0) + 1
+    const page = resultPage(item.url, item.domain)
     if (!page) {
-      // Only a contiguous, verified prefix counts. Never renumber later hits,
-      // infer the end of the list, or publish features from an incomplete page.
-      if (
-        data.pages_count &&
-        data.pages_count <= depth / 10 &&
-        results.length > 0 &&
-        results.length < depth
-      ) {
-        const prefix = Results.safeParse({ depth: results.length, results })
-        if (prefix.success)
-          return {
-            state: 'partial',
-            serp: prefix.data,
-            observedAt: data.datetime,
-            urlsReduced: true,
-          } satisfies Observation
-      }
-      return reject('result_url', results.length)
+      // Keep the place without inventing its owner. Later results keep their numbers.
+      unknown.push(place)
+      reduced = true
+      continue
     }
     reduced ||= page.reduced
     // Keep absolute positions even when a non-organic feature precedes them.
@@ -339,19 +391,16 @@ function readOrganic(data: z.infer<typeof search>, depth: number) {
       absolute: item.rank_absolute,
       url: page.url,
       title: item.rank_group <= titled ? line(item.title, 200) : null,
+      ...(page.cut && { cut: true as const }),
     })
   }
-  return { results, verified, reduced, lastPage }
+  if (!results.length && unknown.length) return reject('result_url')
+  return { results, unknown, verified, reduced, lastPage, pages }
 }
 
 export function readResults(result: unknown, target: Target, depth: number, domain?: string | null) {
   const group = search.safeParse(result)
-  if (!group.success)
-    return reject(
-      group.error.issues[0]?.path[0] === 'spell' ? 'corrected_query' : 'invalid_response',
-      0,
-      'failed',
-    )
+  if (!group.success) return reject('invalid_response', 0, 'failed')
   const data = group.data
   if (
     normalize(data.keyword) !== normalize(target.phrase) ||
@@ -361,37 +410,44 @@ export function readResults(result: unknown, target: Target, depth: number, doma
     (data.device !== undefined && data.device !== target.device)
   )
     return reject('target_mismatch', 0, 'failed')
-  const organic = readOrganic(data, depth)
+  const organic = readOrganic(data)
   if (organic.state) return organic
-  const { results, verified, reduced, lastPage } = organic
+  const { results, unknown, verified, reduced, lastPage, pages } = organic
+  const places = results.length + unknown.length
   // Page limits cap the charge. Features can leave fewer organic rows on a
   // fully delivered page. Never convert a gap or an unverified short list
   // into a negative ranking at the purchased depth.
-  const short = results.length < depth
+  const short = places < depth
   // The end of the result list: the provider crawled fewer pages than ordered
-  // and every crawled page is present. The worker also requires the lower
+  // every crawled page is present and the last one is clearly shorter. The worker also requires the lower
   // settled cost before it counts as a check to the ordered depth.
   const ended =
     short &&
     data.pages_count !== undefined &&
     lastPage === data.pages_count &&
-    data.pages_count < depth / 10
+    data.pages_count < depth / 10 &&
+    lastPageEnds(pages)
   if (
-    results.length > depth ||
+    places > depth ||
     (short && !data.pages_count) ||
     (data.pages_count !== undefined && (lastPage !== data.pages_count || lastPage > depth / 10))
   )
     return reject('page_coverage', results.length)
+  const whole = short && data.pages_count === depth / 10
   const features = readFeatures(verified, data.item_types, domain)
   const questions = serpPhrases(verified, 'people_also_ask')
   const related = serpPhrases(verified, 'related_searches')
   const types = readTypes(verified, data.item_types)
   const hosts = readHosts(verified)
   const page = firstPage(verified)
+  const searched = readSpell(data.spell, target.phrase)
   const value = Results.safeParse({
-    depth: ended ? depth : results.length,
+    depth: ended ? depth : places,
     results,
     ...(ended && { ended: true as const }),
+    ...(whole && { whole: true as const }),
+    ...(unknown.length && { unknown }),
+    ...(searched && { searched }),
     ...(Object.keys(features).length && { features }),
     ...(questions.length && { questions }),
     ...(related.length && { related }),

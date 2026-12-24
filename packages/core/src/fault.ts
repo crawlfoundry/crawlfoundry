@@ -35,3 +35,16 @@ export class Unbought extends ProviderError {
     super('unavailable')
   }
 }
+
+// Why a request through Connect has no result yet, read from its numbers there.
+// `failed` cost the supplier nothing, `charged` did. `closed` also covers every
+// other refusal, `busy` and `unreachable` pass by themselves.
+export type PartReason =
+  'unknown' | 'pending' | 'lost' | 'failed' | 'charged' | 'closed' | 'busy' | 'unreachable'
+export class Unsettled extends ProviderError {
+  readonly reason: PartReason
+  constructor(reason: PartReason) {
+    super('unavailable')
+    this.reason = reason
+  }
+}

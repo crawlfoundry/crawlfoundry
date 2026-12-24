@@ -6,13 +6,22 @@ import type {
   NotificationBundling,
   NotificationEvent,
   NotificationRuleInput,
+  RunLine,
   ScheduleId,
   ScheduleScope,
+  TrackingScopeConfig,
 } from '@crawlfoundry/contracts/automation'
 import type { Keyword } from '@crawlfoundry/contracts/keywords'
 import { OrderId, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { visibilityRunCents } from '@crawlfoundry/contracts/visibility'
-import { automation, bind, type Database, type Scope, type Tx } from '@crawlfoundry/database'
+import {
+  automation,
+  bind,
+  keywordOrders,
+  type Database,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import {
   addDaysYmd,
@@ -25,8 +34,7 @@ import {
 import { alertText, evaluateAlert, lowBudget } from './automation-alerts.ts'
 import { linkEstimate, linkPlans, type MarketLookup } from './automation-links.ts'
 import { visibilityEstimate, type VisibilityLookup } from './automation-visibility.ts'
-import { basis, preparePlan, purchaseKey } from './keyword-quote.ts'
-import { ceilingCents } from './pricing.ts'
+import { preparePlan, price, purchaseKey, rateScope, sumLines } from './keyword-quote.ts'
 
 type EstimateOutcome = {
   estimatedRunCents: number
@@ -34,6 +42,7 @@ type EstimateOutcome = {
   cachedCount: number
   priceValidUntil: number | null
   rateVersion: number | null
+  lines?: RunLine[]
 }
 
 // An order holds at most 100 keywords. A ranking run is split into orders of that size,
@@ -60,6 +69,23 @@ export function trackingChunks(site: WorkspaceId, keywords: readonly Keyword[]):
   return chunks
 }
 
+// Only a protected schedule measures a sudden loss a second time.
+const vulnerable = (
+  tx: Tx,
+  site: WorkspaceId,
+  config: TrackingScopeConfig,
+  keywords: readonly Keyword[],
+  rates: RateCard | undefined,
+) =>
+  keywordOrders.vulnerable(
+    tx,
+    site,
+    config.protect && rates ? keywords.map((k) => k.id) : [],
+    rates ? rateScope(rates) : '',
+    rates?.channel ?? 'selfhost',
+    config.depth,
+  )
+
 const purchases = (site: WorkspaceId, chunk: readonly Keyword[]) =>
   new Set(chunk.map((keyword) => purchaseKey(site, 'tracking', keyword))).size
 
@@ -84,22 +110,31 @@ export async function estimateScopeCost(
 
   if (toolKind === 'tracking' && config.kind === 'tracking') {
     const keywords = await automation.loadTrackingKeywordsForSchedule(tx, scope.site, config)
-    const quantities = trackingChunks(scope.site, keywords).map((chunk) => purchases(scope.site, chunk))
+    const known = await vulnerable(tx, scope.site, config, keywords, rates)
+    const quantities = trackingChunks(scope.site, keywords).map((chunk) => ({
+      units: purchases(scope.site, chunk),
+      rechecks: purchases(
+        scope.site,
+        chunk.filter((k) => known.has(k.id)),
+      ),
+    }))
     // Each order rounds separately. Direct accounts pay the supplier and owe the wallet zero.
-    const estimatedRunCents = rates
-      ? quantities.reduce((sum, quantity) => {
-          const price = basis(rates, 'tracking', config.depth, quantity)
-          return (
-            sum +
-            (rates.channel === 'selfhost' ? ceilingCents(price.purchase.totalEur) : price.maximumCents)
-          )
-        }, 0)
-      : 0
+    const costs = rates
+      ? quantities.map(({ units, rechecks }) =>
+          price(rates, 'tracking', config.depth, units, config.protect, rechecks),
+        )
+      : []
+    const estimatedRunCents = costs.reduce(
+      (sum, cost) => sum + (rates?.channel === 'selfhost' ? cost.exposureCents : cost.maximumCents),
+      0,
+    )
+    const lines = sumLines(costs.map((cost) => cost.lines ?? []))
     if (estimatedRunCents > 2147483647) throw new Fault('limit_reached')
     return {
       estimatedRunCents,
       itemCount: keywords.length,
-      cachedCount: keywords.length - quantities.reduce((sum, count) => sum + count, 0),
+      cachedCount: keywords.length - quantities.reduce((sum, { units }) => sum + units, 0),
+      ...(lines.length && { lines }),
       priceValidUntil: rates?.validUntil ?? null,
       rateVersion: rates?.priceVersion ?? null,
     }
@@ -370,8 +405,10 @@ export type RateLookup = (s?: { site: string; org?: string; customer?: string })
 // The ranking orders of one run: every keyword of the scope in orders of at most 100.
 async function trackingPlans(
   tx: Tx,
-  schedule: Pick<automation.DueSchedule, 'workspaceId' | 'organizationId' | 'toolKind' | 'scope'>,
+  schedule: Pick<automation.DueSchedule, 'id' | 'workspaceId' | 'organizationId' | 'toolKind' | 'scope'>,
+  slotAt: number,
   nowMs: number,
+  second: boolean,
   getRates?: RateLookup,
 ) {
   if (schedule.toolKind !== 'tracking' || schedule.scope.kind !== 'tracking') return null
@@ -381,22 +418,73 @@ async function trackingPlans(
   const config = schedule.scope
   const keywords = await automation.loadTrackingKeywordsForSchedule(tx, scope.site, config)
   if (keywords.length === 0) return null
-  return trackingChunks(scope.site, keywords).map((chunk) =>
-    preparePlan(
-      scope,
-      OrderId.parse(randomUUID()),
-      rates,
-      {
-        kind: 'tracking',
-        depth: config.depth,
-        fresh: config.fresh ?? false,
-        targets: chunk.map((k) => ({ id: k.id, version: k.version })),
-      },
-      chunk,
-      new Map(),
-      nowMs,
-    ),
+  const plans = (rechecks: ReadonlySet<Keyword['id']>) =>
+    trackingChunks(scope.site, keywords).map((chunk) =>
+      preparePlan(
+        scope,
+        OrderId.parse(randomUUID()),
+        rates,
+        {
+          kind: 'tracking',
+          depth: config.depth,
+          fresh: config.fresh ?? false,
+          targets: chunk.map((k) => ({ id: k.id, version: k.version })),
+        },
+        chunk,
+        new Map(),
+        nowMs,
+        undefined,
+        { protect: config.protect === true, rechecks },
+      ),
+    )
+  const known = second
+    ? await vulnerable(tx, scope.site, config, keywords, rates)
+    : new Set<Keyword['id']>()
+  const complete = plans(known)
+  if (!known.size) return { orders: complete }
+  // The limits of the schedule may cover the measurement but not a second one. A run
+  // without it is worth more than none. Below that the claim refuses as before.
+  const room = await automation.trackingRoom(tx, schedule.id, slotAt)
+  const cents = complete.reduce(
+    (sum, plan) => sum + (rates.channel === 'selfhost' ? plan.exposureCents : plan.quote.maximumCents),
+    0,
   )
+  const single = () => plans(new Set())
+  return room !== null && cents > room ? { orders: single() } : { orders: complete, single }
+}
+
+type TrackingOrders = Awaited<ReturnType<typeof trackingPlans>>
+
+// The balance, the daily limit or the risk limit covers no second measurement.
+export class SecondNotCovered extends Error {}
+
+// The money may still cover the measurement itself. The refused attempt is undone
+// completely, its run included, then the same slot is claimed exactly once without the
+// second measurement. "Run now" repeats its whole command instead: the database accepts
+// a requester only for a run created directly in the transaction, not in a savepoint.
+async function claimTracking(
+  tx: Tx,
+  queue: Database['queue'],
+  scheduleId: ScheduleId,
+  slotAt: number,
+  plans: TrackingOrders,
+  interactive: boolean,
+) {
+  const single = plans?.single
+  if (single) {
+    const attempt = async (inner: Tx) => {
+      const claim = await automation.claimAndAdmitSlot(inner, queue, scheduleId, slotAt, plans.orders)
+      if (claim?.decision === 'blocked_budget' && claim.reason === 'denied') throw new SecondNotCovered()
+      return claim
+    }
+    if (interactive) return attempt(tx)
+    try {
+      return await tx.transaction(attempt)
+    } catch (error) {
+      if (!(error instanceof SecondNotCovered)) throw error
+    }
+  }
+  return automation.claimAndAdmitSlot(tx, queue, scheduleId, slotAt, single?.() ?? plans?.orders)
 }
 
 type SlotSchedule = Pick<
@@ -415,6 +503,7 @@ export async function runSlot(
   requester: Scope | null,
   getRates?: RateLookup,
   getMarket?: MarketLookup,
+  second = true,
 ) {
   // A planned date whose successor is already due was missed. It stays visible as a gap and
   // the schedule moves to the latest due date. Missed report editions keep their own rule.
@@ -434,11 +523,23 @@ export async function runSlot(
       return { decision: 'missed' as const }
     }
   }
-  const plans =
+  const claim =
     schedule.toolKind === 'links'
-      ? await linkPlans(tx, schedule, nowMs, getMarket)
-      : await trackingPlans(tx, schedule, nowMs, getRates)
-  const claim = await automation.claimAndAdmitSlot(tx, queue, schedule.id, slotAt, plans)
+      ? await automation.claimAndAdmitSlot(
+          tx,
+          queue,
+          schedule.id,
+          slotAt,
+          await linkPlans(tx, schedule, nowMs, getMarket),
+        )
+      : await claimTracking(
+          tx,
+          queue,
+          schedule.id,
+          slotAt,
+          await trackingPlans(tx, schedule, slotAt, nowMs, second, getRates),
+          requester !== null,
+        )
   if (!claim) throw new Fault('not_found')
 
   const lastRes = claimSummary(claim)

@@ -18,6 +18,7 @@ import type {
   RankingGroups,
 } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { Delta } from './rankings-cards.tsx'
 import { Bar } from './rankings-heatmap.tsx'
@@ -78,7 +79,11 @@ export function RankingPages({ r, fit }: { r: Rankings; fit: Fit }) {
       sortLabel: sortLabel(nameTitle),
       display: (g) =>
         g.name === null ? (
-          <span className="sub">{t('rkNoTopic')}</span>
+          by === 'page' || by === 'directory' ? (
+            <CutAddress />
+          ) : (
+            <span className="sub">{t('rkNoTopic')}</span>
+          )
         ) : by === 'page' ? (
           <UrlLink url={g.name} />
         ) : by === 'directory' ? (
@@ -391,7 +396,11 @@ function PageBand({
   const start = Date.parse(band[0]!.from)
   const span = Math.max(1, Date.parse(band.at(-1)!.to) + 86400000 - start)
   const text = (part: (typeof band)[number]) =>
-    (part.url ? urlPath(part.url) : t('rkNotFoundShort')) + ' · ' + day(part.from) + ' – ' + day(part.to)
+    (part.url ? urlPath(part.url) : t(part.cut ? 'rkUrlCut' : 'rkNotFoundShort')) +
+    ' · ' +
+    day(part.from) +
+    ' – ' +
+    day(part.to)
   return (
     <span className="rk-band rk-cband">
       <svg

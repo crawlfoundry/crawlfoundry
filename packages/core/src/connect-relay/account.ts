@@ -2,16 +2,16 @@
 // same interface as a DataForSEO account, so quotes, admission, budgets and
 // receipts of every module stay the same.
 import { z } from 'zod'
+import type { ConnectProduct } from '@crawlfoundry/contracts/connect-installation'
 import { maxParts, type RefusalReason } from '@crawlfoundry/contracts/connect-link'
 import { digest } from '../digest.ts'
-import { ProviderError, Unbought } from '../fault.ts'
+import { ProviderError, Unbought, Unsettled, type PartReason } from '../fault.ts'
 import { usdCostCents } from '../pricing.ts'
 import type { Refusal } from '../providers/dataforseo-client.ts'
 import { unbilledFault } from '../providers/dataforseo-protocol.ts'
 import { apiRoot, products, type ProductKey } from '../providers/dataforseo-products.ts'
 import type { Transport } from '../providers/provider-http.ts'
-import type { Product } from './catalogue.ts'
-import { linkClient, RelayRefused, RelayUnavailable } from './client.ts'
+import { linkClient, partReason, RelayRefused, RelayUnavailable } from './client.ts'
 import { relayEndpoint, relayPost } from './endpoint.ts'
 import { identity } from './signature.ts'
 
@@ -21,7 +21,7 @@ export const isLinkLogin = (login: string) => login.startsWith('connect.')
 // before anything is sent, so a repetition always finds the first result.
 export type Order = {
   operation: string
-  product: Product
+  product: ConnectProduct
   part?: number
   // All parts of the order and the price of all of them together.
   parts?: number
@@ -29,8 +29,9 @@ export type Order = {
   // For a purchase that can be withdrawn after it was confirmed. Asked right before
   // each sending. Without it the confirmed request goes out as long as it is missing.
   allowed?: () => Promise<boolean>
-  // The caller can end this order for free. A request that Crawl Foundry can never
-  // carry out then closes it there instead of waiting for a receipt.
+  // The caller can end this order, and no other part of it is still open. A request
+  // that can never be carried out then closes the order at Crawl Foundry instead of
+  // waiting for a receipt. Closing deletes every answer that was not collected.
   closes?: boolean
 }
 // Travels in the place of the API password and never leaves the process.
@@ -68,6 +69,12 @@ const refusals: Partial<Record<RefusalReason, Refusal>> = {
   busy: 'busy',
   supplier: 'busy',
 }
+const unsettled = (error: unknown): never => {
+  if (error instanceof RelayUnavailable) throw new Unsettled('unreachable')
+  if (error instanceof RelayRefused)
+    throw new Unsettled(partReason({ state: 'refused', reason: error.reason }))
+  throw error
+}
 // A failed attempt cost nothing. The next one takes a new number.
 const attempts = 4
 
@@ -88,7 +95,10 @@ export function relayAccount(
     // costs, goes out now.
     const buy = (o: Order): Transport => {
       const { allowed } = o
-      if (allowed) return rebuy(o, allowed)
+      if (allowed) {
+        const send = rebuy(o, allowed)
+        return (request) => send(request).catch(unsettled)
+      }
       return async (request) => {
         for (const n of numbers(o)) {
           const known = await relay.part({ action: 'fetch', operation: o.operation, part: n })
@@ -129,22 +139,23 @@ export function relayAccount(
       (o: Order, allowed: () => Promise<boolean>): Transport =>
       async (request) => {
         const missing: number[] = []
-        let charged = false
-        let unclear = false
+        const found = new Set<PartReason>()
         for (const n of numbers(o)) {
           const known = await relay.part({ action: 'fetch', operation: o.operation, part: n })
           if (known.state === 'pending') return relay.transport(o.operation, n)(request)
           if (known.state === 'answered') {
             if (!unbilledFault(known.answer)) return known.answer
-          } else if (known.state === 'failed') charged ||= !known.free
-          else if (known.state === 'refused' && known.reason === 'unknown') missing.push(n)
-          else unclear = true
+            found.add('failed')
+          } else if (known.state === 'refused' && known.reason === 'unknown') missing.push(n)
+          else found.add(partReason(known))
         }
-        if (unclear) throw new ProviderError('unavailable')
+        const unclear = (['lost', 'busy', 'closed'] as const).find((reason) => found.has(reason))
+        if (unclear) throw new Unsettled(unclear)
         const [next] = missing
-        if (next !== undefined && !charged && (await allowed()))
+        if (next !== undefined && !found.has('charged') && (await allowed()))
           return relay.transport(o.operation, next, undefined, allowed)(request)
-        throw (await unbought(o, missing)) ? new Unbought() : new ProviderError('unavailable')
+        if (o.closes && (await unbought(o, missing))) throw new Unbought()
+        throw new Unsettled(found.has('charged') ? 'charged' : next === undefined ? 'failed' : 'unknown')
       }
     // Closes the order at Crawl Foundry, which then refuses every further request of it.
     // A number that is still unknown afterwards was never bought. Earlier parts of the

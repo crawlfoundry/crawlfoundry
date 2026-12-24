@@ -110,6 +110,50 @@ await test('a ranking document separates gains, losses and first measurements', 
   assert.deepEqual([open.figures.length, open.statements, open.lead], [1, [], null])
 })
 
+await test('a ranking document counts open losses apart and names the checked depth of confirmed ones', () => {
+  const area = rankingArea({ t, locale: 'de', domain })
+  const doubt = { state: 'open' as const, observedAt: now, depth: 10 }
+  const rows = [
+    ranking('offener verlust', 'up', 9, 2, { doubt }),
+    ranking('zu kurze liste', 'up', 9, 4, { doubt: { ...doubt, state: 'shallow' } }),
+    ranking('gefallen', 'down', 3, 9, { depth: 10 }),
+    ranking('verloren', 'down', 4, null, { depth: 10 }),
+    // Confirmed by a list that ended before the old position.
+    ranking('tief verloren', 'lost', 45, null, { depth: 27 }),
+  ]
+  const content = area.content(rows, 100)
+  assert.deepEqual(groups(content), [
+    ['Gestiegen', 1],
+    ['Gefallen', 3],
+    ['Verlust unbestätigt', 1],
+  ])
+  assert.deepEqual(titles(content), [
+    'Ein Keyword ist gestiegen',
+    '3 Keywords sind gefallen',
+    'Ein Verlust ist noch unbestätigt',
+  ])
+  assert.equal(
+    content.statements[1]?.text,
+    '„verloren“ stand auf Position 4 und steht nicht mehr in den ersten 10.',
+  )
+  // From 4 past 10 are at least seven places, from 45 past 45 at least one.
+  assert.deepEqual(
+    content.lead?.rows.map((row) => [row.cells.phrase, row.cells.change]),
+    [
+      ['verloren', 'verloren'],
+      ['gefallen', -6],
+      ['tief verloren', 'verloren'],
+    ],
+  )
+  const held = content.list.rows.find((row) => row.cells.phrase === 'offener verlust')
+  assert.deepEqual([held?.cells.position, held?.cells.change], [2, null])
+  const bars = content.charts.flatMap((chart) =>
+    chart.kind === 'bars' ? chart.items.map((item) => item.label) : [],
+  )
+  assert.ok(!bars.includes('offener verlust') && !bars.includes('verloren'))
+  assert.ok(bars.includes('zu kurze liste') && bars.includes('gefallen'))
+})
+
 await test('a ranking file keeps the columns of the former CSV file first', () => {
   const area = rankingArea({ t, locale: 'de', domain })
   const rows = [ranking('=summe', 'up', 9, 4)]

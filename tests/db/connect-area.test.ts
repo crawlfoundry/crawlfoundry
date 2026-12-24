@@ -63,7 +63,7 @@ function areaSupplier() {
     }))
     const result = {
       type: 'organic',
-      keyword: 'garden',
+      keyword: row.keyword,
       language_code: 'de',
       pages_count: 1,
       items,
@@ -210,7 +210,7 @@ await test('a local check through Connect whose request may not have arrived', a
     t.own.admin.query('UPDATE app.organization SET disabled_modules=$2 WHERE id=$1', [t.team, disabled])
   const cases = [
     ['a pause', (id: string) => t.pause(id), 'paused', () => Promise.resolve()],
-    ['lost access', () => modules(['keywords']), 'active', () => modules([])],
+    ['lost access', () => modules(['keywords']), 'blocked', () => modules([])],
     ['the next day', () => t.setClock(tomorrow + 86400000 + 300000), 'active', () => t.setClock(noon)],
   ] as const
   for (const [name, stop, plan, undo] of cases)
@@ -223,7 +223,7 @@ await test('a local check through Connect whose request may not have arrived', a
       await t.tick().finally(undo)
       assert.equal(t.supplier.posts, posts, 'nothing is bought anymore')
       const { state, cost, documents, usd } = await t.run(schedule)
-      assert.deepEqual([state, cost, documents, usd], ['failed', 0, 0, '0'])
+      assert.deepEqual([state, cost, documents, usd], ['failed', 0, 1, '0'])
       const sale = await t.sale(id)
       assert.deepEqual([sale.state, sale.charged], ['failed', 0])
       assert.deepEqual(await t.wallet(), wallet, 'the reserved money is free again')
@@ -313,7 +313,7 @@ await test('a local check through Connect whose request may not have arrived', a
 
   await suite.test('only a free failure is sent again', async () => {
     const posts = t.supplier.posts
-    const charged = await t.interrupted(pair)
+    const charged = await t.interrupted(single)
     await t.part(charged.id, 'failed', '0.0006')
     await t.tick()
     assert.equal(t.supplier.posts, posts, 'the supplier charged Crawl Foundry for it')
@@ -329,24 +329,44 @@ await test('a local check through Connect whose request may not have arrived', a
 
   await suite.test('what earlier batches delivered stays and is charged', async () => {
     const posts = t.supplier.posts
-    // The first pass buys and reads the first device, the next one loses the second.
+    // The first pass buys the first device, the next one loses the second.
     const { schedule, id } = await t.interrupted(pair, 1)
     assert.equal(t.supplier.posts, posts + 1)
     const { balance } = await t.wallet()
     await t.pause(schedule)
+    // The order stays open until the first device is stored.
+    await t.tick()
+    assert.deepEqual([(await t.run(schedule)).state, (await t.sale(id)).state], ['running', 'sent'])
     await t.tick()
     assert.equal(t.supplier.posts, posts + 1)
     const done = await t.run(schedule)
-    assert.deepEqual([done.state, done.documents, done.usd], ['partial', 1, '0.0054'])
+    assert.deepEqual([done.state, done.documents, done.usd], ['partial', 2, '0.0054'])
     const sale = await t.sale(id)
     assert.equal(sale.state, 'completed')
     assert.equal(sale.charged, done.cost, 'both books show the same amount')
     assert.equal((await t.wallet()).balance, balance - sale.charged!)
   })
 
+  await suite.test('five batches go out one by one before the first is read', async () => {
+    const posts = t.supplier.posts
+    const keywords = ['one', 'two', 'three', 'four', 'five']
+    const schedule = await t.start(AreaGridConfig.parse({ ...single, keywords }))
+    for (let sent = 1; sent <= 5; sent++) {
+      await t.tick()
+      const open = await t.run(schedule)
+      assert.deepEqual([t.supplier.posts - posts, open.documents], [sent, 0])
+      assert.equal((await t.sale(open.id)).state, 'sent')
+    }
+    await t.tick(5)
+    const done = await t.run(schedule)
+    assert.deepEqual([done.state, done.documents, done.usd], ['ready', 5, '0.027'])
+    assert.equal(t.supplier.posts, posts + 5)
+  })
+
+  // Last, because its run stays open and would take the passes of a later case.
   await suite.test('a lost request is never sent again', async () => {
     const posts = t.supplier.posts
-    const { schedule, id } = await t.interrupted(pair)
+    const { schedule, id } = await t.interrupted(single)
     await t.part(id, 'lost', null)
     await t.tick()
     await t.pause(schedule)

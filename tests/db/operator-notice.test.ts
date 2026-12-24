@@ -9,6 +9,7 @@ import { Client } from 'pg'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
+import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { operatorReasons } from '@crawlfoundry/contracts/reasons'
 import { noticeOperator } from '@crawlfoundry/core/worker'
 import { setup, type TestSystem } from '../setup.ts'
@@ -18,6 +19,7 @@ const checks = [
   { table: 'jobs.market_order', name: 'market_failure', values: MarketFailure.options },
   { table: 'jobs.keyword_order', name: 'keyword_failure', values: KeywordFailure.options },
   { table: 'app.mail_outbox', name: 'mail_outbox_bound', values: MailFailure.options },
+  { table: 'data.market_place_load', name: 'market_place_failure', values: PlaceFailure.options },
 ]
 
 async function failedOrder(t: TestSystem, failure: string | null, state = 'failed') {
@@ -58,7 +60,7 @@ await test('every SQL check list of a failure reason equals its enum', async () 
        WHERE conrelid=$1::regclass AND conname=$2`,
       [check.table, check.name],
     )
-    const list = /failure = ANY \(ARRAY\[([^\]]+)\]\)/.exec(rows[0]?.def ?? '')?.[1] ?? ''
+    const list = /(?:failure|reason) = ANY \(ARRAY\[([^\]]+)\]\)/.exec(rows[0]?.def ?? '')?.[1] ?? ''
     const values = [...list.matchAll(/'([a-z_]+)'::text/g)].map((m) => m[1]).sort()
     assert.deepEqual(values, [...check.values].sort(), check.table)
   }

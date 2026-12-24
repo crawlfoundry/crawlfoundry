@@ -9,7 +9,7 @@ import type {
 } from '@crawlfoundry/contracts/rankings'
 import { usePage, type Search } from './context.ts'
 import { rangeName } from './period-range.ts'
-import { CompetitorCard, Delta, MoversCard, dayLabel, weightedBy } from './rankings-cards.tsx'
+import { CompetitorCard, Delta, MoversCard, RowChange, dayLabel, weightedBy } from './rankings-cards.tsx'
 import {
   useCompetitorTimeline,
   useMovers,
@@ -18,6 +18,7 @@ import {
   type Rankings,
 } from './rankings-data.ts'
 import { useGroups, useScatter } from './rankings-depth.ts'
+import { DoubtNote } from './rank-doubt.tsx'
 import { Bar, Scatter } from './rankings-heatmap.tsx'
 import type { Label } from './messages.ts'
 
@@ -603,13 +604,16 @@ function TopKeywords({
         row.position === null ? (
           <span className="rk-nil">–</span>
         ) : (
-          <b className="rk-num">{row.position}</b>
+          <span>
+            <b className="rk-num">{row.position}</b>
+            <DoubtNote doubt={row.doubt} />
+          </span>
         ),
     },
     {
       id: 'change',
       title: t('rkChange'),
-      display: (row) => <Delta value={row.change} />,
+      display: (row) => <RowChange row={row} />,
     },
     {
       id: 'volume',

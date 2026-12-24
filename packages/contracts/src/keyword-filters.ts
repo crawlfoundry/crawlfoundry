@@ -14,6 +14,9 @@ export const label = (n: number) =>
 export const Phrase = label(180)
   .transform((v) => v.replace(/\s+/gu, ' '))
   .refine((v) => normalize(v).length <= 512)
+// For new input only: one code point per umlaut, as search engines expect. Stored
+// text is never changed, the tags of open orders are made of it. NFKC would change "m²".
+export const NewPhrase = Phrase.overwrite((v) => v.normalize('NFC'))
 export const normalize = (text: string) =>
   text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
 export const Description = label(64)
@@ -121,7 +124,7 @@ export const Origin = z.enum([
 export type Origin = z.infer<typeof Origin>
 export const ImportOrigin = Origin.exclude(['ideas'])
 export type ImportOrigin = z.infer<typeof ImportOrigin>
-export const KeywordInput = z.strictObject({ phrase: Phrase, topic: Description.nullable() })
+export const KeywordInput = z.strictObject({ phrase: NewPhrase, topic: Description.nullable() })
 export const Criterion = z.enum([
   'phrase',
   'volume',

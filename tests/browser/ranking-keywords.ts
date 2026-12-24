@@ -201,7 +201,7 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   await shot(page, 'measure-dark', false)
   await theme(page, false)
   await noOverflow(page, 'measure dialog')
-  await dialog.getByRole('button', { name: 'Für 3,00 € messen' }).click()
+  await dialog.getByRole('button', { name: 'Für höchstens 3,00 € messen' }).click()
   await main.getByText(/Messung gestartet · 100 Keywords · höchstens 3,00\s€/).waitFor()
   assert.equal(terms.fake.confirmed.length, 1)
   assert.ok(terms.fake.confirmed[0]!.key)
@@ -263,8 +263,12 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   await dialog.getByRole('alert').getByRole('button', { name: 'Erneut versuchen' }).click()
   await dialog.getByRole('alert').waitFor({ state: 'detached' })
   // Without input no amount, only the depth.
-  await dialog.getByRole('button', { name: 'Top 10', exact: true }).waitFor()
-  await dialog.getByRole('button', { name: 'Top 100', exact: true }).waitFor()
+  const depth = dialog.getByRole('combobox', { name: 'Suchtiefe' })
+  const depths = () => depth.locator('option').allInnerTexts()
+  assert.deepEqual(
+    await depths(),
+    Array.from({ length: 10 }, (_, i) => 'Top ' + String(10 * (i + 1))),
+  )
   await dialog
     .getByRole('textbox', { name: /Keywords, eines je Zeile/ })
     .fill('rosen düngen\nrosen schneiden, rosen')
@@ -273,20 +277,11 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   await dialog.getByRole('textbox', { name: /^Liste/ }).fill('Neu')
   await dialog.getByText('6 Messungen je Lauf', { exact: false }).waitFor()
   // Top 10 is the default: 6 measurements at 1 cent, Top 100 at 3 cents each.
-  await dialog.getByRole('button', { name: /^Top 10\s*0,06\s€$/ }).waitFor()
-  await dialog.getByRole('button', { name: /^Top 100\s*0,18\s€$/ }).waitFor()
-  // Both depths stand side by side as one even segment.
-  const depthBoxes = await dialog
-    .getByRole('group', { name: 'Suchtiefe' })
-    .getByRole('button')
-    .evaluateAll((buttons) =>
-      buttons.map((b) => {
-        const box = b.getBoundingClientRect()
-        return [Math.round(box.top), Math.round(box.width)]
-      }),
-    )
-  assert.equal(depthBoxes.length, 2)
-  assert.deepEqual(depthBoxes[0], depthBoxes[1], 'depth choices on one row with one width')
+  await depth.locator('option', { hasText: /^Top 10 · 0,06\s€$/ }).waitFor({ state: 'attached' })
+  assert.equal(await depth.inputValue(), '10')
+  const priced = await depths()
+  assert.equal(priced.length, 10)
+  assert.match(priced[9] ?? '', /^Top 100 · 0,18\s€$/)
   await dialog
     .getByRole('button', { name: '3 neue Keywords für 0,06 € beobachten und messen' })
     .waitFor()
@@ -326,7 +321,7 @@ export async function checkRankingKeywords(session: Awaited<ReturnType<typeof op
   assert.equal(await members.getByRole('checkbox').count(), 5)
   await dialog.getByText('7 Keywords · 2 bereits getrackt · 5 neu').waitFor()
   await dialog.getByText('5 Keywords beobachten').waitFor()
-  await dialog.getByRole('button', { name: /^Top 10\s*0,05\s€$/ }).waitFor()
+  await depth.locator('option', { hasText: /^Top 10 · 0,05\s€$/ }).waitFor({ state: 'attached' })
   await members.nth(2).getByRole('checkbox').uncheck()
   await dialog.getByText('4 Keywords beobachten').waitFor()
   await dialog.getByText('7 Keywords · 2 bereits getrackt · 4 neu').waitFor()

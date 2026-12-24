@@ -178,7 +178,7 @@ export async function groups(
           count(DISTINCT r.id) AS shared
         FROM sel r JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day
           AND h.profile=r.profile
-        WHERE r.pos IS NOT NULL AND r.own_urls>1 AND h.organic IS NOT NULL AND ${ownSql(s, sql`h.host`)}
+        WHERE r.pos IS NOT NULL AND r.own_urls>1 AND h.organic IS NOT NULL AND NOT h.cut AND ${ownSql(s, sql`h.host`)}
           AND data.rank_page(h.url)<>data.rank_page(r.rurl)
         GROUP BY 1,2)`
       : sql``
@@ -227,13 +227,14 @@ export async function cannibalization(
         WHERE x.url_to IS NOT NULL AND x.url_since>=${w.from} AND x.keyword_id IN (SELECT id FROM measured)),
       own AS MATERIALIZED (SELECT r.id,h.url,h.organic FROM measured r JOIN data.rank_hit h
         ON h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day AND h.profile=r.profile
-        WHERE r.own_urls>1 AND h.organic IS NOT NULL AND ${ownSql(s, sql`h.host`)}),
+        WHERE r.own_urls>1 AND h.organic IS NOT NULL AND NOT h.cut AND ${ownSql(s, sql`h.host`)}),
       hit AS MATERIALIZED (SELECT r.id,r.phrase,r.normalized,r.pos,r.own_urls,
         (SELECT count(*) FROM sw WHERE sw.keyword_id=r.id) AS switches FROM measured r
         WHERE r.own_urls>1 OR r.id IN (SELECT keyword_id FROM sw)),
       pg AS MATERIALIZED (SELECT h.*,row_number() OVER (ORDER BY h.switches DESC,h.own_urls DESC,h.normalized,h.id) AS ord
         FROM hit h ORDER BY ord ${paged(q.page, q.pageSize)}),
-      best AS (SELECT DISTINCT ON (p.keyword_id,p.day) p.keyword_id,p.day,p.url FROM data.rank_point p
+      best AS (SELECT DISTINCT ON (p.keyword_id,p.day) p.keyword_id,p.day,p.url,
+          p.url IS NULL AND p."position" IS NOT NULL AS cut FROM data.rank_point p
         WHERE p.workspace_id=${s.site} AND p.day BETWEEN ${w.from} AND ${w.to}
           AND p.keyword_id IN (SELECT id FROM pg)
         ORDER BY p.keyword_id,p.day,p.observed_at DESC,p.profile DESC)
@@ -247,7 +248,7 @@ export async function cannibalization(
           'switches',(SELECT coalesce(jsonb_agg(jsonb_build_object('day',v.day,'from',v.from_url,'to',v.to_url)
             ORDER BY v.day DESC),'[]') FROM (SELECT * FROM sw WHERE sw.keyword_id=x.id ORDER BY day DESC LIMIT 20) v))
         ORDER BY x.ord),'[]') FROM pg x) AS items,
-      (SELECT coalesce(jsonb_agg(jsonb_build_array(b.keyword_id,b.day,b.url) ORDER BY b.keyword_id,b.day),'[]')
+      (SELECT coalesce(jsonb_agg(jsonb_build_array(b.keyword_id,b.day,b.url,b.cut) ORDER BY b.keyword_id,b.day),'[]')
         FROM best b) AS band`)
   return z
     .object({
@@ -265,7 +266,8 @@ export async function cannibalization(
         }),
       ),
       // The measurement of each day of the period for the keywords of the page.
-      band: z.array(z.tuple([z.uuid(), n, z.string().nullable()])),
+      // cut: a position whose address is not published.
+      band: z.array(z.tuple([z.uuid(), n, z.string().nullable(), z.boolean()])),
     })
     .parse(result.rows[0])
 }
@@ -579,6 +581,7 @@ export async function orderKeywords(tx: Tx, s: Scope, order: string) {
           position: int.nullable(),
           depth: int.nullable(),
           measuredAt: int.nullable(),
+          unconfirmed: z.literal(true).optional(),
         }),
       ),
     })

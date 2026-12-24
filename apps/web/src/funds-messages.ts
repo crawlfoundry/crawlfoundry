@@ -20,6 +20,17 @@ export const fundsMessages = {
   fundsOpen: ['für laufende Aufträge vorgemerkt', 'set aside for running jobs'],
   fundsSuppliers: ['Anbieter', 'Providers'],
   fundsSupplierCost: ['Kosten bei Anbietern', 'Costs at providers'],
+  fundsPartOpen: ['{amount} belegt, bis zu {open} offen', '{amount} confirmed, up to {open} open'],
+  fundsOpenPart: ['Offen', 'Open'],
+  fundsOpenOwn: [
+    'Für diesen Teil fehlt der Beleg deines Anbieters.',
+    'The receipt from your provider is missing for this part.',
+  ],
+  fundsOpenLinked: [
+    'Für diesen Teil fehlt der Beleg von Crawl Foundry.',
+    'The receipt from Crawl Foundry is missing for this part.',
+  ],
+  fundsOpenCost: ['Ohne Beleg, höchstens', 'Without a receipt, at most'],
   fundsUndelivered: ['davon ohne vollständiges Ergebnis', 'of which without a full result'],
   fundsJobsDone: [
     '{jobs, plural, one {Auftrag} other {Aufträge}}, {done, number} abgeschlossen',

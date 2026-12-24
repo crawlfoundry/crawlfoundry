@@ -221,6 +221,8 @@ export function jobRows(
       ...(wallet ? [t('fundsFromBalance') + ' (EUR)'] : []),
       ...(supplier ? [t('fundsSupplierCost') + ' (USD)'] : []),
       t('fundsReference'),
+      // A new column goes last. Someone may already read this file by position.
+      ...(supplier ? [t('fundsOpenCost') + ' (USD)'] : []),
     ],
     ...jobs.map((job) => [
       job.date,
@@ -235,6 +237,7 @@ export function jobRows(
       ...(wallet ? [job.cents === null ? null : (job.cents / 100).toFixed(2)] : []),
       ...(supplier ? [job.usd] : []),
       job.operationId,
+      ...(supplier ? [job.openUsd] : []),
     ]),
   ]
 }

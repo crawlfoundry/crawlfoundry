@@ -152,7 +152,8 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
     depth: 10,
     fresh: true,
   })
-  assert.equal(r.externalUsd, '0.0006')
+  // One page for the measurement and one for the protection.
+  assert.equal(r.externalUsd, '0.0012')
   assert.equal(r.availability?.availableCents, 7)
   await service.admit(owner, a, randomUUID(), confirmation(r))
   await run(r)
@@ -189,7 +190,7 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
     fresh: false,
     targets: [{ ...term, version: 1 }],
   })
-  assert.equal(next.externalUsd, '0.0006')
+  assert.equal(next.externalUsd, '0.0012')
   // An altered tariff must not be used, even after consent at the original rate.
   tariff = priceReply().replace('0.0006', '0.0007')
   await service.admit(owner, a, randomUUID(), confirmation(next))
@@ -211,11 +212,11 @@ await test('direct keyword prices bind a customer and grant, one Labs purchase a
   } as const
   const previous = keywordOrderService(site.db, { ...source.rates, serp100: '0.00465' })
   const prior = await previous.quote(owner, a, deepInput)
-  assert.equal(prior.externalUsd, '0.00465')
+  assert.equal(prior.externalUsd, '0.00525')
   await assert.rejects(service.admit(owner, a, randomUUID(), confirmation(prior)), { code: 'conflict' })
   const deep = await service.quote(owner, a, deepInput)
   assert.equal(deep.maximumCents, 0)
-  assert.equal(deep.externalUsd, '0.006')
+  assert.equal(deep.externalUsd, '0.0066')
   // The balance pays nothing, the operator's provider cost stays visible before buying.
   const measure = await rankingService(site.db, source.rates).measureQuotes(owner, a, {
     selection: { ids: deep.items.map((item) => item.id) },

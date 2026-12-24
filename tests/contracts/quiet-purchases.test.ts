@@ -140,7 +140,7 @@ await test('a change from another session wins before a direct start and leaves 
   // the lower bound for each part of the selection.
   const tracking = await t.offer(await t.add(['Hecken']), { kind: 'tracking', depth: 10, fresh: true })
   assert.equal(tracking.maximumCents, 0)
-  assert.equal(tracking.externalUsd, rates.serp10)
+  assert.equal(tracking.externalUsd, '0.0119')
   const key = randomUUID()
   const place = (total: number | string) =>
     call('keywords/orders', confirmation(tracking), a, { 'Idempotency-Key': key, ...quiet(total) })

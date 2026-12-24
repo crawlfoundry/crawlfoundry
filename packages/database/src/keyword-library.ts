@@ -37,6 +37,7 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import { doubted, doubts } from './keyword-doubt.ts'
 import { stages } from './keyword-catalog.ts'
 
 export async function rankingExportAllowed(tx: Tx, s: Scope, ids: string[]) {
@@ -164,6 +165,7 @@ export function recentCtes(
   // The dashboard needs scalar positions and comparisons. Keep the two matching
   // rows together and defer JSON until the page is known. Leaving cf_positions
   // inline lets PostgreSQL drop the join when the view doesn't use positions.
+  // A keyword whose loss is not decided keeps its place but has no change.
   const order = sql`series.observed_at DESC,(series.source='provider') DESC`
   return [
     sql`cf_metrics AS MATERIALIZED (
@@ -171,7 +173,9 @@ export function recentCtes(
     sql`cf_positions AS (
  SELECT DISTINCT ON (keyword_id) keyword_id,point AS latest,extras,lead(point) OVER observations AS prior,
    lead(extras) OVER observations AS prior_extras,lead(position) OVER observations AS previous_position,
-   series.source=lead(series.source) OVER observations AND series.depth=lead(series.depth) OVER observations AS comparable
+   series.source=lead(series.source) OVER observations AND series.depth=lead(series.depth) OVER observations
+     AND series.keyword_id NOT IN (SELECT d.keyword_id FROM data.rank_doubt d
+       WHERE d.workspace_id=${s.site} AND d.state IN ('checking','open')) AS comparable
  FROM (${observations}) series
  CROSS JOIN LATERAL (SELECT observed_at AS "observedAt",series.source,position AS organic,series.absolute,
    landing AS url,series.depth) point
@@ -220,7 +224,7 @@ export function recent(
  LEFT JOIN LATERAL (
     SELECT (hit->>'organic')::int AS position,(hit->>'absolute')::int AS absolute,hit->>'url' AS landing
     FROM jsonb_array_elements(measurements.value->'results') hit
-    WHERE hit->>'organic' IS NOT NULL AND hit->>'url'=ANY(${sql.param(addresses)}::text[])
+    WHERE hit->>'organic' IS NOT NULL AND hit->'cut' IS NULL AND hit->>'url'=ANY(${sql.param(addresses)}::text[])
     ORDER BY position LIMIT 1
  ) page ON true`
     : daily
@@ -451,6 +455,9 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
    count(p.latest)::int AS "withSerp",
    ${dates}
    count(*) FILTER(WHERE ${focuses.top10})::int AS "topTen",
+   count(*) FILTER(WHERE ${latestOrganic} IS NOT NULL AND EXISTS(SELECT FROM data.rank_doubt d
+     WHERE d.workspace_id=${s.site} AND d.keyword_id=p.id AND d.state IN ('checking','open')
+       AND d.observed_at>(p.latest)."observedAt"))::int AS unconfirmed,
    jsonb_build_object(
      'volume',sum(p.cf_volume),'volumeCount',count(p.cf_volume),
      'difficulty',round(avg(p.cf_difficulty),1),'difficultyCount',count(p.cf_difficulty),
@@ -504,7 +511,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       ARRAY(SELECT jsonb_build_object('url',hit->'url','organic',hit->'organic')
         FROM jsonb_array_elements((SELECT value->'results' ${readings}
           AND observed_at=(p.latest)."observedAt" AND source=(p.latest).source)) hit
-        WHERE hit->>'organic' IS NOT NULL ORDER BY (hit->>'organic')::int) AS "organicResults"`
+        WHERE hit->>'organic' IS NOT NULL AND hit->'cut' IS NULL ORDER BY (hit->>'organic')::int) AS "organicResults"`
     : sql``
   // With zero or one position, the joined row is already the complete history.
   const latest = sql`to_jsonb(p.latest)||p.extras`
@@ -555,6 +562,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       withSerp: z.int(),
       positionPeriod: Library.shape.positionPeriod.nullable(),
       topTen: z.int(),
+      unconfirmed: z.int(),
       summary: Library.shape.summary.unwrap(),
       lists: z.array(ListName),
       topics: z.array(Description),
@@ -563,6 +571,11 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       intents: Library.shape.intents.unwrap(),
     })
     .parse(result.meta)
+  const held = await doubts(
+    tx,
+    s,
+    result.items.map((row) => String(row.id)),
+  )
   // Twelve newest months that keywords of the selection report.
   const demand = z
     .array(z.strictObject({ month: z.string(), volume: z.coerce.number(), counted: z.int() }))
@@ -578,7 +591,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     items: result.items.map((row) => {
       const rest: Record<string, unknown> = { ...row }
       delete rest.cf_rank
-      return parseRow(rest)
+      return doubted(parseRow(rest), held)
     }),
     costCents: 0 as const,
   }
@@ -607,7 +620,7 @@ export async function detail(tx: Tx, s: Scope, id: KeywordId) {
     sql`SELECT ${projection} FROM data.keyword k ${recent(s, { id })} WHERE k.workspace_id=${s.site} AND k.id=${id}`,
   )
   if (!result.rows.length) return undefined
-  const entry = parseRow(result.rows[0])
+  const entry = doubted(parseRow(result.rows[0]), await doubts(tx, s, [id]))
   const positions = await tx.execute(
     sql`SELECT obs FROM (${positionSeries(s, id, undefined, undefined, historyLimit + 1)}) combined ORDER BY ${newest} LIMIT ${historyLimit + 1}`,
   )
@@ -953,7 +966,7 @@ export async function serpMoves(tx: Tx, s: Scope, id: KeywordId) {
   const urls = prior
     ? await tx.execute(sql`SELECT url,min(organic)::int AS previous FROM data.rank_hit
         WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day=${prior.day}
-          AND organic IS NOT NULL GROUP BY url LIMIT 100`)
+          AND organic IS NOT NULL AND NOT cut GROUP BY url LIMIT 100`)
     : { rows: [] }
   const hosts = await tx.execute(sql`WITH page AS (
       SELECT DISTINCT host FROM data.rank_hit

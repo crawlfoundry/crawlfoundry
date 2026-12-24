@@ -45,6 +45,8 @@ export function RowChange({ row }: { row: RankingRow }) {
         {t(row.measurement === 'measuring' ? 'rkMeasuring' : 'rkNeverMeasured')}
       </span>
     )
+  // The newest measurement is held back, so nobody knows the change yet.
+  if (row.doubt && row.doubt.state !== 'shallow') return <span className="rk-nil">–</span>
   // new: a first measurement or a return with a position. first: measured without one.
   if (row.status === 'new') return <span className="rk-state blue">{t('rkNew')}</span>
   if (row.status === 'first')

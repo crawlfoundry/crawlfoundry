@@ -2,11 +2,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Site } from '@crawlfoundry/contracts/access'
+import { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { MeasurePrice, MeasureQuotes } from '@crawlfoundry/contracts/rankings'
 import {
   matchesOperator,
   matchesPrice,
+  offerLines,
   priceKey,
   remainingQuotes,
 } from '../../apps/web/src/rankings-price.ts'
@@ -101,4 +103,23 @@ await test('ranking batches compare exact USD totals and sum the individual EUR 
     maximumCents: 0,
     operatorCost: { usd: '0.002', cents: 1 },
   })
+})
+
+await test('the items of several quotes add up their finished amounts', () => {
+  const [quote] = offer.quotes
+  assert.ok(quote)
+  const priced = { ...quote, breakdown: { request: '0', lookup: '0.002' } }
+  assert.deepEqual(offerLines([priced, priced]), [
+    { id: 'measurement', quantity: 2, unit: '0.002', cents: 2, usd: '0.004' },
+  ])
+  const cloud = KeywordQuote.parse({
+    ...priced,
+    channel: 'cloud',
+    externalUsd: null,
+    maximumCents: 3,
+    availability: undefined,
+  })
+  assert.deepEqual(offerLines([cloud, cloud]), [
+    { id: 'measurement', quantity: 2, unit: '0.002', cents: 6, usd: null },
+  ])
 })

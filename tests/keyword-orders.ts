@@ -23,8 +23,9 @@ export const exampleRates = (options: Partial<RateCard> = {}): RateCard => ({
   eurPerUsd: '1',
   metricsBase: '0.01',
   metricsEach: '0.005',
-  serp10: '0.0119',
-  serp100: '0.1',
+  // With the protection of one page a Top 10 check costs 0.0119 and a Top 100 check 0.1.
+  serp10: '0.00595',
+  serp100: '0.09405',
   ...options,
 })
 export const confirmation = ({ id, priceVersion, maximumCents, externalUsd }: Quote) => ({
@@ -87,7 +88,14 @@ export async function orderFixture(rates = exampleRates(), existingSite?: Local)
           await user.call('automation/schedules', {
             toolKind: 'tracking',
             name: 'Rankings',
-            scope: { kind: 'tracking', depth, filter: 'selected', keywordIds, fresh: true },
+            scope: {
+              kind: 'tracking',
+              depth,
+              filter: 'selected',
+              keywordIds,
+              fresh: true,
+              protect: true,
+            },
             rhythm: {
               frequency: 'weekly',
               weekdays: [1],

@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Route } from 'playwright'
-import type { KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import { rankDepths, type KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import type { z } from 'zod'
 import {
@@ -653,25 +653,34 @@ export function rankings(
       const keywords =
         body.count ??
         (selection?.ids ?? select({ ...selection?.query, period }).map((r) => r.id as string)).length
-      const each = body.depth === 10 ? 1 : cents
+      const depth = body.depth ?? 100
+      const each = (size: number) => (size === 10 ? 1 : cents)
+      const direct = (size: number) =>
+        Math.ceil(keywords * usdEach * (size === 10 ? 0.1 : 1) * eurPerUsd * 100 - 1e-6)
       const own = operator()
       return json(
         MeasurePrice.parse({
           workspaceId,
           keywords,
           orders: Math.ceil(keywords / 100),
-          depth: body.depth ?? 100,
+          depth,
           channel: own ? 'selfhost' : 'cloud',
           simulated: false,
-          maximumCents: own ? 0 : keywords * each,
+          maximumCents: own ? 0 : keywords * each(depth),
           operatorCost: own
             ? {
-                usd: (keywords * usdEach * (body.depth === 10 ? 0.1 : 1)).toFixed(4),
-                cents: Math.ceil(
-                  keywords * usdEach * (body.depth === 10 ? 0.1 : 1) * eurPerUsd * 100 - 1e-6,
-                ),
+                usd: (keywords * usdEach * (depth === 10 ? 0.1 : 1)).toFixed(4),
+                cents: direct(depth),
               }
             : null,
+          rechecks: 0,
+          ...(body.count && {
+            steps: rankDepths.map((size) => ({
+              depth: size,
+              maximumCents: own ? 0 : keywords * each(size),
+              operatorCents: own ? direct(size) : null,
+            })),
+          }),
           validUntil: Date.now() + 600000,
         }),
       )

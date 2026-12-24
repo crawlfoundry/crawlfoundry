@@ -11,7 +11,8 @@ import {
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type { ConnectProof } from '@crawlfoundry/contracts/connect'
-import type { Database } from './connection.ts'
+import { sqlState, type Database, type Tx } from './connection.ts'
+import { enqueue } from './keyword-orders.ts'
 
 const Subject = z.strictObject({ id: KeywordId, tag: z.string().regex(/^[a-f0-9]{64}$/) })
 export type Subject = z.infer<typeof Subject>
@@ -69,6 +70,44 @@ export function canPoll(db: Database, job: KeywordDelivery, generation: number) 
   })
 }
 const asJson = (v: unknown) => (v === null ? null : JSON.stringify(v))
+
+// A sudden loss is measured once more (rank_doubt.sql). plan turns the keywords in
+// question into the second order, inside the amount confirmed with the first.
+export type Recheck = {
+  plan: (targets: Keyword[]) => OrderPlan | null
+  failed: (error: unknown) => void
+}
+// Search results of one minute repeat the same shortened list.
+const recheckDelaySeconds = 30
+
+// Everything about the second order lives in a savepoint. Whatever goes wrong, the
+// first order stays settled and its losses wait for the next regular measurement.
+async function spawnRecheck(
+  db: Database,
+  tx: Tx,
+  job: KeywordDelivery,
+  generation: number,
+  { plan, failed }: Recheck,
+) {
+  try {
+    await tx.transaction(async (point) => {
+      const r = await point.execute(
+        sql`SELECT jobs.recheck_targets(${identity(job)},${generation}) AS value`,
+      )
+      const targets = z.array(Keyword).max(100).parse(r.rows[0]?.value)
+      const next = targets.length ? plan(targets) : null
+      if (!next) return
+      await point.execute(
+        sql`SELECT jobs.spawn_recheck(${identity(job)},${generation},${JSON.stringify(next)}::jsonb)`,
+      )
+      await enqueue(point, db.queue, { ...job, id: next.quote.id }, recheckDelaySeconds)
+    })
+  } catch (error) {
+    // A deadlock ends the whole transaction. It runs again with both orders.
+    if (sqlState(error) === '40P01') throw error
+    failed(error)
+  }
+}
 export function save(
   db: Database,
   job: KeywordDelivery,
@@ -76,6 +115,7 @@ export function save(
   { action, proof, progress, readings }: Update,
   remote?: ConnectProof,
   reason?: KeywordFailure,
+  recheck?: Recheck,
 ) {
   return db.process(async (tx) => {
     if (remote) {
@@ -92,6 +132,8 @@ export function save(
     // Stored in the same transaction, so no unsent order ends without a reason.
     if (reason && (state === 'blocked' || state === 'failed'))
       await tx.execute(sql`SELECT jobs.keyword_order_failure(${job.id},${reason})`)
+    if (recheck && (state === 'completed' || state === 'partial'))
+      await spawnRecheck(db, tx, job, generation, recheck)
     return state
   })
 }

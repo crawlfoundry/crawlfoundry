@@ -109,10 +109,12 @@ export function lookupKeywords(db: Database, actor: Principal, id: WorkspaceId, 
   const query = KeywordLookup.parse(input)
   return moduleQuery('keywords', db, actor, id, KeywordMatches, async (tx, s) => {
     const entries = await keywords.existing(tx, s, query, query.phrases)
-    const matches = new Map(entries.map((k) => [normalize(k.phrase), k.id]))
+    const matches = new Map(entries.map((k) => [normalize(k.phrase), k]))
+    const found = query.phrases.map((phrase) => matches.get(normalize(phrase)))
     return {
       workspaceId: s.site,
-      ids: query.phrases.map((phrase) => matches.get(normalize(phrase)) ?? null),
+      ids: found.map((k) => k?.id ?? null),
+      tracked: found.map((k) => k?.tracked ?? false),
     }
   })
 }
@@ -568,7 +570,7 @@ export function comparison(db: Database, actor: Principal, id: WorkspaceId, inpu
         source,
         depth: value.depth,
         ranks: hits.map((hit) => hit?.organic ?? null),
-        urls: hits.map((hit) => hit?.url ?? null),
+        urls: hits.map((hit) => (hit && !hit.cut ? hit.url : null)),
         absolute: hits.map((hit) => hit?.absolute ?? null),
       }
     }

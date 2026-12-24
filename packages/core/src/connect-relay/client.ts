@@ -15,7 +15,7 @@ import {
   type RefusalReason,
 } from '@crawlfoundry/contracts/connect-link'
 import { digest } from '../digest.ts'
-import { ProviderError } from '../fault.ts'
+import { ProviderError, Unsettled, type PartReason } from '../fault.ts'
 import { apiRoot, resultRoot } from '../providers/dataforseo-products.ts'
 import type { Transport } from '../providers/provider-http.ts'
 import { contexts, keyHash, signed, verified, type Identity } from './signature.ts'
@@ -33,6 +33,11 @@ export class RelayRefused extends ProviderError {
     super('access')
     this.reason = reason
   }
+}
+export const partReason = (reply: Exclude<PartReply, { state: 'answered' }>): PartReason => {
+  if (reply.state === 'failed') return reply.free ? 'failed' : 'charged'
+  if (reply.state !== 'refused') return reply.state
+  return reply.reason === 'busy' || reply.reason === 'supplier' ? 'busy' : 'closed'
 }
 
 function opened(pinned: Pinned, nonce: string, { status, body }: { status: number; body: unknown }) {
@@ -185,7 +190,7 @@ export function linkClient(
         if (reply.state === 'answered') return reply.answer
         throw reply.state === 'refused'
           ? new RelayRefused(reply.reason)
-          : new ProviderError('unavailable')
+          : new Unsettled(partReason(reply))
       }
     },
   }

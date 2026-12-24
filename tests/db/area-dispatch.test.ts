@@ -87,6 +87,15 @@ function areaInstallation(t: TestSystem, reply: (req: ProviderRequest) => string
   return { source, service, activate, profile }
 }
 
+// One pass sends the only batch, the next one reads it.
+async function checked(
+  worker: Parameters<typeof processAreaSchedule>[0],
+  source: Awaited<ReturnType<Parameters<typeof processAreaSchedule>[1]>>,
+) {
+  for (let i = 0; i < 2; i++)
+    await processAreaSchedule(worker, () => Promise.resolve(source), new AbortController().signal)
+}
+
 await test('area recovery verifies the original center ticket and supplements only its missing prefix with no new charge', async (ctx) => {
   await using t = await setup()
   const { a, b, org, owner, reader, foreignOrg } = t.fixture
@@ -159,7 +168,7 @@ await test('area recovery verifies the original center ticket and supplements on
     )
   })
   const schedule = await activate()
-  await processAreaSchedule(worker, () => Promise.resolve(source), new AbortController().signal)
+  await checked(worker, source)
   const original = await t.admin.query<{ id: string; document: string }>(
     "SELECT id,documents[1] AS document FROM jobs.area_run WHERE schedule_id=$1 AND state='partial' AND missing=1 AND incomplete=8",
     [schedule],
@@ -304,7 +313,7 @@ await test('area recovery verifies the original center ticket and supplements on
   rows.clear()
   mode = 'legacy'
   const legacySchedule = await activate()
-  await processAreaSchedule(worker, () => Promise.resolve(source), new AbortController().signal)
+  await checked(worker, source)
   const legacy = await t.admin.query<{ run_id: string }>(
     `UPDATE jobs.area_batch b SET confirmed_usd=NULL FROM jobs.area_run r
       WHERE r.id=b.run_id AND r.schedule_id=$1 AND r.missing=0 AND r.incomplete=9 RETURNING b.run_id`,
@@ -345,7 +354,7 @@ await test('area recovery verifies the original center ticket and supplements on
   rows.clear()
   mode = 'initial'
   const second = await activate()
-  await processAreaSchedule(worker, () => Promise.resolve(source), new AbortController().signal)
+  await checked(worker, source)
   const pending = await t.admin.query<{ id: string }>(
     'SELECT id FROM jobs.area_run WHERE schedule_id=$1 AND missing=1',
     [second],
@@ -441,12 +450,20 @@ await test('area timeout preserves exposure until positive final receipts reconc
   const pass = () =>
     processAreaSchedule(worker, () => Promise.resolve(source), new AbortController().signal)
   await pass()
+  await pass()
   const start = await t.admin.query<{ id: string }>(
     "UPDATE jobs.area_run SET accepted_at=$2,next_check=0 WHERE schedule_id=$1 AND state='running' RETURNING id",
     [schedule, observed],
   )
   const job = KeywordDelivery.parse({ v: 1, id: start.rows[0]?.id, workspaceId: a, organizationId: org })
   await t.admin.query('UPDATE jobs.area_batch SET sent_at=$2 WHERE run_id=$1', [job.id, observed])
+  await pass()
+  // A day after sending the tries go on for an hour before the open point is given up.
+  const late = await t.admin.query(
+    "UPDATE jobs.area_run SET late_at=late_at-3600000,next_check=0 WHERE id=$1 AND state='running' AND late_at IS NOT NULL",
+    [job.id],
+  )
+  assert.equal(late.rowCount, 1)
   await pass()
   const snapshot = async () =>
     (
@@ -512,7 +529,7 @@ await test('area timeout preserves exposure until positive final receipts reconc
   assert.equal(await replay(), null)
   assert.deepEqual(await snapshot(), original)
   assert.deepEqual(await check(), matched)
-  assert.deepEqual(requests, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 2, 1, 2])
+  assert.deepEqual(requests, [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 0, 2, 1, 2])
   assert.equal(posts, 1)
   const final = await t.admin.query(
     `SELECT d.body#>>'{points,1,urls,0}' AS kept,
@@ -641,6 +658,7 @@ await test('one authorized area slot saves partial evidence, resumes receipts an
       null,
     )
     await Promise.all([run(), run()])
+    await run()
     assert.equal(posts, 1)
     assert.equal(polls, 9)
     assert.equal(await stateOf(id), 'running')
@@ -686,9 +704,11 @@ await test('one authorized area slot saves partial evidence, resumes receipts an
     const due = { id: lost, workspaceId: a, organizationId: org }
     await t.admin.query('UPDATE jobs.area_run SET next_check=0 WHERE state=$1', ['running'])
     const stale = await areaDispatch.claim(worker, due, source.rates)
-    assert.ok(stale?.sentAt)
+    assert.ok(stale?.phase === 'collect')
     assert.equal(stale.tickets, null)
     await t.admin.query("UPDATE jobs.area_run SET lease_until=0 WHERE state='running'")
+    // One pass finds the receipt, the next one reads the results.
+    await run()
     await run()
     assert.equal(await stale.step('check'), false)
     assert.equal(lookups, 1)
@@ -696,7 +716,8 @@ await test('one authorized area slot saves partial evidence, resumes receipts an
     assert.equal(await stateOf(lost), 'ready')
     dropped = false
     const large = await activate({ ...config, grid: '11x11', devices: ['mobile', 'desktop'] }, 2)
-    for (let i = 0; i < 10; i++) {
+    // Four batches go out, then ten passes read them.
+    for (let i = 0; i < 14; i++) {
       await t.admin.query("UPDATE jobs.area_run SET next_check=0 WHERE state='running'")
       await run()
     }

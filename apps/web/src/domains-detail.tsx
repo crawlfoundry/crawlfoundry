@@ -8,6 +8,7 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { rankedPages, standing } from './domains-data.ts'
 import { useCommand, ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { Intent, MarketInfo } from './keyword-library.tsx'
@@ -102,10 +103,14 @@ export function LandingPages({
                       <bdi>{hit.title}</bdi>
                     </div>
                   )}
-                  {hit && (
-                    <a href={hit.url} target="_blank" rel="noopener noreferrer">
-                      <bdi>{hit.url}</bdi>
-                    </a>
+                  {hit?.cut ? (
+                    <CutAddress host={new URL(hit.url).hostname} />
+                  ) : (
+                    hit && (
+                      <a href={hit.url} target="_blank" rel="noopener noreferrer">
+                        <bdi>{hit.url}</bdi>
+                      </a>
+                    )
                   )}
                 </li>
               ))}

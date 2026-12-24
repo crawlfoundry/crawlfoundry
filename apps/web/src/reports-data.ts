@@ -396,6 +396,7 @@ export function reportParts(
           tracked: keywords.tracked,
           measured: keywords.withSerp,
           top: keywords.topTen,
+          unconfirmed: keywords.unconfirmed,
           from: iso(keywords.positionPeriod.from),
           to: iso(keywords.positionPeriod.to),
         },

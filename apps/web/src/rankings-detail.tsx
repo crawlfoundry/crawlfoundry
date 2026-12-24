@@ -5,7 +5,9 @@ import type { KeywordHistory, RankingRow } from '@crawlfoundry/contracts/ranking
 import type { KeywordId } from '@crawlfoundry/contracts/keywords'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { Delta, RowChange } from './rankings-cards.tsx'
+import { DoubtNote, SearchedNote, useDoubtText } from './rank-doubt.tsx'
 import { Features, Place } from './rankings-table.tsx'
 import { useHistory, type Rankings } from './rankings-data.ts'
 import { rangeName } from './period-range.ts'
@@ -40,6 +42,7 @@ export function RankingDetail({
   const { t, locale, client, site, generation } = usePage()
   const row = rows[index]
   const history = useHistory(r, row?.id)
+  const doubtText = useDoubtText()
   // Only for the cost per click, the history carries everything else.
   const detail = useQuery({
     queryKey: ['rankings', generation, site.workspaceId, site.accessRevision, 'keyword', row?.id],
@@ -73,11 +76,14 @@ export function RankingDetail({
               <b>{row.position ?? '–'}</b>
               <RowChange row={row} />
             </span>
+            <DoubtNote doubt={row.doubt} />
           </div>
           <div className="rk-detail-url">
             <span className="rk-label">{t('rkUrl')}</span>
             {row.url ? (
               <UrlLink url={row.url} />
+            ) : row.position !== null ? (
+              <CutAddress />
             ) : (
               <span className="rk-nil">
                 {row.depth === null
@@ -87,6 +93,8 @@ export function RankingDetail({
             )}
           </div>
         </div>
+        {row.doubt && <p className="sub">{doubtText(row)}</p>}
+        <SearchedNote searched={row.doubt ? row.doubt.searched : detail.data?.results?.value.searched} />
         {history.isError ? (
           <Notice tone="red" title={t(errorLabel(history.error))} />
         ) : !data ? (
@@ -256,15 +264,23 @@ function UrlBand({
   const start = Date.parse(points[0]!.day)
   const end = Date.parse(points.at(-1)!.day)
   const span = Math.max(day, end - start)
-  const parts: { url: string | null; from: string; to: string; x: number; w: number }[] = []
+  const parts: {
+    url: string | null
+    cut: boolean
+    from: string
+    to: string
+    x: number
+    w: number
+  }[] = []
   for (let i = 0; i < points.length; i++) {
     const p = points[i]!
     const last = parts.at(-1)
-    if (last && last.url === p.url) {
+    const cut = !p.url && p.position !== null
+    if (last?.url === p.url && last.cut === cut) {
       last.to = p.day
       continue
     }
-    parts.push({ url: p.url, from: p.day, to: p.day, x: 0, w: 0 })
+    parts.push({ url: p.url, cut, from: p.day, to: p.day, x: 0, w: 0 })
   }
   for (let i = 0; i < parts.length; i++) {
     const part = parts[i]!
@@ -280,7 +296,7 @@ function UrlBand({
       <svg viewBox="0 0 100 10" preserveAspectRatio="none" role="img" aria-label={t('rkUrlBand')}>
         {parts.map((part, i) => {
           const label =
-            (part.url ? urlPath(part.url) : t('rkNotFoundShort')) +
+            (part.url ? urlPath(part.url) : t(part.cut ? 'rkUrlCut' : 'rkNotFoundShort')) +
             ' · ' +
             tick(part.from) +
             ' – ' +
@@ -353,7 +369,7 @@ function TopTen({
       </>
     )
   const earlier = new Map(before?.top10.map((r) => [r.host, r.position]) ?? [])
-  const rows: { position: number; host: string; url: string; own: boolean }[] = [...point.top10]
+  const rows: KeywordHistory['points'][number]['top10'] = [...point.top10]
   if (point.position !== null && point.url && !rows.some((x) => x.own))
     rows.push({ position: point.position, host: site.domain, url: point.url, own: true })
   const latest = point === points.at(-1)
@@ -371,7 +387,7 @@ function TopTen({
             >
               <span className="rk-num">{x.position}</span>
               <b className="rk-truncate">{x.host}</b>
-              <UrlLink url={x.url} />
+              {x.cut ? <CutAddress /> : <UrlLink url={x.url} />}
               {x.own && latest ? (
                 <RowChange row={row} />
               ) : old === undefined ? (

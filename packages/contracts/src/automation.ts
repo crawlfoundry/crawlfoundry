@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { Cents, OperationId, OrganizationId, WorkspaceId } from './access.ts'
-import { OrderId } from './keyword-orders.ts'
+import { OrderId, QuoteLine, RankDepth } from './keyword-orders.ts'
 import { promptLimit, VisibilityConsent, VisibilityProvider } from './visibility.ts'
 
 export const DomainName = z.string().trim().min(1).max(255)
@@ -101,11 +101,14 @@ export type AuditScopeConfig = z.infer<typeof AuditScopeConfig>
 
 export const TrackingScopeConfig = z.strictObject({
   kind: z.literal('tracking'),
-  depth: z.union([z.literal(10), z.literal(100)]).default(10),
+  depth: RankDepth.default(10),
   filter: z.enum(['all', 'starred', 'tag', 'selected']).default('all'),
   tag: z.string().trim().max(80).optional(),
   keywordIds: z.array(z.uuid()).max(2000).optional(),
   fresh: z.boolean().optional(),
+  // Protection against shortened result lists. A schedule confirmed without it
+  // keeps its price and its terms until someone confirms the new costs.
+  protect: z.literal(true).optional(),
   device: z.enum(['all', 'desktop', 'mobile']).optional(),
   market: z.string().trim().max(8).optional(),
 })
@@ -393,6 +396,10 @@ export const CostPreviewRequest = z
   .refine((v) => v.scope.kind === v.toolKind, 'Scope kind must match toolKind')
 export type CostPreviewRequest = z.infer<typeof CostPreviewRequest>
 
+// The items of one ranking run across all of its orders. They add up to its price.
+export const RunLine = QuoteLine.extend({ quantity: z.int().positive() })
+export type RunLine = z.infer<typeof RunLine>
+
 export const CostPreviewResponse = z.discriminatedUnion('mode', [
   z.strictObject({
     mode: z.literal('quota'),
@@ -415,6 +422,7 @@ export const CostPreviewResponse = z.discriminatedUnion('mode', [
     pricePerRunCents: Cents,
     itemCount: z.int().nonnegative(),
     cachedCount: z.int().nonnegative(),
+    lines: z.array(RunLine).min(2).max(3).optional(),
     capPerRunCents: Cents.nullable(),
     capPerMonthCents: Cents.nullable(),
     payerName: z.string(),

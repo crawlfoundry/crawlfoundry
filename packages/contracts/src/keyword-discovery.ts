@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { Cents, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Intent, ListName, Phrase, Statistics } from './keywords.ts'
+import { NewPhrase } from './keyword-filters.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
 import { reasonEnum } from './errors.ts'
@@ -145,7 +146,7 @@ export const Candidate = z.strictObject({
 export type Candidate = z.infer<typeof Candidate>
 
 const seeds = z
-  .array(Phrase)
+  .array(NewPhrase)
   .min(1)
   .max(runLimits.seeds)
   .refine((v) => new Set(v.map((s) => s.toLowerCase())).size === v.length)

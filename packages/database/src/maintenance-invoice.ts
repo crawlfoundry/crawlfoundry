@@ -52,8 +52,13 @@ const workspaceOrders = `
          AND jsonb_array_length(k.tags)=jsonb_array_length(k.plan->'purchases')
          AND (k.receipt->>'costUsd')::numeric<=CASE WHEN k.plan#>>'{quote,kind}'='metrics'
            THEN (k.plan#>>'{rates,metricsBase}')::numeric+jsonb_array_length(k.tags)*(k.plan#>>'{rates,metricsEach}')::numeric
-           ELSE jsonb_array_length(k.tags)*(k.plan#>>ARRAY['rates','serp'||(k.plan#>>'{quote,depth}')])::numeric END) IS TRUE
-      ELSE (k.receipt->>'costUsd')::numeric<=(k.plan#>>'{quote,externalUsd}')::numeric END END,
+           -- Ten results are one page. Protection costs one more page per lookup.
+           ELSE jsonb_array_length(k.tags)*(CASE WHEN k.plan#>>'{quote,depth}'='100' THEN (k.plan#>>'{rates,serp100}')::numeric
+               ELSE (k.plan#>>'{quote,depth}')::numeric/10*(k.plan#>>'{rates,serp10}')::numeric END
+             +CASE WHEN k.plan#>'{quote,protect}'='true' THEN (k.plan#>>'{rates,serp10}')::numeric ELSE 0 END) END) IS TRUE
+      -- The possible second measurement is an order of its own.
+      ELSE (k.receipt->>'costUsd')::numeric<=(k.plan#>>'{quote,externalUsd}')::numeric
+        -coalesce((k.plan#>>'{quote,recheck,externalUsd}')::numeric,0) END END,
     (SELECT jsonb_agg(jsonb_build_object('provider','dataforseo','external',t->>'taskId',
       'usd',t->>'costUsd','base',CASE WHEN k.plan#>>'{quote,kind}'='metrics' THEN k.plan#>>'{rates,metricsBase}' ELSE '0' END))
      FROM jsonb_array_elements(invoice.tickets) t)

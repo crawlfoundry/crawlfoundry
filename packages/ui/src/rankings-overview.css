@@ -484,27 +484,13 @@ svg .heat-none {
 }
 
 /* Add keywords: even choices, the keywords of a saved list in a fixed box. */
-.rk-even .segment,
-.rk-depth.segment {
+.rk-even .segment {
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
 }
 .rk-even .segment .btn {
   justify-content: center;
-}
-.rk-depth.segment .btn.ghost {
-  display: grid;
-  justify-items: center;
-  gap: 0;
-  height: auto;
-  padding-block: 5px;
-  line-height: 1.25;
-}
-.rk-depth small {
-  font-size: 0.76rem;
-  font-weight: 400;
-  color: var(--sub);
 }
 .rk-add-list {
   display: flex;
@@ -542,6 +528,23 @@ svg .heat-none {
 .rk-add-list li > .rk-num {
   grid-column: 3;
   text-align: end;
+}
+.rk-add-list li > :nth-child(2) {
+  text-align: end;
+}
+/* The column heads of the suggestions stay in view while scrolling. */
+.rk-add-list li.rk-add-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--surface);
+  border-bottom: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 0.8rem;
+  white-space: nowrap;
+}
+.rk-add-list li.rk-add-head + li {
+  border-top: 0;
 }
 .rk-add-summary {
   margin: 0;
@@ -613,6 +616,10 @@ svg .heat-none {
 .rk-add-facts dd {
   margin: 0;
   font-weight: 560;
+  text-align: end;
+}
+.rk-add-facts dd.rk-num {
+  white-space: nowrap;
 }
 .rk-list-save .segment {
   align-self: start;

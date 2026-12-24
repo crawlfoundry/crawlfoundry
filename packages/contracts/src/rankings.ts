@@ -1,8 +1,17 @@
 import { z } from 'zod'
 import { Revision, WorkspaceId } from './access.ts'
-import { KeywordQuote } from './keyword-orders.ts'
+import { KeywordQuote, RankDepth } from './keyword-orders.ts'
 import { DecimalAmount } from './order-money.ts'
-import { Description, Device, FeatureState, KeywordId, ListName, Phrase, SerpType } from './keywords.ts'
+import {
+  Description,
+  Device,
+  FeatureState,
+  KeywordId,
+  ListName,
+  Phrase,
+  RankDoubt,
+  SerpType,
+} from './keywords.ts'
 export { SerpType }
 import { Preferences, WebsiteDomain } from './settings.ts'
 
@@ -113,8 +122,9 @@ export const weightedByVolume = (measured: number, volumeKnown: number) =>
 // new: a position now, none at the comparison point or no measurement before.
 // first: a first measurement without a position.
 export const RankStatus = z.enum(['up', 'down', 'unchanged', 'new', 'lost', 'first', 'unknown'])
-// Measurement state of an observed keyword: measured, in an open order, or never measured.
-export const RankMeasurement = z.enum(['measured', 'measuring', 'never'])
+// Measurement state of an observed keyword: measured, a loss not confirmed yet,
+// in an open order, or never measured.
+export const RankMeasurement = z.enum(['measured', 'unconfirmed', 'measuring', 'never'])
 export type RankMeasurement = z.infer<typeof RankMeasurement>
 export type RankStatus = z.infer<typeof RankStatus>
 export const StatusCounts = z.strictObject(
@@ -257,6 +267,9 @@ export const RankingRow = z.strictObject({
   position: rank.nullable(),
   depth: rank.nullable(),
   measurement: RankMeasurement,
+  // Absent without a held back measurement. Position, change and history stay
+  // those of the measurement before it.
+  doubt: RankDoubt.optional(),
   url: z.string().max(2048).nullable(),
   targetPage: z.string().max(2048).nullable(),
   // True when a ranking page differs from the chosen target page.
@@ -307,7 +320,7 @@ export const Facets = z.strictObject({
   lists: facet(ListName, 500),
   topics: facet(Description.nullable(), 500),
   statuses: facet(RankStatus.nullable(), 8),
-  measurements: facet(RankMeasurement, 3),
+  measurements: facet(RankMeasurement, 4),
   flags: facet(RankFlag, 6),
 })
 export type Facets = z.infer<typeof Facets>
@@ -358,6 +371,8 @@ export const HistoryPoint = z.strictObject({
         host: z.string().max(253),
         url: z.string().max(2048),
         own: z.boolean(),
+        // url names only the host, see Result.
+        cut: z.literal(true).optional(),
       }),
     )
     .max(10),
@@ -470,7 +485,7 @@ export const MeasureSelection = z.union([
 export type MeasureSelection = z.infer<typeof MeasureSelection>
 export const MeasureRequest = z.strictObject({
   selection: MeasureSelection,
-  depth: z.union([z.literal(10), z.literal(100)]).default(100),
+  depth: RankDepth.default(100),
 })
 export type MeasureRequest = z.infer<typeof MeasureRequest>
 // A free price preview from the tariff. Creates no quote and stores nothing.
@@ -480,7 +495,7 @@ export const MeasurePriceRequest = z
   .strictObject({
     selection: MeasureSelection.optional(),
     count: z.int().min(1).max(exportLimit).optional(),
-    depth: z.union([z.literal(10), z.literal(100)]).default(100),
+    depth: RankDepth.default(100),
   })
   .refine((value) => (value.selection === undefined) !== (value.count === undefined), {
     message: 'Either a selection or a count',
@@ -491,13 +506,21 @@ export const MeasurePrice = z.strictObject({
   // Tracked keywords priced: each distinct search counts once.
   keywords: count,
   orders: count,
-  depth: z.union([z.literal(10), z.literal(100)]),
+  depth: RankDepth,
   channel: z.enum(['cloud', 'connect', 'selfhost']),
   simulated: z.boolean(),
   // The most the organization's balance would be charged. Zero in self-hosting.
   maximumCents: count,
   // Provider cost the operator pays with the instance's own account.
   operatorCost: z.strictObject({ usd: DecimalAmount, cents: count }).nullable(),
+  // Second measurements the maximum includes, for keywords that could lose a
+  // known position. Absent or zero without one.
+  rechecks: count.optional(),
+  // For a number of new keywords: the same maximum at every depth.
+  steps: z
+    .array(z.strictObject({ depth: RankDepth, maximumCents: count, operatorCents: count.nullable() }))
+    .max(10)
+    .optional(),
   validUntil: time,
 })
 export type MeasurePrice = z.infer<typeof MeasurePrice>
@@ -775,7 +798,17 @@ export const RankingCannibalization = z.strictObject({
         switches: z.array(z.strictObject({ day, from: url.nullable(), to: url })).max(20),
         // Which own URL ranked when: the period in at most 30 equal slices,
         // equal neighbours merged. Null url: measured without a ranking page.
-        band: z.array(z.strictObject({ from: day, to: day, url: url.nullable() })).max(30),
+        // cut: ranked with an address that is not published.
+        band: z
+          .array(
+            z.strictObject({
+              from: day,
+              to: day,
+              url: url.nullable(),
+              cut: z.literal(true).optional(),
+            }),
+          )
+          .max(30),
       }),
     )
     .max(rankingPageLimit),
@@ -951,7 +984,7 @@ export type SerpPage = z.infer<typeof SerpPage>
 export const OrderKeywords = z.strictObject({
   workspaceId: WorkspaceId,
   orderId: z.uuid(),
-  depth: z.union([z.literal(10), z.literal(100)]).nullable(),
+  depth: RankDepth.nullable(),
   items: z
     .array(
       z.strictObject({
@@ -961,6 +994,8 @@ export const OrderKeywords = z.strictObject({
         position: rank.nullable(),
         depth: rank.nullable(),
         measuredAt: time.nullable(),
+        // Measured without the website and held back, see RankingRow.doubt.
+        unconfirmed: z.literal(true).optional(),
       }),
     )
     .max(100),

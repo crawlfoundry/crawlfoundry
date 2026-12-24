@@ -233,6 +233,7 @@ export function automationViews(
         pricePerRunCents: est.estimatedRunCents as Cents,
         itemCount: est.itemCount,
         cachedCount: est.cachedCount,
+        ...(est.lines && { lines: est.lines }),
         capPerRunCents: capPerRun,
         capPerMonthCents: capPerMonth,
         payerName: snap.payerName,

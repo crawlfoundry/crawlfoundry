@@ -6,6 +6,7 @@
   "license": "AGPL-3.0-only",
   "exports": {
     "./market": "./src/market.ts",
+    "./places": "./src/places.ts",
     "./gateway": "./src/gateway/proxy.ts",
     "./targets": "./src/gateway/targets.ts",
     "./bridge": "./src/gateway/bridge.ts",

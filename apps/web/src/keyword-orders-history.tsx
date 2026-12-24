@@ -1,4 +1,9 @@
-import type { KeywordOrder, Measurement, OrderState } from '@crawlfoundry/contracts/keyword-orders'
+import type {
+  KeywordOrder,
+  Measurement,
+  OrderState,
+  RankDepth,
+} from '@crawlfoundry/contracts/keyword-orders'
 import { useState, type ReactNode } from 'react'
 import { Badge, Button, Dialog, Icon, Pager, Table, type Tone } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
@@ -24,7 +29,7 @@ export const orderStates = {
 export function activeOrder(order: KeywordOrder) {
   return ['queued', 'running', 'waiting', 'acceptance_unknown'].includes(order.state)
 }
-export function OrderLabel({ kind, depth }: { kind: Measurement; depth: 10 | 100 | null }) {
+export function OrderLabel({ kind, depth }: { kind: Measurement; depth: RankDepth | null }) {
   const { t } = usePage()
   return (
     <>

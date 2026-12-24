@@ -1,4 +1,5 @@
 import type { RankingRow } from '@crawlfoundry/contracts/rankings'
+import { undecided } from './keyword-library-data.ts'
 import { keywordChecks } from './market-export-data.ts'
 import type {
   Chart,
@@ -26,21 +27,26 @@ import {
 } from './export-values.ts'
 import type { Locale, Translate } from './messages.ts'
 
-type State = 'up' | 'down' | 'same' | 'first' | 'missing' | 'open'
+type State = 'up' | 'down' | 'doubt' | 'same' | 'first' | 'missing' | 'open'
 // A first ranking is no gain: without an earlier measurement nothing changed.
 function stateOf(row: RankingRow): State {
   if (row.measuredAt === null) return 'open'
+  // The newest measurement is held back, so nobody knows the change yet.
+  if (undecided(row.doubt)) return 'doubt'
   if (row.status === 'up' || (row.status === 'new' && row.baseline)) return 'up'
   if (row.status === 'down' || row.status === 'lost') return 'down'
   if (row.position === null) return 'missing'
   return row.status === 'unchanged' ? 'same' : 'first'
 }
-// Lost places. A page that left the results fell below the measured depth.
-const loss = (row: RankingRow) =>
-  row.status === 'lost'
-    ? (row.depth ?? 100) + 1 - (row.baseline?.position ?? (row.depth ?? 100) + 1)
-    : -(row.change ?? 0)
 const before = (row: RankingRow) => row.baseline?.position ?? null
+// The places a vanished website has at least fallen behind.
+const checked = (row: RankingRow) => Math.max(row.depth ?? 100, before(row) ?? 0)
+const vanished = (row: RankingRow) => row.position === null && before(row) !== null
+// Lost places. A page that left the results lost at least those up to the checked depth.
+const loss = (row: RankingRow) => {
+  const earlier = before(row)
+  return row.position === null && earlier !== null ? checked(row) + 1 - earlier : -(row.change ?? 0)
+}
 const volume = (rows: RankingRow[]) => sumOf(rows, (row) => row.volume)
 
 export function rankingArea({
@@ -112,7 +118,14 @@ export function rankingArea({
       (row) => row.status,
       (row) => row.status && status[row.status],
     ),
-    column('url', t('exkcUrl'), 'text', 38, (row) => row.url),
+    column(
+      'url',
+      t('exkcUrl'),
+      'text',
+      38,
+      (row) => row.url,
+      (row) => row.url ?? (row.position === null ? null : t('rkUrlCut')),
+    ),
     column('target_page', t('klTargetPage'), 'text', 34, (row) => row.targetPage),
     column('volume', t('exkcVolume'), 'number', 24, (row) => row.volume),
     column('search_console_position', t('exrGscPosition'), 'number', 26, (row) =>
@@ -122,6 +135,9 @@ export function rankingArea({
     featureColumn('featured_snippet', t('rkFeatureSnippet'), 'snippet'),
     featureColumn('local_pack', t('rkFeatureLocal'), 'local'),
     column('measured_at', t('exrMeasured'), 'date', 14, (row) => isoTime(row.measuredAt)),
+    column('unconfirmed_loss_at', t('rkLossOpen'), 'date', 18, (row) =>
+      row.doubt && row.doubt.state !== 'shallow' ? isoTime(row.doubt.observedAt) : null,
+    ),
     column('previous_measured_at', t('exrBeforeAt'), 'date', 16, (row) =>
       isoTime(row.baseline?.measuredAt),
     ),
@@ -213,8 +229,17 @@ export function rankingArea({
     if (down[0])
       result.push({
         title: t('exrDownTitle', { count: down.length }),
-        text: t(down[0].status === 'lost' ? 'exrLostText' : 'exrDownText', move(down[0])),
+        text: vanished(down[0])
+          ? t('exrLostText', {
+              phrase: cut(down[0].phrase),
+              before: before(down[0]) ?? 0,
+              depth: checked(down[0]),
+            })
+          : t('exrDownText', move(down[0])),
       })
+    const held = byState(rows, 'doubt')
+    if (held.length)
+      result.push({ title: t('exrDoubtTitle', { count: held.length }), text: t('exrDoubtText') })
     const near = rows.filter((row) => within(row.position, 11, 20))
     if (near.length)
       result.push({
@@ -262,7 +287,7 @@ export function rankingArea({
         t('exrLosses'),
         t('exrPlaces'),
         down
-          .filter((row) => row.status === 'down')
+          .filter((row) => !vanished(row))
           .slice(0, 6)
           .map((row) => ({ label: row.phrase, value: loss(row) })),
       ),
@@ -277,13 +302,18 @@ export function rankingArea({
       position: row.position,
       before: before(row),
       change:
-        row.status === 'new'
-          ? t('exrNewWord')
-          : row.status === 'lost'
-            ? t('exrLostWord')
-            : (row.change ?? null),
+        stateOf(row) === 'doubt'
+          ? null
+          : row.status === 'new'
+            ? t('exrNewWord')
+            : stateOf(row) === 'down' && vanished(row)
+              ? t('exrLostWord')
+              : (row.change ?? null),
       volume: row.volume,
-      page: pagePath(row.url ?? row.baseline?.url ?? null, domain),
+      page:
+        row.url === null && row.position !== null
+          ? t('rkUrlCut')
+          : pagePath(row.url ?? row.baseline?.url ?? null, domain),
     },
   })
   const pageColumns = ([phrase, position, earlier, change, searches, url]: number[]) => [
@@ -359,6 +389,7 @@ export function rankingArea({
           states: [
             ['up', t('exrUp')],
             ['down', t('exrDown')],
+            ['doubt', t('rkLossOpen')],
             ['same', t('exrSame')],
             ['first', t('exrNoCompare')],
             ['missing', t('exrMissing')],

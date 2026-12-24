@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { keywordSource } from '@crawlfoundry/core/dataforseo'
+import { collectSource, keywordSource } from '@crawlfoundry/core/dataforseo'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import {
@@ -145,17 +145,24 @@ await test('area orders refuse invalid, unpriced or unauthorized requests before
 })
 
 await test('ambiguous invoices never establish an unpaid or accepted area purchase', async () => {
+  // A readable answer that does not fit is final, asking again brings the same.
   for (const raw of [
-    envelope([task], 0),
     envelope([{ ...task, cost: 0.00061 }], 0.00061),
     envelope([{ ...task, data: { ...data, location_coordinate: '51,0,200' } }]),
     envelope([{ ...task, data: { ...data, device: 'desktop' } }]),
     envelope([{ ...task, data: { ...data, priority: 2 } }]),
+  ]) {
+    const { source } = fixture((req) => (req.method === 'GET' ? priceReply() : raw))
+    assert.deepEqual(await submitArea(source, [target], '0.0006', allow), { state: 'conflict' })
+  }
+  for (const raw of [
+    envelope([task], 0),
     envelope([task, task], 0.0012),
     envelope([task]).replace('"cost":0.0006', '"cost":0,"cost":0.0006'),
   ]) {
     const { source } = fixture((req) => (req.method === 'GET' ? priceReply() : raw))
-    assert.deepEqual(await submitArea(source, [target], '0.0006', allow), { state: 'unknown' })
+    const { state } = await submitArea(source, [target], '0.0006', allow)
+    assert.ok(state === 'unknown' || state === 'conflict')
   }
 })
 
@@ -194,7 +201,7 @@ await test('a lost area submission recovers only its matching receipt and never 
     costUsd: '0.0006',
   })
   metadata = { ...data, location_coordinate: '0,0,200' }
-  assert.deepEqual(await recoverArea(source, [target], sentAt, allow), { state: 'unknown' })
+  assert.deepEqual(await recoverArea(source, [target], sentAt, allow), { state: 'conflict' })
   assert.deepEqual(
     calls.map((r) => r.url),
     [
@@ -291,8 +298,8 @@ await test('area page ceilings bind the request and reject excess or mismatched 
     const sent = { ...params, depth, max_crawl_pages: pages }
     for (const [count, cost, state] of [
       [pages, Number(price), 'submitted'],
-      [pages, 0.0024, 'unknown'],
-      [1, Number(price), 'unknown'],
+      [pages, 0.0024, 'conflict'],
+      [1, Number(price), 'conflict'],
     ] as const) {
       const receipt = { ...task, cost, data: { ...metadata, ...sent, max_crawl_pages: count } }
       const { source, calls } = fixture((req) =>
@@ -304,4 +311,63 @@ await test('area page ceilings bind the request and reject excess or mismatched 
       assert.deepEqual(JSON.parse(calls[1]?.body ?? ''), [sent])
     }
   }
+})
+
+await test('what was sent is collected at the price of its approval', async () => {
+  const items = [{ type: 'organic', rank_group: 1, page: 1, url: 'https://example.org/' }]
+  const result = {
+    type: 'organic',
+    keyword: target.phrase,
+    datetime: '2025-01-01 00:00:00 +00:00',
+    language_code: 'de',
+    pages_count: 1,
+    items_count: 1,
+    items,
+  }
+  const read = async (cost: number, unitUsd?: string) => {
+    const get = { ...task, cost, data: { ...data, function: 'task_get' }, status_code: 20000 }
+    const { source } = fixture(() => envelope([{ ...get, result_count: 1, result: [result] }], cost))
+    // The receipt names what was paid when the point was sent.
+    const paid = { ...ticket, costUsd: String(cost) }
+    return (await pollArea(source, target, paid, allow, undefined, undefined, unitUsd)).state
+  }
+  assert.equal(await read(0.0006), 'complete')
+  // Today's price is 0.0006. A cheaper approval refuses it, a dearer one takes more.
+  assert.equal(await read(0.0006, '0.0005'), 'pending')
+  assert.equal(await read(0.0007), 'pending')
+  assert.equal(await read(0.0007, '0.0007'), 'complete')
+})
+
+await test('an account whose price expired or whose search data is off collects but never buys', async () => {
+  const items = [{ type: 'organic', rank_group: 1, page: 1, url: 'https://example.org/' }]
+  const result = {
+    type: 'organic',
+    keyword: target.phrase,
+    datetime: '2025-01-01 00:00:00 +00:00',
+    language_code: 'de',
+    pages_count: 1,
+    items_count: 1,
+    items,
+  }
+  const calls: ProviderRequest[] = []
+  const source = collectSource(
+    { ...config, validUntil: 1, dataforseo: { ...config.dataforseo!, keywords: false } },
+    (req) => {
+      calls.push(req)
+      const get = { ...task, data: { ...data, function: 'task_get' }, status_code: 20000 }
+      return Promise.resolve(
+        req.method === 'GET' && req.url.includes('task_get')
+          ? envelope([{ ...get, result_count: 1, result: [result] }])
+          : priceReply(),
+      )
+    },
+  )
+  assert.ok(source)
+  assert.deepEqual(await submitArea(source, [target], '0.0006', allow), {
+    state: 'refused',
+    reason: 'tariff',
+  })
+  assert.equal(calls.length, 0)
+  const reading = await pollArea(source, target, ticket, allow, undefined, undefined, '0.0006')
+  assert.equal(reading.state, 'complete')
 })

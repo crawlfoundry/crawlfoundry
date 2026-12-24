@@ -148,6 +148,12 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
         measured,
         Date.now(),
         pending,
+        {
+          protect: request.kind !== 'metrics',
+          rechecks: request.depth
+            ? await orders.vulnerable(tx, s.site, ids, rateScope(card), card.channel, request.depth)
+            : 0,
+        },
       )
       if (plan.exposureCents) {
         // A pending row belongs to another order. Its delivery can change

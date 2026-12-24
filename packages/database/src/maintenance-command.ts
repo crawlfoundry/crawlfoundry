@@ -99,6 +99,7 @@ export const Maintenance = z.discriminatedUnion('action', [
     fromMs: z.int().nonnegative(),
     untilMs: z.int().positive(),
   }),
+  z.strictObject({ action: z.literal('rankings-short-lists') }),
   z.strictObject({ action: z.literal('agent-receipts'), ...owner, workspace: z.uuid().toLowerCase() }),
   z.strictObject({
     action: z.literal('reconcile-agent'),

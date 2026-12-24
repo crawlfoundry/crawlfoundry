@@ -13,7 +13,7 @@ type Target = z.infer<typeof Target>
 const tag = z.string().regex(/^[0-9a-f]{64}$/)
 const Ticket = z.object({ tag, taskId: z.guid(), costUsd: DecimalAmount })
 const Point = z.object({ urls: z.array(z.string()).min(1).max(100) }).nullable()
-const Claim = z.object({
+const Run = z.object({
   run: z.uuid(),
   acceptedAt: z.int().positive(),
   index: z.int().nonnegative(),
@@ -21,14 +21,33 @@ const Claim = z.object({
   domain: WebsiteDomain,
   units: z.int().positive(),
   maximumUsd: DecimalAmount,
-  tags: z.array(tag).max(100).nullable(),
-  sentAt: z.int().positive().nullable(),
-  tickets: z.array(Ticket).max(100).nullable(),
-  answers: z.array(Point).max(225),
-  pollStart: z.int().min(0).max(99),
-  polled: z.array(z.object({ point: Point, confirmedUsd: DecimalAmount.nullish() }).nullable()).max(100),
+  // The price of one point in the approval.
+  unitUsd: DecimalAmount,
 })
-type Action = 'check' | 'intent' | 'resend' | 'accept' | 'wait' | 'advance' | 'unbought' | 'stop'
+const Claim = z.discriminatedUnion('phase', [
+  // The next batch that was not sent yet.
+  Run.extend({ phase: z.literal('send') }),
+  // The oldest batch that was sent.
+  Run.extend({
+    phase: z.literal('collect'),
+    tags: z.array(tag).min(1).max(100),
+    sentAt: z.int().positive(),
+    tickets: z.array(Ticket).max(100).nullable(),
+    answers: z.array(Point).max(225),
+    pollStart: z.int().min(0).max(99),
+    polled: z
+      .array(z.object({ point: Point, confirmedUsd: DecimalAmount.nullish() }).nullable())
+      .max(100),
+    // Sent an hour ago, so a receipt missing from the list counts as missing.
+    aged: z.boolean(),
+    // Older than a day and tried for another hour without success.
+    overdue: z.boolean(),
+    // No other batch is open and none follows, so its order may be closed.
+    closable: z.boolean(),
+  }),
+])
+type Action =
+  'check' | 'intent' | 'resend' | 'accept' | 'sent' | 'wait' | 'advance' | 'skip' | 'unfit' | 'stop'
 
 export function due(db: Database, scope?: Omit<Target, 'id'>) {
   return db.process(async (tx) => {
@@ -39,13 +58,15 @@ export function due(db: Database, scope?: Omit<Target, 'id'>) {
   })
 }
 
-export async function claim(db: Database, target: Target, card: RateCard | undefined) {
+export async function claim(db: Database, target: Target, card: RateCard | undefined, collects = false) {
   const token = randomUUID()
   const identity = sql`${target.id},${target.workspaceId},${target.organizationId}`
+  // An account that only collects names itself but no price, so nothing is approved with it.
+  const terms = collects
+    ? sql`${JSON.stringify({ accountId: card?.accountId })}::jsonb`
+    : sql`jobs.area_rates(${card ? JSON.stringify(card) : null}::jsonb)`
   const data = await db.process(async (tx) => {
-    const result = await tx.execute(
-      sql`SELECT jobs.area_claim(${identity},${token},jobs.area_rates(${card ? JSON.stringify(card) : null}::jsonb)) AS result`,
-    )
+    const result = await tx.execute(sql`SELECT jobs.area_claim(${identity},${token},${terms}) AS result`)
     return Claim.nullable().parse(result.rows[0]?.result)
   })
   if (!data) return null
@@ -62,6 +83,7 @@ export async function claim(db: Database, target: Target, card: RateCard | undef
   }
 }
 export type AreaClaim = NonNullable<Awaited<ReturnType<typeof claim>>>
+export type OpenBatch = Extract<AreaClaim, { phase: 'collect' }>
 
 const Missing = z.strictObject({
   index: z.int().nonnegative(),

@@ -324,6 +324,8 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
         fresh: true,
       },
     },
+    'GET site/keywords/places': { query: '?market=DE&for=results&q=Muster' },
+    'POST site/keywords/places': { body: { market: 'DE' } },
     'POST site/keywords/orders': {
       headers: { 'Idempotency-Key': randomUUID() },
       body: { ...x.keywordQuote, confirmed: true },

@@ -113,10 +113,13 @@ function customerAmount(input: PriceInput) {
 }
 
 // Display only. The charge is rounded once for the full order, never per lookup.
-export function quotedUnitPrice(quote: PriceQuote, id: string) {
-  const line = quote.basis.lines.find((item) => item.id === id)
-  if (!line) return '0'
-  const unit = customerAmount({ ...quote.basis, lines: [{ ...line, quantity: 1 }] })
+export function quotedUnitPrice(quote: PriceQuote, ...ids: string[]) {
+  const lines = quote.basis.lines.filter((item) => ids.includes(item.id))
+  if (!lines.length) return '0'
+  const unit = customerAmount({
+    ...quote.basis,
+    lines: lines.map((line) => ({ ...line, quantity: 1 })),
+  })
   return quote.basis.channel === 'selfhost'
     ? unit.purchase.total
     : decimal(unit.numerator, denominator * 100n)

@@ -30,6 +30,10 @@ await test('a rank change requires two comparable observations and charts stop a
   const switched = { ...earlier, source: 'file' as const }
   assert.equal(rankChange({ position, previous: earlier }), 2)
   assert.equal(rankChange({ position, previous: missed }), 'new')
+  // Nobody knows the change while a loss is not confirmed. A short list changes nothing.
+  const doubt = { state: 'open' as const, observedAt: position.observedAt + 1000, depth: 10 }
+  assert.equal(rankChange({ position, previous: earlier, doubt }), null)
+  assert.equal(rankChange({ position, previous: earlier, doubt: { ...doubt, state: 'shallow' } }), 2)
   assert.equal(rankChange({ position: missed, previous: earlier }), null)
   assert.equal(rankChange({ position, previous: null }), null)
   assert.equal(rankChange({ position, previous: switched }), null)

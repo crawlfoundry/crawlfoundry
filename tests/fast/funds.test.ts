@@ -159,12 +159,31 @@ await test('limits of the organization are told apart from those of a website', 
 })
 
 await test('the CSV holds exact amounts and only the currencies that exist here', () => {
-  const { rows } = select({ ...list, sort: 'usd' })
+  const { rows: jobs } = select({ ...list, sort: 'usd' })
+  const rows = jobs.map((job, i) => (i ? job : { ...job, openUsd: '0.0054' }))
   const [head = [], ...body] = jobRows(rows, report, translator('de'))
   assert.equal(body.length, rows.length)
-  assert.ok(head.includes('Kosten bei Anbietern (USD)'))
+  // The columns before the open costs keep the places they had without them.
+  assert.deepEqual(head.slice(-3), [
+    'Kosten bei Anbietern (USD)',
+    'Auftragsnummer',
+    'Ohne Beleg, höchstens (USD)',
+  ])
   assert.ok(!head.some((name) => /EUR/.test(String(name))))
-  assert.ok(body.every((row, i) => row.length === head.length && row.at(-2) === rows[i]?.usd))
+  assert.ok(body.every((row) => row.length === head.length))
+  const column = (name: string) => body.map((row) => row[head.indexOf(name)])
+  assert.deepEqual(
+    column('Kosten bei Anbietern (USD)'),
+    rows.map((job) => job.usd),
+  )
+  assert.deepEqual(
+    column('Auftragsnummer'),
+    rows.map((job) => job.operationId),
+  )
+  assert.deepEqual(
+    column('Ohne Beleg, höchstens (USD)'),
+    rows.map((job) => job.openUsd),
+  )
   const paid = jobRows(
     [{ ...rows[0]!, cents: 5 as never }],
     { wallet: true, supplier: false },

@@ -3,6 +3,7 @@ import type { DomainSnapshot, FeatureState } from '@crawlfoundry/contracts/docum
 import type { Comparison, Market } from '@crawlfoundry/contracts/keywords'
 import { Badge, Button, DataTable, Icon, type Column } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { currency, estimateClicks, readingLabel } from './keyword-library-data.ts'
 import { Movement, Score, scoreName } from './keyword-library-view.tsx'
 import { comparable, rankedPages } from './domains-data.ts'
@@ -254,9 +255,13 @@ function Landing({
                 {hit && (
                   <div className="cell-label">
                     {hit.title && <bdi>{hit.title}</bdi>}
-                    <a href={hit.url} target="_blank" rel="noopener noreferrer">
-                      <bdi>{hit.url}</bdi>
-                    </a>
+                    {hit.cut ? (
+                      <CutAddress host={new URL(hit.url).hostname} />
+                    ) : (
+                      <a href={hit.url} target="_blank" rel="noopener noreferrer">
+                        <bdi>{hit.url}</bdi>
+                      </a>
+                    )}
                   </div>
                 )}
                 {prior && (

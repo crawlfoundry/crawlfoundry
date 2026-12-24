@@ -42,7 +42,13 @@ async function plansFor(t: TestSystem, worker: Database) {
     const input: CreateScheduleInput = {
       name: 'Rosen ' + index,
       toolKind: 'tracking',
-      scope: { kind: 'tracking', filter: 'selected', keywordIds: [ids[index]!], depth: 10 },
+      scope: {
+        kind: 'tracking',
+        filter: 'selected',
+        keywordIds: [ids[index]!],
+        depth: 10,
+        protect: true,
+      },
       rhythm: {
         frequency: 'daily',
         timezone: 'UTC',

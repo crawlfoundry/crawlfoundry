@@ -14,7 +14,9 @@ Sieh zuerst nach gespeicherten Ständen und [lizenzierten Daten](market-library.
 - Das Tageslimit richtet sich nach dem UTC-Tag. Für Keyword-Aufträge gilt zusätzlich ein Limit über die letzten 24 Stunden. Ein neuer Auftrag kann deshalb gesperrt sein, obwohl der Tag noch Budget hat.
 - Ein Zeitplan läuft wöchentlich oder monatlich mit 2 bis 12 Läufen. Er braucht eine eigene Freigabe mit Höchstbetrag je Lauf und insgesamt. Du kannst ihn jederzeit pausieren oder beenden. Bereits gesendete Abrufe werden noch berechnet.
 
-Rankings werden mit einer Tiefe von 10 oder 100 Positionen gekauft. Google zeigt manchmal weniger Ergebnisse. Die Seite zeigt dann die wirklich gemessene Tiefe.
+Rankings werden mit einer Tiefe von 10 bis 100 Positionen in Zehnerschritten gekauft. Google zeigt manchmal weniger Ergebnisse. Die Seite zeigt dann die wirklich gemessene Tiefe.
+
+Neue Ranking-Aufträge und Zeitpläne bezahlen je Keyword außerdem eine weitere Ergebnisseite als Schutz vor gekürzten Listen. Verschwindet ein Keyword plötzlich, wird es unter Umständen ein zweites Mal gemessen. Das Angebot nennt beides als eigene Posten, der Höchstbetrag enthält sie. Eine zweite Messung, die nicht nötig ist, kostet nichts.
 
 ## Nach einer Unterbrechung
 

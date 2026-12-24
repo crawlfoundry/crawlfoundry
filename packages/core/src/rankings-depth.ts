@@ -22,6 +22,7 @@ import {
   OverlapQuery,
   type Owner,
 } from '@crawlfoundry/contracts/rankings'
+import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
 import { rankingDepth, rankings, type Principal, type Scope, type Tx } from '@crawlfoundry/database'
 
 // Data depth of the rankings read model (docs/rankings-read.md, "Data depth").
@@ -90,23 +91,28 @@ export function heatColumns(days: number[], columns: number) {
 // the newest measurement inside it, equal neighbours merged. Slices without a
 // measurement are left out.
 export function urlBand(
-  days: (readonly [number, string | null])[],
+  days: (readonly [number, string | null, boolean?])[],
   period: { from: number; to: number },
 ) {
   const length = period.to - period.from + 1
   const slices = Math.min(30, length)
   const slice = (day: number) =>
     Math.min(slices - 1, Math.floor(((day - period.from) * slices) / length))
-  const newest = new Map<number, string | null>()
-  for (const [day, url] of [...days].sort((a, b) => a[0] - b[0])) newest.set(slice(day), url)
-  const band: { from: number; to: number; url: string | null }[] = []
-  for (const [i, url] of [...newest].sort((a, b) => a[0] - b[0])) {
+  const newest = new Map<number, { url: string | null; cut: boolean }>()
+  for (const [day, url, cut = false] of [...days].sort((a, b) => a[0] - b[0]))
+    newest.set(slice(day), { url, cut })
+  const band: { from: number; to: number; url: string | null; cut?: true }[] = []
+  for (const [i, { url, cut }] of [...newest].sort((a, b) => a[0] - b[0])) {
     const from = period.from + Math.ceil((i * length) / slices)
     const to = period.from + Math.ceil(((i + 1) * length) / slices) - 1
     const last = band.at(-1)
-    if (last && (last.url === url || (last.url && url && pageKey(last.url) === pageKey(url))))
+    if (
+      last &&
+      !!last.cut === cut &&
+      (last.url === url || (last.url && url && pageKey(last.url) === pageKey(url)))
+    )
       last.to = to
-    else band.push({ from, to, url })
+    else band.push({ from, to, url, ...(cut && { cut }) })
   }
   return band
 }
@@ -329,9 +335,14 @@ export function depthQueries(query: Query) {
             band: urlBand(
               data.band
                 .filter(([keyword]) => keyword === k.id)
-                .map(([, day, url]) => [day, url] as const),
+                .map(([, day, url, cut]) => [day, url, cut] as const),
               rankings.span(q.period),
-            ).map((b) => ({ from: rankings.isoDay(b.from), to: rankings.isoDay(b.to), url: b.url })),
+            ).map((b) => ({
+              from: rankings.isoDay(b.from),
+              to: rankings.isoDay(b.to),
+              url: b.url,
+              ...(b.cut && { cut: b.cut }),
+            })),
           })),
         }
       })
@@ -527,7 +538,7 @@ export function depthQueries(query: Query) {
         return {
           workspaceId: s.site,
           orderId,
-          depth: data.depth === 10 ? (10 as const) : data.depth === 100 ? (100 as const) : null,
+          depth: RankDepth.safeParse(data.depth).data ?? null,
           items: data.items.slice(0, 100).map((k) => ({ ...k, id: KeywordId.parse(k.id) })),
         }
       })

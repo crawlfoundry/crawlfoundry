@@ -170,9 +170,13 @@ export function areaScheduleService(
           ? await areaSchedules.offer(tx, s, offerStamp(s, request, card, computed), validUntil)
           : undefined
       if (!reason && needsOffer && !offerId) throw new Fault('conflict')
+      const start = needsOffer ? await areaSchedules.start(tx, pointsCount, unitCount) : undefined
+      // Only a schedule that begins now can wait for midnight. A resumed one has its next date.
+      const later = !!request.resume || (request.firstAt ?? 0) > now
       return AreaQuote.parse({
         workspaceId: s.site,
         ...(offerId && { offerId }),
+        ...(start && { start: { ...start, startsAt: later ? null : start.startsAt } }),
         pointsCount,
         unitCount,
         cadence: request.cadence,

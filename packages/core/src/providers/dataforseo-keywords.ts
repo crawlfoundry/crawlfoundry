@@ -24,6 +24,37 @@ export function keywordSource(config: MarketSupplier, send?: Transport): Keyword
   return source
 }
 
+// Reads what an account has already bought, also after its tariff expired or its search
+// data was switched off. It never buys, not even a request that Crawl Foundry never received.
+const collecting = new WeakSet<KeywordSource>()
+export const collectsOnly = (source: KeywordSource) => collecting.has(source)
+export function collectSource(config: MarketSupplier, send?: Transport): KeywordSource | undefined {
+  const source =
+    config.dataforseo &&
+    keywordSource({ ...config, dataforseo: { ...config.dataforseo, keywords: true } }, send)
+  const account = source && accounts.get(source)
+  if (!account) return undefined
+  const reader = (from: DataAccount): DataAccount => ({
+    ...from,
+    prepare: () => Promise.resolve('tariff'),
+    for: (order) =>
+      reader(
+        from.for(
+          order && {
+            ...order,
+            allowed: async () => {
+              await order.allowed?.()
+              return false
+            },
+          },
+        ),
+      ),
+  })
+  accounts.set(source, reader(account))
+  collecting.add(source)
+  return source
+}
+
 export function cloudKeywordSource(
   raw: unknown,
   origin: string,

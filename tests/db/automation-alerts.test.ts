@@ -76,7 +76,11 @@ await test('schedule alerts', async (suite) => {
   // Positions the simulated supplier returns for the own website, by phrase.
   const places = new Map<string, number | null>()
   let second = -55_000
-  const measure = async (id: string, positions: Record<string, number | null>) => {
+  const measure = async (
+    id: string,
+    positions: Record<string, number | null>,
+    between?: () => Promise<void>,
+  ) => {
     const at = await start(id)
     for (const [phrase, position] of Object.entries(positions)) places.set(phrase, position)
     second += 2000
@@ -106,11 +110,19 @@ await test('schedule alerts', async (suite) => {
     )
     assert.deepEqual(run.rows, [{ status: 'started', reason: null }])
     assert.ok(rows.length > 0)
+    // A position that vanishes is measured once more. The second answer repeats the
+    // first one here, so the loss counts and belongs to the same run.
     for (const row of rows) {
       const job = { v: 1 as const, id: OrderId.parse(row.id), workspaceId: a, organizationId: org }
       assert.equal(await processKeywordOrder(worker, job, { rates, simulate }), 'waiting')
       await t.admin.query('UPDATE jobs.keyword_order SET next_check_at=1 WHERE id=$1', [row.id])
       assert.equal(await processKeywordOrder(worker, job, { rates, simulate }), 'completed')
+      const again = await t.admin.query<{ id: string }>(
+        'SELECT id FROM jobs.keyword_order WHERE verifies=$1',
+        [row.id],
+      )
+      if (again.rows.length) await between?.()
+      rows.push(...again.rows)
     }
     return at
   }
@@ -134,7 +146,7 @@ await test('schedule alerts', async (suite) => {
   const tracking = (keywordIds: string[], rules: NotificationRuleInput[]): CreateScheduleInput => ({
     toolKind: 'tracking',
     name: 'Rankings',
-    scope: { kind: 'tracking', depth: 10, filter: 'selected', keywordIds, fresh: true },
+    scope: { kind: 'tracking', depth: 10, filter: 'selected', keywordIds, fresh: true, protect: true },
     rhythm: {
       frequency: 'daily',
       timeOfDay: '07:00',
@@ -209,6 +221,51 @@ await test('schedule alerts', async (suite) => {
     })
   })
 
+  await suite.test('a run waits for its second measurement and reports a loss once', async () => {
+    const ids = await add(['phlox kaufen', 'salbei kaufen'])
+    const plan = await svc.createSchedule(manager, a, tracking(ids, [rule('rank_drop', 3)]))
+    const state = async (at: number) =>
+      (
+        await t.admin.query<{ status: string; cost_cents: number }>(
+          'SELECT status,cost_cents FROM jobs.automation_run WHERE schedule_id=$1 AND slot_at=$2',
+          [plan.id, at],
+        )
+      ).rows[0]
+    const charged = async (at: number) =>
+      (
+        await t.admin.query<{ orders: number; cents: number }>(
+          `SELECT count(*)::int AS orders,sum(charged)::int AS cents FROM jobs.keyword_order
+           WHERE automation_schedule_id=$1 AND scheduled_at=$2`,
+          [plan.id, at],
+        )
+      ).rows[0]
+    await measure(plan.id, { 'phlox kaufen': 2, 'salbei kaufen': 4 })
+    await settle()
+    // The first answer loses both, the second one finds one of them again.
+    const at = await measure(plan.id, { 'phlox kaufen': null, 'salbei kaufen': null }, async () => {
+      await settle()
+      const { rows } = await t.admin.query<{ status: string }>(
+        `SELECT status FROM jobs.automation_run WHERE schedule_id=$1 ORDER BY slot_at DESC LIMIT 1`,
+        [plan.id],
+      )
+      assert.equal(rows[0]?.status, 'started')
+      assert.equal((await alerts(plan.id)).length, 0)
+      places.set('salbei kaufen', 4)
+    })
+    await settle()
+    await settle()
+    const costs = await charged(at)
+    assert.equal(costs?.orders, 2)
+    assert.deepEqual(await state(at), { status: 'completed', cost_cents: costs.cents })
+    const fired = await alerts(plan.id)
+    assert.equal(fired.length, 1)
+    assert.partialDeepStrictEqual(fired[0]?.detail, {
+      metric: 'rank_drop',
+      count: 1,
+      keywords: [{ phrase: 'phlox kaufen', before: 2, now: null }],
+    })
+  })
+
   await suite.test('visibility_drop fires for the same keywords only', async () => {
     const ids = await add(['astern kaufen', 'dahlien kaufen'], 'mobile')
     const plan = await svc.createSchedule(manager, a, tracking(ids, [rule('visibility_drop', 20)]))
@@ -224,6 +281,7 @@ await test('schedule alerts', async (suite) => {
         filter: 'selected',
         keywordIds: [...ids, extra],
         fresh: true,
+        protect: true,
       },
     })
     await measure(plan.id, { 'astern kaufen': 1, 'dahlien kaufen': 1, 'lilien kaufen': null })
@@ -249,7 +307,8 @@ await test('schedule alerts', async (suite) => {
     // The supplier delivered only a part of this order.
     const cut = await measure(plan.id, { 'mohn kaufen': null, 'klee kaufen': null })
     const partial = await t.admin.query(
-      `UPDATE jobs.keyword_order SET state='partial' WHERE automation_schedule_id=$1 AND scheduled_at=$2`,
+      `UPDATE jobs.keyword_order SET state='partial'
+       WHERE verifies IS NULL AND automation_schedule_id=$1 AND scheduled_at=$2`,
       [plan.id, cut],
     )
     assert.equal(partial.rowCount, 1)

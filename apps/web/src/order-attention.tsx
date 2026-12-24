@@ -24,6 +24,8 @@ import {
 } from './order-attention-buy.ts'
 import { orderKindLabel } from './order-details.tsx'
 import { euro, usd, usdCeiling } from './order-money.tsx'
+import { lineLabels } from './purchase-preview.tsx'
+import { offerLines } from './rankings-price.ts'
 import { OwnLimit } from './team-spending-request.tsx'
 
 const icons = { reports: 'document', rankings: 'trend', crawls: 'audit' } as const satisfies Record<
@@ -499,6 +501,24 @@ function BuyRankings({ group, close }: Part) {
     <>
       {result && <Stopped {...result} />}
       {problem}
+      <dl className="rk-add-facts">
+        {offerLines(quotes).map((line) => (
+          <div key={line.id}>
+            <dt>
+              {t(line.id === 'recheck' ? 'ppLineCountUpTo' : 'ppLineCount', {
+                label: t(lineLabels[line.id]),
+                count: line.quantity,
+              })}
+            </dt>
+            <dd className="rk-num">
+              {line.usd !== null && !inEuro
+                ? usdCeiling(line.usd, locale)
+                : line.cents !== null && euro(line.cents, locale)}
+            </dd>
+          </div>
+        ))}
+      </dl>
+      {quotes.some((quote) => quote.recheck) && <p className="sub">{t('ppRecheckNote')}</p>}
       <div className="actions end">
         <Button disabled={pending} onClick={close}>
           {t('close')}

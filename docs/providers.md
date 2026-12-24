@@ -12,15 +12,22 @@ A changed login, exchange rate or area starts a new price version. Changing only
 
 ## End of the result list
 
-An order buys a depth of 10 or 100 positions. Google sometimes shows fewer results. The list counts as checked to the ordered depth only if all of this is true:
+An order buys a depth of 10 to 100 positions in steps of ten. Google sometimes shows fewer results. The list counts as checked to the ordered depth only if all of this is true:
 
 - The result is successful and every crawled page is present.
-- Fewer pages were crawled than ordered.
+- Fewer pages were crawled than ordered, at least two.
+- The last page has at most seven results and fewer than every page before it. Ten results on the last page can also be a list that was delivered short.
 - The settled amount is lower than the order amount.
 
 Then a keyword without an own result is **not found** to that depth and the order is complete. The lower amount is booked as the actual cost. Without this proof the delivery stays partial and proves only the positions it lists. An order for 10 positions crawls one page and never proves an early end.
 
-If a result URL cannot be stored safely, the hits before it remain as a partial measurement and the checked depth stops there.
+If a result URL cannot be stored safely, only its website is kept and the entry is marked as shortened. If the website itself is unclear, the place is kept as unknown. Later results keep their numbers.
+
+Every ranking order asks for protection against shortened lists (`resolve_poisoned_results`). It costs one more page per keyword. Orders accepted before this change keep their terms.
+
+## Counting shortened lists
+
+The maintenance action `rankings-short-lists` counts stored measurements that may come from shortened lists (21 to 30 results on 16 and 17 December 2026). It only reads, changes nothing and prints numbers per day without names or keywords.
 
 ## Adding a DataForSEO product
 

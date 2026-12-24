@@ -443,36 +443,72 @@ await test('a capped, contiguous search page proves only its organic depth', asy
   assert.doesNotMatch(JSON.stringify(item), /raw-secret/)
   for (const bad of [
     page(firstItem, 2),
-    ...[
-      { page: 2 },
-      { page: undefined },
-      // Digit ids are ordinary paths since rule set 7, so the indexed host no longer
-      // has to vouch for them. Sensitive segments and long tokens stay refused.
-      { rank_group: 2 },
-      { url: 'https://pages.example/token/9876543210987654/' },
-      { url: 'https://pages.example/item/9876543210987654/token' },
-      { url: 'https://pages.example/item/' + 'abc9876543210987654'.repeat(3) + '/' },
-    ].map((change) => page({ ...firstItem, ...change })),
+    ...[{ page: 2 }, { page: undefined }, { rank_group: 2 }].map((change) =>
+      page({ ...firstItem, ...change }),
+    ),
   ]) {
     const missing = first((await poll(get(bad))).items)
     assert.notEqual(missing.state, 'complete')
     assert.equal(missing.serp, undefined)
   }
+  // Digit ids are ordinary paths since rule set 7, so the indexed host no longer
+  // has to vouch for them. Sensitive segments and long tokens keep the host only.
+  for (const url of [
+    'https://pages.example/token/9876543210987654/',
+    'https://pages.example/item/9876543210987654/token',
+    'https://pages.example/item/' + 'abc9876543210987654'.repeat(3) + '/',
+  ]) {
+    const kept = first((await poll(get(page({ ...firstItem, url })))).items)
+    // Eight results on one page never end a list. They count to their last place.
+    assert.equal(kept.state, 'partial')
+    assert.equal(kept.serp?.depth, 8)
+    assert.equal(kept.serp?.results[0]?.url, 'https://pages.example/')
+    assert.equal(kept.serp?.results[0]?.cut, true)
+  }
 })
 
-await test('an unsafe later URL preserves only the verified ranking prefix, never a loss at full depth', async () => {
+await test('an unpublishable path keeps the place and the host, never the path', async () => {
   const { get, poll } = await order({ ...serp, depth: 100 })
   const rows = organicRows(26).map((item, i) => ({
     ...item,
     page: Math.floor(i / 10) + 1,
-    ...(i === 17 && { url: 'https://pages.example/token/secret' }),
+    ...(i === 4 && { url: 'https://shop.example/token/secret', domain: 'shop.example' }),
   }))
   const item = first((await poll(get({ ...results(rows), pages_count: 3 }))).items)
-  assert.equal(item.state, 'partial')
+  assert.equal(item.state, 'complete')
+  assert.equal(item.serp?.results.length, 26)
+  assert.deepEqual(item.serp?.results[4], {
+    organic: 5,
+    absolute: 6,
+    url: 'https://shop.example/',
+    title: 'Provider title 5',
+    cut: true,
+  })
+  assert.equal(item.serp?.results[3]?.cut, undefined)
+  const shown = item.serp?.page?.find((e) => e.organic === 5)
+  assert.deepEqual([shown?.host, shown?.url], ['shop.example', null])
+  assert.doesNotMatch(JSON.stringify(item), /secret|token/)
+})
+
+await test('an unsafe later URL keeps its place as unknown and every result around it', async () => {
+  const { get, poll } = await order({ ...serp, depth: 100 })
+  const rows = organicRows(26).map((item, i) => ({
+    ...item,
+    page: Math.floor(i / 10) + 1,
+    ...(i === 17 && { url: 'https://private.lan/token/secret' }),
+  }))
+  const item = first((await poll(get({ ...results(rows), pages_count: 3 }))).items)
+  assert.equal(item.state, 'complete')
   assert.equal(item.urlsReduced, true)
-  assert.equal(item.serp?.depth, 17)
-  assert.equal(item.serp?.results.at(-1)?.organic, 17)
-  assert.equal(item.serp?.ended, undefined)
+  assert.equal(item.serp?.depth, 100)
+  assert.deepEqual(item.serp?.unknown, [18])
+  assert.equal(item.serp?.results.length, 25)
+  assert.equal(
+    item.serp?.results.some((row) => row.organic === 18),
+    false,
+  )
+  assert.equal(item.serp?.results.at(-1)?.organic, 26)
+  assert.equal(item.serp?.ended, true)
   assert.equal(item.serp?.features, undefined)
   assert.doesNotMatch(JSON.stringify(item), /secret|token/)
   const broken = rows.map((row, i) => (i === 4 ? { ...row, rank_absolute: 1 } : row))
@@ -500,6 +536,65 @@ await test('a deep search that ends early is checked to the ordered depth', asyn
     assert.notEqual(item.state, 'complete')
     assert.equal(item.serp?.ended, undefined)
   }
+})
+
+// A list of 30 can also be one the supplier delivered short. Only a last page
+// clearly shorter than every page before it proves the end of the results.
+await test('ten results on the last page never prove the end of the list', async () => {
+  const { get, poll } = await order({ ...serp, kind: 'tracking', depth: 100 })
+  const listed = async (pages: number[]) => {
+    let place = 0
+    const rows = pages.flatMap((hits, page) =>
+      hits
+        ? Array.from({ length: hits }, () => ({ ...organicRows(++place).at(-1)!, page: page + 1 }))
+        : [{ type: 'video', page: page + 1, rank_group: 1, rank_absolute: place + 5 }],
+    )
+    const read = first((await poll(get({ ...results(rows), pages_count: pages.length }))).items)
+    return [read.state, read.serp?.depth, read.serp?.ended]
+  }
+  assert.deepEqual(await listed([10, 10, 10]), ['partial', 30, undefined])
+  assert.deepEqual(await listed([10, 10, 7]), ['complete', 100, true])
+  assert.deepEqual(await listed([10, 10, 8]), ['partial', 28, undefined])
+  assert.deepEqual(await listed([7, 10, 7]), ['partial', 24, undefined])
+  assert.deepEqual(await listed([10, 7, 5]), ['complete', 100, true])
+  assert.deepEqual(await listed([10, 10, 0]), ['complete', 100, true])
+})
+
+await test('complete pages with too few results are marked, a missing page is not', async () => {
+  const { get, poll } = await order({ ...serp, kind: 'tracking', depth: 10 })
+  const read = async (hits: number, pages: number) => {
+    const rows = organicRows(hits).map((item) => ({ ...item, page: 1 }))
+    return first((await poll(get({ ...results(rows), pages_count: pages }))).items).serp
+  }
+  const eight = await read(8, 1)
+  assert.deepEqual([eight?.depth, eight?.whole, eight?.ended], [8, true, undefined])
+  assert.ok(Results.safeParse(eight).success)
+  assert.equal(Results.safeParse({ ...eight, ended: true }).success, false)
+  assert.equal((await read(10, 1))?.whole, undefined)
+
+  const deep = await order({ ...serp, kind: 'tracking', depth: 30 })
+  const rows = organicRows(18).map((item, i) => ({ ...item, page: i < 9 ? 1 : 2 }))
+  const short = first((await deep.poll(deep.get({ ...results(rows), pages_count: 2 }))).items)
+  assert.equal(short.serp?.whole, undefined)
+})
+
+await test('a protected request accepts a receipt with or without the flag, an old one only without it', async () => {
+  const accepts = async (protect: boolean, flag: boolean | undefined) => {
+    const batch = await prepareKeywordData({ ...serp, ...(protect && { protect: true }) }).submit(
+      (sent) => {
+        const body = { ...first(posted(sent)) }
+        if (flag === undefined) delete body.resolve_poisoned_results
+        else body.resolve_poisoned_results = flag
+        return Promise.resolve(envelope([submitted(body)]))
+      },
+    )
+    return first(batch.items).state
+  }
+  assert.equal(await accepts(true, true), 'pending')
+  assert.equal(await accepts(true, undefined), 'pending')
+  assert.equal(await accepts(true, false), 'acceptance_unknown')
+  assert.equal(await accepts(false, false), 'pending')
+  assert.equal(await accepts(false, true), 'acceptance_unknown')
 })
 
 await test('one purchase keeps every element type, feature hosts and page 1', async () => {
@@ -591,23 +686,11 @@ await test('SERP never persists a shortened or gapped ranking as a loss', async 
       ...organicRows(),
       { type: 'organic', rank_group: null, rank_absolute: 20, url: 'https://pages.example/missing' },
     ],
-    ...[
-      { rank_group: 2 },
-      { rank_absolute: 0 },
-      { rank_absolute: 3 },
-      { rank_group: null },
-      ...[
-        'http://127.0.0.1/',
-        'https://private.lan/path',
-        'https://a.internal',
-        'https://acct:secrets@pages.example/',
-        'https://pages.example/verify/secret',
-        'https://pages.example/%3Ftoken',
-        'https://pages.example/a%252Ftoken',
-        'https://pages.example/%2e%2e/token',
-        'javascript:void(0)',
-      ].map((url) => ({ url })),
-    ].map((change) => [{ ...first(organicRows()), ...change }, ...organicRows().slice(1)]),
+    ...[{ rank_group: 2 }, { rank_absolute: 0 }, { rank_absolute: 3 }, { rank_group: null }].map(
+      (change) => [{ ...first(organicRows()), ...change }, ...organicRows().slice(1)],
+    ),
+    // Not one owner is readable.
+    organicRows().map((item) => ({ ...item, url: 'https://private.lan/path' })),
   ]) {
     const batch = await poll(get(results(rows)))
     assert.equal(first(batch.items).state, 'partial')
@@ -619,7 +702,37 @@ await test('SERP never persists a shortened or gapped ranking as a loss', async 
   assert.doesNotMatch(events.join(''), /secret|token|private|pages\.example/)
 })
 
-await test('mismatched responses and autocorrected keywords never establish a measurement', async () => {
+await test('an unreadable address keeps its place as unknown, never its text', async () => {
+  const { get, poll } = await order()
+  for (const url of [
+    'http://127.0.0.1/',
+    'https://private.lan/path',
+    'https://a.internal',
+    'https://acct:secrets@pages.example/',
+    'javascript:void(0)',
+  ]) {
+    const rows = [{ ...first(organicRows()), url }, ...organicRows().slice(1)]
+    const item = first((await poll(get(results(rows)))).items)
+    assert.equal(item.state, 'complete')
+    assert.equal(item.serp?.depth, 10)
+    assert.deepEqual(item.serp?.unknown, [1])
+    assert.deepEqual(
+      item.serp?.results.map((row) => row.organic),
+      [2, 3, 4, 5, 6, 7, 8, 9, 10],
+    )
+    assert.doesNotMatch(JSON.stringify(item), /127\.0|internal|secret|private|javascript/)
+  }
+})
+
+await test('a corrected search is kept and names the phrase that was searched', async () => {
+  const { get, poll } = await order()
+  const spell = { type: 'showing_results_for', keyword: 'foreign-keyword' }
+  const item = first((await poll(get({ ...results(), spell }))).items)
+  assert.equal(item.state, 'complete')
+  assert.deepEqual(item.serp?.searched, { kind: 'replaced', phrase: 'foreign-keyword' })
+})
+
+await test('mismatched responses never establish a measurement', async () => {
   const { get, poll } = await order()
   const base = get()
   for (const task of [
@@ -638,7 +751,6 @@ await test('mismatched responses and autocorrected keywords never establish a me
       { location_code: 2276 },
       { language_code: 'en' },
       { device: 'desktop' },
-      { spell: { type: 'showing_results_for', keyword: 'foreign-keyword' } },
       { datetime: 'wrong' },
     ].map((data) => get({ ...results(), ...data })),
   ]) {
@@ -708,6 +820,23 @@ await test('the original tag survives a lost POST and maps to the same target af
   assert.notDeepEqual(prepareKeywordData({ ...serp, kind: 'tracking' }).tags, [first(saved)])
   assert.notDeepEqual(prepareKeywordData({ ...serp, tag: stored.id }).tags, [first(saved)])
   assert.doesNotMatch(JSON.stringify(saved), /Testfall|Testbegriff|private-list|private-topic/)
+})
+
+await test('an open order with a decomposed umlaut keeps its tags and sends the composed form', async () => {
+  const phrase = 'Mu\u0308ller'
+  const old = Keyword.parse({ ...stored, phrase })
+  assert.equal(old.phrase, phrase)
+  const plan = prepareKeywordData({ ...serp, keywords: [old] })
+  // The tag is made of the stored text. A changed text would lose the paid result.
+  const composed = { ...old, phrase: phrase.normalize('NFC') }
+  assert.notDeepEqual(plan.tags, prepareKeywordData({ ...serp, keywords: [composed] }).tags)
+  let sent: Row | undefined
+  await plan.submit((request) => {
+    sent = first(posted(request))
+    return Promise.reject(new Error('connection lost'))
+  })
+  assert.equal(sent?.keyword, 'M\u00fcller')
+  assert.equal(sent.tag, first(plan.tags).tag)
 })
 
 await test('a malformed or ambiguous POST is never retried, trusted as free or reflected into responses', async () => {

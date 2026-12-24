@@ -1,6 +1,6 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query'
-import { Button, Check, Dialog, Icon, Notice } from '@crawlfoundry/ui'
+import { Button, Check, Dialog, Notice } from '@crawlfoundry/ui'
 import type { Site } from '@crawlfoundry/contracts/access'
 import type { KeywordOrder, KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordId } from '@crawlfoundry/contracts/keywords'
@@ -14,15 +14,18 @@ import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useKeywordOrders, useOrderUpdates } from './keyword-orders.tsx'
 import { matches, quoteCounts } from './keyword-orders-review.tsx'
+import { useExpired } from './evidence.tsx'
 import { SetupDialog, ToastLine, type Toast } from './keyword-discovery-buy.tsx'
 import { cost, euro, usdCeiling } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import type { Label } from './messages.ts'
 import { usePurchasePreference, type QuietPurchase } from './purchase-preference.ts'
+import { lineLabels, PurchasePreview } from './purchase-preview.tsx'
 import type { Rankings } from './rankings-data.ts'
 import {
   matchesOperator,
   matchesPrice,
+  offerLines,
   priceKey,
   remainingQuotes,
   type Depth,
@@ -38,6 +41,8 @@ type Offer = MeasureQuotes & {
   retry: boolean
   scope: string
   uncertain?: boolean
+  // Asks for a new price of the same selection.
+  renew: () => void
 }
 const offerCents = ({
   operatorCost,
@@ -150,7 +155,6 @@ function checkQuotes(
       quote.simulated !== simulated ||
       quote.channel !== quotes[0]?.channel ||
       quote.priceVersion !== quotes[0]?.priceVersion ||
-      quote.expiresAt <= Date.now() ||
       !matches(quote, { kind: 'tracking', fresh: true, depth, targets })
     )
       throw new RequestError('conflict')
@@ -172,7 +176,7 @@ function checkQuotes(
 // purchases by the same setting as in keyword research, then the orders are
 // watched until they are final.
 export function useMeasure(r: Rankings) {
-  const { client, site, t, locale, feed, generation } = usePage()
+  const { client, site, t, locale, feed, generation, linked } = usePage()
   const preference = usePurchasePreference()
   const queries = useQueryClient()
   const orders = useKeywordOrders(true)
@@ -228,6 +232,7 @@ export function useMeasure(r: Rankings) {
   async function offerOf(
     batch: MeasureQuotes,
     depth: Depth,
+    renew: () => void,
     request?: MeasureRequest,
     preview?: ApprovedPreview,
     versions?: Versions,
@@ -240,7 +245,7 @@ export function useMeasure(r: Rankings) {
       return
     }
     const blocked = batch.quotes.some((q) => !!q.availability?.reason)
-    const next = { ...batch, depth, retry: !request, scope }
+    const next = { ...batch, depth, retry: !request, scope, renew }
     const shown = offerCents(batch)
     const expected = ids && preview?.byCount ? { count: ids.length, depth } : request
     const priced = expected && priceKey(r.scope, site, expected, versions)
@@ -280,7 +285,7 @@ export function useMeasure(r: Rankings) {
     await queries.invalidateQueries({ queryKey: r.scope })
     setToast({
       text: t(preview ? 'rkQuietBought' : 'rkMeasureStarted', {
-        price: offerPrice(chosen, locale, t),
+        price: offerPrice(chosen, linked, locale, t),
         count,
       }),
     })
@@ -331,6 +336,7 @@ export function useMeasure(r: Rankings) {
     ) =>
       run(async () => {
         const request = { selection: { ids: ids as KeywordId[] }, depth }
+        const renew = () => start.ids(ids, versions, depth)
         const targets = ids.flatMap((id) => {
           const version = versions.get(id)
           return version === undefined ? [] : [{ id: id as KeywordId, version }]
@@ -346,25 +352,27 @@ export function useMeasure(r: Rankings) {
               operatorCost: quoteOperator(value),
             },
             depth,
+            renew,
             request,
             preview,
             versions,
           )
         }
-        await offerOf(await r.api.measureQuotes(request), depth, request, preview, versions)
+        await offerOf(await r.api.measureQuotes(request), depth, renew, request, preview, versions)
       }),
     // Every keyword the table filters select, in table order.
     query: (query: ExportQuery, preview?: ApprovedPreview) =>
       run(async () => {
         const request = { selection: { query }, depth: 100 as const }
-        await offerOf(await r.api.measureQuotes(request), request.depth, request, preview)
+        const renew = () => start.query(query)
+        await offerOf(await r.api.measureQuotes(request), request.depth, renew, request, preview)
       }),
     // After a partial run: exactly the keywords that delivered nothing, at the order's depth.
     retry: (orderId = partial?.id) =>
       run(async () => {
         if (!orderId) return
-        const depth = tracking.find((o) => o.id === orderId)?.depth === 10 ? 10 : 100
-        await offerOf(await r.api.retryQuotes({ orderId }), depth)
+        const depth = tracking.find((o) => o.id === orderId)?.depth ?? 100
+        await offerOf(await r.api.retryQuotes({ orderId }), depth, () => start.retry(orderId))
       }),
   }
   const elements: ReactNode = (
@@ -416,6 +424,69 @@ export function useMeasure(r: Rankings) {
 }
 export type Measure = ReturnType<typeof useMeasure>
 
+// The end of an offer: its first quote to expire.
+const offerEnd = (offer: Offer) => Math.min(...offer.quotes.map((q) => q.expiresAt))
+
+// What the offer contains, who pays it and how long its price holds.
+function MeasureItems({
+  offer,
+  device,
+  price,
+  blocked,
+}: {
+  offer: Offer
+  device: 'desktop' | 'mobile'
+  price: string
+  blocked: boolean
+}) {
+  const { t, locale, site, linked } = usePage()
+  const own = offer.operatorCost && !linked ? offer.operatorCost : undefined
+  const head = offer.retry
+    ? t('rkRetryLine', { count: offer.keywords })
+    : t('rkMeasureLine', { count: offer.keywords })
+  const where = t(device === 'mobile' ? 'rkMobile' : 'rkDesktop')
+  return (
+    <PurchasePreview
+      icon="refresh"
+      title={head}
+      detail={
+        offer.quotes.length > 1
+          ? t('rkMeasureOrders', { device: where, depth: offer.depth, count: offer.quotes.length })
+          : t('rkMeasureSub', { device: where, depth: offer.depth })
+      }
+      total={price}
+      totalLabel={t(own ? 'ppProviderCost' : 'ppAtMost')}
+      currency={own ? 'USD' : 'EUR'}
+      lines={offerLines(offer.quotes).map((line) => ({
+        label: t(lineLabels[line.id]),
+        upTo: line.id === 'recheck',
+        quantity: line.quantity,
+        // At Crawl Foundry the installation knows the price in USD only.
+        unit: linked ? undefined : line.unit,
+        amount: own
+          ? usdCeiling(line.usd ?? own.usd, locale)
+          : line.cents === null
+            ? price
+            : euro(line.cents, locale),
+      }))}
+      payer={
+        linked
+          ? t('cnBalanceAt')
+          : own
+            ? t('ppOwnAccess')
+            : offer.quotes[0]?.channel === 'connect'
+              ? t('koConnectedPayer')
+              : t('ppBalanceOf', { name: site.organization })
+      }
+      available={linked ? undefined : offer.quotes[0]?.availability?.availableCents}
+      supplier={own && { maximumUsd: own.usd, budget: offerBudget(offer) }}
+      expiresAt={offerEnd(offer)}
+      blocked={blocked}
+      note={offer.quotes.some((quote) => quote.recheck) ? t('ppRecheckNote') : undefined}
+    />
+  )
+}
+
 function MeasureDialog({
   offer,
   preference,
@@ -431,45 +502,32 @@ function MeasureDialog({
   close: () => void
   buy: (skipSmall: boolean) => void
 }) {
-  const { t, locale } = usePage()
+  const { t, locale, site, linked, data, go } = usePage()
   const [skipSmall, setSkipSmall] = useState(false)
   const cents = offerCents(offer)
   const reason = offer.quotes.find((q) => q.availability?.reason)?.availability?.reason
-  const price = offerPrice(offer, locale, t)
-  const head = offer.retry
-    ? t('rkRetryLine', { count: offer.keywords })
-    : t('rkMeasureLine', { count: offer.keywords })
-  const where = t(device === 'mobile' ? 'rkMobile' : 'rkDesktop')
+  const availability = offer.quotes[0]?.availability
+  // At Crawl Foundry only a reservation in euro can be confirmed.
+  const unpriced = linked && cents === null
+  // An uncertain confirmation may only be repeated for the same order.
+  const expired = useExpired(offerEnd(offer)) && !offer.uncertain
+  const price = offerPrice(offer, linked, locale, t)
+  const own = offer.operatorCost && !linked ? offer.operatorCost : undefined
+  const organization = data.directory?.organizations.find(
+    (o) => o.organizationId === site.organizationId,
+  )
+  const topUp = reason === 'balance' && !offer.operatorCost && !!organization?.billing
   return (
     <Dialog title={t('rkMeasureTitle')} close={close} closeLabel={t('close')}>
       <div className="stack kd-buy">
-        <div className="kd-order">
-          <span className={'tile ' + (reason ? 'amber' : 'teal')}>
-            <Icon name="refresh" />
-          </span>
-          <div>
-            <strong>{head}</strong>
-            <span className="sub">
-              {offer.quotes.length > 1
-                ? t('rkMeasureOrders', {
-                    device: where,
-                    depth: offer.depth,
-                    count: offer.quotes.length,
-                  })
-                : t('rkMeasureSub', { device: where, depth: offer.depth })}
-            </span>
-          </div>
-          <span className="rk-k4-price">
-            <b className="kd-price">{price}</b>
-            {offer.operatorCost && <small className="sub">{t('rkOperatorCost')}</small>}
-          </span>
-        </div>
+        <MeasureItems offer={offer} device={device} price={price} blocked={!!reason || unpriced} />
+        {unpriced && !reason && <Notice tone="amber" title={t('ppUnpriced')} />}
         {reason && (
           <OwnLimit
             needed={reason === 'balance' || reason === 'limit' ? (cents ?? undefined) : undefined}
-            available={offer.quotes[0]?.availability?.availableCents}
+            available={availability?.availableCents}
           >
-            <p className="kd-short">{t('rkMeasureBlocked')}</p>
+            <p className="kd-short">{t(topUp ? 'rkMeasureNoBalance' : 'rkMeasureBlocked')}</p>
           </OwnLimit>
         )}
         {offer.uncertain && (
@@ -484,15 +542,27 @@ function MeasureDialog({
         )}
         <div className="actions end">
           <Button onClick={close}>{t('cancel')}</Button>
-          {!reason && (
+          {topUp ? (
             <Button
               variant="primary"
-              icon={busy ? 'loading' : 'refresh'}
-              disabled={busy}
-              onClick={() => buy(skipSmall)}
+              icon="wallet"
+              onClick={() => go('/org/guthaben', { org: site.organizationId })}
             >
-              {t('rkMeasureFor', { price })}
+              {t('payTopUp')}
             </Button>
+          ) : (
+            !reason && (
+              <Button
+                variant="primary"
+                icon={busy ? 'loading' : 'refresh'}
+                disabled={busy}
+                onClick={() => (expired || unpriced ? offer.renew() : buy(skipSmall))}
+              >
+                {expired || unpriced
+                  ? t('ppRenew')
+                  : t('rkMeasureFor', { price: own ? price : t('ppAtMostPrice', { price }) })}
+              </Button>
+            )
           )}
         </div>
       </div>
@@ -504,11 +574,21 @@ function MeasureDialog({
 // access, in dollars when no rate is known, otherwise the balance charge.
 function offerPrice(
   offer: Offer,
+  linked: boolean,
   locale: Parameters<typeof euro>[1],
   t: (key: Label, values?: Record<string, string | number>) => string,
 ) {
   if (!offer.operatorCost) return cost(offer.maximumCents, locale)
+  if (offer.operatorCost.cents === null && linked) return '–'
   if (offer.operatorCost.cents === null)
     return t('rkAbout', { price: usdCeiling(offer.operatorCost.usd, locale) })
-  return priceText({ cents: offer.operatorCost.cents, about: true }, locale, t)
+  // Bought at Crawl Foundry the reservation is the binding maximum, not an estimate.
+  return priceText({ cents: offer.operatorCost.cents, about: !linked }, locale, t)
+}
+
+// The reservation of the whole offer at the operator's exchange rate.
+function offerBudget({ quotes, operatorCost }: Offer) {
+  const eurPerUsd = quotes[0]?.availability?.budget?.eurPerUsd
+  if (!eurPerUsd || !operatorCost || operatorCost.cents === null) return undefined
+  return { eurPerUsd, maximumCents: operatorCost.cents }
 }

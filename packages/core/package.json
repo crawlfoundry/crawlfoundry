@@ -31,6 +31,7 @@
     "./invoice": "./src/invoice.ts",
     "./dataforseo": "./src/dataforseo.ts",
     "./market-supplier-secret": "./src/market-supplier-secret.ts",
+    "./market-places": "./src/market-places.ts",
     "./market-supplier": "./src/providers/market-supplier.ts",
     "./market-library": "./src/market-publications.ts",
     ".": "./src/index.ts",

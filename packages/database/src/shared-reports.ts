@@ -111,6 +111,7 @@ export const EditionParts = z.strictObject({
       tracked: count,
       measured: count,
       top: count,
+      unconfirmed: count,
       from: time.nullable(),
       to: time.nullable(),
     })

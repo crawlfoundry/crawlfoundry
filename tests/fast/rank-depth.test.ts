@@ -78,5 +78,20 @@ await test('the URL band condenses a period into at most 30 merged slices', () =
       { from: 1174, to: 1179, url: null },
     ],
   )
+  // A place without a published address is no missing result.
+  assert.deepEqual(
+    urlBand(
+      [
+        [0, null, true],
+        [1, null, true],
+        [2, null],
+      ],
+      { from: 0, to: 2 },
+    ),
+    [
+      { from: 0, to: 1, url: null, cut: true },
+      { from: 2, to: 2, url: null },
+    ],
+  )
   assert.ok(urlBand(days, period).length <= 30)
 })

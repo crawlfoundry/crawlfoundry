@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { Keyword, normalize, type KeywordId } from '@crawlfoundry/contracts/keywords'
+import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
 import { apiRoot, locationCodes, products, resultRoot } from './dataforseo-products.ts'
 import { logEvent } from '../log.ts'
 import { ProviderError } from '../fault.ts'
@@ -22,7 +23,9 @@ const batch = z.strictObject({
   kind: z.enum(['metrics', 'serp', 'tracking']),
   tag: z.uuid(),
   keywords: z.array(Keyword).min(1).max(100).readonly(),
-  depth: z.union([z.literal(10), z.literal(100)]).optional(),
+  depth: RankDepth.optional(),
+  // Asks the supplier to repair shortened result lists. Costs one more page.
+  protect: z.literal(true).optional(),
 })
 export type KeywordDataRequest = z.infer<typeof batch>
 export type KeywordDataTicket = z.infer<typeof ticket>
@@ -48,7 +51,8 @@ function invalid(): never {
 }
 function targetsFor(request: KeywordDataRequest) {
   const first = request.keywords[0]
-  if (!first || (request.kind === 'metrics' && request.depth !== undefined)) invalid()
+  if (!first || (request.kind === 'metrics' && (request.depth !== undefined || request.protect)))
+    invalid()
   const phrases = new Set<string>()
   const ids = new Set<KeywordId>()
   return request.keywords.map((keyword) => {
@@ -143,10 +147,22 @@ export function prepareKeywordData(input: KeywordDataRequest) {
   const first = targets[0] ?? invalid()
   const { kind, depth = 10 } = request
   const metrics = kind === 'metrics'
+  const protect = request.protect === true
   function tagFor(target: Target) {
-    return createHash('sha256')
-      .update(JSON.stringify([request.tag, kind, depth, metrics ? targets : target]))
-      .digest('hex')
+    return (
+      createHash('sha256')
+        // Orders placed before the protection keep their tag.
+        .update(
+          JSON.stringify([
+            request.tag,
+            kind,
+            depth,
+            metrics ? targets : target,
+            ...(protect ? ['protect'] : []),
+          ]),
+        )
+        .digest('hex')
+    )
   }
   const groupTag = tagFor(first)
   // Even when a response is lost, the caller can reconcile the purchase by
@@ -173,7 +189,7 @@ export function prepareKeywordData(input: KeywordDataRequest) {
         max_crawl_pages: depth / 10,
         tag: tagFor(t),
         priority: 1,
-        resolve_poisoned_results: false,
+        resolve_poisoned_results: protect,
         load_async_ai_overview: false,
       }))
   const unknown = ({ id }: Target): KeywordDataOutcome => ({ id, state: 'acceptance_unknown' })
@@ -198,9 +214,9 @@ export function prepareKeywordData(input: KeywordDataRequest) {
       data.priority === 1 &&
       data.max_crawl_pages === depth / 10 &&
       data.load_async_ai_overview === false &&
-      data.resolve_poisoned_results === false &&
+      (protect || data.resolve_poisoned_results === false) &&
       (!data.os || data.os === (target.device === 'desktop' ? 'windows' : 'android')) &&
-      matches({ data }, [target], 'post', depth)
+      matches({ data }, [target], 'post', depth, protect)
     )
   }
   function recover(raw: string): KeywordDataBatch {
@@ -213,7 +229,9 @@ export function prepareKeywordData(input: KeywordDataRequest) {
       } else {
         items = targets.map((target) => {
           const t = result.tasks.get(tagFor(target))
-          return t && matches(t, [target], 'post', depth) ? submission(t, target) : unknown(target)
+          return t && matches(t, [target], 'post', depth, protect)
+            ? submission(t, target)
+            : unknown(target)
         })
       }
       const reconciled =
@@ -255,7 +273,7 @@ export function prepareKeywordData(input: KeywordDataRequest) {
         (mode === 'settled' && t.status_code !== 20000) ||
         t.id !== saved.taskId ||
         result.tasks.size !== 1 ||
-        !matches(t, [target], 'get', depth)
+        !matches(t, [target], 'get', depth, protect)
       )
         return { costUsd: null, items: [{ ...base, state: 'failed' }] }
 

@@ -92,7 +92,7 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
   const tracking: CreateScheduleInput = {
     toolKind: 'tracking',
     name: 'Alle Rankings',
-    scope: { kind: 'tracking', depth: 10, filter: 'all', device: 'desktop' },
+    scope: { kind: 'tracking', depth: 10, filter: 'all', device: 'desktop', protect: true },
     rhythm: { frequency: 'daily', timeOfDay: '07:00', timezone: 'Europe/Berlin', startDate: today },
     capPerRunCents: Cents.parse(1),
     capPerMonthCents: Cents.parse(100000),
@@ -111,13 +111,20 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
           customerId: t.fixture.customerA,
           grantId: randomUUID(),
         },
-        serp10: '0.0015',
+        // Measurement and protection of one keyword together cost 0.0015.
+        serp10: '0.00075',
         eurPerUsd: '0.9',
       })
       const direct = automationService(t.app, () => card)
       const request = {
         ...tracking,
-        scope: { kind: 'tracking', filter: 'selected', keywordIds: ids.slice(0, 101), depth: 10 },
+        scope: {
+          kind: 'tracking',
+          filter: 'selected',
+          keywordIds: ids.slice(0, 101),
+          depth: 10,
+          protect: true,
+        },
         capPerRunCents: Cents.parse(0),
         capPerMonthCents: Cents.parse(0),
       } satisfies CreateScheduleInput

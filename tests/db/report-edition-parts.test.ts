@@ -207,6 +207,27 @@ await test('an edition repeats the template sections from stored workspace data 
       }
     })
 
+    await suite.test(
+      'an open doubt neither stops an edition nor enters it without a permitted order',
+      async () => {
+        const { rows } = await t.admin.query<{ id: string }>(
+          'SELECT id FROM data.keyword WHERE workspace_id=$1',
+          [a],
+        )
+        const keyword = rows[0]?.id
+        assert.ok(keyword)
+        await t.admin.query(
+          `INSERT INTO data.rank_doubt(workspace_id,keyword_id,profile,order_id,observed_at,depth,hits,
+           before_position,before_at,value,state)
+         VALUES ($1,$2,$3,$4,$5,10,10,3,$6,'{"depth":10,"results":[]}','open')`,
+          [a, keyword, 'e'.repeat(64), randomUUID(), observed + 3600000, observed],
+        )
+        const ranks = (await edition(Date.now() - 900)).find((s) => s.heading === 'Rankings')
+        assert.doesNotMatch(ranks?.text ?? '', /unbestätigt/)
+        assert.deepEqual(ranks?.metrics?.at(-1), { label: 'Top 10', value: '1' })
+      },
+    )
+
     await suite.test('a switched-off module drops its section', async () => {
       await t.admin.query(
         `UPDATE app.organization SET disabled_modules=ARRAY['backlinks']

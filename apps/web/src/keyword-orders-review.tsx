@@ -1,9 +1,16 @@
 import type { KeywordRow } from '@crawlfoundry/contracts/keywords'
-import type { KeywordQuote, Measurement, QuoteRequest } from '@crawlfoundry/contracts/keyword-orders'
-import { Badge, Check, Segments, Select } from '@crawlfoundry/ui'
+import {
+  RankDepth,
+  rankDepths,
+  type KeywordQuote,
+  type Measurement,
+  type QuoteRequest,
+} from '@crawlfoundry/contracts/keyword-orders'
+import { Badge, Check, Select } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
 import { readingLabel } from './keyword-library-data.ts'
 import { BudgetAmounts, euro, unitPrice, usdCeiling } from './order-money.tsx'
+import { lineLabels } from './purchase-preview.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { channels, kinds, OrderLabel } from './keyword-orders-history.tsx'
 import { ObservedResults } from './ranking-evidence.tsx'
@@ -135,7 +142,7 @@ export function Selection({
 }
 type Choices = {
   kind: Measurement
-  depth: 10 | 100
+  depth: RankDepth
   fresh: boolean
 }
 export function Options({
@@ -162,12 +169,12 @@ export function Options({
         options={types.map((kind) => ({ value: kind, label: t(kinds[kind]) }))}
       />
       {value.kind !== 'metrics' && (
-        <Segments<'10' | '100'>
+        <Select
           label={t('kwDepth')}
-          value={value.depth === 10 ? '10' : '100'}
-          change={(size) => choose({ ...value, depth: size === '10' ? 10 : 100 })}
-          options={(['10', '100'] as const).map((n) => ({
-            value: n,
+          value={String(value.depth)}
+          change={(size) => choose({ ...value, depth: RankDepth.parse(Number(size)) })}
+          options={rankDepths.map((n) => ({
+            value: String(n),
             label: t('koDepth', { count: n }),
           }))}
         />
@@ -187,7 +194,10 @@ export function Options({
   )
 }
 
-type Pricing = Pick<KeywordQuote, 'channel' | 'depth' | 'breakdown' | 'maximumCents' | 'availability'>
+type Pricing = Pick<
+  KeywordQuote,
+  'channel' | 'depth' | 'breakdown' | 'maximumCents' | 'availability' | 'lines' | 'recheck'
+>
 
 const reasons = {
   balance: 'koNoBalance',
@@ -254,20 +264,49 @@ export function PriceDetails({ terms, units }: { terms: Pricing; units: number }
       <div className="sub">{t('koPayer', { name: payer })}</div>
       {breakdown && (
         <>
-          {breakdown.request !== '0' && (
+          {/* The wallet pays in euro, the unit prices are the supplier's dollars. */}
+          {breakdown.request !== '0' && !linked && (
             <div className="feature-row split">
               <span>{t(external ? 'koEstimatedBase' : 'koBase')}</span>
               <span>{price(breakdown.request)}</span>
             </div>
           )}
-          {(!external || units > 1 || breakdown.request !== '0') && (
-            <div className="feature-row split">
-              <span>{t(external ? 'koEstimatedLookup' : 'koLookup')}</span>
+          {terms.lines?.map((line) => (
+            <div key={line.id} className="feature-row split">
               <span>
-                {units} × {price(breakdown.lookup)}
+                {linked
+                  ? t(line.id === 'recheck' ? 'koLineCountUpTo' : 'koLineCount', {
+                      label: t(lineLabels[line.id]),
+                      count: line.quantity,
+                    })
+                  : t(line.id === 'recheck' ? 'ppLineUpTo' : 'ppLine', {
+                      label: t(lineLabels[line.id]),
+                      count: line.quantity,
+                      price: price(line.unit),
+                    })}
+              </span>
+              <span>
+                {external && !linked && line.externalUsd !== null
+                  ? usdCeiling(line.externalUsd, locale)
+                  : euro(line.cents, locale)}
+              </span>
+            </div>
+          ))}
+          {!terms.lines && (!external || units > 1 || breakdown.request !== '0') && (
+            <div className="feature-row split">
+              <span>{t(linked ? 'koNewLookups' : external ? 'koEstimatedLookup' : 'koLookup')}</span>
+              <span>
+                {linked ? (
+                  units
+                ) : (
+                  <>
+                    {units} × {price(breakdown.lookup)}
+                  </>
+                )}
               </span>
             </div>
           )}
+          {terms.recheck && <div className="sub">{t('ppRecheckNote')}</div>}
           <div className="sub">{t(external ? 'odRounding' : 'koRounding')}</div>
         </>
       )}

@@ -66,6 +66,7 @@
     "./analytics": "./src/analytics.ts",
     "./rank-campaigns": "./src/rank-campaigns.ts",
     "./keyword-orders": "./src/keyword-orders.ts",
+    "./market-places": "./src/market-places.ts",
     "./keyword-discovery": "./src/keyword-discovery.ts",
     "./keywords": "./src/keywords.ts",
     "./rankings": "./src/rankings.ts",

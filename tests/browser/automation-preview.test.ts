@@ -41,7 +41,7 @@ await test('only a current tracking price unlocks its draft, including after a f
   const delayed = Promise.withResolvers<Route>()
   await page.route(endpoint, (route) => delayed.resolve(route), { times: 1 })
   const pending = page.waitForRequest(endpoint)
-  await accept('Top 100')
+  await dialog.getByRole('combobox', { name: 'Suchtiefe' }).selectOption('100')
   await blocked()
   await pending
   const older = await delayed.promise
@@ -89,7 +89,22 @@ await test('only a current tracking price unlocks its draft, including after a f
   await retryWith({ priceValidUntil: Date.now() - 1 })
   await dialog.getByText(/Dieses Angebot ist abgelaufen/).waitFor()
   await blocked()
-  await accept('Erneut versuchen')
+  await retryWith({
+    pricePerRunCents: 11,
+    lines: [
+      { id: 'measurement', quantity: 120, unit: '0.0006', cents: 8, externalUsd: null },
+      { id: 'protection', quantity: 120, unit: '0.0001', cents: 2, externalUsd: null },
+      { id: 'recheck', quantity: 9, unit: '0.0007', cents: 1, externalUsd: null },
+    ],
+  } as Partial<Extract<CostPreviewResponse, { mode: 'cents' }>>)
+  // The items of the dialog for measuring now. The note stands at the second measurement.
+  const item = (text: string | RegExp) => dialog.locator('.auto-cost-box > div', { hasText: text })
+  await item(/Messung · 120\s×/).waitFor()
+  assert.match(await item('Schutz vor gekürzten Listen').innerText(), /120\s×.*0,02\s€/s)
+  assert.match(
+    await item('Zweite Messung').innerText(),
+    /bis 9\s×.*wird es einmal nachgemessen.*bis\s0,01\s€/s,
+  )
   await ready()
 
   // Keep the field mounted while typing. The valid draft reaches the transport exactly once.

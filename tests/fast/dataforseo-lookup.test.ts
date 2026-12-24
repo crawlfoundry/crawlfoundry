@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { findReceipts } from '@crawlfoundry/core/dataforseo'
+import { findReceipts, searchReceipts } from '@crawlfoundry/core/dataforseo'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 
 const labs = 'dataforseo_labs/google/ranked_keywords/live'
@@ -278,4 +278,91 @@ await test('delayed settlement checks the later price without extending the acce
   assert.equal(result?.[0]?.status, '20000')
   assert.equal(result?.[0]?.costUsd, '0.0042')
   assert.equal(await read('2026-12-10 15:46:18 +00:00'), null)
+})
+
+// The rows an account posted, one list answer never has more than a thousand.
+function longList(rows: { at: number; tag: string; id?: string }[]) {
+  const state = { reads: 0, down: false }
+  const stamp = (at: number) => new Date(at).toISOString().slice(0, 19).replace('T', ' ') + ' +00:00'
+  const lines = rows.map((row, i) => ({
+    id: row.id ?? '02101736-4426-0400-0000-' + String(i).padStart(12, '0'),
+    url: 'v3/' + serp,
+    datetime_posted: stamp(row.at),
+    status: '20100',
+    cost: 0.0006,
+    metadata: { api: 'serp', function: 'task_post', se: 'google', se_type: 'organic', tag: row.tag },
+  }))
+  const send = (request: ProviderRequest) => {
+    state.reads++
+    if (state.down) return Promise.reject(new Error('No connection'))
+    const [range] = JSON.parse(request.body ?? '[]') as { datetime_from: string; datetime_to: string }[]
+    assert.ok(range)
+    const { datetime_from: from, datetime_to: to } = range
+    const found = lines.filter((line) => line.datetime_posted >= from && line.datetime_posted <= to)
+    return Promise.resolve(page('serp', found.slice(0, 1000)))
+  }
+  return { state, send }
+}
+const filler = (count: number, seconds: number) =>
+  Array.from({ length: count }, (_, i) => ({ at: sentAt + (i % seconds) * 1000, tag: 'other-' + i }))
+
+await test('a full receipt list is split until every part is complete', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: sentAt + 30 * 86_400_000 })
+  const search = (list: ReturnType<typeof longList>, account: string, after = 0) =>
+    searchReceipts(list.send, serp, [hash], sentAt, { account, after })
+  const wanted = { at: sentAt + 1000, tag: hash, id }
+
+  const list = longList([...filler(1500, 500), wanted])
+  const found = await search(list, 'split')
+  assert.equal(found.state, 'found')
+  assert.equal(found.state === 'found' && found.receipts[0]?.id, id)
+  assert.ok(list.state.reads > 1)
+
+  // Read to its end, but without the tag.
+  t.mock.timers.tick(60_000)
+  assert.deepEqual(await search(longList(filler(1500, 500)), 'absent'), { state: 'missing' })
+
+  // The same task or tag in two parts proves nothing.
+  for (const [account, twin] of [
+    ['same-tag', { at: sentAt + 499_000, tag: hash, id: otherId }],
+    ['same-task', { at: sentAt + 499_000, tag: 'other', id }],
+  ] as const) {
+    t.mock.timers.tick(60_000)
+    const twice = longList([...filler(1500, 500), wanted, twin])
+    assert.deepEqual(await search(twice, account), { state: 'conflict' })
+  }
+
+  // One second with a thousand rows cannot be split any further.
+  t.mock.timers.tick(60_000)
+  const dense = longList([...filler(1100, 1), wanted])
+  let state = 'unread'
+  for (let i = 0; i < 3; i++) {
+    state = (await search(dense, 'dense')).state
+    t.mock.timers.tick(60_000)
+  }
+  assert.equal(state, 'unread')
+})
+
+await test('a long receipt list is read over several tries and again once a part is too old', async (t) => {
+  t.mock.timers.enable({ apis: ['Date'], now: sentAt + 60 * 86_400_000 })
+  const list = longList([...filler(6000, 600), { at: sentAt + 599_000, tag: hash, id }])
+  const search = (after = 0) =>
+    searchReceipts(list.send, serp, [hash], sentAt, { account: 'long', after })
+  // Ten reads a minute are not enough for the first try.
+  assert.deepEqual(await search(), { state: 'unread' })
+  assert.equal(list.state.reads, 10)
+  t.mock.timers.tick(60_000)
+  assert.equal((await search()).state, 'found')
+  const complete = list.state.reads
+  assert.ok(complete > 10 && complete <= 20)
+  // Everything is known by now, unless the caller wants a newer reading.
+  assert.equal((await search()).state, 'found')
+  assert.equal(list.state.reads, complete)
+  t.mock.timers.tick(60_000)
+  await search(Date.now())
+  assert.ok(list.state.reads > complete)
+
+  t.mock.timers.tick(3_600_000)
+  list.state.down = true
+  assert.deepEqual(await search(), { state: 'unread' })
 })

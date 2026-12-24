@@ -92,7 +92,7 @@ await test('one written agreement opens keyword figures and rankings, warns befo
   assert.equal(await run(figures.id), 'completed')
   assert.deepEqual(await wallet(), { balance: 1000 - figures.maximumCents, reserved: 0 })
 
-  // One page for 0.0006 USD costs the customer 0.09 cents, rounded up once.
+  // Two pages for 0.0006 USD each cost the customer 0.18 cents, rounded up once.
   const before = (await wallet())!.balance
   const ranking = await quote('serp')
   assert.equal(ranking.maximumCents, 1)
@@ -115,7 +115,9 @@ await test('one written agreement opens keyword figures and rankings, warns befo
     Date.now(),
   ])
   const poor = await quote('serp')
-  assert.equal(poor.maximumCents, 1)
+  // The position is known now, so the price covers one possible second measurement.
+  assert.equal(poor.recheck?.maximumCents, 1)
+  assert.equal(poor.maximumCents, 2)
   await assert.rejects(orders.admit(owner, a, randomUUID(), confirmation(poor)), {
     code: 'limit_reached',
   })

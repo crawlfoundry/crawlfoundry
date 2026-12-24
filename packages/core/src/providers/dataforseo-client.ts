@@ -82,7 +82,7 @@ const statuses = z
     tasks: z.array(z.object({ status_code: z.int() }).loose()).nullish(),
   })
   .loose()
-function statusOf(raw: string): 'ok' | 'throttled' | 'limited' | Refusal {
+export function statusOf(raw: string): 'ok' | 'throttled' | 'limited' | Refusal {
   let body: unknown
   try {
     body = JSON.parse(raw)

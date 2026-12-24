@@ -41,6 +41,22 @@ export function unitPrice(value: string, locale: Locale, currency = 'USD') {
   return decimal(whole + '.' + fraction.padEnd(2, '0'), locale) + ' ' + currency
 }
 
+// Price per unit in a purchase preview: four places, below 0.0005 two significant digits.
+// Rounded on the digits and only for display, the amounts of a purchase never depend on it.
+export function shortPrice(value: string, locale: Locale, currency: 'EUR' | 'USD') {
+  const [whole = '0', fraction = ''] = value.split('.')
+  const small = whole === '0' && Number(fraction.slice(0, 4).padEnd(4, '0')) < 5
+  const places = small && /[1-9]/.test(fraction) ? fraction.search(/[1-9]/) + 2 : 4
+  const scaled =
+    BigInt(whole + fraction.slice(0, places).padEnd(places, '0')) +
+    (/^[5-9]/.test(fraction.slice(places)) ? 1n : 0n)
+  const digits = String(scaled).padStart(places + 1, '0')
+  const rest = digits.slice(-places).replace(/0+$/, '').padEnd(2, '0')
+  const text = decimal(digits.slice(0, -places) + '.' + rest, locale)
+  if (currency === 'USD') return text + '\u00a0USD'
+  return locale === 'de' ? text + '\u00a0€' : '€' + text
+}
+
 export function euro(cents: number, locale: Locale) {
   // Format the two cent digits without a lossy floating point division.
   const size = BigInt(Math.abs(cents))

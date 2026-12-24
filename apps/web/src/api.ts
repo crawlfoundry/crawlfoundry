@@ -209,6 +209,8 @@ import {
   type QuoteRequest,
 } from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
+import type { PlaceApi } from '@crawlfoundry/server/places'
+import { PlacePage, type PlaceQuery } from '@crawlfoundry/contracts/market-places'
 import type { SettingsApi } from '@crawlfoundry/server/settings'
 import type { SessionApi } from '@crawlfoundry/server/session'
 import type { OAuthApi } from '@crawlfoundry/server/oauth'
@@ -368,6 +370,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
   const https = sources['public-https']
   const records = hc<DocumentApi>('/', { headers }).api.v1.workspaces[':workspaceId'].documents
   const terms = hc<KeywordApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords
+  const towns = hc<PlaceApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords.places
   const settings = hc<SettingsApi>('/', { headers }).api.v1.workspaces[':workspaceId'].settings
   const param = { workspaceId }
   const auditPrefs = audit.workspaces[':workspaceId']['audit-preferences']
@@ -420,6 +423,10 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       if (result.item && result.item.workspaceId !== workspaceId) throw new RequestError('proxy')
       return result
     },
+    places: (query: PlaceQuery, signal: AbortSignal) =>
+      read(towns.$get({ param, query }, { init: { signal } }), PlacePage),
+    requestPlaces: (market: PlaceQuery['market']) =>
+      read(towns.$post({ param, json: { market } }), PlacePage),
     googleAccounts: (provider: GoogleProvider, signal: AbortSignal) =>
       read(
         google[':provider'].$get({ param: { workspaceId, provider } }, { init: { signal } }),

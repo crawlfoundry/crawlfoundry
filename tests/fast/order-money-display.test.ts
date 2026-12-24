@@ -6,6 +6,7 @@ import {
   decimal,
   euro,
   parseEurCents,
+  shortPrice,
   unitPrice,
   usd,
   usdCeiling,
@@ -100,6 +101,25 @@ await test('unit prices and exchange rates stay exact, what is left is cut', () 
   assert.equal(decimal('0.9187', 'de'), '0,9187')
   assert.equal(decimal('0.9', 'en'), '0.9')
   assert.equal(centText('48.139', 'de', 'down'), '48,13')
+})
+
+await test('a purchase preview rounds unit prices to four places, small ones to two digits', () => {
+  for (const [value, de, en] of [
+    ['0.002484', '0,0025 €', '€0.0025'],
+    ['0.000828', '0,0008 €', '€0.0008'],
+    ['0.0166', '0,0166 €', '€0.0166'],
+    ['0.0005', '0,0005 €', '€0.0005'],
+    ['0.000166', '0,00017 €', '€0.00017'],
+    ['0.0000996', '0,0001 €', '€0.0001'],
+    ['0', '0,00 €', '€0.00'],
+    ['0.1', '0,10 €', '€0.10'],
+    ['0.99996', '1,00 €', '€1.00'],
+    ['2', '2,00 €', '€2.00'],
+  ] as const) {
+    assert.equal(shortPrice(value, 'de', 'EUR').replace(/\u00a0/g, ' '), de, value)
+    assert.equal(shortPrice(value, 'en', 'EUR'), en, value)
+  }
+  assert.equal(shortPrice('0.0018', 'de', 'USD').replace(/\u00a0/g, ' '), '0,0018 USD')
 })
 
 await test('euro amounts keep one sign, also for refunds below one euro', () => {

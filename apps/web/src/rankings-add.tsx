@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   Button,
@@ -26,11 +26,12 @@ import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useSiteOptions } from './site-options.ts'
 import { priceText, useMeasurePrice, type Depth, type Measure } from './rankings-measure.tsx'
+import { depths } from './rankings-price.ts'
+import { SuggestionList, useSuggestions } from './rankings-suggestions.tsx'
 import type { Rankings } from './rankings-data.ts'
 
-type Source = 'type' | 'list'
+type Source = 'type' | 'list' | 'suggest'
 type Devices = 'desktop' | 'mobile' | 'both'
-const depths: Depth[] = [10, 100]
 
 // Typed phrases, one per line or separated by commas. Invalid ones are skipped.
 function phrases(text: string) {
@@ -66,12 +67,12 @@ function SettingsProblem({ options }: { options: ReturnType<typeof useSiteOption
   )
 }
 
-// Adding keywords to the tracking: typed or from a saved list. Typed keywords
+// Adding keywords to the tracking: typed, from a saved list or suggested. Typed keywords
 // get place, device and list on the right. A saved list shows its keywords,
 // each one can stay out of this tracking order while the list stays as it is.
 // The price of one measurement follows the choice in the purchase line.
 export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure; close: () => void }) {
-  const { t, locale, client, feed, site } = usePage()
+  const { t, locale, client, feed, site, openSite } = usePage()
   const options = useSiteOptions()
   const queries = useQueryClient()
   const [source, setSource] = useState<Source>('type')
@@ -79,6 +80,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   const [listId, setListId] = useState('')
   const [left, setLeft] = useState<ReadonlySet<string>>(new Set())
   const [page, setPage] = useState(1)
+  const [picked, setPicked] = useState<ReadonlySet<string>>()
   const [place, setPlace] = useState('')
   const [devices, setDevices] = useState<Devices>(r.device)
   const [tag, setTag] = useState('')
@@ -119,20 +121,38 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   ]
   const typed = useMemo(() => phrases(text), [text])
   const fresh = members.data ? members.data.total - members.data.tracked : 0
-  const count = source === 'type' ? typed.length : chosen ? Math.max(0, fresh - left.size) : 0
   // A saved keyword keeps its own device and place.
   const targets: ('desktop' | 'mobile')[] =
     source === 'list' ? [r.device] : devices === 'both' ? ['desktop', 'mobile'] : [devices]
+  // Suggestions follow the place and the devices, both decide what is new.
+  const [spot, setSpot] = useState('')
+  useEffect(() => {
+    const timer = setTimeout(() => setSpot(place.trim()), 400)
+    return () => clearTimeout(timer)
+  }, [place])
+  const settled = options.data
+  const suggestions = useSuggestions(
+    r,
+    source === 'suggest' && settled
+      ? targets.map((device) => ({
+          market: settled.market,
+          language: settled.language,
+          device,
+          location: spot || null,
+          engine: 'google',
+        }))
+      : undefined,
+  )
+  const picks = picked ?? suggestions.defaults
+  const suggested = (suggestions.items ?? []).filter((s) => !s.tracked && picks.has(s.key))
+  const entries = source === 'suggest' ? suggested.map((s) => s.phrase) : typed
+  const count = source !== 'list' ? entries.length : chosen ? Math.max(0, fresh - left.size) : 0
   const measurements = count * targets.length
   // The server prices new keywords by count: one measurement per choice and the whole line.
   const allowed = measure.allowed
-  // Each choice prices the keywords recognized now, nothing without input.
+  // Prices the keywords recognized now at every depth, nothing without input.
   const counted = measurements ? Math.min(measurements, 10000) : 0
-  const each = {
-    10: useMeasurePrice(r, counted ? { count: counted, depth: 10 } : undefined, allowed),
-    100: useMeasurePrice(r, counted ? { count: counted, depth: 100 } : undefined, allowed),
-  }
-  const cost = each[depth]
+  const cost = useMeasurePrice(r, counted ? { count: counted, depth } : undefined, allowed)
   const deviceText = t(devices === 'both' ? 'rkBoth' : devices === 'mobile' ? 'rkMobile' : 'rkDesktop')
   const placeText = place.trim() || t('rkNational')
   // Every untracked keyword of the list except the ones left out here.
@@ -157,11 +177,11 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
     setProblem(undefined)
     try {
       const ids: KeywordId[] = []
-      if (source === 'type') {
+      if (source !== 'list') {
         // Many keywords take many requests, twice as many for both devices.
         await feed.hold(async () => {
           for (const device of targets)
-            for (let i = 0; i < typed.length; i += importLimit) {
+            for (let i = 0; i < entries.length; i += importLimit) {
               const result = await client.importKeywords(
                 ImportKeywords.parse({
                   market: settings.market,
@@ -173,7 +193,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
                   list: tag.trim() || null,
                   tracked: true,
                   maximumCents: 0,
-                  entries: typed.slice(i, i + importLimit).map((phrase) => ({ phrase, topic: null })),
+                  entries: entries.slice(i, i + importLimit).map((phrase) => ({ phrase, topic: null })),
                 }),
               )
               if (result.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
@@ -204,25 +224,27 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
   const depthChoice = (
     <div className="stack compact">
       <span className="rk-label">{t('rkDepth')}</span>
-      <div className="segment rk-depth" role="group" aria-label={t('rkDepth')}>
-        {depths.map((d) => {
-          const price = each[d]
-          return (
-            <Button
-              key={d}
-              variant="ghost"
-              active={depth === d}
-              aria-pressed={depth === d}
-              onClick={() => setDepth(d)}
-            >
-              <span>{t('rkDepthPlain', { depth: d })}</span>
-              <small className="rk-num" aria-hidden={!(price && counted)}>
-                {price && counted ? priceText(price, locale, t) : '–'}
-              </small>
-            </Button>
-          )
+      <Select
+        label={t('rkDepth')}
+        value={String(depth)}
+        change={(value) => setDepth(depths.find((d) => String(d) === value) ?? 10)}
+        options={depths.map((d) => {
+          const step = cost?.data.steps?.find((s) => s.depth === d)
+          const name = t('rkDepthPlain', { depth: d })
+          return {
+            value: String(d),
+            label: step
+              ? name +
+                ' · ' +
+                priceText(
+                  { cents: step.operatorCents ?? step.maximumCents, about: step.operatorCents !== null },
+                  locale,
+                  t,
+                )
+              : name,
+          }
         })}
-      </div>
+      />
     </div>
   )
   return (
@@ -237,6 +259,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
               options={[
                 { value: 'type', label: t('rkAddType') },
                 { value: 'list', label: t('rkAddList') },
+                { value: 'suggest', label: t('rkAddSuggestions') },
               ]}
             />
             {source === 'type' ? (
@@ -250,6 +273,20 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
                 />
                 <span className="sub">{t('rkAddFound', { count: typed.length })}</span>
               </>
+            ) : source === 'suggest' ? (
+              options.isError && !options.data ? null : (
+                <SuggestionList
+                  value={suggestions}
+                  chosen={new Set(suggested.map((s) => s.key))}
+                  toggle={(key, on) => {
+                    const next = new Set(picks)
+                    if (on) next.add(key)
+                    else next.delete(key)
+                    setPicked(next)
+                  }}
+                  openDomain={() => openSite(site, '/domains')}
+                />
+              )
             ) : lists.data?.lists.length ? (
               <>
                 <Select
@@ -282,7 +319,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
               <p className="sub">{t('rkAddNoLists')}</p>
             )}
           </div>
-          {source === 'type' ? (
+          {source !== 'list' ? (
             <div className="stack compact">
               <Field
                 type="text"
@@ -320,23 +357,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
           ) : (
             <div className="rk-add-side">
               {depthChoice}
-              <dl className="rk-add-facts">
-                {(
-                  [
-                    ['rkAddInList', members.data?.total],
-                    ['rkAddTracked', members.data?.tracked],
-                    ['rkAddLeft', chosen && members.data ? left.size : undefined],
-                    ['rkAddNew', chosen && members.data ? count : undefined],
-                  ] as const
-                ).map(([label, value]) => (
-                  <div key={label}>
-                    <dt>{t(label)}</dt>
-                    <dd className="rk-num">
-                      {chosen && value !== undefined ? value.toLocaleString(locale) : '–'}
-                    </dd>
-                  </div>
-                ))}
-              </dl>
+              <ListFacts data={chosen && members.data} left={left.size} fresh={count} />
             </div>
           )}
         </div>
@@ -352,12 +373,7 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
               {targets.length > 1 ? ' · ' + t('rkAddRuns', { count: measurements }) : ''}
             </span>
           </div>
-          <span className="rk-k4-price">
-            <b className="kd-price">{cost === undefined ? '–' : priceText(cost, locale, t)}</b>
-            <small className="sub">
-              {cost?.about ? t('rkOperatorPerMeasurement') : t('rkPerMeasurement')}
-            </small>
-          </span>
+          <LinePrice cost={cost} />
         </div>
         <SettingsProblem options={options} />
         {problem !== undefined && <Notice tone="red" alert title={t(errorLabel(problem))} />}
@@ -388,6 +404,38 @@ export function AddDialog({ r, measure, close }: { r: Rankings; measure: Measure
         </div>
       </div>
     </Dialog>
+  )
+}
+
+function LinePrice({ cost }: { cost: ReturnType<typeof useMeasurePrice> }) {
+  const { t, locale } = usePage()
+  return (
+    <span className="rk-k4-price">
+      <b className="kd-price">{cost === undefined ? '–' : priceText(cost, locale, t)}</b>
+      <small className="sub">
+        {cost?.about ? t('rkOperatorPerMeasurement') : t('rkPerMeasurement')}
+      </small>
+    </span>
+  )
+}
+
+function ListFacts({ data, left, fresh }: { data: Library | undefined; left: number; fresh: number }) {
+  const { t, locale } = usePage()
+  const facts = [
+    ['rkAddInList', data?.total],
+    ['rkAddTracked', data?.tracked],
+    ['rkAddLeft', data && left],
+    ['rkAddNew', data && fresh],
+  ] as const
+  return (
+    <dl className="rk-add-facts">
+      {facts.map(([label, value]) => (
+        <div key={label}>
+          <dt>{t(label)}</dt>
+          <dd className="rk-num">{value === undefined ? '–' : value.toLocaleString(locale)}</dd>
+        </div>
+      ))}
+    </dl>
   )
 }
 

@@ -285,6 +285,10 @@ export const reportSectionMessages = {
     '{total, plural, one {Für das beobachtete Keyword liegen Suchergebnisse vor.} other {Für {measured, number} von # beobachteten Keywords liegen Suchergebnisse vor.}} Bei {top, plural, one {einem Keyword} other {# Keywords}} steht die Website unter den ersten zehn organischen Treffern.',
     '{total, plural, one {Search results are available for the tracked keyword.} other {Search results are available for {measured, number} of # tracked keywords.}} The website ranks in the top ten organic results for {top, number} of them.',
   ],
+  rpRankingsUnconfirmed: [
+    '{count, plural, one {Ein Keyword fehlte} other {# Keywords fehlten}} in der letzten Messung. Dieser Verlust ist noch unbestätigt, deshalb zählt die vorherige Position.',
+    '{count, plural, one {One keyword was} other {# keywords were}} missing from the last measurement. This loss is not confirmed yet, so the previous position counts.',
+  ],
   rpRankingsNext: [
     'Pro Keyword zählt die letzte Messung im Zeitraum. Prüfe in den Rankings, für welche Keywords Messungen fehlen.',
     'Each keyword uses its last measurement in this period. Check Rankings for keywords without measurements.',
@@ -422,7 +426,15 @@ function counts(language: ReportLanguage, ...items: [ReportSectionLabel, number]
 }
 
 export function rankingsPart(
-  input: { tracked: number; measured: number; top: number; from: string; to: string },
+  input: {
+    tracked: number
+    measured: number
+    top: number
+    // Keywords whose loss is not confirmed yet. Their previous position counts.
+    unconfirmed: number
+    from: string
+    to: string
+  },
   { language }: Context,
 ): ReportPart | undefined {
   if (input.measured < 1) return undefined
@@ -437,6 +449,7 @@ export function rankingsPart(
       date: input.to,
       text: lines(
         t('rpRankings', { total: input.tracked, measured: input.measured, top: input.top }),
+        input.unconfirmed > 0 && t('rpRankingsUnconfirmed', { count: input.unconfirmed }),
         t('rpRankingsNext'),
       ),
       metrics: counts(

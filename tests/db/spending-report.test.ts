@@ -135,6 +135,8 @@ await test('every sum of the report is the sum of its jobs, in both currencies a
     result: 'partial',
     usd: '0.0146500001',
     undeliveredUsd: '0.00465',
+    // Only a map run can have a part without a receipt.
+    openUsd: null,
     size: { unit: 'keywords', count: 3 },
   })
   assert.partialDeepStrictEqual(row(ids.unclear), { result: 'unclear', usd: null, undeliveredUsd: null })

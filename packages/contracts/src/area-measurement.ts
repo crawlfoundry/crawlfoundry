@@ -298,6 +298,11 @@ export const AreaQuote = z.strictObject({
   validUntil: instant.nullable(),
   breakdown: KeywordQuote.shape.breakdown.nullable(),
   availability: KeywordAvailability.nullable(),
+  // When a run accepted now starts, null for right away, and whether its day is likely
+  // too short. Never says how busy the installation is.
+  start: z
+    .strictObject({ startsAt: instant.nullable(), tight: z.boolean(), batches: z.int().positive() })
+    .optional(),
 })
 export type AreaQuote = z.infer<typeof AreaQuote>
 
@@ -376,6 +381,8 @@ export const AreaSchedule = scheduleTarget.extend({
   validUntil: instant.nullable(),
   channel: KeywordQuote.shape.channel.nullable(),
   simulated: z.boolean().nullable(),
+  // The open run. Once nothing new goes out, `until` is when it ends at the latest.
+  running: z.strictObject({ collecting: z.boolean(), until: instant.nullable() }).nullable(),
   canResume: z.boolean(),
   canEdit: z.boolean(),
   createdAt: instant,

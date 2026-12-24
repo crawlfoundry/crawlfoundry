@@ -2,7 +2,14 @@ import { cloudBinding } from '@crawlfoundry/core/cloud-metrics'
 import { keywordWorker } from './keyword-orders.ts'
 import { automationWorker } from './automation.ts'
 import { marketProcessor, marketWorker } from './market.ts'
-import { keywordSource } from '@crawlfoundry/core/dataforseo'
+import {
+  freshAccount,
+  placeRenewalInterval,
+  placeWorker,
+  renewPlaces,
+  type PlaceSource,
+} from './places.ts'
+import { collectSource, keywordSource } from '@crawlfoundry/core/dataforseo'
 import { simulatedMarket, type MarketSupplier } from '@crawlfoundry/core/market-supplier'
 import { checkAccount, type CheckAccount } from '@crawlfoundry/core/check-account'
 import { checkRunner, maintainChecks } from '@crawlfoundry/core/domain-check-runner'
@@ -85,6 +92,12 @@ function pollChecks(db: Database, source: () => CheckAccount | undefined, stop: 
   return poll(checkRunner(db, source, stop), 3000, logged('check.reconcile_failed'), 'now')
 }
 
+// The lists of towns belong to the installation, so any account it may use reads them.
+async function pollPlaces(db: Database, source: PlaceSource, stop: AbortSignal) {
+  await placeWorker(db, source, stop)
+  return poll(() => renewPlaces(db, source), placeRenewalInterval, logged('places.renew_failed'), 'now')
+}
+
 // Without a mail service nobody could be warned, so its worker asks once an hour.
 export function contractWarnings(db: Database) {
   return poll(
@@ -144,8 +157,9 @@ export async function runCloudWorker(
     processAreaSchedule(db, () => Promise.resolve(source), shutdown.signal),
   )
   const stopChecks = hub && pollChecks(db, () => hub.checkAccount(), shutdown.signal)
+  const stopPlaces = hub && (await pollPlaces(db, freshAccount(hub), shutdown.signal))
   return runMetricsWorker(db, source, shutdown, () =>
-    Promise.all([stopMarket?.(), stopResearch?.(), stopAreas(), stopChecks?.()]),
+    Promise.all([stopMarket?.(), stopResearch?.(), stopAreas(), stopChecks?.(), stopPlaces?.()]),
   )
 }
 async function runMetricsWorker(
@@ -189,6 +203,7 @@ export async function runSupplierWorker(
     const stopMarket = poll(market, 3000, onError, 'now')
     const stopKeywords = poll(keywords, 10000, onError, 'now')
     const stopChecks = pollChecks(db, () => checkAccount(config, false), shutdown.signal)
+    const stopPlaces = await pollPlaces(db, () => checkAccount(config, false), shutdown.signal)
     const stopAreas =
       source?.rates.direct &&
       pollAreas(() =>
@@ -206,7 +221,14 @@ export async function runSupplierWorker(
       )
     return async () => {
       shutdown.abort()
-      await closeWorker(db, [stopMarket(), stopKeywords(), stopAreas?.(), stopResearch(), stopChecks()])
+      await closeWorker(db, [
+        stopMarket(),
+        stopKeywords(),
+        stopAreas?.(),
+        stopResearch(),
+        stopChecks(),
+        stopPlaces(),
+      ])
     }
   } catch (error) {
     shutdown.abort()
@@ -262,6 +284,26 @@ export async function runInstallationSupplier(
     if (!hub.former() && !hub.linked()) return sourceOf(hub.supplier(scope))
     return sourceOf(hub.supplierOf(scope, await providerSettings.boughtThroughLink(db, job.id)))
   }
+  // Map batches that are already on their way are collected with the account that bought
+  // them, also after its price expired or its search data was switched off.
+  const readers = new WeakMap<MarketSupplier, KeywordSource | null>()
+  const collector = async (
+    job: Pick<KeywordDelivery, 'workspaceId' | 'organizationId'> & { id: string },
+  ) => {
+    const scope = await hub.scopeOf(job.workspaceId)
+    if (scope?.org !== job.organizationId) return undefined
+    const config = hub.collector(
+      scope,
+      hub.former() || hub.linked() ? await providerSettings.boughtThroughLink(db, job.id) : false,
+    )
+    if (!config) return undefined
+    let found = readers.get(config)
+    if (found === undefined) {
+      found = collectSource(config) ?? null
+      readers.set(config, found)
+    }
+    return found ?? undefined
+  }
   try {
     const market = await marketWorker(
       db,
@@ -301,6 +343,7 @@ export async function runInstallationSupplier(
     const stopMarket = poll(markets, 3000, onError, 'now')
     const stopKeywords = poll(keywords, 10000, onError, 'now')
     const stopChecks = pollChecks(db, () => hub.checkAccount(), shutdown.signal)
+    const stopPlaces = await pollPlaces(db, freshAccount(hub), shutdown.signal)
     const stopLink = link && poll(link, 30_000, logged('connect.upkeep_failed'), 'now')
     const stopAreas = pollAreas(() => {
       let refreshed: Promise<boolean> | undefined
@@ -309,7 +352,7 @@ export async function runInstallationSupplier(
         async (job) => {
           refreshed ??= hub.refresh()
           await refreshed
-          return resolve(job)
+          return (await resolve(job)) ?? collector(job)
         },
         shutdown.signal,
       )
@@ -322,6 +365,7 @@ export async function runInstallationSupplier(
         stopAreas(),
         stopResearch(),
         stopChecks(),
+        stopPlaces(),
         stopLink?.(),
       ])
     }

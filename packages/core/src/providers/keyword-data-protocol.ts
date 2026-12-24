@@ -44,7 +44,7 @@ const task = z
       max_crawl_pages: z.int().optional(),
       priority: z.literal(1).optional(),
       load_async_ai_overview: z.literal(false).optional(),
-      resolve_poisoned_results: z.literal(false).optional(),
+      resolve_poisoned_results: z.boolean().optional(),
       include_clickstream_data: z.literal(false).optional(),
     }),
     result_count: z.int().min(0).max(1),
@@ -78,7 +78,10 @@ export function response(raw: string) {
   return readResponse(raw, task)
 }
 
-export const areaData = receiptData.extend({ location_coordinate: z.string().max(48) })
+export const areaData = receiptData.extend({
+  location_coordinate: z.string().max(48),
+  resolve_poisoned_results: z.literal(false).optional(),
+})
 const areaTask = task.safeExtend({ data: areaData })
 export function areaResponse(raw: string) {
   return readResponse(raw, areaTask)
@@ -129,18 +132,21 @@ export function hasOperator(key: string) {
 
 export function encodePhrase(raw: string) {
   // A literal "+" would otherwise be decoded as a space.
-  return raw.replaceAll('%', '%25').replaceAll('+', '%2B')
+  return raw.normalize('NFC').replaceAll('%', '%25').replaceAll('+', '%2B')
 }
 export function matches(
   t: Pick<Task, 'data'>,
   targets: readonly Target[],
   stage: 'metrics' | 'post' | 'get',
   depth: number,
+  protect = false,
 ) {
   const first = targets[0]
   const data = t.data
   if (
     !first ||
+    // An answer may leave the option out. The tag covers it.
+    (data.resolve_poisoned_results ?? protect) !== protect ||
     !sameLocation(first, data.location_code, data.location_name) ||
     first.language !== data.language_code
   )

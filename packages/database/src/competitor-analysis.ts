@@ -302,7 +302,7 @@ export async function duel(
           data.rank_page(h.url) AS page,h.url,h.organic,x.a
         FROM sel r JOIN pts x ON x.id=r.id AND x.day=r.day
         JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.keyword_id=r.id AND h.day=r.day
-          AND h.profile=r.profile AND h.organic IS NOT NULL AND h.url IS NOT NULL
+          AND h.profile=r.profile AND h.organic IS NOT NULL AND h.url IS NOT NULL AND NOT h.cut
           AND ${b === null ? sql`false` : belongs(sql`h.host`, sql`${b}::text`)}
         ORDER BY r.id,data.rank_page(h.url),h.organic)
     SELECT (SELECT count(*) FROM latest) AS total,

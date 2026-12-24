@@ -9,6 +9,7 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import { RequestError } from './api.ts'
 import { displayDate, usePage } from './context.ts'
+import { CutAddress } from './cut-address.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { SearchResults } from './keyword-detail-results.tsx'
 import { currency, readingLabel } from './keyword-library-data.ts'
@@ -46,6 +47,10 @@ function Evidence({ point }: { point: Position }) {
     <>
       {point.url && point.organic != null ? (
         <RankUrl url={point.url} rank={point.organic} />
+      ) : point.organic != null ? (
+        <div className="rn-url">
+          <Badge>{t('ovRank', { number: point.organic })}</Badge> <CutAddress />
+        </div>
       ) : (
         t('kwNoHit', { n: point.depth })
       )}
@@ -153,10 +158,10 @@ function belongsTo(url: string, domain: string) {
 }
 
 // Only simultaneous organic hits can support a multiple-URL warning.
-export function multiplePages(results: Pick<Result, 'url' | 'organic'>[], domain: string) {
+export function multiplePages(results: Pick<Result, 'url' | 'organic' | 'cut'>[], domain: string) {
   const pages = new Map<string, number>()
-  for (const { url, organic } of results) {
-    if (organic == null || pages.has(url)) continue
+  for (const { url, organic, cut } of results) {
+    if (organic == null || cut || pages.has(url)) continue
     if (belongsTo(url, domain)) pages.set(url, organic)
   }
   return pages.size > 1 ? [...pages] : []

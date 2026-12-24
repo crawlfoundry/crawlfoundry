@@ -1,5 +1,6 @@
 import { sql } from 'drizzle-orm'
 import {
+  AreaQuote,
   AreaSchedule,
   AreaSchedulePage,
   AreaScheduleResult,
@@ -32,6 +33,12 @@ export async function offer(tx: Tx, s: Scope, stamp: string, expiresAt: number) 
   )
   const id = result.rows[0]?.id
   return typeof id === 'string' ? id : undefined
+}
+
+// The rule that starts a run also answers the preview.
+export async function start(tx: Tx, points: number, units: number) {
+  const result = await tx.execute(sql`SELECT jobs.area_start(${points},${units}) AS value`)
+  return AreaQuote.shape.start.parse(result.rows[0]?.value ?? undefined)
 }
 
 export async function list(tx: Tx, s: Scope, page: number) {

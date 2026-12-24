@@ -15,6 +15,7 @@ import type {
   ScheduleScope,
   WeekdayNumber,
 } from '@crawlfoundry/contracts/automation'
+import { RankDepth, rankDepths } from '@crawlfoundry/contracts/keyword-orders'
 import { Button, Check, Dialog, Field, Icon, Notice, Segments, Select } from '@crawlfoundry/ui'
 import { auditPageLimit } from '@crawlfoundry/contracts/fetch'
 import { RequestError, errorLabel } from './api.ts'
@@ -36,7 +37,7 @@ type Props = {
   // A scheduled report issues editions of this report.
   reportId?: string
   // A ranking schedule for chosen keywords, opened from a priced check.
-  preset?: { keywordIds: string[]; depth: 10 | 100; capPerRunCents: Cents }
+  preset?: { keywordIds: string[]; depth: RankDepth; capPerRunCents: Cents }
 }
 
 const WEEKDAYS: Array<{ n: WeekdayNumber; de: string; en: string }> = [
@@ -67,7 +68,7 @@ function defaultScope(toolKind: AutomationToolKind, domain?: string): ScheduleSc
     return { kind: 'audit', mode: 'standard', maxPages: auditPageLimit }
   }
   if (toolKind === 'tracking') {
-    return { kind: 'tracking', depth: 10, filter: 'all' }
+    return { kind: 'tracking', depth: 10, filter: 'all', protect: true }
   }
   // Its own dialog opens on the page for AI answers and chooses the providers there.
   if (toolKind === 'visibility') return { kind: 'visibility', prompts: 'tracked', providers: [] }
@@ -216,7 +217,7 @@ export function AutomationModal({
 
   const initialScope = scopeDefaults(existing, preset)
   const [maxPages, setMaxPages] = useState<number>(initialScope.maxPages)
-  const [trackingDepth, setTrackingDepth] = useState<10 | 100>(initialScope.trackingDepth)
+  const [trackingDepth, setTrackingDepth] = useState<RankDepth>(initialScope.trackingDepth)
   const [trackingFilter, setTrackingFilter] = useState<'all' | 'starred' | 'tag' | 'selected'>(
     initialScope.trackingFilter,
   )
@@ -277,6 +278,8 @@ export function AutomationModal({
       return {
         kind: 'tracking',
         depth: trackingDepth,
+        // An older schedule shows its new costs here before anyone agrees to them.
+        protect: true,
         filter: trackingFilter,
         ...(trackingFilter === 'tag' && trackingTag.trim() ? { tag: trackingTag.trim() } : {}),
         ...(trackingFilter === 'selected' ? { keywordIds: chosenKeywords ?? [] } : {}),
@@ -722,14 +725,11 @@ export function AutomationModal({
             )}
             <div className="auto-form-row">
               <span>{t('autoTrackingDepth')}</span>
-              <Segments<'10' | '100'>
+              <Select
                 label={t('autoTrackingDepth')}
-                value={String(trackingDepth) as '10' | '100'}
-                options={[
-                  { value: '10', label: 'Top 10' },
-                  { value: '100', label: 'Top 100' },
-                ]}
-                change={(v) => setTrackingDepth(v === '100' ? 100 : 10)}
+                value={String(trackingDepth)}
+                options={rankDepths.map((n) => ({ value: String(n), label: 'Top ' + n }))}
+                change={(v) => setTrackingDepth(RankDepth.parse(Number(v)))}
               />
             </div>
           </>

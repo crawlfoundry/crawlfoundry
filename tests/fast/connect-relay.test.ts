@@ -18,6 +18,7 @@ import { askDataForSeoVisibility } from '../../packages/core/src/providers/visib
 import { askOpenRouterVisibility } from '../../packages/core/src/providers/visibility-openrouter.ts'
 import { supplyMail } from '../../packages/core/src/operator-notice.ts'
 import { digest } from '../../packages/core/src/digest.ts'
+import { ProviderError } from '../../packages/core/src/fault.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { envelope, rankings } from '../keyword-supplier.ts'
 import { checkRequest } from '../../packages/core/src/connect-relay/catalogue.ts'
@@ -725,6 +726,76 @@ await test('a refusal of Crawl Foundry never looks like a problem at the supplie
     ['busy', 'busy'],
   ])
     assert.equal(await account(reason!).prepare('metrics', '0.01', () => Promise.resolve(true)), stored)
+})
+
+await test('a request without a result names its reason and closes the order only if it may', async () => {
+  const password = JSON.stringify({
+    link: randomUUID(),
+    installation: randomUUID(),
+    epoch: randomUUID(),
+    priceVersion: 2,
+    key: settings.key,
+  })
+  const path = apiRoot + products.tracking.path
+  async function ask(first: object, { closes = false, allowed = false, sent = first } = {}) {
+    const calls: string[] = []
+    const post: Parameters<typeof linkClient>[0] = () => Promise.reject(new Error('no network'))
+    const relay = linkClient(post, [], {
+      link: randomUUID(),
+      installation: randomUUID(),
+      epoch: randomUUID(),
+      key: identity(),
+    })
+    relay.part = (action) => {
+      calls.push(action.action)
+      const known = action.action === 'send' ? sent : action.part === 1 ? first : missing
+      return known === unreachable
+        ? Promise.reject(new RelayUnavailable('503'))
+        : Promise.resolve(known as Awaited<ReturnType<typeof relay.part>>)
+    }
+    relay.close = () => {
+      calls.push('close')
+      return Promise.resolve({ state: 'failed', chargedCents: 0, saleId: randomUUID() })
+    }
+    const account = relayAccount({ password, eurPerUsd: '1.26' }, () => true, relay).for({
+      operation: randomUUID(),
+      product: 'area',
+      closes,
+      allowed: () => Promise.resolve(allowed),
+    })
+    const error: unknown = await account
+      .review('tracking', () => Promise.resolve(true))({ url: path, method: 'POST', body: '[]' })
+      .then(
+        () => assert.fail('no result expected'),
+        (e: unknown) => e,
+      )
+    assert.ok(error instanceof ProviderError)
+    assert.equal(error.issue, 'unavailable')
+    const { reason = null } = error as ProviderError & { reason?: string }
+    return { reason, sent: calls.includes('send'), closed: calls.includes('close') }
+  }
+  const missing = { state: 'refused', reason: 'unknown' }
+  const unreachable = {}
+  // Another part of the order may still wait for its results, so nothing is closed.
+  const kept = (reason: string) => ({ reason, sent: false, closed: false })
+  assert.deepEqual(await ask(missing), kept('unknown'))
+  assert.deepEqual(await ask({ state: 'failed' }), kept('charged'))
+  assert.deepEqual(await ask({ state: 'failed', free: true }), kept('unknown'))
+  // What is unclear or passes by itself never closes the order, allowed or not.
+  for (const [reply, reason] of [
+    [{ state: 'lost' }, 'lost'],
+    [{ state: 'refused', reason: 'closed' }, 'closed'],
+    [{ state: 'refused', reason: 'busy' }, 'busy'],
+    [unreachable, 'unreachable'],
+  ] as const)
+    for (const closes of [false, true]) assert.deepEqual(await ask(reply, { closes }), kept(reason))
+  const refused = { state: 'refused', reason: 'invalid' }
+  assert.deepEqual(await ask(missing, { allowed: true, sent: refused }), {
+    reason: 'closed',
+    sent: true,
+    closed: false,
+  })
+  assert.deepEqual(await ask(missing, { closes: true }), { reason: null, sent: false, closed: true })
 })
 
 await test('the mail about the purchase limit names amount, effect and way out', () => {

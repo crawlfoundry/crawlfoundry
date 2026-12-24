@@ -32,7 +32,7 @@ import { Market } from '@crawlfoundry/contracts/keywords'
 import { Cadence } from '@crawlfoundry/contracts/rank-campaigns'
 import { parseAreaKeywords } from './area-data.ts'
 import { errorLabel, RequestError } from './api.ts'
-import { usePage } from './context.ts'
+import { displayDate, usePage } from './context.ts'
 import { localTime } from './delimited.ts'
 import { useExpired } from './evidence.tsx'
 import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
@@ -265,9 +265,30 @@ function QuoteSummary({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
           />
         </OwnLimit>
       )}
+      <RunHints quote={quote} locale={locale} />
       {quote.simulated && <span className="sub">{t('koSimulation')}</span>}
     </div>
   )
+}
+
+function RunHints({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
+  const { t } = usePage()
+  if (!quote.start || quote.reason) return null
+  const { startsAt, tight, batches } = quote.start
+  const cloud = quote.channel === 'cloud'
+  const hints = [
+    startsAt !== null &&
+      t('arStartsLater', {
+        time: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(startsAt),
+      }),
+    tight && t(cloud ? 'arTightCloud' : quote.channel === 'connect' ? 'arTight' : 'arTightOwn'),
+    batches > 1 && t(cloud ? 'arPauseCloud' : 'arPauseSent'),
+  ].filter((hint) => hint !== false)
+  return hints.map((hint) => (
+    <div key={hint} className="sub">
+      {hint}
+    </div>
+  ))
 }
 
 export function AreaSetupDialog({
@@ -934,6 +955,13 @@ export function AreaSchedules({ onEdit }: { onEdit: (schedule: AreaSchedule) => 
                 mobile: true,
                 display: (row) => (
                   <div className="feature-row">
+                    {row.running && (
+                      <span className="sub">
+                        {row.running.until === null
+                          ? t('arRunning')
+                          : t('arCollecting', { time: displayDate(row.running.until, locale) })}
+                      </span>
+                    )}
                     {row.canEdit && (
                       <Button variant="link" disabled={pending} onClick={() => onEdit(row)}>
                         {t('arEditAction')}
@@ -958,17 +986,18 @@ export function AreaSchedules({ onEdit }: { onEdit: (schedule: AreaSchedule) => 
                         {t('arEndAction')}
                       </Button>
                     )}
-                    {(row.state === 'draft' ||
-                      row.state === 'ended' ||
-                      (row.admitted === 0 && row.state !== 'active')) && (
-                      <Button
-                        variant="link"
-                        disabled={pending}
-                        onClick={() => quickAction('delete', row)}
-                      >
-                        {t('arDeleteAction')}
-                      </Button>
-                    )}
+                    {!row.running &&
+                      (row.state === 'draft' ||
+                        row.state === 'ended' ||
+                        (row.admitted === 0 && row.state !== 'active')) && (
+                        <Button
+                          variant="link"
+                          disabled={pending}
+                          onClick={() => quickAction('delete', row)}
+                        >
+                          {t('arDeleteAction')}
+                        </Button>
+                      )}
                   </div>
                 ),
               },

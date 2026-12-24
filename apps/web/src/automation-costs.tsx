@@ -3,6 +3,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type {
   CostPreviewRequest,
   CostPreviewResponse,
+  RunLine,
   ScheduleId,
   ScheduleRhythm,
   ScheduleScope,
@@ -14,7 +15,8 @@ import { AutoMeter, euroCents } from './automation-helpers.tsx'
 import { displayDate, usePage } from './context.ts'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import type { Label } from './messages.ts'
-import { parseEurCents } from './order-money.tsx'
+import { parseEurCents, shortPrice, usdCeiling } from './order-money.tsx'
+import { lineLabels } from './purchase-preview.tsx'
 
 // Both schedule ceilings are PostgreSQL integer columns.
 const maximumCents = 2_147_483_647
@@ -169,6 +171,36 @@ function Dates({ dates }: { dates: number[] }) {
   )
 }
 
+// The items of a run as in the dialog for measuring now. The possible second
+// measurement explains itself where its price stands.
+function RunLines({ lines }: { lines: RunLine[] }) {
+  const { t, locale, linked } = usePage()
+  return lines.map((line) => {
+    const upTo = line.id === 'recheck'
+    const label = { label: t(lineLabels[line.id]), count: line.quantity }
+    const own = !linked && line.externalUsd !== null
+    const amount =
+      own && line.externalUsd !== null
+        ? usdCeiling(line.externalUsd, locale)
+        : euroCents(line.cents, locale)
+    return (
+      <div key={line.id}>
+        <dt>
+          {linked
+            ? // The wallet pays in euro, the unit prices are the supplier's dollars.
+              t(upTo ? 'ppLineCountUpTo' : 'ppLineCount', label)
+            : t(upTo ? 'ppLineUpTo' : 'ppLine', {
+                ...label,
+                price: shortPrice(line.unit, locale, own ? 'USD' : 'EUR'),
+              })}
+          {upTo && <small className="sub">{t('ppRecheckNote')}</small>}
+        </dt>
+        <dd>{upTo ? t('ppUpTo', { price: amount }) : amount}</dd>
+      </div>
+    )
+  })
+}
+
 // Keep both editable limits mounted while a new price is pending or unavailable.
 function PriceGrid({ costs }: { costs: Costs }) {
   const { t, locale } = usePage()
@@ -183,6 +215,7 @@ function PriceGrid({ costs }: { costs: Costs }) {
               <dt>{t('autoPricePerRun')}</dt>
               <dd>{euroCents(shown.pricePerRunCents, locale)}</dd>
             </div>
+            {shown.lines && <RunLines lines={shown.lines} />}
             <div>
               {costs.isLinks ? (
                 <>

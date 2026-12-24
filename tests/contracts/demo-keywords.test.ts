@@ -91,7 +91,14 @@ await test('the demo server timer and forked sample worker finish a confirmed ra
   const command = {
     toolKind: 'tracking',
     name: 'Demo',
-    scope: { kind: 'tracking', depth: 10, filter: 'selected', keywordIds: ids, fresh: true },
+    scope: {
+      kind: 'tracking',
+      depth: 10,
+      filter: 'selected',
+      keywordIds: ids,
+      fresh: true,
+      protect: true,
+    },
     rhythm: {
       frequency: 'daily',
       timeOfDay: '07:00',

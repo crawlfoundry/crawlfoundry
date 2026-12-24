@@ -179,6 +179,35 @@ export const areaMessages = {
   arBalance: ['Verfügbares Guthaben', 'Available balance'],
   arCapSummary: ['Limits', 'Caps'],
   arPerRunLabel: ['Je Termin', 'Per check'],
+  arRunning: ['Die Messung läuft gerade.', 'The measurement is running.'],
+  arCollecting: [
+    'Gesendete Abfragen werden noch abgeholt, voraussichtlich längstens bis {time}.',
+    'Lookups already sent are still being collected, probably until {time} at the latest.',
+  ],
+  arStartsLater: [
+    'Startet nach Mitternacht UTC ({time} Uhr), damit die Messung an einem Tag fertig wird.',
+    'Starts after midnight UTC ({time}) so that the measurement finishes within one day.',
+  ],
+  arTight: [
+    'Gerade laufen viele große Messungen. Dauert der Abruf länger als einen Tag, bekommst du nur die fertigen Keywords.',
+    'Many large measurements are running. If collecting takes longer than a day, you only get the finished keywords.',
+  ],
+  arTightCloud: [
+    'Gerade laufen viele große Messungen. Dauert der Abruf länger als einen Tag, bekommst du nur die fertigen Keywords. Du zahlst nur diese.',
+    'Many large measurements are running. If collecting takes longer than a day, you only get the finished keywords. You only pay for those.',
+  ],
+  arTightOwn: [
+    'Gerade laufen viele große Messungen. Dauert der Abruf länger als einen Tag, bekommst du nur die fertigen Keywords. Dein Anbieter berechnet auch die unfertigen.',
+    'Many large measurements are running. If collecting takes longer than a day, you only get the finished keywords. Your provider also charges for the unfinished ones.',
+  ],
+  arPauseSent: [
+    'Wenn du pausierst, werden schon gesendete Abfragen noch berechnet.',
+    'If you pause, lookups already sent are still charged.',
+  ],
+  arPauseCloud: [
+    'Wenn du pausierst, zahlst du die Keywords, die noch fertig werden.',
+    'If you pause, you pay for the keywords that still finish.',
+  ],
   arTotalLabel: ['Gesamt', 'Total'],
   arActions: ['Aktionen', 'Actions'],
 } as const

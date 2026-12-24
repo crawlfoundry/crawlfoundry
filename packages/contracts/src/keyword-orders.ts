@@ -11,12 +11,15 @@ export type OrderId = z.infer<typeof OrderId>
 export const RedeliveryOrder = z.union([OrderId, stamp])
 export const Measurement = z.enum(['metrics', 'serp', 'tracking'])
 export type Measurement = z.infer<typeof Measurement>
-export const MeasurementDepth = z.union([z.literal(10), z.literal(100)])
+// Results per search in pages of ten. The supplier charges each page.
+export const rankDepths = [10, 20, 30, 40, 50, 60, 70, 80, 90, 100] as const
+export const RankDepth = z.literal(rankDepths)
+export type RankDepth = z.infer<typeof RankDepth>
 const target = z.strictObject({ id: KeywordId, version: Revision })
 export const QuoteRequest = z
   .strictObject({
     kind: Measurement,
-    depth: MeasurementDepth.nullable(),
+    depth: RankDepth.nullable(),
     targets: z.array(target).min(1).max(100),
     fresh: z.boolean(),
   })
@@ -39,12 +42,25 @@ export const QuoteItem = target
   .refine((item) => (item.pending ? item.unit === null : item.unit !== null || item.measuredAt !== null))
 export type QuoteItem = z.infer<typeof QuoteItem>
 const channel = z.enum(['cloud', 'connect', 'selfhost'])
+// Unrounded customer prices in EUR, or estimated USD for the caller's own account.
+const amount = z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,42})?$/)
+const quantity = z.int().min(1).max(100)
+// One line per paid item. The amounts are rounded so that they add up to the
+// ceiling of the order: maximumCents, or its exposure on the caller's own account.
+export const QuoteLine = z.strictObject({
+  id: z.enum(['measurement', 'protection', 'recheck']),
+  quantity,
+  unit: amount,
+  cents: Cents,
+  externalUsd: decimal.nullable(),
+})
+export type QuoteLine = z.infer<typeof QuoteLine>
 const storedQuote = z.strictObject({
   id: OrderId,
   workspaceId: WorkspaceId,
   organizationId: OrganizationId,
   kind: Measurement,
-  depth: MeasurementDepth.nullable(),
+  depth: RankDepth.nullable(),
   channel,
   simulated: z.boolean(),
   priceVersion: z.int().positive(),
@@ -54,10 +70,21 @@ const storedQuote = z.strictObject({
   expiresAt: instant,
   fresh: z.boolean(),
   items: z.array(QuoteItem).min(1).max(100),
+  // Result lists are ordered with protection against shortened lists. An order
+  // without it keeps the terms it was confirmed with.
+  protect: z.literal(true).optional(),
+  // The one second measurement this order may trigger, included in the maximum.
+  recheck: z
+    .strictObject({
+      quantity,
+      maximumCents: Cents,
+      exposureCents: Cents,
+      externalUsd: decimal.nullable(),
+    })
+    .optional(),
+  lines: z.array(QuoteLine).min(2).max(3).optional(),
 })
-// Unrounded customer prices in EUR, or estimated USD for the caller's own account.
 // The display breakdown is derived at read time and never becomes part of a stored order.
-const amount = z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,42})?$/)
 export const KeywordAvailability = z.strictObject({
   checkedAt: instant,
   budget: Budget.optional(),
@@ -66,7 +93,9 @@ export const KeywordAvailability = z.strictObject({
   reason: z.enum(['balance', 'limit', 'capacity', 'overlap']).nullable(),
 })
 export const KeywordQuote = storedQuote.extend({
-  breakdown: z.strictObject({ request: amount, lookup: amount }).optional(),
+  breakdown: z
+    .strictObject({ request: amount, lookup: amount, protection: amount.optional() })
+    .optional(),
   availability: KeywordAvailability.optional(),
 })
 export type KeywordQuote = z.infer<typeof KeywordQuote>
@@ -110,7 +139,7 @@ export const KeywordOrder = z.strictObject({
   workspaceId: WorkspaceId,
   organizationId: OrganizationId,
   kind: Measurement,
-  depth: MeasurementDepth.nullable(),
+  depth: RankDepth.nullable(),
   channel,
   simulated: z.boolean(),
   priceVersion: z.int().positive(),
@@ -174,6 +203,8 @@ export const OrderPlan = z.strictObject({
   scope: stamp,
   purchases: z.array(stamp).max(100),
   charges: z.array(Cents).min(1).max(101),
+  // The ceiling of a second measurement for each possible number of keywords.
+  recheckCharges: z.array(Cents).min(2).max(101).optional(),
   exposureCents: Cents,
 })
 export type OrderPlan = z.infer<typeof OrderPlan>

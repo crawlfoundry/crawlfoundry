@@ -93,7 +93,8 @@ export function observations(
         value: reading.value,
         position: hit?.organic ?? null,
         absolute: hit?.absolute ?? null,
-        landing: hit?.url ?? null,
+        // Only a complete address is a page of the website.
+        landing: hit && !hit.cut ? hit.url : null,
         reduced: !!item.urlsReduced,
       },
     ]

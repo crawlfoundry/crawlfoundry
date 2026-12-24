@@ -181,6 +181,7 @@ await test('an imported library and SERP history belong to one explicitly chosen
   assert.deepEqual(KeywordMatches.parse(await ok(await viewer.call(lookup, matching))), {
     workspaceId: a,
     ids: [id, null, id],
+    tracked: [false, false, false],
   })
   for (const patch of [
     { market: 'AT' },
@@ -342,6 +343,10 @@ await test('an imported library and SERP history belong to one explicitly chosen
   assert.deepEqual(target.items[0]?.history, entry.history)
   assert.equal(target.items[0]?.organicResults, undefined)
   const tracked = { ...query, tracked: true }
+  const marks = async (site: typeof a) =>
+    KeywordMatches.parse(await ok(await manager.call(lookup, matching, site))).tracked
+  assert.deepEqual(await marks(a), [true, false, true])
+  assert.deepEqual(await marks(b), [false, false, false])
   const [trackedRow] = Library.parse(await ok(await viewer.call(read, tracked))).items
   const filteredRanks = async (since: number) =>
     Library.parse(await ok(await viewer.call(read, { ...tracked, since })))

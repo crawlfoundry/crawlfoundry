@@ -109,6 +109,7 @@ const parts = {
 } satisfies Parameters<typeof sharedReports.composeEdition>[1]
 const ranked = {
   tracked: 12,
+  unconfirmed: 0,
   measured: 10,
   top: 4,
   from: Date.parse('2026-11-03T08:00:00Z'),

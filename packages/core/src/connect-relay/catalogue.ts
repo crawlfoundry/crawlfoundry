@@ -135,10 +135,10 @@ const organicTask = z
       .optional(),
     language_code: where.language_code,
     device: z.enum(['desktop', 'mobile']),
-    depth: z.literal([10, 20, 30, 100]),
+    depth: z.int().min(10).max(100).multipleOf(10),
     max_crawl_pages: z.int(),
     priority: z.literal(1),
-    resolve_poisoned_results: z.literal(false),
+    resolve_poisoned_results: z.boolean(),
     load_async_ai_overview: z.literal(false),
   })
   .refine((t) => t.max_crawl_pages === t.depth / 10)
@@ -318,16 +318,24 @@ const entries = new Map<string, Entry>([
       products: ['organic', 'area'],
       read(raw, product) {
         const tasks = organicTasks.safeParse(raw).data
-        // One place each: a country, a named town or a point on the map.
+        // One place each: a country, a named town or a point on the map. The map
+        // measures without protection and in its own depths.
         if (
           !tasks?.every((t) =>
             product === 'area'
-              ? t.location_coordinate && !t.location_code && !t.location_name
+              ? t.location_coordinate &&
+                !t.location_code &&
+                !t.location_name &&
+                !t.resolve_poisoned_results &&
+                [10, 20, 30, 100].includes(t.depth)
               : !t.location_coordinate && !t.location_code !== !t.location_name,
           )
         )
           return null
-        const pages = tasks.reduce((sum, t) => sum + t.max_crawl_pages, 0)
+        const pages = tasks.reduce(
+          (sum, t) => sum + t.max_crawl_pages + (t.resolve_poisoned_results ? 1 : 0),
+          0,
+        )
         return {
           tags: tasks.map((t) => t.tag),
           maximumUsd: decimal(units(products.serp.baseUsd) * BigInt(pages)),

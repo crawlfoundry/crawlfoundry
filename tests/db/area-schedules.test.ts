@@ -32,6 +32,7 @@ await test('area schedules persist, preview pricing with existing rates, enforce
   await using t = await setup()
   const { a, b, owner, editor, reader, apiKey, org } = t.fixture
   const validRates: RateCard = exampleRates({
+    serp10: '0.0119',
     priceVersion: 3,
     validUntil: Date.now() + 90 * day,
   })

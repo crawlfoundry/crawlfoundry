@@ -9,6 +9,7 @@ import type { OverviewArea } from '@crawlfoundry/contracts/modules'
 import type { Locale, Translate } from './messages.ts'
 import { metrics, metricValue } from './analytics-labels.ts'
 import { linksFor, groupLinks } from './backlinks-data.ts'
+import { rankChange } from './keyword-library-data.ts'
 import { byAssistant, promptResults, summary } from './visibility-data.ts'
 import { coverageLabel } from './audit-source.ts'
 import { underway } from './context.ts'
@@ -127,18 +128,13 @@ function rankings(t: Translate, tracked: number, data?: Library): Tile | string 
       .filter((row) => row.position)
       .slice(0, listed)
       .map((row) => {
-        const { position, previous } = row
+        const { position } = row
         if (!position) return [row.phrase, '–']
         if (position.organic == null) return [row.phrase, t('kwNoHit', { n: position.depth })]
         const rank = t('ovRank', { number: position.organic })
-        if (
-          previous?.organic == null ||
-          position.depth !== previous.depth ||
-          position.source !== previous.source ||
-          position.organic === previous.organic
-        )
-          return [row.phrase, rank]
-        return [row.phrase, rank, position.organic < previous.organic ? 'teal' : 'red']
+        const change = rankChange(row)
+        if (!change || change === 'new') return [row.phrase, rank]
+        return [row.phrase, rank, change > 0 ? 'teal' : 'red']
       }),
   }
 }

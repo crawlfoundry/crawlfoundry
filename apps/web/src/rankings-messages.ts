@@ -115,6 +115,11 @@ export const rankingsMessages = {
   rkHistoryOf: ['Positionsverlauf von {keyword}', 'Position history of {keyword}'],
   rkUrl: ['Rankende URL', 'Ranking URL'],
   rkUrlShort: ['URL', 'URL'],
+  rkUrlCut: ['Adresse gekürzt', 'Address shortened'],
+  rkUrlCutHint: [
+    'Die genaue Adresse dieses Treffers wird nicht gespeichert. Platz und Domain stimmen.',
+    'The exact address of this result is not stored. Its place and domain are correct.',
+  ],
   rkUrlChanged: ['Vorher rankte {before}', 'Previously {before} ranked'],
   rkVolume: ['Suchvolumen', 'Search volume'],
   rkSerp: ['Merkmale', 'Features'],
@@ -197,6 +202,10 @@ export const rankingsMessages = {
     'Das Budget reicht für diese Messung nicht. Ein Admin kann die Grenze anheben.',
     'The budget does not cover this measurement. An admin can raise the limit.',
   ],
+  rkMeasureNoBalance: [
+    'Das Guthaben reicht für diese Messung nicht.',
+    'The balance does not cover this measurement.',
+  ],
   rkMeasureFor: ['Für {price} messen', 'Measure for {price}'],
   rkMeasureStarted: [
     'Messung gestartet · {count, plural, one {ein Keyword} other {# Keywords}} · höchstens {price}',
@@ -209,6 +218,28 @@ export const rankingsMessages = {
   rkAddSource: ['Woher', 'Source'],
   rkAddType: ['Eingeben', 'Type'],
   rkAddList: ['Gespeicherte Liste', 'Saved list'],
+  rkAddSuggestions: ['Vorschläge', 'Suggestions'],
+  rkSuggestSummary: [
+    '{total, plural, one {# passendes Keyword} other {# passende Keywords}} · {tracked} bereits getrackt · {chosen} ausgewählt',
+    '{total, plural, one {# matching keyword} other {# matching keywords}} · {tracked} already tracked · {chosen} selected',
+  ],
+  rkSuggestList: ['Vorgeschlagene Keywords', 'Suggested keywords'],
+  rkSuggestClicks: ['Klicks/Monat', 'Clicks/month'],
+  rkSuggestDate: ['Stand der Daten {date} · stärkste zuerst', 'Data as of {date} · strongest first'],
+  rkSuggestEmpty: ['Noch keine Daten zu {domain}', 'No data on {domain} yet'],
+  rkSuggestEmptyText: [
+    'Vorschläge kommen aus der Domain-Übersicht.',
+    'Suggestions come from the domain overview.',
+  ],
+  rkSuggestOpen: ['Domain-Übersicht öffnen', 'Open domain overview'],
+  rkSuggestAll: [
+    '{total, plural, one {Das passende Keyword wird bereits getrackt.} other {Alle # passenden Keywords werden bereits getrackt.}}',
+    '{total, plural, one {The matching keyword is already tracked.} other {All # matching keywords are already tracked.}}',
+  ],
+  rkSuggestFailed: [
+    'Die Vorschläge konnten nicht geladen werden',
+    'The suggestions could not be loaded',
+  ],
   rkAddPickList: ['Liste wählen', 'Choose a list'],
   rkAddListItem: [
     '{name} · {count, plural, one {ein Keyword} other {# Keywords}}',
@@ -340,6 +371,36 @@ export const rankingsMessages = {
   ],
   rkMeasurement: ['Messung', 'Measurement'],
   rkMeasured: ['gemessen', 'measured'],
+  rkLossOpen: ['Verlust unbestätigt', 'Loss not confirmed'],
+  rkLossChecking: ['Verlust wird geprüft', 'Checking the loss'],
+  rkLossOpenShort: ['unbestätigt', 'not confirmed'],
+  rkLossCheckingShort: ['wird geprüft', 'checking'],
+  rkLossOpenText: [
+    'Zuletzt am {before} auf {position} gemessen. Am {date} nicht in den Top {depth} gefunden. Eine der nächsten regulären Messungen entscheidet.',
+    'Last measured at {position} on {before}. Not found in the top {depth} on {date}. One of the next regular measurements decides.',
+  ],
+  rkLossCheckingText: [
+    'Zuletzt am {before} auf {position} gemessen. Am {date} nicht in den Top {depth} gefunden. Eine zweite Messung läuft, dann steht das Ergebnis hier.',
+    'Last measured at {position} on {before}. Not found in the top {depth} on {date}. A second measurement is running, the result then appears here.',
+  ],
+  rkLossSearchedText: [
+    'Am {date} hat Google anders gesucht. Darum gilt weiter die Position {position} vom {before}.',
+    'Google searched differently on {date}. Position {position} from {before} therefore still applies.',
+  ],
+  rkSearchedReplaced: ['Google hat nach „{phrase}“ gesucht.', 'Google searched for “{phrase}”.'],
+  rkSearchedIncluded: [
+    'Google hat auch Treffer für „{phrase}“ gezeigt.',
+    'Google also showed results for “{phrase}”.',
+  ],
+  rkSearchedNone: [
+    'Keine Treffer für dieses Keyword. Google hat nach „{phrase}“ gesucht.',
+    'No results for this keyword. Google searched for “{phrase}”.',
+  ],
+  rkSearchedAdjusted: ['Google hat die Suche angepasst.', 'Google adjusted the search.'],
+  rkLossShallowText: [
+    'Am {date} nur bis Position {depth} gemessen. Darum gilt weiter die Position {position} vom {before}.',
+    'Measured only to position {depth} on {date}. Position {position} from {before} therefore still applies.',
+  ],
   rkOperatorPerMeasurement: [
     'Anbieterkosten je Messung, eigener Zugang',
     'Provider cost per measurement, own access',

@@ -37,6 +37,7 @@ import {
   type StatusCounts,
 } from '@crawlfoundry/contracts/rankings'
 import {
+  keywordOrders,
   keywords,
   modules,
   rankings,
@@ -48,14 +49,13 @@ import {
 } from '@crawlfoundry/database'
 import { decimal, units } from './amount.ts'
 import { trackingChunks } from './automation.ts'
-import { basis, purchaseKey } from './keyword-quote.ts'
-import { ceilingCents } from './pricing.ts'
+import { price, purchaseKey, rateScope } from './keyword-quote.ts'
 import { clickRates, depthQueries, pageTwo, serpTypes, traffic } from './rankings-depth.ts'
 import { Fault, resolveScope } from './access.ts'
 import { csvCell } from './audit-export.ts'
 import { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { rankDepths, type RankDepth, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
 
 // Rankings read model of one website (docs/rankings-read.md). All sums,
 // pages and filters are computed in the database. Provider measurements are
@@ -149,6 +149,7 @@ function row(raw: rankings.RawRow, extra: Extras): z.input<typeof RankingRow> {
     position: raw.pos,
     depth: raw.depth,
     measurement: raw.measurement,
+    ...(raw.doubt ? { doubt: raw.doubt } : {}),
     url: raw.url,
     targetPage: raw.target_page,
     targetMismatch: raw.flags.includes('targetMismatch'),
@@ -222,7 +223,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
       return run(tx, s)
     })
   }
-  async function quoteAll(actor: Principal, site: WorkspaceId, rows: Keyword[], depth: 10 | 100) {
+  async function quoteAll(actor: Principal, site: WorkspaceId, rows: Keyword[], depth: RankDepth) {
     const quotes = []
     for (const chunk of trackingChunks(site, rows))
       quotes.push(
@@ -377,7 +378,11 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         if (!found) throw new Fault('not_found')
         const data = await rankings.history(tx, s, term, q.period)
         const points = data.points.map((p) => ({
-          top10: p.top10.map((hit) => ({ ...hit, position: Math.min(hit.position, 100) })),
+          top10: p.top10.map(({ cut, ...hit }) => ({
+            ...hit,
+            position: Math.min(hit.position, 100),
+            ...(cut && { cut: true as const }),
+          })),
           day: rankings.isoDay(p.day),
           measuredAt: p.observed_at,
           position: p.pos,
@@ -573,11 +578,12 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
         const card = orders.current(s)
         if (!card) throw new Fault('unavailable')
-        let sizes: number[]
+        let sizes: { units: number; rechecks: number }[]
         if (q.count !== undefined) {
-          sizes = Array.from({ length: Math.ceil(q.count / 100) }, (_, i) =>
-            Math.min(100, q.count! - i * 100),
-          )
+          sizes = Array.from({ length: Math.ceil(q.count / 100) }, (_, i) => ({
+            units: Math.min(100, q.count! - i * 100),
+            rechecks: 0,
+          }))
         } else {
           const selection = q.selection!
           const ids =
@@ -591,26 +597,53 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
                 )
               ).filter((k) => k.tracked)
             : []
-          sizes = trackingChunks(s.site, rows).map(
-            (chunk) => new Set(chunk.map((k) => purchaseKey(s.site, 'tracking', k))).size,
+          const known = await keywordOrders.vulnerable(
+            tx,
+            s.site,
+            rows.map((k) => k.id),
+            rateScope(card),
+            card.channel,
+            q.depth,
           )
+          const searches = (chunk: Keyword[]) =>
+            new Set(chunk.map((k) => purchaseKey(s.site, 'tracking', k))).size
+          sizes = trackingChunks(s.site, rows).map((chunk) => ({
+            units: searches(chunk),
+            rechecks: searches(chunk.filter((k) => known.has(k.id))),
+          }))
         }
-        const prices = sizes.map((n) => basis(card, 'tracking', q.depth, n))
+        const at = (depth: RankDepth) => {
+          const prices = sizes.map((n) => price(card, 'tracking', depth, n.units, true, n.rechecks))
+          return {
+            prices,
+            maximumCents: prices.reduce((sum, p) => sum + p.maximumCents, 0),
+            operatorCents:
+              card.channel === 'selfhost' ? prices.reduce((sum, p) => sum + p.exposureCents, 0) : null,
+          }
+        }
+        const { prices, maximumCents, operatorCents } = at(q.depth)
         return {
           workspaceId: s.site,
-          keywords: sizes.reduce((sum, n) => sum + n, 0),
+          keywords: sizes.reduce((sum, n) => sum + n.units, 0),
           orders: prices.length,
           depth: q.depth,
           channel: card.channel,
           simulated: card.simulated,
-          maximumCents: prices.reduce((sum, p) => sum + p.maximumCents, 0),
+          maximumCents,
           operatorCost:
-            card.channel === 'selfhost'
+            operatorCents !== null
               ? {
-                  usd: decimal(prices.reduce((sum, p) => sum + units(p.purchase.total), 0n)),
-                  cents: prices.reduce((sum, p) => sum + ceilingCents(p.purchase.totalEur), 0),
+                  usd: decimal(prices.reduce((sum, p) => sum + units(p.externalUsd ?? '0'), 0n)),
+                  cents: operatorCents,
                 }
               : null,
+          rechecks: sizes.reduce((sum, n) => sum + n.rechecks, 0),
+          ...(q.count !== undefined && {
+            steps: rankDepths.map((depth) => {
+              const step = at(depth)
+              return { depth, maximumCents: step.maximumCents, operatorCents: step.operatorCents }
+            }),
+          }),
           validUntil: card.validUntil,
         }
       })
@@ -740,6 +773,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         'featured_snippet',
         'local_pack',
         'measured_at',
+        'unconfirmed_loss_at',
       ]
       const lines = [head.join(',') + '\r\n']
       for (const r of page.rows)
@@ -763,6 +797,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
             r.features.snippet,
             r.features.local,
             r.measuredAt === null ? null : new Date(r.measuredAt).toISOString(),
+            r.doubt && r.doubt.state !== 'shallow' ? new Date(r.doubt.observedAt).toISOString() : null,
           ]
             .map(csvCell)
             .join(',') + '\r\n',

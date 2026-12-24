@@ -4,12 +4,12 @@ Rankings shows where your website stands in Google for the keywords you track. A
 
 ## Measure once or on a schedule
 
-1. Select keywords in **Rankings** and open **Measure**. Choose a depth of 10 or 100 positions.
+1. Select keywords in **Rankings** and open **Measure**. It checks up to position 100. When you **add keywords** and in a schedule you choose a depth from 10 to 100 positions in steps of ten and see the price of each step.
 2. Check the price and confirm a single measurement, or choose **Set up schedule**.
 3. For a schedule, set rhythm, time and time zone and a maximum per run and per month. Both are required. A run that would cost more does not start and says why.
 4. With **Ends on** the schedule stops after that day. **Reactivate** continues it with a new end date or none.
 
-A schedule can also cover all tracked keywords, the starred ones or a tag, limited to one device or country if you like. Keywords with a place such as `Munich,Bavaria,Germany` are measured there. An order holds up to 100 keywords, so larger selections become several orders of the same run. The run starts only if all of them together stay within the maximum.
+A schedule can also cover all tracked keywords, the starred ones or a tag, limited to one device or country if you like. Keywords with a place such as `Munich,Bavaria,Germany` are measured there. A search volume you enter yourself for such a keyword is true for that place only. Rankings show national search volume and leave it out. An order holds up to 100 keywords, so larger selections become several orders of the same run. The run starts only if all of them together stay within the maximum.
 
 A schedule uses the rights and the budget of the person who created it. **Run now** starts an extra run and does not move the next date. If the installation was off, the schedule shows the gap and continues with the next date. Missed dates are not made up. Every schedule of a website is listed under **Planned**.
 
@@ -19,9 +19,27 @@ A measurement usually takes a few minutes. The button **Measuring** counts the c
 
 If some keywords are still missing after an hour, the measurement ends without them. If nothing has arrived at all, it ends after three hours. You can then measure the missing keywords again after confirming a new price. If the provider or your own connection cannot be reached, the measurement keeps trying for up to 24 hours.
 
+## When a ranking disappears
+
+Google sometimes delivers a shortened result list. Every measurement is ordered with protection against this, which costs one more result page. The price preview shows it as an item of its own.
+
+If your website is missing although it had a position within the measured depth, the same keyword is measured **once more**. The preview names this possible second measurement and includes it in the maximum. It is charged only if it happens. Until it is decided, you keep seeing the last position with a note. If the money only covers the first measurement, a schedule runs without the second one.
+
+| Note                        | What happens                                                |
+| --------------------------- | ----------------------------------------------------------- |
+| Checking the loss           | The second measurement is running.                          |
+| Loss not confirmed          | One of the next regular measurements decides.               |
+| Measured only to position … | The list ended before the old position. The position stays. |
+
+If the page is found again, nothing was lost. If it is missing again, the loss counts and a schedule can report it. A list that really ends early confirms a loss from the seventh day on. A measurement that does not reach the old position never decides, because it cannot know whether the page is still there.
+
+## Add suggestions
+
+Open **Add keywords** and choose **Suggestions**. You see keywords your website already ranks for, taken from the domain overview, with position and estimated clicks per month. The 20 strongest new ones are preselected. Looking at them is free.
+
 ## Alerts
 
-Switch on **Threshold reached** in the schedule and choose lost positions or lost visibility. Each run is compared with the previous run with the same settings, so the first run reports nothing. If a keyword drops out of the measured depth, the loss counts up to its end. Visibility is not compared for incomplete runs.
+Switch on **Threshold reached** in the schedule and choose lost positions or lost visibility. Each run is compared with the previous run with the same settings, so the first run reports nothing. If a keyword drops out of the measured depth and the second measurement confirms it, the loss counts up to its end. Visibility is not compared for incomplete runs.
 
 ## Read the results
 

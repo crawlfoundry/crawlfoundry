@@ -15,6 +15,8 @@ export const mailQueue = 'mail-v1'
 export const automationQueue = 'automation-v1'
 // Wake-up of one keyword discovery task. The task row is the durable state.
 export const discoveryQueue = 'keyword-discovery-v1'
+// Loads the list of towns of one country. data.market_place_load is the durable state.
+export const placeQueue = 'market-places-v1'
 // One admitted agent run. The run row and its generation are the durable state.
 export const agentQueue = 'agent-v1'
 // A retry only resumes the durable state machine. It cannot POST again.
@@ -26,6 +28,7 @@ const orderOptions = {
   deleteAfterSeconds: 3600,
   retentionSeconds: 86400,
 }
+export const placeAttempts = orderOptions.retryLimit + 1
 
 export const deliveryOptions = {
   [queueName]: {
@@ -47,6 +50,7 @@ export const deliveryOptions = {
   [keywordQueue]: orderOptions,
   [marketQueue]: orderOptions,
   [discoveryQueue]: orderOptions,
+  [placeQueue]: orderOptions,
   // A retry composes the same slot again. The delivery is the document identity.
   [editionQueue]: {
     retryLimit: 3,

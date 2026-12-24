@@ -464,7 +464,7 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         const trackSched = await svc.createSchedule(manager, a, {
           toolKind: 'tracking',
           name: 'DE Rank Tracking',
-          scope: { kind: 'tracking', depth: 10, filter: 'all' },
+          scope: { kind: 'tracking', depth: 10, filter: 'all', protect: true },
           rhythm: {
             frequency: 'daily',
             timeOfDay: '07:00',
@@ -583,7 +583,7 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         const tracking: CreateScheduleInput = {
           toolKind: 'tracking',
           name: 'Rankings ohne Obergrenze',
-          scope: { kind: 'tracking', depth: 10, filter: 'all' },
+          scope: { kind: 'tracking', depth: 10, filter: 'all', protect: true },
           rhythm: {
             frequency: 'daily',
             timeOfDay: '06:00',

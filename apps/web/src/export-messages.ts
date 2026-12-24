@@ -228,8 +228,16 @@ export const exportMessages = {
     'The largest drop is “{phrase}”: from position {before} to {after}.',
   ],
   exrLostText: [
-    '„{phrase}“ stand auf Position {before} und wird nicht mehr gefunden.',
-    '“{phrase}” ranked in position {before} and is no longer found.',
+    '„{phrase}“ stand auf Position {before} und steht nicht mehr in den ersten {depth}.',
+    '“{phrase}” ranked in position {before} and is no longer in the top {depth}.',
+  ],
+  exrDoubtTitle: [
+    '{count, plural, one {Ein Verlust ist} other {# Verluste sind}} noch unbestätigt',
+    '{count, plural, one {One loss is} other {# losses are}} not confirmed yet',
+  ],
+  exrDoubtText: [
+    'Die letzte Messung hat die Website dafür nicht gefunden. Bis zur Entscheidung zählt die vorherige Position.',
+    'The last measurement did not find the website for them. The previous position counts until this is decided.',
   ],
   exrNear: [
     '{count, plural, one {Ein Keyword steht} other {# Keywords stehen}} auf Position 11 bis 20',

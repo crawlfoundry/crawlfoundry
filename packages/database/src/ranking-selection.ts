@@ -129,6 +129,27 @@ export function baselineCtes(s: Scope, baseline: Baseline, from: number) {
         ORDER BY p.day DESC,p.observed_at DESC,p.profile DESC LIMIT 1) b
     ), baseline AS (SELECT * FROM base UNION ALL SELECT * FROM base_slow)`
 }
+// The newest held back measurement of every keyword, an undecided loss first. Only
+// one that is newer than the shown point and inside the period matters (rowsSql).
+export const doubtCte = (s: Scope, to: number) => sql`doubt AS MATERIALIZED (
+    SELECT DISTINCT ON (d.keyword_id) d.keyword_id,d.state,d.observed_at,greatest(d.hits,1) AS hits,
+      d.value->'searched' AS searched
+    FROM data.rank_doubt d WHERE d.workspace_id=${s.site} AND d.state IN ('shallow','checking','open')
+      AND d.observed_at<${(to + 1) * 86400000}
+    ORDER BY d.keyword_id,(d.state='shallow'),d.observed_at DESC)`
+// A confirmed loss is compared with the position that was lost. Points stored
+// before losses were held back can lie in between without a position.
+export const lostCte = (s: Scope) => sql`lost AS MATERIALIZED (
+    SELECT d.keyword_id,d.observed_at,d.before_position,d.before_at FROM data.rank_doubt d
+    WHERE d.workspace_id=${s.site} AND d.state='confirmed')`
+// The confirmed loss behind the current point c, with its earlier point b.
+export const lossSql = sql`LEFT JOIN LATERAL (SELECT l.before_at,l.before_position FROM lost l
+        WHERE l.keyword_id=c.keyword_id AND c.pos IS NULL AND b.bday IS NOT NULL AND l.observed_at>b.bat
+          AND l.observed_at<=c.observed_at
+        ORDER BY l.observed_at DESC LIMIT 1) z ON true`
+// The confirming list can be shorter than the lost position. The loss still counts.
+export const statusSql = sql`data.rank_status(c.pos,greatest(c.depth,z.before_position),
+  coalesce(b.bpos,z.before_position),b.bdepth,b.bday IS NOT NULL)`
 export const baselineName = (baseline: Baseline) => sql.raw(baseline === 'start' ? 'base' : 'baseline')
 // The filtered keywords and their rank_latest rows. Without keyword filters
 // every row of the website counts, so the join is skipped.

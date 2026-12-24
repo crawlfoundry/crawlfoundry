@@ -261,6 +261,8 @@ function RunKeywords({
           </span>
         ) : i.state === 'pending' ? (
           <Badge tone="blue">{t('rkRunItemPending')}</Badge>
+        ) : i.unconfirmed ? (
+          <span className="sub">{t('rkLossOpen')}</span>
         ) : i.position === null ? (
           <span className="sub" title={t('rkNotFoundShort')}>
             {'>' + (i.depth ?? list.data?.depth ?? 100)}
@@ -285,7 +287,7 @@ function RunKeywords({
           <Button
             icon="refresh"
             disabled={measure.busy}
-            onClick={() => measure.start.ids(unmeasured, new Map(), order.depth === 10 ? 10 : 100)}
+            onClick={() => measure.start.ids(unmeasured, new Map(), order.depth ?? 100)}
           >
             {t('rkRetry', { count: unmeasured.length })}
           </Button>
