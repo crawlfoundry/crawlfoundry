@@ -2,6 +2,8 @@ import { z } from 'zod'
 import { Cents, Revision, WorkspaceId } from './access.ts'
 import { KeywordAvailability, KeywordQuote } from './keyword-orders.ts'
 import { Description, Market, Phrase, PublicPage, normalize } from './keywords.ts'
+import { MapsBusiness } from './local-business.ts'
+import { MarketServiceState, PlaceCode } from './market-places.ts'
 import { belongsTo, sameMarket } from './market-snapshots.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Cadence, campaignBudget } from './rank-campaigns.ts'
@@ -35,11 +37,11 @@ export type AreaGridSize = z.infer<typeof AreaGridSize>
 
 const earthRadiusM = 6_371_008.8
 const depth = z.int().min(1).max(100)
-const coordinate = z.strictObject({
+export const AreaPosition = z.strictObject({
   lat: z.number().min(-90).max(90),
   lon: z.number().min(-180).lt(180),
 })
-export type Coordinate = z.infer<typeof coordinate>
+export type Coordinate = z.infer<typeof AreaPosition>
 export const coordinateKey = (p: Coordinate) => p.lat + ',' + p.lon
 
 const roundCoord = (value: number) => Math.round(value * 1e6) / 1e6
@@ -49,7 +51,8 @@ export function normalizeLon(lon: number) {
   return wrapped === 180 ? -180 : roundCoord(wrapped)
 }
 
-export function gridPointCount(grid: AreaGridSize): number {
+export function gridPointCount(grid: AreaGridSize | 'point'): number {
+  if (grid === 'point') return 1
   if (grid === 'ring9') return 9
   const side = Number(grid.split('x')[0])
   return side * side
@@ -122,7 +125,7 @@ const header = z.strictObject({
   observedAt: z.int().min(631152000000).max(253402300799999),
   source: Description,
   sourceVersion: Description,
-  center: coordinate,
+  center: AreaPosition,
   radiusM: z.int().min(1).max(100_000),
   depth,
 })
@@ -140,7 +143,7 @@ function validArea({ center, radiusM, domain, rivals, points }: Header & { point
 // Position is the one-based offset in a contiguous list. A sparse hit list
 // cannot prove that a domain was absent. null keeps a failed point on the map.
 const url = PublicPage.transform((value) => new URL(value).href).pipe(PublicPage)
-const point = coordinate.extend({
+const point = AreaPosition.extend({
   urls: z.array(url).min(1).max(100).nullable(),
 })
 export const AreaMeasurement = header
@@ -159,7 +162,7 @@ export type AreaMeasurement = z.infer<typeof AreaMeasurement>
 
 // The catalogue carries measured depth and each domain's best rank, never
 // the URLs. Only opening the original document retrieves the evidence.
-const reading = coordinate.extend({
+const reading = AreaPosition.extend({
   checked: z.int().min(0).max(100),
   ranks: z.array(depth.nullable()).min(1).max(5),
 })
@@ -211,7 +214,7 @@ const runCount = z.int().min(1).max(areaMaxRuns)
 export const AreaScheduleId = z.uuid().toLowerCase().brand<'AreaSchedule'>()
 export type AreaScheduleId = z.infer<typeof AreaScheduleId>
 
-export const AreaCenter = coordinate.extend({
+export const AreaCenter = AreaPosition.extend({
   lat: z.number().min(-areaMaxLat).max(areaMaxLat),
 })
 export type AreaCenter = z.infer<typeof AreaCenter>
@@ -233,26 +236,56 @@ export type AreaKeywordList = z.infer<typeof AreaKeywordList>
 export const AreaDepth = z.literal([10, 20, 30, 100])
 export type AreaDepth = z.infer<typeof AreaDepth>
 
+// A Maps query costs the same up to 100 listings. Twenty keep the evidence small.
+export const mapsDepth = 20
+const measuredMarket = {
+  market: Market.shape.market,
+  language: Market.shape.language,
+  engine: z.literal('google'),
+}
 export const AreaGridConfig = z
   .strictObject({
     location: Description.refine((value) => value.length >= 2),
-    market: Market.shape.market,
-    language: Market.shape.language,
-    engine: z.literal('google'),
+    ...measuredMarket,
     center: AreaCenter,
     radiusM: z.int().min(areaMinRadiusM).max(areaMaxRadiusM),
     grid: AreaGridSize,
     keywords: AreaKeywordList,
     devices: AreaDeviceList,
     depth: AreaDepth,
+    // Without a surface the schedule measures organic results.
+    surface: z.literal('maps').optional(),
+    business: MapsBusiness.optional(),
   })
+  .refine(
+    ({ surface, business, depth }) =>
+      (surface === 'maps') === (business !== undefined) && (surface !== 'maps' || depth === mapsDepth),
+  )
   .refine(
     (config) =>
       buildAreaPoints(config.center, config.radiusM, config.grid).length === gridPointCount(config.grid),
   )
 export type AreaGridConfig = z.infer<typeof AreaGridConfig>
 
-export function areaCheckUnits(config: Pick<AreaGridConfig, 'grid' | 'keywords' | 'devices'>) {
+// Finds a listing by name in one town. Town names repeat, so only the code of
+// data.market_place decides. The name is for display. There is no centre,
+// radius or zoom, and the search runs exactly once.
+export const BusinessSearchConfig = z.strictObject({
+  surface: z.literal('maps'),
+  grid: z.literal('point'),
+  place: z.strictObject({ code: PlaceCode, name: Description }),
+  ...measuredMarket,
+  keywords: z.array(Phrase).length(1),
+  devices: z.array(z.literal('mobile')).length(1),
+  depth: z.literal(mapsDepth),
+})
+export type BusinessSearchConfig = z.infer<typeof BusinessSearchConfig>
+export const AreaConfig = z.union([AreaGridConfig, BusinessSearchConfig])
+export type AreaConfig = z.infer<typeof AreaConfig>
+export const isBusinessSearch = (config: AreaConfig): config is BusinessSearchConfig =>
+  config.grid === 'point'
+
+export function areaCheckUnits(config: Pick<AreaConfig, 'grid' | 'keywords' | 'devices'>) {
   return gridPointCount(config.grid) * config.keywords.length * config.devices.length
 }
 
@@ -265,25 +298,32 @@ export function areaScheduleBudget(
 
 const scheduleTarget = z.strictObject({ id: AreaScheduleId, version: Revision })
 const offerId = z.uuid().toLowerCase().optional()
-export const AreaQuoteRequest = z.strictObject({
-  config: AreaGridConfig,
-  cadence: Cadence,
-  maximumRuns: runCount,
-  capPerRunCents: Cents.nullable().optional(),
-  capTotalCents: Cents.nullable().optional(),
-  firstAt: instant.nullable().optional(),
-  resume: scheduleTarget.optional(),
-})
+const plannedOnce = (value: { config: AreaConfig; maximumRuns: number }) =>
+  !isBusinessSearch(value.config) || value.maximumRuns === 1
+const gridPoints = z.int().min(9).max(pointLimit)
+const gridUnits = z
+  .int()
+  .min(9)
+  .max(pointLimit * areaMaxKeywords * 2)
+const one = z.literal(1)
+export const AreaQuoteRequest = z
+  .strictObject({
+    config: AreaConfig,
+    cadence: Cadence,
+    maximumRuns: runCount,
+    capPerRunCents: Cents.nullable().optional(),
+    capTotalCents: Cents.nullable().optional(),
+    firstAt: instant.nullable().optional(),
+    resume: scheduleTarget.optional(),
+  })
+  .refine(plannedOnce)
 export type AreaQuoteRequest = z.infer<typeof AreaQuoteRequest>
 
 export const AreaQuote = z.strictObject({
   workspaceId: WorkspaceId,
   offerId,
-  pointsCount: z.int().min(9).max(pointLimit),
-  unitCount: z
-    .int()
-    .min(9)
-    .max(pointLimit * areaMaxKeywords * 2),
+  pointsCount: z.union([one, gridPoints]),
+  unitCount: z.union([one, gridUnits]),
   cadence: Cadence,
   maximumRuns: runCount,
   priced: z.boolean(),
@@ -322,13 +362,14 @@ export const SaveAreaSchedule = z
     action: z.literal('save'),
     id: AreaScheduleId.optional(),
     version: Revision.optional(),
-    config: AreaGridConfig,
+    config: AreaConfig,
     cadence: Cadence,
     maximumRuns: runCount,
     firstAt: instant.nullable(),
     capPerRunCents: Cents.nullable(),
     capTotalCents: Cents.nullable(),
   })
+  .refine(plannedOnce)
   .refine(
     (v) =>
       (v.id === undefined) === (v.version === undefined) &&
@@ -358,11 +399,8 @@ export type AreaScheduleState = z.infer<typeof AreaScheduleState>
 export const AreaSchedule = scheduleTarget.extend({
   workspaceId: WorkspaceId,
   config: AreaGridConfig,
-  pointsCount: z.int().min(9).max(pointLimit),
-  unitsPerRun: z
-    .int()
-    .min(9)
-    .max(pointLimit * areaMaxKeywords * 2),
+  pointsCount: gridPoints,
+  unitsPerRun: gridUnits,
   cadence: Cadence,
   maximumRuns: runCount,
   admitted: z.int().min(0).max(areaMaxRuns),
@@ -389,16 +427,28 @@ export const AreaSchedule = scheduleTarget.extend({
   updatedAt: instant,
 })
 export type AreaSchedule = z.infer<typeof AreaSchedule>
+// A search uses the same consent and run. The list of schedules never shows it.
+export const BusinessSearchSchedule = AreaSchedule.extend({
+  config: BusinessSearchConfig,
+  pointsCount: one,
+  unitsPerRun: one,
+  maximumRuns: one,
+})
+export type BusinessSearchSchedule = z.infer<typeof BusinessSearchSchedule>
+export const AnyAreaSchedule = z.union([AreaSchedule, BusinessSearchSchedule])
+export type AnyAreaSchedule = z.infer<typeof AnyAreaSchedule>
 
 export const AreaSchedulePage = z.strictObject({
   workspaceId: WorkspaceId,
   items: z.array(AreaSchedule).max(30),
   total: z.int().nonnegative(),
+  // Whether anything runs that starts due schedules. Absent where nobody asks.
+  service: MarketServiceState.optional(),
 })
 export type AreaSchedulePage = z.infer<typeof AreaSchedulePage>
 
 export const AreaScheduleResult = z.strictObject({
   removed: z.boolean(),
-  item: AreaSchedule.nullable(),
+  item: AnyAreaSchedule.nullable(),
 })
 export type AreaScheduleResult = z.infer<typeof AreaScheduleResult>

@@ -1,57 +1,44 @@
-import { useMemo, useState } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import {
-  Badge,
-  Button,
-  Check,
-  DataTable,
-  Dialog,
-  Field,
-  Notice,
-  Panel,
-  Select,
-  TextArea,
-} from '@crawlfoundry/ui'
-import type { Cents } from '@crawlfoundry/contracts/access'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
+import { Button, Check, Dialog, Field, Notice, Select, TextArea } from '@crawlfoundry/ui'
 import {
   AreaGridConfig,
   areaGridSizes,
   areaMaxKeywords,
   areaMaxRuns,
-  areaCheckUnits,
   buildAreaPoints,
   gridPointCount,
+  hasOperator,
+  mapsDepth,
   projectPoint,
   type AreaGridSize,
   type AreaMeasurement,
   type AreaQuote,
   type AreaSchedule,
   type AreaScheduleCommand,
+  type LocalBusiness,
+  type MapsBusiness,
+  type MapsMeasurement,
+  type MapsPlace,
 } from '@crawlfoundry/contracts/documents'
-import { Market } from '@crawlfoundry/contracts/keywords'
+import { Market, normalize } from '@crawlfoundry/contracts/keywords'
 import { Cadence } from '@crawlfoundry/contracts/rank-campaigns'
 import { parseAreaKeywords } from './area-data.ts'
 import { errorLabel, RequestError } from './api.ts'
-import { displayDate, usePage } from './context.ts'
+import { usePage } from './context.ts'
 import { localTime } from './delimited.ts'
-import { useExpired } from './evidence.tsx'
-import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
-import { euro, parseEurCents, usdCeiling } from './order-money.tsx'
-import { OwnLimit } from './team-spending-request.tsx'
-import { intervals, utc } from './series-cadence.tsx'
+import { useCommand } from './feature-state.tsx'
+import { areaAmounts } from './area-quote-data.ts'
+import { AreaQuoteView, useAreaConsent } from './area-quote.tsx'
+import { BusinessDialog, useBusinesses } from './maps-business.tsx'
+import { parseEurCents } from './order-money.tsx'
+import { intervals } from './series-cadence.tsx'
 import { useSiteOptions } from './site-options.ts'
-import type { Locale, Translate } from './messages.ts'
+import type { Cents } from '@crawlfoundry/contracts/access'
+import type { Translate } from './messages.ts'
 
 const marketOptions = Market.shape.market.options
 const languageOptions = Market.shape.language.options
-const stateBadge = {
-  draft: ['arStateDraft', 'neutral'],
-  active: ['rcActive', 'teal'],
-  paused: ['rcPaused', 'neutral'],
-  blocked: ['koBlocked', 'amber'],
-  complete: ['arStateComplete', 'blue'],
-  ended: ['rcEnded', 'neutral'],
-} as const
 
 // Area schedules accept up to seven digits before the decimal separator.
 const areaCapCents = 999_999_999
@@ -61,7 +48,7 @@ function formatCentsInput(cents: number | null) {
   return (cents / 100).toFixed(2)
 }
 
-function gridLabel(grid: AreaGridSize, t: Translate) {
+export function gridLabel(grid: AreaGridSize, t: Translate) {
   return grid === 'ring9' ? t('arGridRing9') : t('arGridSquare', { size: grid, n: gridPointCount(grid) })
 }
 
@@ -73,6 +60,7 @@ type FormState = {
   lon: string
   radiusM: string
   grid: AreaGridSize
+  business: MapsBusiness | null
   keywords: string
   mobile: boolean
   desktop: boolean
@@ -88,7 +76,8 @@ function initialForm(
   defaultMarket: Market['market'],
   defaultLanguage: Market['language'],
   schedule?: AreaSchedule,
-  body?: AreaMeasurement,
+  body?: AreaMeasurement | MapsMeasurement,
+  maps = false,
 ): FormState {
   if (schedule) {
     return {
@@ -99,6 +88,7 @@ function initialForm(
       lon: String(schedule.config.center.lon),
       radiusM: String(schedule.config.radiusM),
       grid: schedule.config.grid,
+      business: schedule.config.business ?? null,
       keywords: schedule.config.keywords.join('\n'),
       mobile: schedule.config.devices.includes('mobile'),
       desktop: schedule.config.devices.includes('desktop'),
@@ -113,7 +103,10 @@ function initialForm(
   if (body) {
     const count = body.points.length
     const grid =
-      areaGridSizes.find((preset) => gridPointCount(preset) === count && preset !== '3x3') ?? 'ring9'
+      body.kind === 'mapsMeasurement'
+        ? body.grid
+        : (areaGridSizes.find((preset) => gridPointCount(preset) === count && preset !== '3x3') ??
+          'ring9')
     return {
       location: body.market.location,
       market: body.market.market,
@@ -122,6 +115,7 @@ function initialForm(
       lon: String(body.center.lon),
       radiusM: String(Math.max(500, body.radiusM)),
       grid,
+      business: body.kind === 'mapsMeasurement' ? body.business : null,
       keywords: body.phrase,
       mobile: body.market.device === 'mobile',
       desktop: body.market.device === 'desktop',
@@ -137,20 +131,49 @@ function initialForm(
     location: '',
     market: defaultMarket,
     language: defaultLanguage,
-    lat: '52.51',
-    lon: '13.4',
+    // A Maps grid is placed around the chosen business.
+    lat: maps ? '' : '52.51',
+    lon: maps ? '' : '13.4',
     radiusM: '2000',
-    grid: 'ring9',
+    grid: maps ? '5x5' : 'ring9',
+    business: null,
     keywords: '',
     mobile: true,
     desktop: false,
-    depth: 10,
+    depth: maps ? mapsDepth : 10,
     cadence: 'weekly',
     runs: '4',
     start: null,
     capPerRun: '',
     capTotal: '',
   }
+}
+
+// An empty field is no coordinate. Number('') would read it as zero.
+const coordinate = (text: string) => (text.trim() ? Number(text.replaceAll(',', '.')) : NaN)
+
+// The town at the end of an address names the area. It stays editable.
+function placeOf({ name, address }: Pick<LocalBusiness, 'name' | 'address'>) {
+  const parts = address?.split(',') ?? []
+  const numbered = parts.findLast((part) => /\d{4,5}\s+\p{L}/u.test(part))
+  const town = numbered?.replace(/^.*?\d{4,5}\s+/u, '').trim()
+  return (town && town.length > 1 ? town : name).slice(0, 64)
+}
+
+// Opens by itself when the chosen business has no usable position. It never closes by
+// itself, otherwise the field would vanish while its value is being typed.
+function Advanced({ open, children }: { open: boolean; children: ReactNode }) {
+  const { t } = usePage()
+  const box = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (open && box.current) box.current.open = true
+  }, [open])
+  return (
+    <details className="am-more" ref={box}>
+      <summary>{t('amMoreSettings')}</summary>
+      <div className="stack compact">{children}</div>
+    </details>
+  )
 }
 
 function GridPreview({
@@ -197,125 +220,90 @@ function GridPreview({
   )
 }
 
-function useAreaConsent(quote: AreaQuote | undefined) {
-  const [accepted, accept] = useState<string>()
-  const expired = useExpired(quote?.validUntil ?? Infinity)
-  return {
-    confirmed: Boolean(accepted && accepted === quote?.offerId && !expired),
-    setConfirmed: (checked: boolean) => accept(checked && !expired ? quote?.offerId : undefined),
-  }
+// An empty field counts as one, so the form shows the size of a grid from the start.
+function lookups(form: FormState, phrases: readonly string[]) {
+  const points = gridPointCount(form.grid)
+  const keywords = Math.max(1, phrases.length)
+  const devices = Math.max(1, Number(form.mobile) + Number(form.desktop))
+  return { units: points * keywords * devices, points, keywords, devices }
 }
 
-function QuoteSummary({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
-  const { t, linked } = usePage()
-  // The hold per run in euros, with the margin. The balance pays at most this.
-  const held = linked ? quote.availability?.budget?.maximumCents : undefined
-  if (!quote.priced) {
-    return <Notice tone="amber" title={t('arReasonRates')} description={t('arRatesMissing')} />
-  }
-  const perCheck =
-    quote.externalUsd !== null && held === undefined
-      ? usdCeiling(quote.externalUsd, locale)
-      : euro(held ?? quote.maximumCents ?? 0, locale)
-  const totalAmount =
-    quote.totalExternalUsd !== null && held === undefined
-      ? usdCeiling(quote.totalExternalUsd, locale)
-      : euro(held === undefined ? (quote.totalCents ?? 0) : held * quote.maximumRuns, locale)
+function BusinessRow({ business, choose }: { business: FormState['business']; choose: () => void }) {
+  const { t } = usePage()
   return (
-    <div className="ko-price stack compact">
-      {quote.simulated && <Badge tone="blue">{t('koSimulated')}</Badge>}
-      <div className="feature-row split">
-        <span>{t('arPerRunLabel')}</span>
-        <strong>{perCheck}</strong>
+    <div className="feature-row split am-business">
+      <div>
+        <span className="sub">{t('amBusiness')}</span>
+        <strong>
+          <bdi>{business?.name ?? t('amNoBusiness')}</bdi>
+        </strong>
       </div>
-      <div className="feature-row split">
-        <span>
-          <strong>{t('arTotalLabel')}</strong> · {t('rcChecks', { count: quote.maximumRuns })}
-        </span>
-        <strong className="ko-amount">{totalAmount}</strong>
-      </div>
-      {quote.externalUsd !== null && (
-        <div className="sub">{t(held === undefined ? 'odRounding' : 'cnPaidBalance')}</div>
-      )}
-      {quote.availability && quote.availability.availableCents !== null && (
-        <div className="feature-row split">
-          <span>{t('arBalance')}</span>
-          <span>{euro(quote.availability.availableCents, locale)}</span>
-        </div>
-      )}
-      {quote.reason && (
-        <OwnLimit
-          needed={
-            quote.reason === 'rates'
-              ? undefined
-              : (quote.availability?.budget?.maximumCents ?? quote.maximumCents ?? undefined)
-          }
-          available={quote.availability?.availableCents}
-        >
-          <Notice
-            alert
-            tone="amber"
-            title={t(
-              quote.reason === 'budget'
-                ? 'arReasonBudget'
-                : quote.reason === 'balance'
-                  ? 'arReasonBalance'
-                  : 'arReasonRates',
-            )}
-          />
-        </OwnLimit>
-      )}
-      <RunHints quote={quote} locale={locale} />
-      {quote.simulated && <span className="sub">{t('koSimulation')}</span>}
+      <Button variant={business ? 'plain' : 'primary'} icon="search" onClick={choose}>
+        {t(business ? 'amChange' : 'amChoose')}
+      </Button>
     </div>
   )
 }
 
-function RunHints({ quote, locale }: { quote: AreaQuote; locale: Locale }) {
+// A plan or measurement can name a business that was removed since. One chosen in this
+// dialog is always saved.
+function useSavedBusiness(business: FormState['business']) {
   const { t } = usePage()
-  if (!quote.start || quote.reason) return null
-  const { startsAt, tight, batches } = quote.start
-  const cloud = quote.channel === 'cloud'
-  const hints = [
-    startsAt !== null &&
-      t('arStartsLater', {
-        time: new Intl.DateTimeFormat(locale, { hour: '2-digit', minute: '2-digit' }).format(startsAt),
-      }),
-    tight && t(cloud ? 'arTightCloud' : quote.channel === 'connect' ? 'arTight' : 'arTightOwn'),
-    batches > 1 && t(cloud ? 'arPauseCloud' : 'arPauseSent'),
-  ].filter((hint) => hint !== false)
-  return hints.map((hint) => (
-    <div key={hint} className="sub">
-      {hint}
-    </div>
-  ))
+  const [opened] = useState(business)
+  const { data } = useBusinesses(opened !== null)
+  if (!opened || business !== opened || !data || data.items.some(({ id }) => id === opened.id))
+    return { business, gone: null }
+  return {
+    business: null,
+    gone: <Notice tone="amber" title={t('amBusinessGone', { name: opened.name })} />,
+  }
 }
 
 export function AreaSetupDialog({
+  surface,
+  listings = [],
   schedule,
   fromBody,
   close,
   saved,
 }: {
+  surface?: 'maps'
+  // Listings of the open measurement, offered as businesses without a purchase.
+  listings?: readonly MapsPlace[]
   schedule?: AreaSchedule | undefined
-  fromBody?: AreaMeasurement | undefined
+  fromBody?: AreaMeasurement | MapsMeasurement | undefined
   close: () => void
   saved: () => void
 }) {
-  const { t, locale, client, site, generation } = usePage()
+  const { t, locale, client, site, generation, linked } = usePage()
+  // An existing schedule keeps what it measures, whichever tab it is opened from.
+  const maps = schedule ? schedule.config.surface === 'maps' : surface === 'maps'
   const queries = useQueryClient()
   const options = useSiteOptions()
   const defaults = options.data
   const [form, setForm] = useState<FormState>(() =>
-    initialForm(defaults?.market ?? 'DE', defaults?.language ?? 'de', schedule, fromBody),
+    initialForm(defaults?.market ?? 'DE', defaults?.language ?? 'de', schedule, fromBody, maps),
   )
+  const [choosing, setChoosing] = useState(false)
+  // The name of the area follows the chosen business until someone types another one.
+  const [named, setNamed] = useState(false)
+  const { business, gone } = useSavedBusiness(form.business)
+  // A repeated attempt changes the draft it already saved and never adds another one.
+  const stored = useRef(schedule && { id: schedule.id, version: schedule.version })
   const [quote, setQuote] = useState<AreaQuote>()
-  const { confirmed, setConfirmed } = useAreaConsent(quote)
+  const { confirmed, setConfirmed, expired } = useAreaConsent(quote)
   const [validationError, setValidationError] = useState<string>()
   const [quoting, setQuoting] = useState(false)
   const { pending, run, problem, clear, retryable } = useCommand()
 
-  const parsedKeywords = useMemo(() => parseAreaKeywords(form.keywords), [form.keywords])
+  // New input is stored in one form of its umlauts. A phrase already measured stays
+  // as it is, otherwise its series would end.
+  const parsedKeywords = useMemo(() => {
+    const kept = new Set(schedule?.config.keywords ?? (fromBody ? [fromBody.phrase] : []))
+    return parseAreaKeywords(form.keywords).map((phrase) =>
+      kept.has(phrase) ? phrase : phrase.normalize('NFC'),
+    )
+  }, [form.keywords, schedule, fromBody])
 
   function buildPayload():
     | {
@@ -328,8 +316,8 @@ export function AreaSetupDialog({
         capTotalCents: Cents | null
       }
     | { ok: false; message: string } {
-    const lat = Number(form.lat.replaceAll(',', '.'))
-    const lon = Number(form.lon.replaceAll(',', '.'))
+    const lat = coordinate(form.lat)
+    const lon = coordinate(form.lon)
     const radiusM = Number(form.radiusM)
     const runs = Number(form.runs)
     const devices: ('mobile' | 'desktop')[] = [
@@ -347,7 +335,11 @@ export function AreaSetupDialog({
       keywords: parsedKeywords,
       devices,
       depth: form.depth,
+      ...(maps && { surface: 'maps', business: business ?? undefined }),
     })
+    if (maps && !business) return { ok: false, message: t('amNeedsBusiness') }
+    const phrase = parsedKeywords.find((value) => hasOperator(normalize(value)))
+    if (phrase) return { ok: false, message: t('arOperator', { phrase }) }
     if (!cfg.success || !Number.isInteger(runs) || runs < 1 || runs > areaMaxRuns) {
       return { ok: false, message: t('arInvalidGridInput') }
     }
@@ -380,8 +372,8 @@ export function AreaSetupDialog({
   }
 
   const previewCenter = useMemo(() => {
-    const lat = Number(form.lat.replaceAll(',', '.'))
-    const lon = Number(form.lon.replaceAll(',', '.'))
+    const lat = coordinate(form.lat)
+    const lon = coordinate(form.lon)
     const radiusM = Number(form.radiusM)
     if (
       !Number.isFinite(lat) ||
@@ -463,7 +455,7 @@ export function AreaSetupDialog({
     run(async () => {
       const saveCmd: AreaScheduleCommand = {
         action: 'save',
-        ...(schedule ? { id: schedule.id, version: schedule.version } : {}),
+        ...stored.current,
         config: built.config,
         cadence: built.cadence,
         maximumRuns: built.maximumRuns,
@@ -474,6 +466,8 @@ export function AreaSetupDialog({
       const res = await client.changeAreaSchedule(saveCmd)
       const current = res.item
       if (!current) throw new RequestError('conflict')
+      stored.current = { id: current.id, version: current.version }
+      invalidate()
       if (
         activate &&
         quote &&
@@ -502,15 +496,110 @@ export function AreaSetupDialog({
     }, saved)
   }
 
+  function pickBusiness({ id, cid, placeId, name, address, position }: LocalBusiness) {
+    setChoosing(false)
+    const other = form.business?.id !== id
+    const follows = !form.location.trim() || (other && !named)
+    mutateForm({
+      business: { id, cid, placeId, name },
+      ...(follows && { location: placeOf({ name, address }) }),
+      // The position of another business would be measured and paid at the wrong place.
+      ...((other || !form.lat.trim() || !form.lon.trim()) && {
+        lat: position ? String(position.lat) : other ? '' : form.lat,
+        lon: position ? String(position.lon) : other ? '' : form.lon,
+      }),
+    })
+  }
+
   const busy = pending || quoting
-  const devices: ('mobile' | 'desktop')[] = [
-    ...(form.mobile ? (['mobile'] as const) : []),
-    ...(form.desktop ? (['desktop'] as const) : []),
-  ]
-  const units =
-    parsedKeywords.length && devices.length
-      ? areaCheckUnits({ grid: form.grid, keywords: parsedKeywords, devices })
-      : gridPointCount(form.grid) * Math.max(1, parsedKeywords.length) * Math.max(1, devices.length)
+  const buyable = quote?.priced && quote.reason === null && !expired
+  const { run: price, total } = quote ? areaAmounts(quote, linked, locale) : {}
+  const count = lookups(form, parsedKeywords)
+
+  const coordinates = (
+    <div className="rc-inputs">
+      <Field type="text" label={t('arLat')} value={form.lat} change={(lat) => mutateForm({ lat })} />
+      <Field type="text" label={t('arLon')} value={form.lon} change={(lon) => mutateForm({ lon })} />
+    </div>
+  )
+  const technical = (
+    <>
+      <div className="rc-inputs">
+        <Select<Market['market']>
+          label={t('kwMarket')}
+          value={form.market}
+          options={marketOptions.map((value) => ({ value, label: value }))}
+          change={(market) => mutateForm({ market })}
+        />
+        <Select<Market['language']>
+          label={t('kwLanguage')}
+          value={form.language}
+          options={languageOptions.map((value) => ({ value, label: value }))}
+          change={(language) => mutateForm({ language })}
+        />
+      </div>
+      <div className="feature-row split">
+        <div className="feature-row">
+          <Check
+            label={t('kwMobile')}
+            checked={form.mobile}
+            change={(mobile) => mutateForm({ mobile })}
+          />
+          <Check
+            label={t('kwDesktop')}
+            checked={form.desktop}
+            change={(desktop) => mutateForm({ desktop })}
+          />
+        </div>
+        {!maps && (
+          <Select<string>
+            label={t('kwDepth')}
+            value={String(form.depth)}
+            options={[
+              { value: '10', label: t('arDepthTop10') },
+              { value: '20', label: 'Top 20' },
+              { value: '30', label: 'Top 30' },
+              ...(schedule?.config.depth === 100 ? [{ value: '100', label: t('arDepthTop100') }] : []),
+            ]}
+            change={(val) => mutateForm({ depth: Number(val) as FormState['depth'] })}
+          />
+        )}
+      </div>
+    </>
+  )
+  const caps = (
+    <div className="rc-inputs">
+      <Field
+        type="text"
+        label={t('arCapPerRun')}
+        placeholder="z. B. 10.00"
+        value={form.capPerRun}
+        change={(capPerRun) => mutateForm({ capPerRun })}
+      />
+      <Field
+        type="text"
+        label={t('arCapTotal')}
+        placeholder="z. B. 40.00"
+        value={form.capTotal}
+        change={(capTotal) => mutateForm({ capTotal })}
+      />
+    </div>
+  )
+
+  // One window at a time: the choice of a business replaces the form, which keeps its input.
+  if (choosing)
+    return (
+      <BusinessDialog
+        market={form.market}
+        language={form.language}
+        listings={listings}
+        close={() => setChoosing(false)}
+        pick={pickBusiness}
+        removed={(id) => {
+          if (form.business?.id === id) mutateForm({ business: null, lat: '', lon: '' })
+        }}
+      />
+    )
 
   return (
     <Dialog
@@ -524,27 +613,19 @@ export function AreaSetupDialog({
       <div className="stack compact rc-form">
         <fieldset className="stack compact" disabled={busy || retryable}>
           <legend className="sr">{t('arSetupNew')}</legend>
+          {maps && <BusinessRow business={business} choose={() => setChoosing(true)} />}
+          {gone}
           <Field
             type="text"
             label={t('arSetupTitle')}
             maxLength={64}
             value={form.location}
-            change={(location) => mutateForm({ location })}
+            change={(location) => {
+              setNamed(true)
+              mutateForm({ location })
+            }}
           />
-          <div className="rc-inputs">
-            <Field
-              type="text"
-              label={t('arLat')}
-              value={form.lat}
-              change={(lat) => mutateForm({ lat })}
-            />
-            <Field
-              type="text"
-              label={t('arLon')}
-              value={form.lon}
-              change={(lon) => mutateForm({ lon })}
-            />
-          </div>
+          {!maps && coordinates}
           <div className="rc-inputs">
             <Field
               type="text"
@@ -559,45 +640,7 @@ export function AreaSetupDialog({
               change={(grid) => mutateForm({ grid })}
             />
           </div>
-          <div className="rc-inputs">
-            <Select<Market['market']>
-              label={t('kwMarket')}
-              value={form.market}
-              options={marketOptions.map((value) => ({ value, label: value }))}
-              change={(market) => mutateForm({ market })}
-            />
-            <Select<Market['language']>
-              label={t('kwLanguage')}
-              value={form.language}
-              options={languageOptions.map((value) => ({ value, label: value }))}
-              change={(language) => mutateForm({ language })}
-            />
-          </div>
-          <div className="feature-row split">
-            <div className="feature-row">
-              <Check
-                label={t('kwMobile')}
-                checked={form.mobile}
-                change={(mobile) => mutateForm({ mobile })}
-              />
-              <Check
-                label={t('kwDesktop')}
-                checked={form.desktop}
-                change={(desktop) => mutateForm({ desktop })}
-              />
-            </div>
-            <Select<string>
-              label={t('kwDepth')}
-              value={String(form.depth)}
-              options={[
-                { value: '10', label: t('arDepthTop10') },
-                { value: '20', label: 'Top 20' },
-                { value: '30', label: 'Top 30' },
-                ...(schedule?.config.depth === 100 ? [{ value: '100', label: t('arDepthTop100') }] : []),
-              ]}
-              change={(val) => mutateForm({ depth: Number(val) as FormState['depth'] })}
-            />
-          </div>
+          {!maps && technical}
           <TextArea
             rows={4}
             label={`${t('arKeywords')} (${t('arKeywordsCount', { n: parsedKeywords.length })})`}
@@ -608,14 +651,7 @@ export function AreaSetupDialog({
           {parsedKeywords.length > areaMaxKeywords && (
             <Notice alert tone="amber" title={t('arInvalidGridInput')} />
           )}
-          <div className="sub">
-            {t('arUnitsCount', {
-              units,
-              points: gridPointCount(form.grid),
-              keywords: Math.max(1, parsedKeywords.length),
-              devices: Math.max(1, devices.length),
-            })}
-          </div>
+          <div className="sub">{t('arUnitsCount', count)}</div>
           {previewCenter && (
             <GridPreview
               center={previewCenter.center}
@@ -637,22 +673,15 @@ export function AreaSetupDialog({
               change={(runs) => mutateForm({ runs })}
             />
           </div>
-          <div className="rc-inputs">
-            <Field
-              type="text"
-              label={t('arCapPerRun')}
-              placeholder="z. B. 10.00"
-              value={form.capPerRun}
-              change={(capPerRun) => mutateForm({ capPerRun })}
-            />
-            <Field
-              type="text"
-              label={t('arCapTotal')}
-              placeholder="z. B. 40.00"
-              value={form.capTotal}
-              change={(capTotal) => mutateForm({ capTotal })}
-            />
-          </div>
+          {maps ? (
+            <Advanced open={Boolean(form.business && !previewCenter)}>
+              {coordinates}
+              {technical}
+              {caps}
+            </Advanced>
+          ) : (
+            caps
+          )}
           <Check
             label={t('rcLater')}
             checked={form.start !== null}
@@ -668,8 +697,15 @@ export function AreaSetupDialog({
           )}
         </fieldset>
 
-        {quote && <QuoteSummary quote={quote} locale={locale} />}
-        {quote?.priced && quote.reason === null && (
+        {quote && (
+          <AreaQuoteView
+            quote={quote}
+            icon="place"
+            title={(form.business && maps ? form.business.name + ' · ' : '') + form.location}
+            detail={t('arUnitsCount', count)}
+          />
+        )}
+        {buyable && price && (
           <Check
             label={t('arConfirmConsent')}
             checked={confirmed}
@@ -690,331 +726,28 @@ export function AreaSetupDialog({
                 requestPreview().catch(() => undefined)
               }}
             >
-              {t(quoting ? 'loading' : 'arPricePreview')}
+              {t(quoting ? 'loading' : expired ? 'ppRenew' : 'arPricePreview')}
             </Button>
             {!retryable && (
               <Button disabled={busy} onClick={() => submitCommand(false)}>
                 {t('arSaveDraft')}
               </Button>
             )}
-            {quote?.priced && quote.reason === null && !retryable && (
+            {buyable && price && total && !retryable && (
               <Button
                 variant="primary"
                 disabled={busy || !confirmed}
                 onClick={() => submitCommand(true)}
               >
-                {t(quote.simulated ? 'rcTest' : 'rcActivate')}
+                {t('arAtMost', {
+                  action: t(quote.simulated ? 'rcTest' : 'rcActivate'),
+                  price: total,
+                })}
               </Button>
             )}
           </div>
         </div>
       </div>
     </Dialog>
-  )
-}
-
-function ResumeAreaDialog({
-  schedule,
-  close,
-  updated,
-}: {
-  schedule: AreaSchedule
-  close: () => void
-  updated: () => void
-}) {
-  const { t, locale, client, generation, site } = usePage()
-  // Only reopening the dialog may request another offer. Site revision changes
-  // must not replace the terms while the operator is reviewing them.
-  const quoteQuery = useQuery({
-    queryKey: [
-      'area-resume-quote',
-      generation,
-      site.workspaceId,
-      site.accessRevision,
-      schedule.id,
-      schedule.version,
-    ],
-    staleTime: Infinity,
-    gcTime: 0,
-    retry: false,
-    refetchOnWindowFocus: false,
-    refetchOnReconnect: false,
-    queryFn: () =>
-      client.previewAreaSchedule({
-        resume: { id: schedule.id, version: schedule.version },
-        config: schedule.config,
-        cadence: schedule.cadence,
-        maximumRuns: schedule.maximumRuns,
-        capPerRunCents: schedule.capPerRunCents,
-        capTotalCents: schedule.capTotalCents,
-      }),
-  })
-  const { confirmed, setConfirmed } = useAreaConsent(quoteQuery.data)
-  const { pending, run, problem } = useCommand()
-
-  function resume() {
-    const q = quoteQuery.data
-    if (
-      !q?.priced ||
-      !q.offerId ||
-      !q.validUntil ||
-      q.validUntil <= Date.now() ||
-      q.reason !== null ||
-      q.priceVersion === null ||
-      q.maximumCents === null ||
-      q.totalCents === null ||
-      !confirmed
-    )
-      return
-    const now = Date.now()
-    const stepMs = schedule.cadence === 'daily' ? 86400000 : 7 * 86400000
-    const first = schedule.firstAt ?? now
-    const resumeAt =
-      schedule.cadence === 'monthly'
-        ? (() => {
-            const base = new Date(first)
-            const today = new Date(now)
-            const diff =
-              (today.getUTCFullYear() - base.getUTCFullYear()) * 12 +
-              (today.getUTCMonth() - base.getUTCMonth())
-            const cand = new Date(base)
-            cand.setUTCMonth(base.getUTCMonth() + diff)
-            if (cand.getTime() <= now) cand.setUTCMonth(base.getUTCMonth() + diff + 1)
-            return cand.getTime()
-          })()
-        : first > now
-          ? first
-          : first + (Math.floor((now - first) / stepMs) + 1) * stepMs
-
-    run(async () => {
-      await client.changeAreaSchedule({
-        action: 'resume',
-        offerId: q.offerId,
-        id: schedule.id,
-        version: schedule.version,
-        resumeAt,
-        maximumRuns: schedule.maximumRuns,
-        priceVersion: q.priceVersion!,
-        maximumCents: q.maximumCents!,
-        totalCents: q.totalCents!,
-        externalUsd: q.externalUsd,
-        totalExternalUsd: q.totalExternalUsd,
-        confirmed: true,
-      })
-      return schedule.id
-    }, updated)
-  }
-
-  return (
-    <Dialog title={t('arResumeAction')} closeLabel={t('close')} close={close} dismissible={!pending}>
-      <div className="stack compact">
-        <strong>{schedule.config.location}</strong>
-        <ResultPanel query={quoteQuery}>
-          {(q) => (
-            <>
-              <QuoteSummary quote={q} locale={locale} />
-              {q.priced && q.reason === null && (
-                <Check label={t('arConfirmConsent')} checked={confirmed} change={setConfirmed} />
-              )}
-            </>
-          )}
-        </ResultPanel>
-        {problem}
-        <div className="actions end">
-          <Button variant="ghost" disabled={pending} onClick={close}>
-            {t('cancel')}
-          </Button>
-          <Button
-            variant="primary"
-            disabled={pending || !confirmed || !quoteQuery.data?.priced || !!quoteQuery.data.reason}
-            onClick={resume}
-          >
-            {t('arResumeAction')}
-          </Button>
-        </div>
-      </div>
-    </Dialog>
-  )
-}
-
-export function AreaSchedules({ onEdit }: { onEdit: (schedule: AreaSchedule) => void }) {
-  const { t, locale, site, client, generation } = usePage()
-  const options = useSiteOptions()
-  const canManage =
-    site.canStart &&
-    options.isSuccess &&
-    options.data.workspaceId === site.workspaceId &&
-    options.data.canManage
-  const [page, setPage] = useState(1)
-  const [resuming, setResuming] = useState<AreaSchedule>()
-  const queries = useQueryClient()
-  const query = useSiteQuery(
-    ['area-schedules', page],
-    async (signal) => {
-      const data = await client.areaSchedules(page, signal)
-      if (data.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-      return data
-    },
-    Boolean(canManage),
-  )
-  const { pending, run, problem } = useCommand()
-
-  if (!canManage || (!query.isError && !query.data?.items.length && page === 1)) return null
-
-  function invalidate() {
-    const scope = ['feature', generation, site.workspaceId, site.accessRevision, site.revision]
-    queries.invalidateQueries({ queryKey: [...scope, 'area-schedules'] }).catch(() => undefined)
-  }
-
-  function quickAction(action: 'pause' | 'end' | 'delete', row: AreaSchedule) {
-    run(
-      async () => {
-        await client.changeAreaSchedule({ action, id: row.id, version: row.version })
-        invalidate()
-        return row.id
-      },
-      () => undefined,
-    )
-  }
-
-  const formatCaps = (row: AreaSchedule) => {
-    const parts: string[] = []
-    if (row.capPerRunCents !== null)
-      parts.push(`${t('arPerRunLabel')}: ${euro(row.capPerRunCents, locale)}`)
-    if (row.capTotalCents !== null)
-      parts.push(`${t('arTotalLabel')}: ${euro(row.capTotalCents, locale)}`)
-    return parts.length ? parts.join(' · ') : '–'
-  }
-
-  return (
-    <Panel title={t('arSchedules')} className="table-panel">
-      {problem}
-      {resuming && (
-        <ResumeAreaDialog
-          schedule={resuming}
-          close={() => setResuming(undefined)}
-          updated={() => {
-            setResuming(undefined)
-            invalidate()
-          }}
-        />
-      )}
-      <ResultPanel query={query}>
-        {({ items }) => (
-          <DataTable
-            caption={t('arSchedules')}
-            rows={items}
-            identify={(row) => row.id}
-            empty={null}
-            columns={[
-              {
-                id: 'location',
-                title: t('arSetupTitle'),
-                mobile: true,
-                display: (row) => (
-                  <div>
-                    <strong>
-                      <bdi>{row.config.location}</bdi>
-                    </strong>
-                    <div className="sub">
-                      {gridLabel(row.config.grid, t)} · {row.config.radiusM.toLocaleString(locale)} m ·{' '}
-                      {row.config.keywords.length} Keywords
-                    </div>
-                  </div>
-                ),
-              },
-              {
-                id: 'cadence',
-                title: t('rcCadence'),
-                display: (row) => (
-                  <div>
-                    <span>
-                      {t(intervals[row.cadence])} · {row.admitted}/{row.maximumRuns}
-                    </span>
-                    {row.nextAt && <div className="sub">{utc(row.nextAt, locale)}</div>}
-                  </div>
-                ),
-              },
-              {
-                id: 'caps',
-                title: t('arCapSummary'),
-                display: (row) => formatCaps(row),
-              },
-              {
-                id: 'state',
-                title: t('status'),
-                mobile: true,
-                display: (row) => {
-                  const [label, tone] = stateBadge[row.state]
-                  return <Badge tone={tone}>{t(label)}</Badge>
-                },
-              },
-              {
-                id: 'actions',
-                title: t('arActions'),
-                mobile: true,
-                display: (row) => (
-                  <div className="feature-row">
-                    {row.running && (
-                      <span className="sub">
-                        {row.running.until === null
-                          ? t('arRunning')
-                          : t('arCollecting', { time: displayDate(row.running.until, locale) })}
-                      </span>
-                    )}
-                    {row.canEdit && (
-                      <Button variant="link" disabled={pending} onClick={() => onEdit(row)}>
-                        {t('arEditAction')}
-                      </Button>
-                    )}
-                    {row.state === 'active' && (
-                      <Button
-                        variant="link"
-                        disabled={pending}
-                        onClick={() => quickAction('pause', row)}
-                      >
-                        {t('arPauseAction')}
-                      </Button>
-                    )}
-                    {(row.state === 'paused' || row.state === 'blocked') && row.canResume && (
-                      <Button variant="link" disabled={pending} onClick={() => setResuming(row)}>
-                        {t('arResumeAction')}
-                      </Button>
-                    )}
-                    {row.state !== 'ended' && row.state !== 'complete' && (
-                      <Button variant="link" disabled={pending} onClick={() => quickAction('end', row)}>
-                        {t('arEndAction')}
-                      </Button>
-                    )}
-                    {!row.running &&
-                      (row.state === 'draft' ||
-                        row.state === 'ended' ||
-                        (row.admitted === 0 && row.state !== 'active')) && (
-                        <Button
-                          variant="link"
-                          disabled={pending}
-                          onClick={() => quickAction('delete', row)}
-                        >
-                          {t('arDeleteAction')}
-                        </Button>
-                      )}
-                  </div>
-                ),
-              },
-            ]}
-          />
-        )}
-      </ResultPanel>
-      {query.data && (query.data.total > 30 || page > 1) && (
-        <div className="actions end feature-pad">
-          <Button disabled={page === 1} onClick={() => setPage(page - 1)}>
-            {t('kwEarlier')}
-          </Button>
-          <Button disabled={page * 30 >= query.data.total} onClick={() => setPage(page + 1)}>
-            {t('kwMore')}
-          </Button>
-        </div>
-      )}
-    </Panel>
   )
 }

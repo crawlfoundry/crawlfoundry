@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto'
 import { mock } from 'node:test'
 import type { Client } from 'pg'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { AreaGridConfig } from '@crawlfoundry/contracts/documents'
+import { AreaGridConfig, type AreaConfig } from '@crawlfoundry/contracts/documents'
 import { SpendingJobsRequest } from '@crawlfoundry/contracts/spending-report'
 import { areaScheduleService } from '@crawlfoundry/core'
 import { cloudCard } from '@crawlfoundry/core/cloud-metrics'
@@ -41,11 +41,49 @@ export const config = AreaGridConfig.parse({
 export const oneGroup = { ...config, grid: '11x11' as const, devices: ['mobile' as const] }
 export const single = { ...config, devices: ['mobile' as const] }
 
+// One listing of a Maps result.
+export const listing = (rank: number, more: object = {}) => ({
+  type: 'maps_search',
+  rank_group: rank,
+  title: 'Example ' + rank,
+  address: 'Example Road ' + rank + ', 10115 Berlin',
+  domain: 'shop' + rank + '.example',
+  category: 'Garden centre',
+  cid: String(1000 + rank),
+  place_id: 'ChIJexample' + rank,
+  latitude: 52.51,
+  longitude: 13.4,
+  rating: { value: 4.5, votes_count: rank },
+  ...more,
+})
+
+// Every task of the supplier names its state in words as well. Maps reads them.
+const messages = {
+  20000: 'Ok.',
+  20100: 'Task Created.',
+  40102: 'No Search Results.',
+  40602: 'Task In Queue.',
+}
+const status = (status_code: keyof typeof messages) => ({
+  status_code,
+  status_message: messages[status_code],
+})
+
 // The supplier accepts, holds back or loses what it is sent.
 function supplier() {
-  const rows = new Map<string, { data: Record<string, unknown>; place: number; posted: string }>()
+  type Row = { data: Record<string, unknown>; place: number; posted: string; maps: boolean }
+  const rows = new Map<string, Row>()
   // Of each batch, the first `found` points have results.
-  const state = { posts: 0, ready: false, lost: false, receipts: false, dropped: false, found: Infinity }
+  const state = {
+    posts: 0,
+    ready: false,
+    lost: false,
+    receipts: false,
+    dropped: false,
+    found: Infinity,
+    // What Google Maps lists at the point with this number in its batch.
+    listings: [listing(1), listing(2)] as object[] | ((place: number) => object[]),
+  }
   const stamp = () => new Date().toISOString().slice(0, 19).replace('T', ' ') + ' +00:00'
   const envelope = (tasks: unknown[], cost: number) =>
     JSON.stringify({ tasks, tasks_count: tasks.length, tasks_error: 0, status_code: 20000, cost })
@@ -53,12 +91,12 @@ function supplier() {
     if (req.url.endsWith('appendix/user_data')) return priceReply()
     if (req.url.endsWith('id_list')) {
       if (!state.receipts) throw new Error('No receipt yet')
-      const result = Array.from(rows, ([id, { data, posted }]) => ({
+      const result = Array.from(rows, ([id, { data, posted, maps }]) => ({
         id,
         metadata: data,
         status: '20000',
         cost: 0.0006,
-        url: 'v3/serp/google/organic/task_post',
+        url: `v3/serp/google/${maps ? 'maps' : 'organic'}/task_post`,
         datetime_posted: posted,
       }))
       const path = ['v3', 'serp', 'id_list']
@@ -66,14 +104,21 @@ function supplier() {
     }
     if (req.url.endsWith('task_post')) {
       state.posts++
+      const maps = req.url.includes('/google/maps/')
       const payload = JSON.parse(req.body ?? '[]') as Record<string, unknown>[]
       // The request never arrived, although it counts as sent.
       if (state.dropped) throw new Error('No connection')
       const tasks = payload.map((row, place) => {
         const id = randomUUID()
-        const data = { ...row, api: 'serp', function: 'task_post', se: 'google', se_type: 'organic' }
-        rows.set(id, { data, place, posted: stamp() })
-        return { id, status_code: 20100, cost: 0.0006, data, result_count: 0, result: null }
+        const data = {
+          ...row,
+          api: 'serp',
+          function: 'task_post',
+          se: 'google',
+          se_type: maps ? 'maps' : 'organic',
+        }
+        rows.set(id, { data, place, posted: stamp(), maps })
+        return { id, ...status(20100), cost: 0.0006, data, result_count: 0, result: null }
       })
       // The supplier has the order, only its answer never arrives.
       if (state.lost) throw new Error('Lost supplier response')
@@ -86,23 +131,33 @@ function supplier() {
     // 40602 is still in the queue, 40102 ended without results.
     const status_code = !state.ready ? 40602 : row.place < state.found ? 20000 : 40102
     if (status_code !== 20000)
-      return envelope([{ id, status_code, cost: 0.0006, data, result_count: 0, result: null }], 0.0006)
-    const items = Array.from({ length: 10 }, (_, i) => ({
-      type: 'organic',
-      rank_group: i + 1,
-      page: 1,
-      url: 'https://garten.example/' + i,
-    }))
+      return envelope(
+        [{ id, ...status(status_code), cost: 0.0006, data, result_count: 0, result: null }],
+        0.0006,
+      )
+    const items = row.maps
+      ? typeof state.listings === 'function'
+        ? state.listings(row.place)
+        : state.listings
+      : Array.from({ length: 10 }, (_, i) => ({
+          type: 'organic',
+          rank_group: i + 1,
+          page: 1,
+          url: 'https://garten.example/' + i,
+        }))
     const result = {
-      type: 'organic',
+      type: row.maps ? 'maps' : 'organic',
       keyword: row.data.keyword,
       language_code: 'de',
-      pages_count: 1,
+      ...(!row.maps && { pages_count: 1 }),
       items,
       items_count: items.length,
       datetime: stamp(),
     }
-    return envelope([{ id, status_code, cost: 0.0006, data, result_count: 1, result: [result] }], 0.0006)
+    return envelope(
+      [{ id, ...status(status_code), cost: 0.0006, data, result_count: 1, result: [result] }],
+      0.0006,
+    )
   }
   // An async wrapper turns every thrown error into a failed request.
   return { state, send: async (req: ProviderRequest) => Promise.resolve(reply(req)) }
@@ -129,7 +184,7 @@ export async function activate(
   service: Service,
   who: Person,
   site: WorkspaceId,
-  selection = config,
+  selection: AreaConfig = config,
   { maximumRuns = 2, firstAt = morning } = {},
 ) {
   const request = {
@@ -231,8 +286,8 @@ export async function selfhost(resources: AsyncDisposableStack) {
   return {
     ...t.fixture,
     ...reader(t.admin),
-    app: t.app,
     admin: t.admin,
+    app: t.app,
     worker,
     service,
     setClock,
@@ -242,7 +297,7 @@ export async function selfhost(resources: AsyncDisposableStack) {
       account = on ? source : undefined
     },
     tick: passes(t.admin, worker, () => account),
-    start: (selection = config, maximumRuns = 2) =>
+    start: (selection: AreaConfig = config, maximumRuns = 2) =>
       activate(service, owner, a, selection, { maximumRuns }),
     change: async (action: 'pause' | 'end', id: string) => {
       const item = (await service.list(owner, a, 1)).items.find((row) => row.id === id)

@@ -111,9 +111,11 @@ function validSource(domain: string, body: DocumentBody) {
     case 'note':
     case 'prompt':
       return true
-    // Only a confirmed purchase can publish a module. Saving can never create one.
+    // Only a confirmed purchase can publish a module or the rankings of a Maps grid.
+    // Saving can never create one.
     case 'domainReport':
     case 'linkReport':
+    case 'mapsMeasurement':
       return false
   }
 }
@@ -172,7 +174,8 @@ async function store(
 ) {
   const { body } = draft
   const feature = ownerOf[body.kind]
-  if (body.kind === 'domainReport' || body.kind === 'linkReport') throw new Fault('forbidden')
+  if (body.kind === 'domainReport' || body.kind === 'linkReport' || body.kind === 'mapsMeasurement')
+    throw new Fault('forbidden')
   if (!validSource(s.domain, body)) throw new Fault('invalid_request')
   if (
     (body.kind === 'domainSnapshot' || body.kind === 'marketLinks') &&

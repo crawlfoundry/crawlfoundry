@@ -94,6 +94,8 @@ export const pathTable = [
   '/o/$org/w/$ws/rankings',
   '/o/$org/w/$ws/local',
   '/o/$org/w/$ws/local/$n',
+  '/o/$org/w/$ws/local/maps',
+  '/o/$org/w/$ws/local/maps/$n',
   '/o/$org/w/$ws/backlinks',
   '/o/$org/w/$ws/backlinks/analyses/$n',
   '/o/$org/w/$ws/knowledge',
@@ -389,7 +391,7 @@ function workspaceParts(
     case '/rankings':
       return ['rankings']
     case '/gebiet':
-      return object('areaDoc', 'document', ['local'])
+      return object('areaDoc', 'document', take('arSurface') ? ['local', 'maps'] : ['local'])
     case '/backlinks': {
       const analysis = object('linkDoc', 'document', [])
       return analysis.length ? ['backlinks', 'analyses', ...analysis] : ['backlinks']
@@ -764,6 +766,12 @@ function workspaceRoute(
     return undefined
   }
 
+  function localRoute(): Route | undefined {
+    if (a !== 'maps') return !b && object('areaDoc', 'document', a) ? '/gebiet' : undefined
+    search.arSurface = 'maps'
+    return !c && object('areaDoc', 'document', b) ? '/gebiet' : undefined
+  }
+
   switch (area) {
     case '':
       return '/uebersicht'
@@ -782,7 +790,7 @@ function workspaceRoute(
     case 'rankings':
       return a === undefined ? '/rankings' : undefined
     case 'local':
-      return !b && object('areaDoc', 'document', a) ? '/gebiet' : undefined
+      return localRoute()
     case 'backlinks':
       if (a === undefined) return '/backlinks'
       return a === 'analyses' && !c && b && object('linkDoc', 'document', b) ? '/backlinks' : undefined

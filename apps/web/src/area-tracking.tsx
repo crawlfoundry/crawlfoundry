@@ -1,5 +1,5 @@
 import './area-local.css'
-import { useMemo, useState, useLayoutEffect, useRef, type ReactNode } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import {
   Button,
   Field,
@@ -37,9 +37,13 @@ import {
 } from './area-data.ts'
 import { AreaImport } from './area-import.tsx'
 import { AreaMap } from './area-map.tsx'
+import { AreaTimeline, dayLabel } from './area-timeline.tsx'
 import { AreaHistory, DomainComparison } from './area-history.tsx'
-import { AreaSchedules, AreaSetupDialog } from './area-setup.tsx'
+import { AreaSchedules } from './area-schedules.tsx'
+import { AreaSetupDialog } from './area-setup.tsx'
 import { useSiteOptions } from './site-options.ts'
+import { MapsCatalog } from './maps-tracking.tsx'
+import { useAreaTabs } from './area-tabs.ts'
 
 type Range = { from: string; to: string }
 type PickRecord = (id: string | undefined) => void
@@ -176,19 +180,7 @@ function Measurement({ current, body, entries, range, choose, filters, update, o
   const { area } = current
   const { domain: selected, point: pointKey, band, page } = filters
   const select = (domain: string) => update({ domain })
-  const timeline = useRef<HTMLDivElement>(null)
   const series = useAreaIndex(range, page, current)
-  useLayoutEffect(() => {
-    function reveal() {
-      const node = timeline.current?.querySelector<HTMLButtonElement>('[aria-pressed="true"]')
-      if (node?.parentElement)
-        node.parentElement.scrollLeft =
-          node.offsetLeft - node.parentElement.clientWidth / 2 + node.offsetWidth / 2
-    }
-    reveal()
-    window.addEventListener('resize', reveal)
-    return () => window.removeEventListener('resize', reveal)
-  }, [series.data, current.id])
   const [delta, setDelta] = useState(true)
   const earlier = (row: AreaRecord) => row.area.observedAt < area.observedAt
   const previous = series.data?.entries.find(earlier)
@@ -206,8 +198,6 @@ function Measurement({ current, body, entries, range, choose, filters, update, o
     choose(id)
   }
   const baseline = previous ?? (atEnd ? next.data?.entries.find(earlier) : undefined)
-  const dayLabel = (at: number) =>
-    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(at)
   const history = (list: AreaRecord[]) => (
     <AreaHistory
       current={current}
@@ -226,8 +216,8 @@ function Measurement({ current, body, entries, range, choose, filters, update, o
           <div className="ar-current">
             <strong>{area.phrase}</strong>
             <span title={areaTime(area.observedAt, locale)}>
-              {baseline && dayLabel(baseline.area.observedAt) + ' → '}
-              {dayLabel(area.observedAt)}
+              {baseline && dayLabel(baseline.area.observedAt, locale) + ' → '}
+              {dayLabel(area.observedAt, locale)}
             </span>
           </div>
           {baseline && (
@@ -271,53 +261,14 @@ function Measurement({ current, body, entries, range, choose, filters, update, o
           <>
             <ResultPanel query={series}>
               {({ entries: dates, total }) => (
-                <div className="ar-dates">
-                  <div className="feature-row">
-                    {(['arOlder', 'arNewer'] as const).map((label, i) => {
-                      const index = dates.findIndex((row) => row.id === current.id)
-                      const target = index < 0 ? undefined : dates[index + (i === 0 ? 1 : -1)]
-                      return (
-                        <Button
-                          key={label}
-                          icon={i === 0 ? 'left' : 'right'}
-                          aria-label={t(label)}
-                          disabled={!target}
-                          onClick={() => {
-                            if (target) chooseDate(target.id)
-                          }}
-                        />
-                      )
-                    })}
-                  </div>
-                  <div ref={timeline} className="ar-track">
-                    {dates
-                      .slice()
-                      .reverse()
-                      .map((row) => (
-                        <Button
-                          variant="ghost"
-                          key={row.id}
-
-                          title={areaTime(row.area.observedAt, locale)}
-                          aria-label={
-                            dayLabel(row.area.observedAt) + ' · ' + areaTime(row.area.observedAt, locale)
-                          }
-                          aria-pressed={row.id === current.id}
-                          onClick={() => chooseDate(row.id)}
-                        >
-                          {dayLabel(row.area.observedAt)}
-                        </Button>
-                      ))}
-                  </div>
-                  {total > documentPage && (
-                    <Pages
-                      page={page}
-                      total={total}
-                      limit={documentPage}
-                      change={(page) => update({ page })}
-                    />
-                  )}
-                </div>
+                <AreaTimeline
+                  dates={dates.map((row) => ({ id: row.id, observedAt: row.area.observedAt }))}
+                  selected={current.id}
+                  choose={chooseDate}
+                  page={page}
+                  total={total}
+                  change={(page) => update({ page })}
+                />
               )}
             </ResultPanel>
             <AreaMap
@@ -420,10 +371,12 @@ function Catalog({ range }: { range: Range }) {
   // The empty state then carries the primary action.
   const vacant = query.isSuccess && !id && !text.trim()
   const choose: PickRecord = (areaDoc) => go(path, { ...search, areaDoc })
+  const tabs = useAreaTabs()
   return (
     <div className="stack ar-tracking">
       <PageHeader
         title={t('arTitle')}
+        tabs={tabs}
         actions={
           site.canStart && (
             <div className="feature-row">
@@ -598,11 +551,9 @@ export function AreaTracking() {
   const { site, search } = usePage()
   const now = Date.now()
   const range = { from: day(periodStart(search.zeit ?? '30', now)), to: day(now) }
+  const View = search.arSurface === 'maps' ? MapsCatalog : Catalog
   return (
-    <Catalog
-      key={[site.workspaceId, site.accessRevision, range.from, range.to].join('/')}
-      range={range}
-    />
+    <View key={[site.workspaceId, site.accessRevision, range.from, range.to].join('/')} range={range} />
   )
 }
 

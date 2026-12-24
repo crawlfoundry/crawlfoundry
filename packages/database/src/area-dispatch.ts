@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { WorkspaceId, OrganizationId } from '@crawlfoundry/contracts/access'
-import { AreaGridConfig, AreaScheduleId } from '@crawlfoundry/contracts/documents'
+import { AreaConfig, AreaGridConfig, AreaScheduleId, MapsPlace } from '@crawlfoundry/contracts/documents'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import type { KeywordDelivery, RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
@@ -11,13 +11,29 @@ import type { Database } from './connection.ts'
 const Target = z.object({ id: AreaScheduleId, workspaceId: WorkspaceId, organizationId: OrganizationId })
 type Target = z.infer<typeof Target>
 const tag = z.string().regex(/^[0-9a-f]{64}$/)
-const Ticket = z.object({ tag, taskId: z.guid(), costUsd: DecimalAmount })
-const Point = z.object({ urls: z.array(z.string()).min(1).max(100) }).nullable()
+const Ticket = z.object({
+  tag,
+  taskId: z.guid(),
+  costUsd: DecimalAmount,
+  refused: z.literal(true).optional(),
+})
+const Point = z
+  .union([
+    z.object({ urls: z.array(z.string()).min(1).max(100) }),
+    z.object({
+      checked: z.int().min(0).max(20),
+      rank: z.int().min(1).max(20).nullable(),
+      places: z.array(MapsPlace).max(20),
+    }),
+  ])
+  .nullable()
 const Run = z.object({
   run: z.uuid(),
   acceptedAt: z.int().positive(),
   index: z.int().nonnegative(),
-  config: AreaGridConfig,
+  config: AreaConfig,
+  // The approved section of the map per device, only for a Maps grid.
+  zoom: z.partialRecord(z.enum(['mobile', 'desktop']), z.int().min(3).max(21)).nullable(),
   domain: WebsiteDomain,
   units: z.int().positive(),
   maximumUsd: DecimalAmount,

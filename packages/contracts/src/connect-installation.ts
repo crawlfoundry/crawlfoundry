@@ -12,6 +12,7 @@ export const ConnectProduct = z.enum([
   'organic',
   'keywordDiscovery',
   'area',
+  'areaMaps',
   'domainSnapshot',
   'marketLinks',
   'visibility',

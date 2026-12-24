@@ -29,6 +29,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Large local measurements finish much faster because several lookups run at once. If a receipt is missing, the measurement still delivers all other points, and the costs page shows the open part separately.
 - Choose a town or region in the keyword database and in keyword research to see its search volume and cost per click next to the national figures. One request covers up to 1,000 keywords at one price, stored values are free for 30 days, and a missing local figure is never replaced by the national one. CSV exports carry the figures of the chosen place.
 - Bought figures of keywords with a place are marked as national, and exports name what the figures cover. Sums of saved keywords can drop because keywords with a place no longer add a national figure.
+- Local rankings also shows where around your business it appears in Google Maps, with its history and a comparison with other businesses. Before you buy, you see the items, who pays and the maximum. With your own provider account, the exact cost in USD is shown per check, in total and on the button.
 
 ### Domains, backlinks and AI visibility
 
@@ -115,6 +116,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Große lokale Messungen werden deutlich schneller fertig, weil mehrere Abfragen gleichzeitig laufen. Fehlt ein Beleg, liefert die Messung alle übrigen Punkte, und unter „Kosten“ steht der offene Teil getrennt.
 - Wähle in der Keyword-Datenbank und der Keyword-Recherche eine Stadt oder Region und sieh Suchvolumen und Klickpreis neben den nationalen Werten. Ein Abruf umfasst bis zu 1.000 Keywords zu einem Preis, vorhandene Werte sind 30 Tage kostenlos, und ein fehlender lokaler Wert wird nie durch den nationalen ersetzt. CSV-Exporte enthalten die Werte des gewählten Orts.
 - Gekaufte Kennzahlen von Keywords mit Ort sind als national gekennzeichnet, und Exporte nennen, wofür die Werte gelten. Summen gespeicherter Keywords können sinken, weil Keywords mit Ort keinen nationalen Wert mehr beisteuern.
+- „Lokale Rankings“ zeigt auch, an welchen Orten rund um dein Unternehmen es in Google Maps erscheint, mit Verlauf und Vergleich zu anderen Unternehmen. Vor dem Kauf siehst du Posten, Zahler und Höchstbetrag. Mit eigenem Anbieterkonto stehen je Termin, insgesamt und im Knopf die genauen Kosten in USD.
 
 ### Domains, Backlinks und KI-Sichtbarkeit
 

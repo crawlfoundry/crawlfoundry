@@ -38,6 +38,15 @@ export const areaProjection = sql<unknown>`(
   ))
 )`
 
+// The listings stay out of the catalogue. Every other field is the header itself.
+export const mapsProjection = sql<unknown>`(
+  ${d.body}-ARRAY['kind','places','points'] || jsonb_build_object('points',(
+    SELECT jsonb_agg(jsonb_build_object('lat',p->'lat','lon',p->'lon',
+      'checked',p#>'{result,checked}','rank',p#>'{result,rank}') ORDER BY n)
+    FROM jsonb_array_elements(${d.body}->'points') WITH ORDINALITY AS locations(p,n)
+  ))
+)`
+
 // Rank only the visible page's series. Inspect URLs for at most six samples
 // per series and keep gaps distinct from observations with no top-ten hits.
 export async function areaTrends(

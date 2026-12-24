@@ -1,9 +1,10 @@
 import { sql } from 'drizzle-orm'
 import {
+  AnyAreaSchedule,
   AreaQuote,
-  AreaSchedule,
   AreaSchedulePage,
   AreaScheduleResult,
+  type AreaConfig,
   type AreaScheduleCommand,
   type AreaScheduleId,
   type Coordinate,
@@ -15,7 +16,9 @@ import type { Tx } from './connection.ts'
 export type VerifiedAreaPricing = {
   offerStamp: string
   rates: RateCard
-  points: Coordinate[]
+  points: (Coordinate | { place: number })[]
+  // Per device, only for a Maps grid.
+  zoom: Partial<Record<AreaConfig['devices'][number], number>> | null
   priceVersion: number
   maximumCents: number
   totalCents: number
@@ -41,6 +44,12 @@ export async function start(tx: Tx, points: number, units: number) {
   return AreaQuote.shape.start.parse(result.rows[0]?.value ?? undefined)
 }
 
+// Whether an installation that buys through Crawl Foundry gets this product there.
+export async function offered(tx: Tx, s: Scope, product: 'areaMaps') {
+  const result = await tx.execute(sql`SELECT jobs.area_product_open(${s.site},${product}) AS ok`)
+  return result.rows[0]?.ok === true
+}
+
 export async function list(tx: Tx, s: Scope, page: number) {
   const result = await tx.execute(sql`SELECT jobs.area_schedules(${s.site},${page}) AS value`)
   return AreaSchedulePage.parse(result.rows[0]?.value)
@@ -48,7 +57,7 @@ export async function list(tx: Tx, s: Scope, page: number) {
 
 export async function read(tx: Tx, s: Scope, id: AreaScheduleId) {
   const result = await tx.execute(sql`SELECT jobs.area_schedule_row(${s.site},${id}) AS value`)
-  return AreaSchedule.nullable().parse(result.rows[0]?.value) ?? undefined
+  return AnyAreaSchedule.nullable().parse(result.rows[0]?.value) ?? undefined
 }
 
 export async function change(

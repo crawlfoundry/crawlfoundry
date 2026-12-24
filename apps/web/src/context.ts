@@ -43,6 +43,8 @@ const settingsAliases = new Map([
 export const searchSchema = z.object({
   marketDoc: z.uuid().optional().catch('invalid'),
   areaDoc: z.uuid().optional().catch('invalid'),
+  // Local rankings: Google Maps instead of organic results (path).
+  arSurface: z.literal('maps').optional().catch(undefined),
   linkDoc: z.uuid().optional().catch('invalid'),
   // One saved additional module of the domain overview. Both values open it together.
   reportDoc: z.uuid().optional().catch('invalid'),

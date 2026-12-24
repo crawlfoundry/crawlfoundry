@@ -63,6 +63,7 @@ const areas: [address: string, heading: string | RegExp][] = [
   [ws + '/keywords/library', 'Keyword-Datenbank'],
   [ws + '/rankings', 'Rankings'],
   [ws + '/local', 'Lokale Rankings'],
+  [ws + '/local/maps', 'Lokale Rankings'],
   [ws + '/backlinks', 'Backlinks'],
   [ws + '/knowledge', 'Wissen'],
   [ws + '/content', 'Content'],

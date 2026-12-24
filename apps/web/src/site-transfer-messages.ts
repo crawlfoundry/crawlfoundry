@@ -132,8 +132,8 @@ export const siteTransferMessages = {
     'A pending invitation also covers other sites. Revoke it under Team and issue a new invitation there.',
   ],
   stDocuments: [
-    'Dokumente, Berichte und Aufgaben können private Angaben enthalten und bleiben in der bisherigen Organisation.',
-    'Documents, reports and tasks may contain private information and stay in the current organization.',
+    'Dokumente, Berichte, Aufgaben und gespeicherte Unternehmen können private Angaben enthalten und bleiben in der bisherigen Organisation. Unternehmen entfernst du unter Lokale Rankings bei „Unternehmen wählen“.',
+    'Documents, reports, tasks and saved businesses may contain private information and stay in the current organization. Remove businesses under Local rankings at “Choose a business”.',
   ],
   stProvider: [
     'Die Keyword-Historie enthält gebundene Aufträge oder das Modul ist deaktiviert.',

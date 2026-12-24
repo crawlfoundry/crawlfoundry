@@ -1,6 +1,6 @@
 import { z } from 'zod'
-import { AreaDepth } from '@crawlfoundry/contracts/documents'
-import { areaUnitPrice } from '../area-price.ts'
+import { AreaDepth, type MapsPlace } from '@crawlfoundry/contracts/documents'
+import { areaUnitPrice, mapsUnitUsd } from '../area-price.ts'
 import { Market, Phrase, PublicPage, normalize } from '@crawlfoundry/contracts/keywords'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { decimal, units } from '../amount.ts'
@@ -10,9 +10,18 @@ import { Unbought, Unsettled, type PartReason } from '../fault.ts'
 import type { Refusal } from './dataforseo-client.ts'
 import { keywordAccount } from './dataforseo-keywords.ts'
 import { searchReceipts } from './dataforseo-lookup.ts'
-import { apiRoot, products, resultRoot } from './dataforseo-products.ts'
+import { mapsListings, mapsPoint, mapsPrice, mapsRequest, matchesMaps } from './dataforseo-maps.ts'
+import { apiRoot, mapsResultRoot, products, resultRoot } from './dataforseo-products.ts'
 import { keywordTag, taskId } from './dataforseo-protocol.ts'
-import { areaData, areaResponse, encodePhrase, hasOperator } from './keyword-data-protocol.ts'
+import {
+  areaData,
+  areaResponse,
+  encodePhrase,
+  hasOperator,
+  mapsData,
+  mapsResponse,
+  type Task,
+} from './keyword-data-protocol.ts'
 import { publicUrl, utc } from './keyword-data-values.ts'
 import { asJson, type Transport } from './provider-http.ts'
 
@@ -27,18 +36,13 @@ const point = z
     tag: keywordTag,
   })
   .refine(({ lat, lon }) => [lat, lon].every((value) => Number(value.toFixed(7)) === value))
-const batch = z
-  .array(point)
-  .min(1)
-  .max(100)
-  .refine((rows) => new Set(rows.map((r) => r.tag)).size === rows.length)
-  .refine((rows) => {
-    const keys = rows.map((r) =>
-      JSON.stringify([r.lat, r.lon, normalize(r.phrase), r.language, r.device]),
-    )
-    return new Set(keys).size === rows.length
-  })
-const ticket = z.strictObject({ tag: keywordTag, taskId, costUsd: DecimalAmount })
+const ticket = z.strictObject({
+  tag: keywordTag,
+  taskId,
+  costUsd: DecimalAmount,
+  // Turned down on arrival and never billed. There is no result to wait for.
+  refused: z.literal(true).optional(),
+})
 export type AreaTarget = Omit<z.infer<typeof point>, 'language'> & { language: string }
 export type AreaTicket = z.infer<typeof ticket>
 type Authorized = () => Promise<boolean>
@@ -50,8 +54,31 @@ type Acceptance =
   // A readable answer or a list read to its end. Asking again brings the same.
   | { state: 'missing' }
   | { state: 'conflict' }
-type Reading =
-  { state: 'pending' } | { state: 'complete'; urls: string[] | null; costUsd: string | null }
+type Reading<R> = { state: 'pending' } | { state: 'complete'; value: R | null; costUsd: string | null }
+type Terms = { unitUsd?: string; after?: number }
+
+// What sets one kind of measurement apart. Sending, the search for a receipt and
+// collecting are the same for organic results and Google Maps.
+type Surface<Row extends { tag: string }, Reply extends Task, R> = {
+  product: 'tracking' | 'maps'
+  root: string
+  row: z.ZodType<Row>
+  // Two equal rows would be one purchase paid twice.
+  same: (row: Row) => unknown[]
+  price: (source: KeywordSource, row: Row) => string
+  request: (row: Row) => object
+  response: (raw: string) => { tasks: Map<string, Reply>; costUsd: string | null }
+  matches: (row: Row, data: Reply['data'], stage: 'task_post' | 'task_get') => boolean
+  // The answer to a purchase that proves it was received.
+  received: (task: Reply) => boolean
+  // Turned down on arrival. Only a free one ends without waiting for its result.
+  refused?: string
+  // The states a receipt can have, and whether its stored request is ours.
+  statuses: readonly string[]
+  receipt: (row: Row, metadata: unknown) => boolean
+  // null is a point without a usable result. The price counts only when it is stated.
+  read: (task: Reply, row: Row) => { value: R | null; costUsd: string | null }
+}
 const unknown = { state: 'unknown' } as const
 const conflict = { state: 'conflict' } as const
 const failed = (error: unknown): Acceptance => {
@@ -102,129 +129,182 @@ function matches(target: AreaTarget, data: z.infer<typeof areaData>, stage: 'tas
   )
 }
 
-// What was sent is collected at the price of its approval, not at today's.
-function maximum(source: KeywordSource, target: AreaTarget, unitUsd?: string) {
-  return units(unitUsd ?? areaUnitPrice(source.rates, target.depth))
-}
-function accepted(
-  targets: readonly AreaTarget[],
-  tickets: AreaTicket[],
-  cap: (target: AreaTarget) => bigint,
-): Acceptance {
-  let total = 0n
-  for (const [i, target] of targets.entries()) {
-    const item = tickets[i]
-    if (!item || item.tag !== target.tag || units(item.costUsd) > cap(target)) return conflict
-    total += units(item.costUsd)
-  }
-  return { state: 'submitted', tickets, costUsd: decimal(total) }
-}
+function surface<Row extends { tag: string }, Reply extends Task, R>(kind: Surface<Row, Reply, R>) {
+  const batch = z
+    .array(kind.row)
+    .min(1)
+    .max(100)
+    .refine((rows) => new Set(rows.map((r) => r.tag)).size === rows.length)
+    .refine((rows) => new Set(rows.map((r) => JSON.stringify(kind.same(r)))).size === rows.length)
+  // What was sent is collected at the price of its approval, not at today's.
+  const maximum = (source: KeywordSource, row: Row, unitUsd?: string) =>
+    units(unitUsd ?? kind.price(source, row))
 
-// The scheduler persists the tags and marks the batch sent in authorize.
-// A transport error after that point can only lead to a receipt lookup.
-export async function submitArea(
-  source: KeywordSource,
-  targets: readonly AreaTarget[],
-  maximumUsd: string,
-  authorize: Authorized,
-  canPreview = authorize,
-  order?: Order,
-): Promise<Acceptance | { state: 'refused'; reason: Refusal | 'invalid' }> {
-  const account = keywordAccount(source, order)
-  const rows = batch.safeParse(targets).data
-  if (
-    !account ||
-    !rows ||
-    !DecimalAmount.safeParse(maximumUsd).success ||
-    rows.reduce((sum, row) => sum + maximum(source, row), 0n) !== units(maximumUsd)
-  )
-    return { state: 'refused', reason: 'invalid' }
-  const valid = () => source.rates.validUntil > Date.now()
-  if (!valid()) return { state: 'refused', reason: 'tariff' }
-  let permitted = false
-  const send = await account.prepare(
-    'tracking',
-    maximumUsd,
-    async () => {
-      permitted = valid() && (await authorize())
-      return permitted
-    },
-    canPreview,
-  )
-  if (typeof send === 'string') return { state: 'refused', reason: send }
-  try {
-    return await post(rows, send, (row) => maximum(source, row))
-  } catch (error) {
-    return permitted ? failed(error) : { state: 'refused', reason: 'busy' }
-  }
-}
-async function post(
-  rows: readonly AreaTarget[],
-  send: Transport,
-  cap: (target: AreaTarget) => bigint,
-): Promise<Acceptance> {
-  const raw = await send({
-    method: 'POST',
-    url: apiRoot + products.tracking.path,
-    ...asJson(rows.map(request)),
+  const ticketOf = (row: Row, id: string, costUsd: string, status: string): AreaTicket => ({
+    tag: row.tag,
+    taskId: id,
+    costUsd,
+    ...(status === kind.refused && units(costUsd) === 0n && { refused: true as const }),
   })
-  const result = areaResponse(raw)
-  if (result.costUsd === null || result.tasks.size !== rows.length) return conflict
-  const tickets: AreaTicket[] = []
-  for (const row of rows) {
-    const task = result.tasks.get(row.tag)
-    if (
-      !task ||
-      task.status_code !== 20100 ||
-      task.result_count !== 0 ||
-      !matches(row, task.data, 'task_post')
-    )
-      return conflict
-    tickets.push({ tag: row.tag, taskId: task.id, costUsd: task.cost })
-  }
-  return accepted(rows, tickets, cap)
-}
 
-export async function recoverArea(
-  source: KeywordSource,
-  targets: readonly AreaTarget[],
-  sentAt: number,
-  authorize: Authorized,
-  order?: Order,
-  terms: { unitUsd?: string; after?: number } = {},
-): Promise<Acceptance> {
-  const account = keywordAccount(source, order)
-  const rows = batch.safeParse(targets).data
-  if (!account || !rows) return unknown
-  const cap = (row: AreaTarget) => maximum(source, row, terms.unitUsd)
-  if (account.repeats) return post(rows, account.review('tracking', authorize), cap).catch(failed)
-  const search = await searchReceipts(
-    account.review('tracking', authorize),
-    products.tracking.path,
-    rows.map((row) => row.tag),
-    sentAt,
-    { account: source.rates.accountId, after: terms.after ?? 0 },
-  )
-  if (search.state === 'unread') return unknown
-  if (search.state !== 'found') return search
-  const { receipts } = search
-  const tickets: AreaTicket[] = []
-  for (const [i, row] of rows.entries()) {
-    const receipt = receipts[i]
-    if (!receipt || !['20100', '20000', '40601', '40602', '40102', '40106'].includes(receipt.status))
-      return conflict
-    const data = areaData.safeParse(receipt.metadata).data
-    if (
-      !data ||
-      !matches(row, data, 'task_post') ||
-      data.priority !== 1 ||
-      data.resolve_poisoned_results !== false ||
-      data.load_async_ai_overview !== false
-    )
-      return conflict
-    tickets.push({ tag: row.tag, taskId: receipt.id, costUsd: receipt.costUsd })
+  function accepted(rows: readonly Row[], tickets: AreaTicket[], cap: (row: Row) => bigint): Acceptance {
+    let total = 0n
+    for (const [i, row] of rows.entries()) {
+      const item = tickets[i]
+      if (!item || item.tag !== row.tag || units(item.costUsd) > cap(row)) return conflict
+      total += units(item.costUsd)
+    }
+    return { state: 'submitted', tickets, costUsd: decimal(total) }
   }
-  return accepted(rows, tickets, cap)
+
+  async function post(
+    rows: readonly Row[],
+    send: Transport,
+    cap: (row: Row) => bigint,
+  ): Promise<Acceptance> {
+    const raw = await send({
+      method: 'POST',
+      url: apiRoot + products[kind.product].path,
+      ...asJson(rows.map(kind.request)),
+    })
+    const result = kind.response(raw)
+    if (result.costUsd === null || result.tasks.size !== rows.length) return conflict
+    const tickets: AreaTicket[] = []
+    for (const row of rows) {
+      const task = result.tasks.get(row.tag)
+      if (
+        !task ||
+        !kind.received(task) ||
+        task.result_count !== 0 ||
+        !kind.matches(row, task.data, 'task_post')
+      )
+        return conflict
+      tickets.push(ticketOf(row, task.id, task.cost, String(task.status_code)))
+    }
+    return accepted(rows, tickets, cap)
+  }
+
+  // The scheduler persists the tags and marks the batch sent in authorize.
+  // A transport error after that point can only lead to a receipt lookup.
+  async function submit(
+    source: KeywordSource,
+    targets: readonly unknown[],
+    maximumUsd: string,
+    authorize: Authorized,
+    canPreview = authorize,
+    order?: Order,
+  ): Promise<Acceptance | { state: 'refused'; reason: Refusal | 'invalid' }> {
+    const account = keywordAccount(source, order)
+    const rows = batch.safeParse(targets).data
+    if (
+      !account ||
+      !rows ||
+      !DecimalAmount.safeParse(maximumUsd).success ||
+      rows.reduce((sum, row) => sum + maximum(source, row), 0n) !== units(maximumUsd)
+    )
+      return { state: 'refused', reason: 'invalid' }
+    const valid = () => source.rates.validUntil > Date.now()
+    if (!valid()) return { state: 'refused', reason: 'tariff' }
+    let permitted = false
+    const send = await account.prepare(
+      kind.product,
+      maximumUsd,
+      async () => {
+        permitted = valid() && (await authorize())
+        return permitted
+      },
+      canPreview,
+    )
+    if (typeof send === 'string') return { state: 'refused', reason: send }
+    try {
+      return await post(rows, send, (row) => maximum(source, row))
+    } catch (error) {
+      return permitted ? failed(error) : { state: 'refused', reason: 'busy' }
+    }
+  }
+
+  async function recover(
+    source: KeywordSource,
+    targets: readonly unknown[],
+    sentAt: number,
+    authorize: Authorized,
+    order?: Order,
+    terms: Terms = {},
+  ): Promise<Acceptance> {
+    const account = keywordAccount(source, order)
+    const rows = batch.safeParse(targets).data
+    if (!account || !rows) return unknown
+    const cap = (row: Row) => maximum(source, row, terms.unitUsd)
+    const review = account.review(kind.product, authorize)
+    if (account.repeats) return post(rows, review, cap).catch(failed)
+    const search = await searchReceipts(
+      review,
+      products[kind.product].path,
+      rows.map((row) => row.tag),
+      sentAt,
+      { account: source.rates.accountId, after: terms.after ?? 0 },
+    )
+    if (search.state === 'unread') return unknown
+    if (search.state !== 'found') return search
+    const tickets: AreaTicket[] = []
+    for (const [i, row] of rows.entries()) {
+      const receipt = search.receipts[i]
+      if (!receipt || !kind.statuses.includes(receipt.status) || !kind.receipt(row, receipt.metadata))
+        return conflict
+      tickets.push(ticketOf(row, receipt.id, receipt.costUsd, receipt.status))
+    }
+    return accepted(rows, tickets, cap)
+  }
+
+  // GET may repeat the price of POST. It never represents a second purchase.
+  async function poll(
+    source: KeywordSource,
+    target: unknown,
+    saved: AreaTicket,
+    authorize: Authorized,
+    sentAt?: number,
+    order?: Order,
+    unitUsd?: string,
+  ): Promise<Reading<R>> {
+    const account = keywordAccount(source, order)
+    const row = kind.row.safeParse(target).data
+    const proof = ticket.safeParse(saved).data
+    const pending = { state: 'pending' } as const
+    if (
+      !account ||
+      !row ||
+      !proof ||
+      row.tag !== proof.tag ||
+      units(proof.costUsd) > maximum(source, row, unitUsd)
+    )
+      return pending
+    if (proof.refused) return { state: 'complete', value: null, costUsd: null }
+    try {
+      const read = account.review(kind.product, authorize)
+      const result = kind.response(await read({ method: 'GET', url: kind.root + proof.taskId }))
+      const task = result.tasks.get(row.tag)
+      if (
+        !task ||
+        task.id !== proof.taskId ||
+        result.tasks.size !== 1 ||
+        result.costUsd === null ||
+        !kind.matches(row, task.data, 'task_get') ||
+        units(task.cost) > units(proof.costUsd) ||
+        task.status_code === 20100 ||
+        task.status_code === 40601 ||
+        task.status_code === 40602
+      )
+        return pending
+      if (sentAt !== undefined && task.status_code === 20000) {
+        const observed = z.object({ datetime: utc }).safeParse(task.result?.[0]).data?.datetime
+        if (!observed || observed < sentAt - 60_000 || observed > sentAt + 86_460_000) return pending
+      }
+      return { state: 'complete', ...kind.read(task, row) }
+    } catch {
+      return pending
+    }
+  }
+  return { submit, recover, poll }
 }
 
 const result = z.object({
@@ -300,55 +380,57 @@ function urlsOf(raw: unknown, target: AreaTarget) {
   return urls
 }
 
-// GET may repeat the price of POST. It never represents a second purchase.
-export async function pollArea(
-  source: KeywordSource,
-  target: AreaTarget,
-  saved: AreaTicket,
-  authorize: Authorized,
-  sentAt?: number,
-  order?: Order,
-  unitUsd?: string,
-): Promise<Reading> {
-  const account = keywordAccount(source, order)
-  const row = point.safeParse(target).data
-  const proof = ticket.safeParse(saved).data
-  const pending = { state: 'pending' } as const
-  if (
-    !account ||
-    !row ||
-    !proof ||
-    row.tag !== proof.tag ||
-    units(proof.costUsd) > maximum(source, row, unitUsd)
-  )
-    return pending
-  try {
-    const read = account.review('tracking', authorize)
-    const result = areaResponse(await read({ method: 'GET', url: resultRoot + proof.taskId }))
-    const task = result.tasks.get(row.tag)
-    if (
-      !task ||
-      task.id !== proof.taskId ||
-      result.tasks.size !== 1 ||
-      result.costUsd === null ||
-      !matches(row, task.data, 'task_get') ||
-      units(task.cost) > units(proof.costUsd) ||
-      task.status_code === 20100 ||
-      task.status_code === 40601 ||
-      task.status_code === 40602
+const receivedStatuses = ['20100', '20000', '40601', '40602', '40102', '40106'] as const
+
+// The positions of a domain in the organic results around each point.
+export const organicArea = surface({
+  product: 'tracking',
+  root: resultRoot,
+  row: point,
+  same: (r) => [r.lat, r.lon, normalize(r.phrase), r.language, r.device],
+  price: (source, row) => areaUnitPrice(source.rates, row.depth),
+  request,
+  response: areaResponse,
+  matches,
+  received: (task) => task.status_code === 20100,
+  statuses: receivedStatuses,
+  receipt: (row, metadata) => {
+    const data = areaData.safeParse(metadata).data
+    return (
+      !!data &&
+      matches(row, data, 'task_post') &&
+      data.priority === 1 &&
+      data.resolve_poisoned_results === false &&
+      data.load_async_ai_overview === false
     )
-      return pending
-    const raw = task.result?.[0]
-    if (sentAt !== undefined && task.status_code === 20000) {
-      const observed = z.object({ datetime: utc }).safeParse(raw).data?.datetime
-      if (!observed || observed < sentAt - 60_000 || observed > sentAt + 86_460_000) return pending
-    }
-    return {
-      state: 'complete',
-      urls: task.status_code === 20000 ? urlsOf(raw, row) : null,
-      costUsd: task.status_code === 20000 && units(task.cost) > 0n ? task.cost : null,
-    }
-  } catch {
-    return pending
-  }
-}
+  },
+  read: (task, row) => ({
+    value: task.status_code === 20000 ? urlsOf(task.result?.[0], row) : null,
+    costUsd: task.status_code === 20000 && units(task.cost) > 0n ? task.cost : null,
+  }),
+})
+
+// The listings Google Maps shows around a point, or for a name in a town. A field
+// the supplier refuses is answered at once. The order was received all the same,
+// and collecting it tells an empty search from a failed point.
+export const mapsArea = surface({
+  product: 'maps',
+  root: mapsResultRoot,
+  row: mapsPoint,
+  same: (r) => [r.at, normalize(r.phrase), r.language, r.device],
+  price: () => mapsUnitUsd,
+  request: mapsRequest,
+  response: mapsResponse,
+  matches: matchesMaps,
+  received: (task) => task.status_code === 20100 || task.status_code === 40501,
+  refused: '40501',
+  statuses: [...receivedStatuses, '40501'],
+  receipt: (row, metadata) => {
+    const data = mapsData.safeParse(metadata).data
+    return !!data && matchesMaps(row, data, 'task_post') && data.priority === 1
+  },
+  read: (task, row): { value: MapsPlace[] | null; costUsd: string | null } => ({
+    value: mapsListings(task, row),
+    costUsd: mapsPrice(task),
+  }),
+})

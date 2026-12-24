@@ -388,7 +388,7 @@ async function workspaceEvidence(
          WHERE ${key}=$1 AND r.workspace_id=$2 AND r.organization_id=$3 AND r.epoch=app.config('epoch')::uuid
            AND app.service_mode()='selfhost' AND c.workspace_id=r.workspace_id AND c.organization_id=r.organization_id
            AND c.customer_id=r.customer_id AND c.epoch=r.epoch AND c.approval_hash=r.approval_hash
-           AND c.simulated IS FALSE AND r.cost_cents>0 AND r.state IN ('partial','failed','ready')
+           AND r.surface='organic' AND c.simulated IS FALSE AND r.cost_cents>0 AND r.state IN ('partial','failed','ready')
            AND r.position_index=c.units_per_run
            AND cardinality(r.documents)*c.points_count=c.units_per_run
            AND NOT EXISTS(SELECT FROM billing.connect_order o WHERE o.id=r.id)

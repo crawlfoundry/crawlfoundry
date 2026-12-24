@@ -34,6 +34,7 @@ export * as marketOrders from './market-orders.ts'
 export * as purchaseChannels from './purchase-channel.ts'
 export * as marketSeries from './market-series.ts'
 export * as marketPlaces from './market-places.ts'
+export * as localBusinesses from './local-businesses.ts'
 export * as localVolume from './local-volume.ts'
 export * as auditPreferences from './audit-preferences.ts'
 export {

@@ -6,6 +6,7 @@ import type { MarketReportType } from '@crawlfoundry/contracts/market-reports'
 export const apiOrigin = 'https://api.dataforseo.com'
 export const apiRoot = apiOrigin + '/v3/'
 export const resultRoot = apiRoot + 'serp/google/organic/task_get/advanced/'
+export const mapsResultRoot = apiRoot + 'serp/google/maps/task_get/advanced/'
 export const locationCodes = {
   DE: 2276,
   AT: 2040,
@@ -27,7 +28,8 @@ export type PurchaseKind = MarketSelection['kind'] | Measurement
 // Keyword discovery expansions. They need the keyword data tariff.
 export const discoveryProducts = ['relatedKeywords', 'keywordSuggestions', 'keywordIdeas'] as const
 export type DiscoveryProduct = (typeof discoveryProducts)[number]
-export type ProductKey = PurchaseKind | MarketReportType | DiscoveryProduct | 'localKeywordMetrics'
+export type ProductKey =
+  PurchaseKind | MarketReportType | DiscoveryProduct | 'maps' | 'localKeywordMetrics'
 
 // One catalogue binds each purchase to a price, exact submission endpoint
 // and expected receipt metadata. Tracking uses the same organic task.
@@ -59,6 +61,13 @@ export const products = {
   metrics: labs('keyword_overview'),
   serp: organic,
   tracking: organic,
+  // Google Maps listings around one point or in one town, up to 100 per request.
+  maps: {
+    path: 'serp/google/maps/task_post',
+    metadata: { api: 'serp', function: 'task_post', se: 'google', se_type: 'maps' },
+    baseUsd: '0.0006',
+    rowUsd: null,
+  },
   // Each module is billed per request plus each returned row or month.
   totals: labs('domain_rank_overview'),
   history: labs('historical_rank_overview', '0.12', '0.0012'),

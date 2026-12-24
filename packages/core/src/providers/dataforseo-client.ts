@@ -12,6 +12,7 @@ import { isLinkLogin, relayAccount, type Order } from '../connect-relay/account.
 import {
   apiRoot,
   discoveryProducts,
+  mapsResultRoot,
   products,
   receiptUrl,
   resultRoot,
@@ -247,7 +248,8 @@ export function dataAccount(config: MarketSupplier, override?: Transport, checkV
   // A module needs the operator's tariff for its parent market kind.
   const entitled = (kind: ProductKey) => {
     if (kind === 'domainSnapshot' || kind === 'marketLinks') return !!config[kind]
-    if (kind === 'metrics' || kind === 'serp' || kind === 'tracking') return settings.keywords
+    if (kind === 'metrics' || kind === 'serp' || kind === 'tracking' || kind === 'maps')
+      return settings.keywords
     if (isDiscovery(kind) || kind === 'localKeywordMetrics') return settings.keywords
     return !!config[reportKind(kind)]
   }
@@ -264,7 +266,7 @@ export function hostedMetricsAccount(settings: Credentials, override?: Transport
 export function hostedKeywordAccount(settings: Credentials, override?: Transport) {
   return authorizedAccount(
     settings,
-    (kind) => kind === 'metrics' || kind === 'serp' || kind === 'tracking',
+    (kind) => kind === 'metrics' || kind === 'serp' || kind === 'tracking' || kind === 'maps',
     override,
   )
 }
@@ -363,6 +365,7 @@ function authorizedAccount(
   }
   function review(kind: ProductKey, authorize: Authorize): Transport {
     const { metadata } = products[kind]
+    const root = kind === 'maps' ? mapsResultRoot : resultRoot
     const read = connect(authorize)
     return async (request) => {
       const receipts = request.method === 'POST' && request.url === receiptUrl(metadata.api)
@@ -370,8 +373,8 @@ function authorizedAccount(
         metadata.api === 'serp' &&
         request.method === 'GET' &&
         request.body === undefined &&
-        request.url.startsWith(resultRoot) &&
-        taskId.safeParse(request.url.slice(resultRoot.length)).success
+        request.url.startsWith(root) &&
+        taskId.safeParse(request.url.slice(root.length)).success
       if (!receipts && !result) throw new Error('Invalid receipt request')
       return read(request)
     }

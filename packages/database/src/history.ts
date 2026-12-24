@@ -505,6 +505,7 @@ export const files = [
   'local_volume.sql',
   'local_volume_orders.sql',
   'local_volume_records.sql',
+  'area_maps.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

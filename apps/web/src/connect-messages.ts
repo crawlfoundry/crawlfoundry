@@ -135,6 +135,7 @@ export const connectMessages = {
   cnProduct_organic: ['Suchergebnisse und Rankings', 'Search results and rankings'],
   cnProduct_keywordDiscovery: ['Keyword-Recherche', 'Keyword research'],
   cnProduct_area: ['Lokale Rankings', 'Local rankings'],
+  cnProduct_areaMaps: ['Google-Maps-Rankings', 'Google Maps rankings'],
   cnProduct_domainSnapshot: ['Domainanalysen', 'Domain analyses'],
   cnProduct_marketLinks: ['Backlinks', 'Backlinks'],
   cnProduct_visibility: ['KI-Sichtbarkeit', 'AI visibility'],

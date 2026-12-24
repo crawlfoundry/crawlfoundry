@@ -6,6 +6,7 @@ import { SearchExport, VisitorExport, Day, Window } from './analytics.ts'
 import { Market, PublicPage } from './keywords.ts'
 import { Authority, DomainSnapshot, SnapshotInfo } from './market-snapshots.ts'
 import { AreaInfo, AreaMeasurement } from './area-measurement.ts'
+import { MapsInfo, MapsMeasurement } from './maps-measurement.ts'
 import {
   DocumentReportType,
   DomainReportDocument,
@@ -15,6 +16,9 @@ import {
 } from './market-reports.ts'
 export * from './market-snapshots.ts'
 export * from './area-measurement.ts'
+export * from './local-business.ts'
+export * from './maps-measurement.ts'
+export * from './search-operators.ts'
 
 export const DocumentId = z.uuid().toLowerCase().brand<'Document'>()
 export type DocumentId = z.infer<typeof DocumentId>
@@ -313,6 +317,7 @@ export const DocumentBody = z.discriminatedUnion('kind', [
   LinkList,
   DomainSnapshot,
   AreaMeasurement,
+  MapsMeasurement,
   MarketLinks,
   DomainReportDocument,
   AnyLinkReportDocument,
@@ -331,6 +336,7 @@ export const ownerOf = {
   links: 'backlinks',
   domainSnapshot: 'keywords',
   areaMeasurement: 'keywords',
+  mapsMeasurement: 'keywords',
   marketLinks: 'backlinks',
   domainReport: 'keywords',
   linkReport: 'backlinks',
@@ -349,6 +355,7 @@ export const DocumentInfo = z.strictObject({
   snapshot: SnapshotInfo.optional(),
   reportType: DocumentReportType.optional(),
   area: AreaInfo.optional(),
+  maps: MapsInfo.optional(),
   areaTrend: z.array(z.int().min(0).max(100).nullable()).max(6).optional(),
   period: Window.optional(),
   note: z
@@ -419,6 +426,7 @@ const KnowledgeSource = z.strictObject({
 export type KnowledgeSource = z.infer<typeof KnowledgeSource>
 export const ReportStatus = z.enum(['all', 'draft', 'ready'])
 export type ReportStatus = z.infer<typeof ReportStatus>
+const isLocal = (kind: Kind) => kind === 'areaMeasurement' || kind === 'mapsMeasurement'
 export const Browse = z
   .strictObject({
     knowledge: NoteFilters.optional(),
@@ -444,9 +452,11 @@ export const Browse = z
   })
   .refine((value) => !value.knowledge || value.kind === 'note')
   .refine((value) => !value.reportStatus || value.kind === 'report')
-  .refine((value) => !value.areaSeries || value.kind === 'areaMeasurement')
-  .refine((value) => !value.latestPerArea || (value.kind === 'areaMeasurement' && !value.areaSeries))
-  .refine((value) => !value.areaTrend || value.latestPerArea === true)
+  .refine((value) => !value.areaSeries || isLocal(value.kind))
+  .refine((value) => !value.latestPerArea || (isLocal(value.kind) && !value.areaSeries))
+  .refine(
+    (value) => !value.areaTrend || (value.latestPerArea === true && value.kind === 'areaMeasurement'),
+  )
   .refine(
     ({ kind, reportType }) =>
       !reportType ||
@@ -454,7 +464,7 @@ export const Browse = z
       (kind === 'linkReport' && isAnyLinkReport(reportType)),
   )
   .refine(({ kind, domain, market, from, to, comparable }) =>
-    kind === 'areaMeasurement' || kind === 'domainReport' || kind === 'linkReport'
+    isLocal(kind) || kind === 'domainReport' || kind === 'linkReport'
       ? !comparable && (!from || !to || from <= to)
       : kind === 'domainSnapshot' || kind === 'marketLinks'
         ? (!from || !to || from <= to) &&

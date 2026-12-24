@@ -252,6 +252,11 @@ await test('failureView offers a free retry and "nothing charged" only from serv
   assert.equal(unknown.nothingCharged, false)
   assert.deepEqual(unknown.action, { kind: 'retry', priceCents: 54 })
   assert.equal(unknown.reference, null)
+  // With an own supplier account a cost below one cent is still a cost.
+  const own = (chargedUsd: string | null) =>
+    failureView({ family: 'transient', chargedCents: 0, chargedUsd, retryCents: 0, operator: false })
+      .nothingCharged
+  assert.deepEqual([own('0'), own('0.0006'), own(null)], [true, false, false])
   assert.deepEqual(
     failureView({ family: 'operator', chargedCents: 0, retryCents: 0, operator: false }).action,
     { kind: 'none', note: 'fvOperatorInformed' },

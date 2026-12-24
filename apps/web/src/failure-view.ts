@@ -8,6 +8,9 @@ export type FailureInput = {
   family: FailureFamily
   // Charged for the failed attempt in EUR cents. Null when the server cannot tell yet.
   chargedCents: number | null
+  // Only for an own supplier account: the exact amount in USD, null when it is unknown.
+  // Cents alone would read a cost below one cent as nothing.
+  chargedUsd?: string | null
   // Price of the same request again in EUR cents. Null when it cannot be repeated.
   retryCents: number | null
   // The viewer may change the installation's supplier settings.
@@ -35,7 +38,9 @@ export type FailureView = {
 
 export function failureView(input: FailureInput): FailureView {
   return {
-    nothingCharged: input.chargedCents === 0,
+    nothingCharged:
+      input.chargedCents === 0 &&
+      (input.chargedUsd === undefined || (input.chargedUsd !== null && !/[1-9]/.test(input.chargedUsd))),
     action: actionFor(input),
     reference: input.reference ? shortReference(input.reference) : null,
   }

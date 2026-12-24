@@ -87,6 +87,18 @@ export function areaResponse(raw: string) {
   return readResponse(raw, areaTask)
 }
 
+// Maps names a point with its zoom, or a town by its code. Only the message tells
+// an empty search from a refused field, both arrive as 40501.
+export const mapsData = receiptData.extend({
+  location_coordinate: z.string().max(48).optional(),
+  search_places: z.boolean().optional(),
+})
+const mapsTask = task.safeExtend({ data: mapsData, status_message: z.string().max(2000) })
+export type MapsTask = z.infer<typeof mapsTask>
+export function mapsResponse(raw: string) {
+  return readResponse(raw, mapsTask)
+}
+
 function readResponse<T extends Task>(raw: string, schema: z.ZodType<T>) {
   const batch = envelope.parse(invoiceJson(raw))
   const tasks = new Map<string, T>()
@@ -115,20 +127,7 @@ function readResponse<T extends Task>(raw: string, schema: z.ZodType<T>) {
   }
 }
 
-// Search operators can change the purchase price. This adapter only orders
-// standard keyword searches without optional paid extensions.
-const operator =
-  /(?:allinanchor|allintext|allintitle|allinurl|cache|define|filetype|id|inanchor|info|intext|intitle|inurl|link|site)\s*:/iu
-
-export function hasOperator(key: string) {
-  // Check encoded ASCII as well. A literal percent is escaped separately for transmission.
-  const clean = key.replace(/\p{Cf}/gu, '')
-  if (operator.test(clean)) return true
-  const decoded = clean.replace(/%(?:25)*([0-9a-f]{2})/gi, (_, hex: string) =>
-    String.fromCharCode(Number.parseInt(hex, 16)),
-  )
-  return operator.test(decoded)
-}
+export { hasOperator } from '@crawlfoundry/contracts/documents'
 
 export function encodePhrase(raw: string) {
   // A literal "+" would otherwise be decoded as a space.

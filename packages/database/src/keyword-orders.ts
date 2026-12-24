@@ -23,7 +23,7 @@ export async function cloudEnabled(
   scope: Scope,
   rates: RateCard,
   profile: string,
-  product: 'keywordMetrics' | 'organic' | 'area',
+  product: 'keywordMetrics' | 'organic' | 'area' | 'areaMaps',
 ) {
   if (
     rates.channel !== 'cloud' ||

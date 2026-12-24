@@ -2,7 +2,12 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Cents } from '@crawlfoundry/contracts/access'
-import { AreaQuoteRequest, type AreaQuote, type AreaSchedule } from '@crawlfoundry/contracts/documents'
+import {
+  AreaConfig,
+  AreaQuoteRequest,
+  type AnyAreaSchedule,
+  type AreaQuote,
+} from '@crawlfoundry/contracts/documents'
 import { areaScheduleService } from '@crawlfoundry/core'
 import { exampleRates } from '../keyword-orders.ts'
 import { setup } from '../setup.ts'
@@ -28,7 +33,7 @@ const request = AreaQuoteRequest.parse({
   capTotalCents: 1,
 })
 
-function consent(item: AreaSchedule, offer: AreaQuote) {
+function consent(item: AnyAreaSchedule, offer: AreaQuote) {
   assert.ok(
     offer.offerId && offer.priceVersion && offer.maximumCents !== null && offer.totalCents !== null,
   )
@@ -65,7 +70,7 @@ await test('one area approval binds the actual account, grid, session, expiry an
     const { item } = await service.change(owner, a, {
       action: 'save',
       ...request,
-      config: { ...request.config, keywords: [keyword] },
+      config: AreaConfig.parse({ ...request.config, keywords: [keyword] }),
       firstAt: null,
       capPerRunCents: Cents.parse(1),
       capTotalCents: Cents.parse(1),
@@ -76,7 +81,7 @@ await test('one area approval binds the actual account, grid, session, expiry an
   const item = await draft()
   const other = await draft()
   const different = await draft('baumarkt')
-  const activate = (schedule: AreaSchedule, quote: AreaQuote) => ({
+  const activate = (schedule: AnyAreaSchedule, quote: AreaQuote) => ({
     action: 'activate' as const,
     firstAt: null,
     ...consent(schedule, quote),

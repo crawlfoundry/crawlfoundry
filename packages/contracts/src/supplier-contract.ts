@@ -6,6 +6,7 @@ export const purchaseProducts = [
   'organic',
   'keywordDiscovery',
   'area',
+  'areaMaps',
   'domainSnapshot',
   'marketLinks',
   'visibility',

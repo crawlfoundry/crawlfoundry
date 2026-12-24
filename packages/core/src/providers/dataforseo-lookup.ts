@@ -3,9 +3,15 @@ import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { free, invoiceJson, keywordTag, taskId } from './dataforseo-protocol.ts'
 import { asJson, type Transport } from './provider-http.ts'
 
-import { response } from './keyword-data-protocol.ts'
+import { mapsResponse, response } from './keyword-data-protocol.ts'
 import { units } from '../amount.ts'
-import { products, receiptUrl, resultRoot, type PurchasePath } from './dataforseo-products.ts'
+import {
+  mapsResultRoot,
+  products,
+  receiptUrl,
+  resultRoot,
+  type PurchasePath,
+} from './dataforseo-products.ts'
 const limit = 1000
 const tagSchema = z.union([keywordTag, z.uuid()])
 const listed = z.string().regex(/^(?:0|[1-9]\d{0,17})(?:\.\d{1,24})?$/)
@@ -65,7 +71,9 @@ async function amount(send: Transport, line: Receipt) {
   const valid = DecimalAmount.safeParse(line.costUsd)
   if (valid.success) return valid.data
   if (line.metadata.api !== 'serp' || line.status !== '20000') return null
-  const bill = response(await send({ method: 'GET', url: resultRoot + line.id }))
+  const maps = line.metadata.se_type === 'maps'
+  const raw = await send({ method: 'GET', url: (maps ? mapsResultRoot : resultRoot) + line.id })
+  const bill = maps ? mapsResponse(raw) : response(raw)
   const task = bill.tasks.get(line.tag)
   if (
     !bill.costUsd ||
@@ -75,7 +83,7 @@ async function amount(send: Transport, line: Receipt) {
     task.data.api !== 'serp' ||
     task.data.function !== 'task_get' ||
     task.data.se !== 'google' ||
-    task.data.se_type !== 'organic' ||
+    task.data.se_type !== (maps ? 'maps' : 'organic') ||
     units(bill.costUsd) === 0n
   )
     return null
@@ -97,13 +105,16 @@ function utc(ms: number) {
 }
 
 // After retrieval, id_list may show the result path instead of task_post.
-// It must still be a successful organic order with the full POST identity.
+// It must still be a successful order with the full POST identity.
 function listedPath(path: PurchasePath, url: string, status: string) {
   return (
     url === 'v3/' + path ||
     (path === products.tracking.path &&
       status === '20000' &&
-      url === 'v3/serp/google/organic/task_get/advanced')
+      url === 'v3/serp/google/organic/task_get/advanced') ||
+    (path === products.maps.path &&
+      status === '20000' &&
+      url === 'v3/serp/google/maps/task_get/advanced')
   )
 }
 

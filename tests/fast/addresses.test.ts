@@ -153,6 +153,8 @@ const samples: [Route, Search][] = [
   ['/rankings', { site, ansicht: 'messungen' }],
   ['/gebiet', { site }],
   ['/gebiet', { site, areaDoc: doc }],
+  ['/gebiet', { site, arSurface: 'maps' }],
+  ['/gebiet', { site, arSurface: 'maps', areaDoc: doc }],
   ['/backlinks', { site }],
   ['/backlinks', { site, linkDoc: doc }],
   ['/wissen', { site }],

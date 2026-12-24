@@ -9,11 +9,17 @@ import {
   areaScheduleBudget,
   buildAreaPoints,
   gridPointCount,
+  hasOperator,
+  isBusinessSearch,
+  mapsZoom,
+  type AreaConfig,
 } from '@crawlfoundry/contracts/documents'
 import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import { normalize } from '@crawlfoundry/contracts/keywords'
 import {
   areaSchedules,
   keywordOrders,
+  localBusinesses,
   purchaseCover,
   settings,
   type Database,
@@ -25,6 +31,7 @@ import { digest, Fault } from './access.ts'
 import { areaPrice } from './area-price.ts'
 import { isCloudCard } from './cloud-metrics.ts'
 import { rateScope } from './keyword-quote.ts'
+import { marketServiceState, requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents, quotedUnitPrice } from './pricing.ts'
 
@@ -49,7 +56,7 @@ function validRate(policy: RateCard | undefined, scope: Scope, now: number) {
 
 function priceFor(card: RateCard, request: Pick<AreaQuoteRequest, 'config' | 'maximumRuns'>) {
   const unitCount = areaCheckUnits(request.config)
-  const quote = areaPrice(card, request.config.depth, unitCount)
+  const quote = areaPrice(card, request.config, unitCount)
   const exposureCents = ceilingCents(quote.purchase.totalEur)
   const externalUsd = card.channel === 'selfhost' ? quote.purchase.total : null
   const budget = areaScheduleBudget(
@@ -72,12 +79,24 @@ function priceFor(card: RateCard, request: Pick<AreaQuoteRequest, 'config' | 'ma
   }
 }
 
+// The section of the map every point of the grid shows. The approval stores it, so a
+// later change of the rule never touches a measurement that was already bought.
+function approvedZoom(config: AreaConfig) {
+  if (isBusinessSearch(config) || config.surface !== 'maps') return null
+  return Object.fromEntries(config.devices.map((device) => [device, mapsZoom(config, device)]))
+}
+const approvedPoints = (config: AreaConfig) =>
+  isBusinessSearch(config)
+    ? [{ place: config.place.code }]
+    : buildAreaPoints(config.center, config.radiusM, config.grid)
+
 // Normalize optional limits the same way before saving and after reading the draft.
 // Equal totals alone cannot identify the account, exchange rate, terms or grid.
 function offerStamp(
   scope: Scope,
   request: AreaQuoteRequest,
   card: RateCard,
+  zoom: ReturnType<typeof approvedZoom>,
   price: ReturnType<typeof priceFor>,
 ) {
   return digest(
@@ -94,6 +113,8 @@ function offerStamp(
       request.resume ?? null,
       card,
       price,
+      // Absent for organic results, so their stamp stays as it was.
+      ...(zoom ? [zoom] : []),
     ]),
   )
 }
@@ -107,26 +128,47 @@ export function areaScheduleService(
   const db =
     hosted && isCloudCard(hosted) ? keywordOrders.withProfile(base, rateScope(hosted), 'cloud') : base
   const current = (s: Scope) => hosted ?? policy(s)
-  const open = async (tx: Tx, s: Scope, card: RateCard | undefined) =>
-    !!card &&
-    (!isCloudCard(card) || (await keywordOrders.cloudEnabled(tx, s, card, rateScope(card), 'area')))
+  const open = async (tx: Tx, s: Scope, card: RateCard | undefined, { surface }: AreaConfig) => {
+    if (!card) return false
+    const product = surface === 'maps' ? 'areaMaps' : 'area'
+    if (isCloudCard(card)) return keywordOrders.cloudEnabled(tx, s, card, rateScope(card), product)
+    // An installation that buys through Crawl Foundry gets only what is sold there.
+    return card.simulated || surface !== 'maps' || areaSchedules.offered(tx, s, 'areaMaps')
+  }
   function list(actor: Principal, site: WorkspaceId, page: number) {
     if (!Number.isInteger(page) || page < 1 || page > 9999) throw new Fault('invalid_request')
     return moduleQuery('keywords', db, actor, site, AreaSchedulePage, async (tx, s) => {
       if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
-      return areaSchedules.list(tx, s, page)
+      const service = await marketServiceState(db, tx)
+      return { ...(await areaSchedules.list(tx, s, page)), ...(service && { service }) }
     })
   }
 
+  // The stored place decides, exactly as when the plan is saved. Its name may have changed
+  // since the form was opened. A resumed plan keeps what was approved.
+  async function named(tx: Tx, s: Scope, request: AreaQuoteRequest): Promise<AreaQuoteRequest> {
+    const { config } = request
+    if (request.resume || isBusinessSearch(config) || !config.business) return request
+    const { id } = config.business
+    const stored = (await localBusinesses.read(tx, s)).items.find((item) => item.id === id)
+    if (!stored) throw new Fault('conflict')
+    const { cid, placeId, name } = stored
+    return { ...request, config: { ...config, business: { id, cid, placeId, name } } }
+  }
+
   function preview(actor: Principal, site: WorkspaceId, raw: AreaQuoteRequest) {
-    const request = AreaQuoteRequest.parse(raw)
+    const parsed = AreaQuoteRequest.parse(raw)
+    // The adapter would refuse such a phrase after the consent.
+    if (parsed.config.keywords.some((phrase) => hasOperator(normalize(phrase))))
+      throw new Fault('invalid_request')
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+      const request = await named(tx, s, parsed)
       const now = Date.now()
       const pointsCount = gridPointCount(request.config.grid)
       const unitCount = areaCheckUnits(request.config)
       const card = validRate(current(s), s, now)
-      if (!card || !(await open(tx, s, card))) {
+      if (!card || !(await open(tx, s, card, request.config))) {
         const { availableCents } = await purchaseCover(tx, s, 0)
         return AreaQuote.parse({
           workspaceId: s.site,
@@ -153,6 +195,7 @@ export function areaScheduleService(
           },
         })
       }
+      await requireMarketService(db, tx)
       const computed = priceFor(card, request)
       const needed = computed.quote.maximumCents
       const { availableCents, coveredCents } = await purchaseCover(tx, s, needed)
@@ -167,7 +210,12 @@ export function areaScheduleService(
       const needsOffer = !card.simulated || request.firstAt !== undefined || request.resume !== undefined
       const offerId =
         !reason && needsOffer
-          ? await areaSchedules.offer(tx, s, offerStamp(s, request, card, computed), validUntil)
+          ? await areaSchedules.offer(
+              tx,
+              s,
+              offerStamp(s, request, card, approvedZoom(request.config), computed),
+              validUntil,
+            )
           : undefined
       if (!reason && needsOffer && !offerId) throw new Fault('conflict')
       const start = needsOffer ? await areaSchedules.start(tx, pointsCount, unitCount) : undefined
@@ -215,10 +263,11 @@ export function areaScheduleService(
       if (command.action === 'activate' || command.action === 'resume') {
         const now = Date.now()
         const card = validRate(current(s), s, now)
-        if (!card || !(await open(tx, s, card))) throw new Fault('unavailable')
-        if (!card.simulated && !command.offerId) throw new Fault('conflict')
         const existing = await areaSchedules.read(tx, s, command.id)
         if (!existing) throw new Fault('not_found')
+        if (!card || !(await open(tx, s, card, existing.config))) throw new Fault('unavailable')
+        await requireMarketService(db, tx)
+        if (!card.simulated && !command.offerId) throw new Fault('conflict')
         if (
           existing.version !== command.version ||
           (command.action === 'activate' && command.offerId && command.firstAt !== existing.firstAt)
@@ -247,10 +296,12 @@ export function areaScheduleService(
         const needed = computed.quote.maximumCents
         if (card.channel !== 'selfhost' && (await purchaseCover(tx, s, needed)).coveredCents < needed)
           throw new Fault('limit_reached')
+        const zoom = approvedZoom(existing.config)
         verifiedPricing = {
-          offerStamp: offerStamp(s, request, card, computed),
+          offerStamp: offerStamp(s, request, card, zoom, computed),
           rates: card,
-          points: buildAreaPoints(existing.config.center, existing.config.radiusM, existing.config.grid),
+          points: approvedPoints(existing.config),
+          zoom,
           priceVersion: card.priceVersion,
           maximumCents: computed.quote.maximumCents,
           totalCents: computed.totalCents,

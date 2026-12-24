@@ -24,7 +24,7 @@ import {
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
 import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import { documents as d } from './schema.ts'
-import { areaProjection, areaTrends } from './area-measurements.ts'
+import { areaProjection, areaTrends, mapsProjection } from './area-measurements.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { supported as visibilityRuns } from './visibility-runs.ts'
@@ -155,12 +155,30 @@ function catalogScope(s: Scope, q: Browse) {
   return { all, matching: and(kinds, knowledgeFilter(q.knowledge)) }
 }
 
+// Both kinds of local measurements are listed alike, each with its own series.
+const areaView = (kind: Kind) =>
+  kind === 'mapsMeasurement'
+    ? {
+        kind,
+        key: 'maps',
+        projection: mapsProjection,
+        scope: (body: SQL) => sql`data.maps_scope(${body})`,
+      }
+    : {
+        kind: 'areaMeasurement',
+        key: 'area',
+        projection: areaProjection,
+        scope: (body: SQL) => sql`data.area_scope(${body})`,
+      }
+
 export async function list(tx: Tx, s: Scope, q: Browse) {
   const report = q.kind === 'domainReport' || q.kind === 'linkReport'
   const marketData = q.kind === 'domainSnapshot' || q.kind === 'marketLinks' || report
-  const area = q.kind === 'areaMeasurement'
+  const view = areaView(q.kind)
+  const area = q.kind === view.kind
   const at = sql`(${d.body}->>'observedAt')::bigint`
   const date = sql`${d.body}->>'date'`
+  const scope = view.scope(sql`${d.body}`)
   const catalog = catalogScope(s, q)
   const filters = and(
     catalog.matching,
@@ -175,8 +193,8 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
     q.from ? (area ? sql`${at}>=${Date.parse(q.from)}` : sql`${date}>=${q.from}`) : undefined,
     q.to ? (area ? sql`${at}<${Date.parse(q.to) + 86400000}` : sql`${date}<=${q.to}`) : undefined,
     q.areaSeries
-      ? sql`data.area_scope(${d.body})=(SELECT data.area_scope(seed.body) FROM data.document seed
-        WHERE seed.workspace_id=${s.site} AND seed.kind='areaMeasurement' AND seed.id=${q.areaSeries})`
+      ? sql`${scope}=(SELECT ${view.scope(sql`seed.body`)} FROM data.document seed
+        WHERE seed.workspace_id=${s.site} AND seed.kind=${q.kind} AND seed.id=${q.areaSeries})`
       : undefined,
     q.comparable
       ? sql`${d.body}->>'partial'='false'
@@ -201,7 +219,6 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
   }
   // Select a representative per comparable series before pagination. Keep
   // the existing projection and use areaSeries on its id for the full history.
-  const scope = sql`data.area_scope(${d.body})`
   const where = q.latestPerArea
     ? and(
         eq(d.workspaceId, s.site),
@@ -225,7 +242,7 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
         theme?: string
       } | null>`CASE WHEN ${d.kind}='report' THEN jsonb_strip_nulls(jsonb_build_object('draft',${d.body}->'draft','layout',${d.body}->'layout','theme',${d.body}->'theme')) END`,
       metadata: area
-        ? areaProjection
+        ? view.projection
         : report
           ? moduleInfo
           : marketData
@@ -272,7 +289,7 @@ export async function list(tx: Tx, s: Scope, q: Browse) {
       : undefined
   const items = records.map(({ metadata, style, ...item }) =>
     area
-      ? { ...item, area: metadata, ...(trends && { areaTrend: trends.get(item.id) }) }
+      ? { ...item, [view.key]: metadata, ...(trends && { areaTrend: trends.get(item.id) }) }
       : report
         ? { ...item, ...reportFields.parse(metadata) }
         : marketData

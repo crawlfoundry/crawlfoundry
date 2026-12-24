@@ -1,11 +1,11 @@
 # Local rankings on a map
 
-Local rankings shows where your website stands in Google at several points of an area, for example across a city. It covers normal search results. Rankings in Google Maps are not part of it. [Maps as a background](installation.md#local-ranking-maps) are optional.
+Local rankings shows where your website stands in Google at several points of an area, for example across a city. The **Organic** tab shows normal search results, the **Google Maps** tab the places of your business in Google Maps. [Maps as a background](installation.md#local-ranking-maps) are optional.
 
 ## Plan a measurement
 
 1. Open **Local rankings** and select **Plan measurement**. Choose place, keywords, devices, grid and dates.
-2. Check the price per run and in total. Every point counts once per keyword and device. One keyword on one device in the smallest grid is nine requests.
+2. Check the price per run and in total. Every point counts once per keyword and device. One keyword on one device in the smallest grid is nine requests. Points and searches without a result are charged as well.
 3. Confirm. **Save location** alone creates a draft and buys nothing.
 
 For a single measurement set **Max. checks** to 1 and leave **Start later** off. A price is valid for up to five minutes. If the rate or the account changes later, the schedule stops with **Rate unavailable**. Check the price again under **Locations & schedules** and confirm it. If a delivery is interrupted, the maximum stays reserved until the original receipt has been found. Nothing is ordered twice.
@@ -15,6 +15,20 @@ For a single measurement set **Max. checks** to 1 and leave **Start later** off.
 A marker such as `>5` means that your website did not appear up to position 5. A dashed marker stands for an incomplete or missing measurement, a dash for none at all. Select a point to see the original results in order.
 
 A share such as 3/8 counts only points that were checked deep enough. The history compares only the same coordinates with the same area, source and depth. A missing point never counts as a loss.
+
+## Measure Google Maps
+
+1. Open the **Google Maps** tab and select **Plan measurement**.
+2. Choose your business. Paste the long address from Google Maps, which is free. You can also use a listing from an existing measurement or pay for a search by name and town.
+3. Check grid and keywords, then price and maximum, and confirm.
+
+The grid is placed around your business. Coordinates, market, device and maximum amounts are under **More settings**. Up to 20 listings are checked per point.
+
+`>20` means that your business was not among the 20 listings delivered. Such points are no hit and are left out of the average. That is why the number of points where it was found stands next to it. A dash marks a point without a result, which is not counted at all.
+
+Select a point to see the listings there. **Comparison with other businesses** shows the businesses that ranked at the front in the same measurement. This costs nothing extra.
+
+**Last run** under **Locations & schedules** shows whether a measurement worked, why it did not and what it cost.
 
 ## Import a measurement
 

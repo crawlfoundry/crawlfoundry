@@ -5,9 +5,8 @@ import { collectSource, keywordSource } from '@crawlfoundry/core/dataforseo'
 import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import {
-  pollArea,
-  recoverArea,
-  submitArea,
+  mapsArea,
+  organicArea,
   type AreaTarget,
 } from '../../packages/core/src/providers/dataforseo-area.ts'
 import { priceReply } from '../dataforseo-rates.ts'
@@ -91,9 +90,9 @@ await test('area submission binds each result to its own coordinate, depth and t
     req.method === 'GET' ? priceReply() : envelope([other, task], 0.00525),
   )
   // An old approval based on a discount cannot authorize the higher ceiling.
-  assert.equal((await submitArea(source, [target, second], '0.00525', allow)).state, 'refused')
+  assert.equal((await organicArea.submit(source, [target, second], '0.00525', allow)).state, 'refused')
   assert.equal(calls.length, 0)
-  const result = await submitArea(source, [target, second], '0.0066', allow)
+  const result = await organicArea.submit(source, [target, second], '0.0066', allow)
   assert.deepEqual(result, {
     state: 'submitted',
     costUsd: '0.00525',
@@ -107,7 +106,7 @@ await test('area submission binds each result to its own coordinate, depth and t
   const full = fixture((req) =>
     req.method === 'GET' ? priceReply() : envelope([{ ...other, cost: 0.006 }], 0.006),
   )
-  assert.deepEqual(await submitArea(full.source, [second], '0.006', allow), {
+  assert.deepEqual(await organicArea.submit(full.source, [second], '0.006', allow), {
     state: 'submitted',
     costUsd: '0.006',
     tickets: [{ tag: second.tag, taskId: other.id, costUsd: '0.006' }],
@@ -125,19 +124,19 @@ await test('area orders refuse invalid, unpriced or unauthorized requests before
     [{ ...target, language: 'invalid' }],
   ]) {
     const cap = rows.length === 2 ? '0.0012' : '0.0006'
-    assert.equal((await submitArea(source, rows, cap, allow)).state, 'refused')
+    assert.equal((await organicArea.submit(source, rows, cap, allow)).state, 'refused')
   }
-  assert.equal((await submitArea(source, [target], '0.0005', allow)).state, 'refused')
-  assert.equal((await submitArea({ ...source }, [target], '0.0006', allow)).state, 'refused')
+  assert.equal((await organicArea.submit(source, [target], '0.0005', allow)).state, 'refused')
+  assert.equal((await organicArea.submit({ ...source }, [target], '0.0006', allow)).state, 'refused')
   assert.equal(calls.length, 0)
   const deny = () => Promise.resolve(false)
-  assert.equal((await submitArea(source, [target], '0.0006', deny, allow)).state, 'refused')
+  assert.equal((await organicArea.submit(source, [target], '0.0006', deny, allow)).state, 'refused')
   assert.deepEqual(
     calls.map((r) => r.method),
     ['GET'],
   )
   const poor = fixture(() => priceReply(0.00059))
-  assert.deepEqual(await submitArea(poor.source, [target], '0.0006', allow), {
+  assert.deepEqual(await organicArea.submit(poor.source, [target], '0.0006', allow), {
     state: 'refused',
     reason: 'balance',
   })
@@ -153,7 +152,7 @@ await test('ambiguous invoices never establish an unpaid or accepted area purcha
     envelope([{ ...task, data: { ...data, priority: 2 } }]),
   ]) {
     const { source } = fixture((req) => (req.method === 'GET' ? priceReply() : raw))
-    assert.deepEqual(await submitArea(source, [target], '0.0006', allow), { state: 'conflict' })
+    assert.deepEqual(await organicArea.submit(source, [target], '0.0006', allow), { state: 'conflict' })
   }
   for (const raw of [
     envelope([task], 0),
@@ -161,7 +160,7 @@ await test('ambiguous invoices never establish an unpaid or accepted area purcha
     envelope([task]).replace('"cost":0.0006', '"cost":0,"cost":0.0006'),
   ]) {
     const { source } = fixture((req) => (req.method === 'GET' ? priceReply() : raw))
-    const { state } = await submitArea(source, [target], '0.0006', allow)
+    const { state } = await organicArea.submit(source, [target], '0.0006', allow)
     assert.ok(state === 'unknown' || state === 'conflict')
   }
 })
@@ -194,14 +193,14 @@ await test('a lost area submission recovers only its matching receipt and never 
       0,
     )
   })
-  assert.deepEqual(await submitArea(source, [target], '0.0006', allow), { state: 'unknown' })
-  assert.deepEqual(await recoverArea(source, [target], sentAt, allow), {
+  assert.deepEqual(await organicArea.submit(source, [target], '0.0006', allow), { state: 'unknown' })
+  assert.deepEqual(await organicArea.recover(source, [target], sentAt, allow), {
     state: 'submitted',
     tickets: [ticket],
     costUsd: '0.0006',
   })
   metadata = { ...data, location_coordinate: '0,0,200' }
-  assert.deepEqual(await recoverArea(source, [target], sentAt, allow), { state: 'conflict' })
+  assert.deepEqual(await organicArea.recover(source, [target], sentAt, allow), { state: 'conflict' })
   assert.deepEqual(
     calls.map((r) => r.url),
     [
@@ -235,7 +234,7 @@ await test('only contiguous public organic URLs enter an area reading and pollin
     const { source, calls } = fixture(() =>
       envelope([{ ...get, result: [{ ...result, items_count: items.length, items }], ...overrides }]),
     )
-    const reading = await pollArea(source, target, ticket, allow)
+    const reading = await organicArea.poll(source, target, ticket, allow)
     assert.deepEqual(
       calls.map((r) => [r.method, r.url]),
       [['GET', base + organic + 'task_get/advanced/' + task.id]],
@@ -245,7 +244,7 @@ await test('only contiguous public organic URLs enter an area reading and pollin
   assert.deepEqual(await poll([first, one, two]), {
     state: 'complete',
     costUsd: '0.0006',
-    urls: ['https://example.org/a', 'https://shop.example.org/b'],
+    value: ['https://example.org/a', 'https://shop.example.org/b'],
   })
   const nine = Array.from({ length: 9 }, (_, i) => ({
     ...one,
@@ -255,7 +254,7 @@ await test('only contiguous public organic URLs enter an area reading and pollin
   const prefix = {
     state: 'complete',
     costUsd: '0.0006',
-    urls: Array.from({ length: 8 }, (_, i) => 'https://example.org/result/' + (i + 1)),
+    value: Array.from({ length: 8 }, (_, i) => 'https://example.org/result/' + (i + 1)),
   }
   assert.deepEqual(await poll(nine), prefix)
   // The result after the collision is never promoted into the ninth position.
@@ -270,7 +269,7 @@ await test('only contiguous public organic URLs enter an area reading and pollin
     [one, { ...two, domain: 'foreign.org' }],
     [first],
   ]) {
-    assert.deepEqual(await poll(items), { state: 'complete', costUsd: '0.0006', urls: null })
+    assert.deepEqual(await poll(items), { state: 'complete', costUsd: '0.0006', value: null })
   }
   for (const change of [
     { id: randomUUID() },
@@ -282,7 +281,7 @@ await test('only contiguous public organic URLs enter an area reading and pollin
     assert.deepEqual(await poll([one], change), { state: 'pending' })
   }
   const { source, calls } = fixture(() => envelope([task]))
-  assert.deepEqual(await pollArea(source, target, { ...ticket, tag: 'b'.repeat(64) }, allow), {
+  assert.deepEqual(await organicArea.poll(source, target, { ...ticket, tag: 'b'.repeat(64) }, allow), {
     state: 'pending',
   })
   assert.equal(calls.length, 0)
@@ -305,9 +304,9 @@ await test('area page ceilings bind the request and reject excess or mismatched 
       const { source, calls } = fixture((req) =>
         req.method === 'GET' ? priceReply() : envelope([receipt], cost),
       )
-      assert.equal((await submitArea(source, [row], '0.0006', allow)).state, 'refused')
+      assert.equal((await organicArea.submit(source, [row], '0.0006', allow)).state, 'refused')
       assert.equal(calls.length, 0)
-      assert.equal((await submitArea(source, [row], price, allow)).state, state)
+      assert.equal((await organicArea.submit(source, [row], price, allow)).state, state)
       assert.deepEqual(JSON.parse(calls[1]?.body ?? ''), [sent])
     }
   }
@@ -329,7 +328,7 @@ await test('what was sent is collected at the price of its approval', async () =
     const { source } = fixture(() => envelope([{ ...get, result_count: 1, result: [result] }], cost))
     // The receipt names what was paid when the point was sent.
     const paid = { ...ticket, costUsd: String(cost) }
-    return (await pollArea(source, target, paid, allow, undefined, undefined, unitUsd)).state
+    return (await organicArea.poll(source, target, paid, allow, undefined, undefined, unitUsd)).state
   }
   assert.equal(await read(0.0006), 'complete')
   // Today's price is 0.0006. A cheaper approval refuses it, a dearer one takes more.
@@ -363,11 +362,100 @@ await test('an account whose price expired or whose search data is off collects 
     },
   )
   assert.ok(source)
-  assert.deepEqual(await submitArea(source, [target], '0.0006', allow), {
+  assert.deepEqual(await organicArea.submit(source, [target], '0.0006', allow), {
     state: 'refused',
     reason: 'tariff',
   })
   assert.equal(calls.length, 0)
-  const reading = await pollArea(source, target, ticket, allow, undefined, undefined, '0.0006')
+  const reading = await organicArea.poll(source, target, ticket, allow, undefined, undefined, '0.0006')
   assert.equal(reading.state, 'complete')
+})
+
+const mapsTarget = {
+  tag: 'c'.repeat(64),
+  phrase: 'garden',
+  language: 'de',
+  device: 'mobile',
+  depth: 20,
+  at: { lat: 52.51, lon: 13.4, zoom: 13 },
+} as const
+const mapsData = {
+  api: 'serp',
+  function: 'task_post',
+  se: 'google',
+  se_type: 'maps',
+  keyword: 'garden',
+  location_coordinate: '52.51,13.4,13z',
+  language_code: 'de',
+  device: 'mobile',
+  depth: 20,
+  search_places: false,
+  tag: mapsTarget.tag,
+  priority: 1,
+}
+const mapsTask = { ...task, status_message: 'Task Created.', data: mapsData }
+
+await test('a Maps point is bought at its one price and a refused field costs nothing', async () => {
+  const { source, calls } = fixture((req) =>
+    req.method === 'GET' ? priceReply() : envelope([mapsTask]),
+  )
+  const sent = await mapsArea.submit(source, [mapsTarget], '0.0006', allow)
+  assert.deepEqual(sent, {
+    state: 'submitted',
+    costUsd: '0.0006',
+    tickets: [{ ...ticket, tag: mapsTarget.tag }],
+  })
+  assert.equal(calls[1]?.url, base + 'serp/google/maps/task_post')
+  assert.equal((await mapsArea.submit(source, [mapsTarget], '0.0012', allow)).state, 'refused')
+  const refusal = {
+    ...mapsTask,
+    status_code: 40501,
+    status_message: "Invalid Field: 'keyword'.",
+    cost: 0,
+  }
+  const free = fixture((req) => (req.method === 'GET' ? priceReply() : envelope([refusal], 0)))
+  const kept = await mapsArea.submit(free.source, [mapsTarget], '0.0006', allow)
+  assert.equal(kept.state, 'submitted')
+  const [saved] = kept.state === 'submitted' ? kept.tickets : []
+  assert.equal(saved?.refused, true)
+  // Nothing is asked again for a point that was refused without a charge.
+  const asked = free.calls.length
+  assert.deepEqual(await mapsArea.poll(free.source, mapsTarget, saved, allow), {
+    state: 'complete',
+    value: null,
+    costUsd: null,
+  })
+  assert.equal(free.calls.length, asked)
+})
+
+await test('an empty Maps result is an answer, a broken one is a failed point', async () => {
+  const read = async (row: object) => {
+    const { source } = fixture(() =>
+      envelope([{ ...mapsTask, data: { ...mapsData, function: 'task_get' }, ...row }]),
+    )
+    return mapsArea.poll(source, mapsTarget, { ...ticket, tag: mapsTarget.tag }, allow)
+  }
+  assert.deepEqual(await read({ status_code: 40102, status_message: 'No Search Results.' }), {
+    state: 'complete',
+    value: [],
+    costUsd: '0.0006',
+  })
+  const result = {
+    type: 'maps',
+    keyword: 'garden',
+    language_code: 'de',
+    datetime: '2026-12-24 01:09:49 +00:00',
+    items_count: 1,
+  }
+  const listed = (rank: number) => ({
+    status_code: 20000,
+    status_message: 'Ok.',
+    result_count: 1,
+    result: [{ ...result, items: [{ type: 'maps_search', rank_group: rank, cid: '7' }] }],
+  })
+  const found = await read(listed(1))
+  assert.equal(found.state === 'complete' && found.value?.[0]?.cid, '7')
+  const gap = await read(listed(2))
+  assert.equal(gap.state === 'complete' && gap.value, null)
+  assert.equal((await read({ status_code: 40602, status_message: 'Task In Queue.' })).state, 'pending')
 })

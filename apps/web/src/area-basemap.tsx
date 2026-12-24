@@ -9,7 +9,7 @@ import { usdCeiling } from './order-money.tsx'
 import './area-basemap.css'
 export { positionOnMap } from './area-projection.ts'
 
-type MapProps = { body: AreaMeasurement; width: number; height: number }
+type MapProps = { body: Pick<AreaMeasurement, 'center' | 'radiusM'>; width: number; height: number }
 const copy = {
   de: {
     offline: 'Straßenkarte deaktiviert',

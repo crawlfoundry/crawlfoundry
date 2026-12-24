@@ -32,6 +32,7 @@
     "./dataforseo": "./src/dataforseo.ts",
     "./market-supplier-secret": "./src/market-supplier-secret.ts",
     "./market-places": "./src/market-places.ts",
+    "./local-businesses": "./src/local-businesses.ts",
     "./market-supplier": "./src/providers/market-supplier.ts",
     "./local-volume": "./src/local-volume.ts",
     "./market-library": "./src/market-publications.ts",

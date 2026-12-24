@@ -326,6 +326,18 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     },
     'GET site/keywords/places': { query: '?market=DE&for=results&q=Muster' },
     'POST site/keywords/places': { body: { market: 'DE' } },
+    'GET site/keywords/businesses': {},
+    'POST site/keywords/businesses': {
+      body: {
+        action: 'save',
+        cid: '1234567890',
+        placeId: null,
+        name: 'Musterladen',
+        address: null,
+        position: null,
+      },
+    },
+    'GET site/keywords/businesses/runs/:schedule': { at: { schedule: x.mapsScheduleId } },
     'POST site/keywords/local-volume/quotes': {
       body: {
         ...{ market: 'DE', language: 'de', place: 1004234, refresh: false },

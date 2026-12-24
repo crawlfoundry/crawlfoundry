@@ -37,6 +37,7 @@ import { accessRequestRoutes } from './routes/access-requests.ts'
 import { sharedReportRoutes } from './routes/shared-reports.ts'
 import { keywordRoutes } from './routes/keywords.ts'
 import { placeRoutes } from './routes/places.ts'
+import { businessRoutes } from './routes/businesses.ts'
 import { localVolumeRoutes } from './routes/local-volume.ts'
 import { keywordDiscoveryRoutes } from './routes/keyword-discovery.ts'
 import { rankingRoutes } from './routes/rankings.ts'
@@ -437,6 +438,7 @@ export async function createApp(options: ServerOptions) {
     '/',
     placeRoutes(services, () => !!hub.checkAccount()),
   )
+  app.route('/', businessRoutes(services))
   app.route('/', localVolumeRoutes(services, hub.supplier))
   app.route(
     '/',

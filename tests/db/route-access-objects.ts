@@ -547,6 +547,36 @@ export async function routeObjects(
       rhythm,
     })
 
+    // A finished search on Google Maps. Its schedule is saved as usual, only the run is stored
+    // directly, because every service that sells one is closed here.
+    const maps = await post('site/documents/change-area-schedule', {
+      action: 'save',
+      config: {
+        surface: 'maps',
+        grid: 'point',
+        place: { code: 1004234, name: 'Teststadt' },
+        market: 'DE',
+        language: 'de',
+        engine: 'google',
+        keywords: ['hochbeet'],
+        devices: ['mobile'],
+        depth: 20,
+      },
+      cadence: 'weekly',
+      maximumRuns: 1,
+      firstAt: null,
+      capPerRunCents: null,
+      capTotalCents: null,
+    })
+    const mapsScheduleId = text(part(maps.item).id)
+    await row(
+      `INSERT INTO jobs.area_run(schedule_id,workspace_id,organization_id,customer_id,epoch,approval_hash,
+         slot_at,accepted_at,maximum_cents,cost_cents,state,next_check,surface,found)
+       SELECT id,workspace_id,organization_id,customer_id,epoch,$2,$3::bigint,$3::bigint,1,1,'ready',$3::bigint,'maps',
+         '{"checked":0,"rank":null,"places":[]}' FROM jobs.area_schedule WHERE id=$1 RETURNING id`,
+      [mapsScheduleId, 'a'.repeat(64), at],
+    )
+
     const binding = async (id: string) =>
       (
         await row<{ key: string }>(
@@ -787,6 +817,7 @@ export async function routeObjects(
       tagId: text(part(tag.tag).id),
       scheduleId: text(schedule.id),
       auditScheduleId: text(auditSchedule.id),
+      mapsScheduleId,
       // Bought by the edit level itself.
       editorOrderId: text(editorOrder.id),
       editorDiscoveryOrderId,

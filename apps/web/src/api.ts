@@ -79,6 +79,9 @@ import {
   AreaQuote,
   AreaSchedulePage,
   AreaScheduleResult,
+  AreaRunReport,
+  LocalBusinessPage,
+  type LocalBusinessCommand,
   KnowledgePage,
   type KnowledgeSelection,
   Index,
@@ -210,6 +213,7 @@ import {
 } from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
 import type { PlaceApi } from '@crawlfoundry/server/places'
+import type { BusinessApi } from '@crawlfoundry/server/businesses'
 import type { LocalVolumeApi } from '@crawlfoundry/server/local-volume'
 import {
   LocalVolumeOrder,
@@ -379,6 +383,8 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
   const https = sources['public-https']
   const records = hc<DocumentApi>('/', { headers }).api.v1.workspaces[':workspaceId'].documents
   const terms = hc<KeywordApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords
+  const businesses = hc<BusinessApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords
+    .businesses
   const volumes = hc<LocalVolumeApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords[
     'local-volume'
   ]
@@ -446,6 +452,15 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       read(volumes.orders.$get({ param }, { init: { signal } }), LocalVolumeOrders),
     places: (query: PlaceQuery, signal: AbortSignal) =>
       read(towns.$get({ param, query }, { init: { signal } }), PlacePage),
+    businesses: (signal: AbortSignal) =>
+      read(businesses.$get({ param }, { init: { signal } }), LocalBusinessPage),
+    changeBusiness: (command: LocalBusinessCommand) =>
+      read(businesses.$post({ param, json: command }), LocalBusinessPage),
+    areaRun: (schedule: string, signal: AbortSignal) =>
+      read(
+        businesses.runs[':schedule'].$get({ param: { ...param, schedule } }, { init: { signal } }),
+        AreaRunReport,
+      ),
     requestPlaces: (market: PlaceQuery['market']) =>
       read(towns.$post({ param, json: { market } }), PlacePage),
     googleAccounts: (provider: GoogleProvider, signal: AbortSignal) =>

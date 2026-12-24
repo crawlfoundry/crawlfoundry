@@ -81,46 +81,66 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     expires_at: now + 300000,
   })
 
-  const schedule = randomUUID()
-  await insert(cash, 'jobs.area_schedule', {
-    ...place,
-    id: schedule,
-    epoch,
-    actor,
-    access_stamp: 'access',
-    modules_stamp: 'modules',
-    config: {
-      location: 'Berlin Mitte',
-      market: 'DE',
-      language: 'de',
-      engine: 'google',
-      center: { lat: 52.51, lon: 13.4 },
-      radiusM: 2000,
-      grid: 'ring9',
-      keywords: ['garden'],
-      devices: ['mobile'],
-      depth: 10,
-    },
-    points_count: 9,
-    units_per_run: 9,
-    cadence: 'daily',
-    maximum_runs: 1,
-    created_at: now,
-    updated_at: now,
-    approved_rates: rates,
+  const areaRun = async (surface: 'organic' | 'maps', config: object, points = 9) => {
+    const [schedule, id] = [randomUUID(), randomUUID()]
+    await insert(cash, 'jobs.area_schedule', {
+      ...place,
+      id: schedule,
+      epoch,
+      actor,
+      access_stamp: 'access',
+      modules_stamp: 'modules',
+      config: {
+        market: 'DE',
+        language: 'de',
+        engine: 'google',
+        keywords: ['garden'],
+        devices: ['mobile'],
+        ...config,
+      },
+      points_count: points,
+      units_per_run: points,
+      cadence: 'daily',
+      maximum_runs: 1,
+      created_at: now,
+      updated_at: now,
+      approved_rates: rates,
+    })
+    await insert(cash, 'jobs.area_run', {
+      ...place,
+      id,
+      schedule_id: schedule,
+      epoch,
+      approval_hash: digest,
+      slot_at: now,
+      accepted_at: now,
+      maximum_cents: 10,
+      next_check: now,
+      surface,
+    })
+    return id
+  }
+  const grid = {
+    location: 'Berlin Mitte',
+    center: { lat: 52.51, lon: 13.4 },
+    radiusM: 2000,
+    grid: 'ring9',
+    depth: 10,
+  }
+  const area = await areaRun('organic', grid)
+  // The same grid on Google Maps and the search for a business. Both share the source of the
+  // organic grid, only the product tells them apart.
+  const maps = { surface: 'maps', depth: 20 }
+  const mapsGrid = await areaRun('maps', {
+    ...grid,
+    ...maps,
+    business: { id: randomUUID(), cid: '1001', placeId: null, name: 'Test' },
   })
-  const area = randomUUID()
-  await insert(cash, 'jobs.area_run', {
-    ...place,
-    id: area,
-    schedule_id: schedule,
-    epoch,
-    approval_hash: digest,
-    slot_at: now,
-    accepted_at: now,
-    maximum_cents: 10,
-    next_check: now,
-  })
+  const mapsSearch = await areaRun(
+    'maps',
+    { ...maps, grid: 'point', place: { code: 1004234, name: 'Teststadt' } },
+    1,
+  )
 
   const prompt = randomUUID()
   await insert(cash, 'data.document', {
@@ -264,6 +284,8 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ['keyword', await keyword('tracking'), 'organic'],
     ['discovery', discovery, 'keywordDiscovery'],
     ['area', area, 'area'],
+    ['area', mapsGrid, 'areaMaps'],
+    ['area', mapsSearch, 'areaMaps'],
     ['visibility', await answer('anthropic'), 'visibility'],
     ['visibility', await exploration('perplexity'), 'visibility'],
     ['visibility', batch, 'visibility'],
