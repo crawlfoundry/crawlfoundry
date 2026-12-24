@@ -28,6 +28,7 @@ export const services = {
   discovery: 'fundsDiscovery',
   area: 'fundsArea',
   brief: 'odBrief',
+  local_volume: 'odVolume',
   metrics: 'koMetrics',
   serp: 'kwSerp',
   tracking: 'koTracking',

@@ -84,7 +84,7 @@ export const ledgerEvents = billing
       ),
       check(
         'ledger_event_source',
-        sql`(${t.source} is null)=(${t.sourceId} is null) and ${t.source} in ('brief','audit','keyword','connect','market','visibility','agent','discovery','area') and (${t.kind} in ('reserve','capture','return'))=(${t.source} is not null)`,
+        sql`(${t.source} is null)=(${t.sourceId} is null) and ${t.source} in ('brief','audit','keyword','connect','market','visibility','agent','discovery','area','local_volume') and (${t.kind} in ('reserve','capture','return'))=(${t.source} is not null)`,
       ),
       check(
         'ledger_event_grant',

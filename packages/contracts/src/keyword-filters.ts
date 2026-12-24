@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceId, OrganizationId } from './access.ts'
+import { PlaceCode } from './market-places.ts'
 import { Preferences } from './settings.ts'
 
 export const KeywordId = z.uuid().toLowerCase().brand<'Keyword'>()
@@ -140,7 +141,17 @@ export const Criterion = z.enum([
   'created',
   // Change of the newest month against the month before, in percent.
   'momentum',
+  // Of the chosen town.
+  'localVolume',
+  'localCpc',
 ])
+// Search volume of one town or region. A national value never stands in for a
+// missing local one, so every state is named.
+// value: a figure, also 0. none: Google names no figure. omitted: Google answers
+// it with a similar spelling only. open: not bought yet. refused: the supplier does not
+// accept the keyword (localVolumePhrase), so it can never be bought.
+export const LocalVolumeState = z.enum(['value', 'none', 'omitted', 'open', 'refused'])
+export type LocalVolumeState = z.infer<typeof LocalVolumeState>
 export const time = z.int().min(946684800000).max(8640000000000000)
 export const rankDepth = z.int().min(1).max(100)
 export const count = z.int().min(0).max(10000000000)
@@ -268,6 +279,8 @@ export const rangeFields = [
   'potential',
   'momentum',
   'competition',
+  // Search volume of the chosen town. Only together with a place.
+  'local',
 ] as const
 export type RangeField = (typeof rangeFields)[number]
 const demandSteps = [
@@ -284,6 +297,7 @@ export const rangeSteps: Record<RangeField, readonly number[]> = {
   potential: demandSteps,
   momentum: [-100, -50, -40, -30, -20, -15, -10, -5, 0, 1, 6, 11, 16, 21, 31, 41, 51, 100],
   competition: percentSteps,
+  local: demandSteps,
 }
 // Estimated clicks per month on position 1: this share of the volume, in percent.
 export const topClickRate = 27.6
@@ -295,8 +309,9 @@ export const FilterFields = z.strictObject({
   since: time.optional(),
   daily: z.literal(true).optional(),
   rankDepth: rankDepth.optional(),
+  // missing: without national figures. buyable: of these, the ones an order may contain.
   focus: z
-    .enum(['tracked', 'untracked', 'missing', 'easy', 'top3', 'top10', 'up', 'down', 'new'])
+    .enum(['tracked', 'untracked', 'missing', 'buyable', 'easy', 'top3', 'top10', 'up', 'down', 'new'])
     .optional(),
   url: z
     .string()
@@ -338,6 +353,11 @@ export const FilterFields = z.strictObject({
   volumeMax: count.optional(),
   difficultyMin: percent.optional(),
   difficultyMax: percent.optional(),
+  // Adds the search volume of one town. It belongs to one country and language.
+  place: PlaceCode.optional(),
+  localMin: count.optional(),
+  localMax: count.optional(),
+  localState: LocalVolumeState.optional(),
   positionMin: rankDepth.optional(),
   positionMax: rankDepth.optional(),
   // Minor units (cents) of the currency of the price.
@@ -366,10 +386,22 @@ const validFilter = (
     listId?: ListId | undefined
     topic?: string | undefined
     topicState?: 'assigned' | 'unassigned' | undefined
+    market?: string | undefined
+    language?: string | undefined
+    place?: number | undefined
+    localState?: LocalVolumeState | undefined
+    order?: z.infer<typeof Criterion> | undefined
   },
 ) =>
   (!v.daily || v.tracked) &&
   rangeFields.every((f) => (v[`${f}Min`] ?? -Infinity) <= (v[`${f}Max`] ?? Infinity)) &&
+  (v.place === undefined
+    ? v.localMin === undefined &&
+      v.localMax === undefined &&
+      !v.localState &&
+      v.order !== 'localVolume' &&
+      v.order !== 'localCpc'
+    : !!v.market && !!v.language) &&
   (!v.rankDepth || v.daily) &&
   !(v.list && v.listId) &&
   !(v.topic && v.topicState === 'unassigned')
@@ -383,7 +415,9 @@ export const BulkFilter = FilterFields.omit({
 }).refine(validFilter)
 export type BulkFilter = z.infer<typeof BulkFilter>
 // How the keywords of a filter spread over one figure: one count per step.
-export const KeywordSpreadQuery = z.strictObject({ filter: BulkFilter, field: z.enum(rangeFields) })
+export const KeywordSpreadQuery = z
+  .strictObject({ filter: BulkFilter, field: z.enum(rangeFields) })
+  .refine((q) => q.field !== 'local' || q.filter.place !== undefined)
 export type KeywordSpreadQuery = z.infer<typeof KeywordSpreadQuery>
 export const KeywordSpread = z.strictObject({
   workspaceId: WorkspaceId,

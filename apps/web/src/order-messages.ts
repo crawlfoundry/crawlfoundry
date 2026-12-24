@@ -15,6 +15,32 @@ export const orderMessages = {
     'Der Anbieter hat keinen Betrag bestätigt. Bis dahin zählt der Höchstpreis.',
     'The provider confirmed no amount. Until then the highest price counts.',
   ],
+  odVolume: ['Suchvolumen je Ort', 'Search volume by place'],
+  odVolumePlace: ['Ort', 'Place'],
+  odVolumeOpen: [
+    'Die Anfrage ging raus, eine Antwort kam nicht an. Der Beleg wird gesucht. Bis dahin zählt der Höchstpreis.',
+    'The request was sent, but no answer arrived. The receipt is being looked for. Until then the highest price counts.',
+  ],
+  odVolumeSearch: [
+    'Die Anfrage ging raus, eine Antwort kam nicht an. Dir wurde nichts berechnet, es ist nichts mehr reserviert. Der Beleg wird noch gesucht.',
+    'The request was sent, but no answer arrived. You were charged nothing and nothing is reserved any more. The receipt is still being looked for.',
+  ],
+  odVolumeUnknown: [
+    'Die Anfrage ging raus, eine Antwort kam nicht an. Ein Beleg wurde nicht gefunden, die Suche ist beendet. Ob der Anbieter etwas berechnet hat, ist nicht bekannt.',
+    'The request was sent, but no answer arrived. No receipt was found and the search has ended. Whether the provider charged anything is not known.',
+  ],
+  odVolumeLostFree: [
+    'Die Antwort kam nicht an. Dir wurde nichts berechnet, es sind keine Werte da.',
+    'The answer never arrived. You were charged nothing and there are no values.',
+  ],
+  odVolumeLost: [
+    'Der Anbieter hat den Abruf berechnet, die Antwort kam aber nicht an. Es sind keine Werte da.',
+    'The provider billed the request, but the answer never arrived. There are no values.',
+  ],
+  odVolumeKept: [
+    'Die Antwort ist gespeichert, aber noch nicht lesbar. Nach einem Update wird sie kostenlos erneut gelesen.',
+    'The answer is stored but cannot be read yet. After an update it is read again for free.',
+  ],
   odBundleDomain: ['Domain-Übersicht', 'Domain overview'],
   odBundleLinks: ['Backlinks', 'Backlinks'],
   odBundleCompetitors: ['Wettbewerbsanalyse', 'Competitor analysis'],

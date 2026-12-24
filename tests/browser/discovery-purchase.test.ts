@@ -24,13 +24,14 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         import {ActionBar} from './keyword-discovery-actions.tsx'
         const page={data:{identity:{session:'test'}},site:{workspaceId:'${randomUUID()}',accessRevision:'one',canStart:true},generation:1,locale:'de',path:'/keywords',search:{},t:translator('de'),feed:{getSnapshot:()=>({generation:1})}}
         const run={id:'${randomUUID()}',number:7,state:'ready',candidates:1,measured:0,market:'DE',language:'de',seeds:['Rosen']}
+        const town={place:undefined,shown:undefined,choice:null,button:null,note:null,notice:null,dialog:null,buy:undefined}
         const root=createRoot(document.body)
         const key=['account','test',1]
         function Controls({request,index,filtered}) {
           const discovery=useDiscovery(), purchases=usePurchases(discovery,run)
           const price=usePrice(discovery,run,filtered||request.kind==='competitor'?undefined:request)
           return <main data-busy={purchases.busy} data-index={index}>
-            {filtered?<ActionBar discovery={discovery} run={run} purchases={purchases} known={new Map()}
+            {filtered?<ActionBar discovery={discovery} run={run} purchases={purchases} known={new Map()} town={town}
               query={{exact:'Rosen',page:3}} selection={{all:true,keys:[]}} total={1} />:
               <button onClick={()=>purchases.start(request,price.data)}>Buy {price.data?.maximumCents}</button>}
             {purchases.elements}

@@ -9,6 +9,9 @@ export const marketOrders = `
 export const checkOrders = `
   SELECT id FROM jobs.check_order WHERE state='accepted'
   UNION SELECT order_id FROM billing.check_hold WHERE NOT settled`
+export const localVolumeOrders = `
+  SELECT id FROM jobs.local_volume_order WHERE settled_at IS NULL AND state<>'quoted'
+  UNION SELECT order_id FROM billing.local_volume_hold WHERE NOT settled`
 export const discoveryOrders = `
   SELECT id FROM data.discovery_task WHERE kind<>'collect' AND state IN ('queued','running')`
 export const discoveryHolds = `
@@ -25,10 +28,12 @@ export const blockingOperations = `
   SELECT FROM jobs.operation WHERE status IN ('queued','running','acceptance_unknown')
     AND (price<>0 OR coalesce(input->>'mode','') NOT IN ('sample','http','export'))`
 
-// A backup can predate checks of any domain. The inner query is parsed only when its
+// A backup can predate a table. The inner query is parsed only when its
 // table exists, and it runs under the same read-only transaction.
-const openChecks = `CASE WHEN to_regclass('jobs.check_order') IS NULL THEN false
-    ELSE query_to_xml('${`SELECT 1 AS open FROM (${checkOrders}) x LIMIT 1`.replaceAll("'", "''")}',false,true,'')::text<>'' END`
+const open = (table: string, orders: string) => `CASE WHEN to_regclass('${table}') IS NULL THEN false
+    ELSE query_to_xml('${`SELECT 1 AS open FROM (${orders}) x LIMIT 1`.replaceAll("'", "''")}',false,true,'')::text<>'' END`
+const openChecks = open('jobs.check_order', checkOrders)
+const openVolume = open('jobs.local_volume_order', localVolumeOrders)
 
 // Only reference tables present since the compact prefix, a newer one as above.
 // Direct agents and checks can reserve a budget or a supplier call without
@@ -38,6 +43,7 @@ export const recoveryCheckSql = `SELECT CASE
   WHEN EXISTS(${marketOrders}) THEN 'market'
   WHEN EXISTS(${discoveryOrders}${discoveryHolds}) THEN 'discovery'
   WHEN ${openChecks} THEN 'check'
+  WHEN ${openVolume} THEN 'volume'
   WHEN EXISTS(SELECT ${connectSales}) THEN 'connect'
   WHEN EXISTS(SELECT FROM billing.agent_hold WHERE NOT settled)
     OR EXISTS(SELECT FROM jobs.agent_run WHERE runner='platform' AND maximum_cents>0 AND settled_at IS NULL)

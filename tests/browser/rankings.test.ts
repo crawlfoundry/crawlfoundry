@@ -466,7 +466,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await fitted('.rk-serp-table', 'serp', false)
   for (const column of [
     'Keyword',
-    'Suchvolumen',
+    'Suchvolumen, national',
     'Position',
     'Wir erscheinen in',
     'Merkmale',
@@ -506,7 +506,7 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   assert.equal(await main.locator('.rk-cards').count(), 0)
   assert.deepEqual(await serpTable.getByRole('columnheader').allInnerTexts(), [
     'Keyword',
-    'Suchvolumen',
+    'Suchvolumen, national',
     'Position',
     'Letzte Messung',
   ])
@@ -591,6 +591,32 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await page.keyboard.press('Enter')
   await dialog.waitFor()
   await page.keyboard.press('Escape')
+
+  await dialog.waitFor({ state: 'detached' })
+  // The row carries its own or the researched click price, also for a keyword with a place.
+  // Only the detail knows a price from the domain profile. See ranking-rows.ts and detail().
+  // By volume the rows follow their number, so the first page holds both kinds. Sorted by
+  // position every row of a page could share the same remainder.
+  const reopened = page.url()
+  await page.goto(base + '?view=keywords&by=volume&dir=desc')
+  const phrases = table.locator('button.rk-phrase')
+  await phrases.first().getByText('rosen schneiden 0', { exact: true }).waitFor()
+  const numbers = (await phrases.allInnerTexts()).map((text) => Number(/(\d+)\s*$/.exec(text)?.[1]))
+  for (const [index, price] of [
+    [numbers.findIndex((i) => i % 4 === 0), () => 85],
+    [numbers.findIndex((i) => i % 9 === 0 && i % 4 !== 0), (i: number) => 40 + i],
+  ] as const) {
+    assert.ok(index >= 0)
+    await phrases.nth(index).click()
+    const text = (price(numbers[index]!) / 100).toLocaleString('de', { minimumFractionDigits: 2 })
+    await dialog
+      .locator('.rk-facts > div', { hasText: 'CPC, national' })
+      .getByText(text, { exact: false })
+      .waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+  }
+  await page.goto(reopened)
 
   // Layout at three widths, light and dark. Narrow heads fold the period into a select.
   // Six areas: the period keeps its segments only in very wide windows and

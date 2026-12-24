@@ -2,6 +2,8 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import { KeywordLocal } from '@crawlfoundry/contracts/keywords'
+import { candidateState, localRow } from './keyword-local.ts'
 
 export * from './discovery-sources.ts'
 export * from './discovery-tasks.ts'
@@ -166,6 +168,17 @@ const metricColumns = sql`m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_
 const metricJoin = (run: RunRow) => sql`LEFT JOIN LATERAL (SELECT ${metricColumns}
   FROM data.discovery_metric m WHERE m.workspace_id=c.workspace_id AND m.market=${run.market}
   AND m.language=${run.language} AND m.key=c.key LIMIT 1) m ON true`
+// The town of a query. The stored key is the form of a saved keyword, not the folded one.
+const localJoin = (run: RunRow, { place }: CandidateFilter) =>
+  place === undefined
+    ? sql``
+    : sql` LEFT JOIN LATERAL (SELECT v.* FROM data.local_volume v WHERE v.workspace_id=c.workspace_id
+  AND v.market=${run.market} AND v.language=${run.language} AND v.place=${place}::integer
+  AND v.key=data.volume_key(c.phrase) LIMIT 1) lv ON true`
+const localColumns = ({ place }: CandidateFilter) =>
+  place === undefined
+    ? sql``
+    : sql`,lv.volume AS lv_volume,lv.cpc_minor AS lv_cpc,${candidateState} AS lv_state,lv.measured_at AS lv_at`
 // The opportunity score of keyword-discovery-text.ts in SQL, with the same
 // floating point steps and Math.round (half up).
 const opportunitySql = sql`CASE WHEN m.volume IS NULL THEN NULL ELSE floor(
@@ -196,6 +209,7 @@ const CandidateRow = z.object({
   trend: z.array(z.object({ month: z.string(), volume: z.number() })).nullable(),
   measured_at: z.coerce.number().nullable(),
   opportunity: z.coerce.number().int().nullable(),
+  local: KeywordLocal.optional(),
 })
 export type CandidateRow = z.infer<typeof CandidateRow>
 const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.provenance,c.created_at,c.saved,
@@ -204,7 +218,7 @@ const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.prove
 type Range = { min?: number | undefined; max?: number | undefined } | undefined
 export type CandidateFilter = {
   tab: 'all' | 'questions' | 'fanout' | 'new' | 'easy' | 'volume'
-  sort: 'volume' | 'difficulty' | 'cpc' | 'phrase' | 'words' | 'opportunity' | 'position' | 'created'
+  sort: keyof typeof sorts
   desc: boolean
   volume?: Range
   difficulty?: Range
@@ -226,6 +240,8 @@ export type CandidateFilter = {
   // Folded text the key begins with, or equals.
   starts?: string | undefined
   exact?: string | undefined
+  place?: number | undefined
+  onlyOpen?: boolean | undefined
 }
 function within(column: SQL, range: Range) {
   if (!range) return sql`true`
@@ -252,6 +268,7 @@ function filters(q: CandidateFilter) {
   if (q.topics?.length) parts.push(sql`c.topic=ANY(${sql.param(q.topics)}::text[])`)
   if (q.starts) parts.push(sql`starts_with(c.key,${q.starts})`)
   if (q.exact) parts.push(sql`c.key=${q.exact}`)
+  if (q.place !== undefined && q.onlyOpen) parts.push(sql`lv.key IS NULL`)
   return sql.join(parts, sql` AND `)
 }
 const tabs = {
@@ -271,6 +288,8 @@ const sorts = {
   opportunity: sql`f.opportunity`,
   position: sql`f.position`,
   created: sql`f.created_at`,
+  local: sql`f.lv_volume`,
+  localCpc: sql`f.lv_cpc`,
 }
 // Rows without a value always come last. Ties fall back to the key.
 function order(q: CandidateFilter) {
@@ -278,7 +297,8 @@ function order(q: CandidateFilter) {
   return sql`(${column}) IS NULL,${column} ${q.desc ? sql`DESC` : sql`ASC`},f.key COLLATE "C"`
 }
 function filtered(site: string, run: RunRow, q: CandidateFilter) {
-  return sql`SELECT ${candidateColumns} FROM data.discovery_candidate c ${metricJoin(run)}
+  return sql`SELECT ${candidateColumns}${localColumns(q)}${localRow(q, candidateState)}
+    FROM data.discovery_candidate c ${metricJoin(run)}${localJoin(run, q)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}`
 }
 
@@ -298,6 +318,7 @@ const Facets = z.object({
   orders: z.array(z.object({ id: z.string(), count: z.coerce.number().int() })),
   terms: z.array(z.object({ term: z.string(), count: z.coerce.number().int() })),
   questions: z.array(z.object({ word: z.string(), count: z.coerce.number().int() })),
+  local: z.object({ open: z.int(), since: z.int().nullable() }).nullable(),
 })
 // One page of a run with its tab, source, intent, term and question counts. Filters,
 // sorting and paging run in SQL over at most 5,000 rows of the run.
@@ -313,15 +334,21 @@ export async function candidatePage(
   const result = await tx.execute(sql`WITH f AS MATERIALIZED (SELECT c.key,c.phrase,c.words,c.question,
       c.sources,c.saved,c.terms,c.created_at,c.position,m.volume,m.difficulty,m.cpc_minor,m.intent,
       ${opportunitySql} AS opportunity,
-      ARRAY(SELECT DISTINCT e->>'order' FROM jsonb_array_elements(c.provenance) e WHERE e ? 'order') AS orders
-      FROM data.discovery_candidate c ${metricJoin(run)}
+      ARRAY(SELECT DISTINCT e->>'order' FROM jsonb_array_elements(c.provenance) e WHERE e ? 'order') AS orders${localColumns(q)}
+      FROM data.discovery_candidate c ${metricJoin(run)}${localJoin(run, q)}
       WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}),
     p AS (SELECT f.key,row_number() OVER (ORDER BY ${order(q)}) AS ord FROM f WHERE ${tabs[q.tab]}
       ORDER BY ord LIMIT ${q.pageSize} OFFSET ${offset})
     SELECT (SELECT count(*) FROM f WHERE ${tabs[q.tab]}) AS total,
       (SELECT coalesce(jsonb_agg(to_jsonb(r)-'ord' ORDER BY r.ord),'[]'::jsonb) FROM
-        (SELECT ${candidateColumns},p.ord FROM p CROSS JOIN LATERAL (SELECT * FROM data.discovery_candidate c
-          WHERE c.run_id=${run.id} AND c.key=p.key AND c.workspace_id=${site} LIMIT 1) c ${metricJoin(run)}) r) AS rows,
+        (SELECT ${candidateColumns}${localRow(q, candidateState)},p.ord FROM p CROSS JOIN LATERAL (SELECT * FROM data.discovery_candidate c
+          WHERE c.run_id=${run.id} AND c.key=p.key AND c.workspace_id=${site} LIMIT 1) c ${metricJoin(run)}${localJoin(run, q)}) r) AS rows,
+      ${
+        q.place === undefined
+          ? sql`NULL::jsonb`
+          : sql`(SELECT jsonb_build_object('open',count(*) FILTER (WHERE f.lv_state='open'),'since',min(f.lv_at))
+        FROM f WHERE ${tabs[q.tab]})`
+      } AS local,
       (SELECT jsonb_build_object('all',count(*),'questions',count(*) FILTER (WHERE ${tabs.questions}),
         'fanout',count(*) FILTER (WHERE ${tabs.fanout}),'new',count(*) FILTER (WHERE ${tabs.new}),
         'easy',count(*) FILTER (WHERE ${tabs.easy}),'volume',count(*) FILTER (WHERE ${tabs.volume})) FROM f) AS tabs,

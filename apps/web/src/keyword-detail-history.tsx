@@ -2,7 +2,7 @@ import { useState } from 'react'
 import { Badge, Button, Dialog, Icon, Pager, Segments, Table } from '@crawlfoundry/ui'
 import type { Detail, KeywordRow, Position } from '@crawlfoundry/contracts/keywords'
 import { displayDate, usePage } from './context.ts'
-import { currency, readingLabel } from './keyword-library-data.ts'
+import { currency, nationalAtPlace, readingLabel } from './keyword-library-data.ts'
 import { useLibrary } from './keyword-library-query.ts'
 import { DifficultyBar } from './keyword-library-table.tsx'
 import { intentName, positionText } from './keyword-library-view.tsx'
@@ -135,6 +135,9 @@ export function HistoryCard({ data }: { data: Detail }) {
                     >
                       {date(r.observedAt)}
                     </Button>
+                    {nationalAtPlace(data.entry, r.source) && (
+                      <span className="sub"> {t('klNational')}</span>
+                    )}
                   </td>
                   <td className="num">{r.value.volume?.toLocaleString(locale) ?? '–'}</td>
                   <td>
@@ -266,6 +269,11 @@ export function RelatedCard({ row }: { row: KeywordRow }) {
                     >
                       {item.phrase}
                     </Button>
+                    {nationalAtPlace(item, item.metrics?.source) && (
+                      <div className="sub">
+                        {t('klNationalFigures')} · {item.location}
+                      </div>
+                    )}
                   </td>
                   <td className="num">{item.metrics?.value.volume?.toLocaleString(locale) ?? '–'}</td>
                   <td>

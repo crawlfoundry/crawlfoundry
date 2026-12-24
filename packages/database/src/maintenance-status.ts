@@ -2,6 +2,7 @@ import { z } from 'zod'
 import type { Client } from 'pg'
 import { OperatorRefusal } from '@crawlfoundry/contracts/operator-refusal'
 import { pendingChecks } from './maintenance-checks.ts'
+import { pendingLocalVolume } from './maintenance-local-volume.ts'
 import { discoveryUnverified, pendingDiscovery } from './maintenance-discovery.ts'
 import { connectSales, keywordOrders, marketOrders, recoveryCheckSql } from './recovery-check.ts'
 
@@ -81,6 +82,11 @@ export async function requireKeywordIdle(db: Client) {
     throw new OperatorRefusal(
       'review',
       'Reconcile pending domain checks and reservations before continuing',
+    )
+  if (await pendingLocalVolume(db))
+    throw new OperatorRefusal(
+      'review',
+      'Reconcile pending orders for search volume of towns before continuing',
     )
   if (await pendingDiscovery(db))
     throw new OperatorRefusal(
@@ -177,6 +183,7 @@ export async function status(db: Client, recovery = false) {
   const keywordPending = await pendingKeywords(db)
   const marketPending = await pendingMarket(db)
   const checkPending = await pendingChecks(db)
+  const volumePending = await pendingLocalVolume(db)
   const discoveryPending = await pendingDiscovery(db)
   const unverified = await discoveryUnverified(db)
   const review = await keywordAlerts(db)
@@ -222,6 +229,7 @@ export async function status(db: Client, recovery = false) {
       keywordPending +
       marketPending +
       checkPending +
+      volumePending +
       discoveryPending +
       (connect?.pending ?? 0),
     ...(connect && { connect }),
@@ -229,6 +237,7 @@ export async function status(db: Client, recovery = false) {
     ...(keywordPending ? { keywordPending } : {}),
     ...(marketPending ? { marketPending } : {}),
     ...(checkPending ? { checkPending } : {}),
+    ...(volumePending ? { volumePending } : {}),
     ...(discoveryPending ? { discoveryPending } : {}),
     ...(unverified ? { discoveryUnverified: unverified } : {}),
     ...(review.length ? { keywordAlerts: review } : {}),

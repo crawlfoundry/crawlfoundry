@@ -21,6 +21,21 @@ const checkOrders = (scope: string) => `
  WHERE c.organization_id=$1 AND ${scope} AND NOT c.simulated
    AND c.accepted_at>=$3 AND c.accepted_at<$4 AND (k.lines IS NOT NULL OR c.settled_at IS NULL)`
 
+// Search volume of towns. One task per order at one price, whatever the number of keywords.
+const volumeOrders = `
+ SELECT 'volume',v.id,CASE WHEN v.plan ? 'wallet' THEN v.price ELSE 0 END,CASE WHEN v.plan ? 'wallet' THEN v.charged ELSE 0 END,
+    v.settled_at IS NULL OR v.state='unresolved',v.receipt->>'externalUsd',
+    ceil((v.receipt->>'externalUsd')::numeric*(v.plan#>>'{pricing,eurPerUsd}')::numeric*100)::int,
+    ceil((v.plan#>>'{pricing,externalUsd}')::numeric*(v.plan#>>'{pricing,eurPerUsd}')::numeric*100)::int,
+    v.plan#>>'{pricing,eurPerUsd}',
+    CASE WHEN v.receipt IS NOT NULL THEN
+      (v.receipt->>'externalUsd')::numeric<=(v.plan#>>'{pricing,externalUsd}')::numeric END,
+    jsonb_build_array(jsonb_build_object('provider','dataforseo','external',v.receipt->>'taskId',
+      'usd',v.receipt->>'externalUsd','base',v.plan#>>'{pricing,externalUsd}'))
+ FROM jobs.local_volume_order v
+ WHERE v.organization_id=$1 AND v.workspace_id=$2 AND v.plan->>'simulated'='false'
+   AND v.accepted_at>=$3 AND v.accepted_at<$4 AND (v.sent_at IS NOT NULL OR v.settled_at IS NULL)`
+
 const workspaceOrders = `
  -- An order paid from the balance keeps both prices: the customer's and our own.
  SELECT 'market',m.id,CASE WHEN m.plan ? 'wallet' THEN m.price ELSE 0 END,CASE WHEN m.plan ? 'wallet' THEN m.charged ELSE 0 END,
@@ -167,7 +182,8 @@ const workspaceOrders = `
     NULL,d.operator_cents,d.maximum_cents,NULL,d.valid,d.lines
  FROM billing.discovery_invoices d
  WHERE d.organization_id=$1 AND d.workspace_id=$2 AND d.accepted_at>=$3 AND d.accepted_at<$4
- UNION ALL ${checkOrders('c.workspace_id=$2')}`
+ UNION ALL ${checkOrders('c.workspace_id=$2')}
+ UNION ALL ${volumeOrders}`
 
 // The customer pays for delivered units. The supplier ceiling covers all
 // dispatched units, even after result cleanup or a late, failed delivery.
@@ -251,6 +267,7 @@ ${orders}
      WHEN 'connect' THEN o.charged IS NULL
      WHEN 'market' THEN EXISTS (SELECT FROM billing.market_hold WHERE order_id=o.id AND NOT settled)
      WHEN 'check' THEN EXISTS (SELECT FROM billing.check_hold WHERE order_id=o.id AND NOT settled)
+     WHEN 'volume' THEN EXISTS (SELECT FROM billing.local_volume_hold WHERE order_id=o.id AND NOT settled)
      WHEN 'keyword' THEN EXISTS (SELECT FROM billing.keyword_hold WHERE order_id=o.id AND NOT settled)
      WHEN 'visibility' THEN EXISTS (SELECT FROM billing.visibility_hold WHERE run_id=o.id AND NOT settled)
      WHEN 'visibilityRun' THEN EXISTS (SELECT FROM billing.visibility_batch_hold WHERE ref=o.id AND NOT settled)
@@ -269,7 +286,8 @@ ${orders}
      coalesce(sum(cents) FILTER(WHERE kind='return'),0)::int released
    FROM billing.ledger_event WHERE organization_id=$1 AND source_id=o.id
      AND source=ANY(CASE WHEN o.source IN ('explorer','visibilityRun') THEN ARRAY['visibility']
-       WHEN o.source='check' THEN ARRAY['market','visibility'] ELSE ARRAY[o.source] END)
+       WHEN o.source='check' THEN ARRAY['market','visibility']
+       WHEN o.source='volume' THEN ARRAY['local_volume'] ELSE ARRAY[o.source] END)
  ) l
 )
 SELECT (billing.reconciliation($1,floor(extract(epoch FROM statement_timestamp())*1000)::bigint)->>'matched')::boolean AS wallet,

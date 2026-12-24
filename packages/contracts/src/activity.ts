@@ -203,6 +203,17 @@ export const ActivityJob = z.strictObject({
   model: z.string().max(100).optional(),
   // Only checks of any domain.
   check: ActivityCheck.optional(),
+  // Only search volume of a town.
+  volume: z
+    .strictObject({
+      place: z.string().min(1).max(200),
+      keywords: count,
+      delivered: count,
+      endedAt: Activity.shape.at.nullable(),
+      maximumCents: count,
+      cents: count.nullable(),
+    })
+    .optional(),
 })
 export type ActivityJob = z.infer<typeof ActivityJob>
 // All jobs of one kind on one day. Sums, times and websites cover every job,

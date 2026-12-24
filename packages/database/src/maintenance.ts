@@ -20,6 +20,7 @@ import { validateHistory } from './migrate.ts'
 import { type Command, Maintenance, log } from './maintenance-command.ts'
 import { status, requireKeywordIdle, pendingKeywords, pendingMarket } from './maintenance-status.ts'
 import { pendingChecks } from './maintenance-checks.ts'
+import { pendingLocalVolume } from './maintenance-local-volume.ts'
 import { pendingDiscovery } from './maintenance-discovery.ts'
 import { pendingAgents, reconcileAgent, type AgentPricing } from './maintenance-agent.ts'
 import { agentSeller } from './maintenance-agent-contract.ts'
@@ -294,6 +295,7 @@ async function retireInstallation(
     ((await pendingKeywords(db)) ||
       (await pendingMarket(db)) ||
       (await pendingChecks(db)) ||
+      (await pendingLocalVolume(db)) ||
       (await pendingDiscovery(db)) ||
       (await recoveryRoles(db, cmd.targetEpoch))?.fingerprint !== cmd.fingerprint)
   )

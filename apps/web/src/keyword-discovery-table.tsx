@@ -25,8 +25,10 @@ import {
 import { Intent } from '@crawlfoundry/contracts/keywords'
 import { usePage, type Search } from './context.ts'
 import { Meter } from './audit-statistics-charts.tsx'
+import { LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
 import {
   aiModels,
+  candidateQuery,
   difficultyBand,
   filtered,
   listOf,
@@ -141,6 +143,7 @@ export function cpcText(cpc: { minor: number; currency: string } | null, locale:
 // The candidate table: selection, sorting in the head, one click opens the detail.
 export function CandidateTable({
   page,
+  town,
   topics,
   selection,
   select,
@@ -148,6 +151,7 @@ export function CandidateTable({
   save,
 }: {
   page: CandidatePage
+  town: ShownTown | undefined
   // Topic names of the run by id.
   topics: Map<string, string>
   selection: Selection
@@ -184,6 +188,22 @@ export function CandidateTable({
       </span>
     )
   const sortable = () => 0
+  // With a town the head says which place a column belongs to.
+  const place = (column: Label, name: string | undefined) => {
+    if (!name) return { title: t(column), sortLabel: t('kdSortBy', { column: t(column) }) }
+    const title = t(column) + ', ' + name
+    return {
+      title,
+      sortLabel: t('kdSortBy', { column: title }),
+      header: (
+        <span className="kt-place" title={title}>
+          {t(column)}
+          <span className="sub">{shortTown(name)}</span>
+        </span>
+      ),
+    }
+  }
+  const dash = <span className="sub">–</span>
   const columns: Column<Row>[] = [
     {
       id: 'select',
@@ -255,44 +275,63 @@ export function CandidateTable({
         )
       },
     },
+    ...(town
+      ? [
+          {
+            id: 'local',
+            ...place('kdVolume', town.name),
+            numeric: true,
+            mobile: true,
+            sort: sortable,
+            display: (row: Row) => <LocalValue row={row} town={town} />,
+          },
+        ]
+      : []),
     {
       id: 'volume',
-      title: t('kdVolume'),
+      ...place('kdVolume', town?.country),
       numeric: true,
       mobile: true,
       sort: sortable,
-      sortLabel: t('kdSortBy', { column: t('kdVolume') }),
       display: (row) =>
         measured(row, (m) => (m.volume === null ? '–' : m.volume.toLocaleString(locale))),
     },
     {
       id: 'trend',
-      title: t('kdTrend'),
-      display: (row) => measured(row, (m) => <TrendCell trend={m.trend} />),
+      ...place('kdTrend', town?.name),
+      display: (row) =>
+        town ? (
+          <TrendCell trend={row.local?.trend ?? []} />
+        ) : (
+          measured(row, (m) => <TrendCell trend={m.trend} />)
+        ),
     },
     {
       id: 'difficulty',
-      title: t('kdDifficulty'),
+      ...place('kdDifficulty', town?.country),
       sort: sortable,
-      sortLabel: t('kdSortBy', { column: t('kdDifficulty') }),
       display: (row) =>
         measured(row, (m) => (m.difficulty === null ? '–' : <Difficulty value={m.difficulty} />)),
     },
     {
       id: 'intent',
-      title: t('kdIntent'),
+      ...place('kdIntent', town?.country),
       display: (row) =>
         measured(row, (m) =>
           m.intent ? <span className={'kd-intent ' + m.intent}>{t(intentLabels[m.intent])}</span> : '–',
         ),
     },
     {
-      id: 'cpc',
-      title: t('kdCpc'),
+      id: town ? 'localCpc' : 'cpc',
+      ...place('kdCpc', town?.name),
       numeric: true,
       sort: sortable,
-      sortLabel: t('kdSortBy', { column: t('kdCpc') }),
-      display: (row) => measured(row, (m) => cpcText(m.cpc, locale)),
+      display: (row) =>
+        town
+          ? row.local?.cpc
+            ? cpcText(row.local.cpc, locale)
+            : dash
+          : measured(row, (m) => cpcText(m.cpc, locale)),
     },
     {
       id: 'position',
@@ -327,7 +366,7 @@ export function CandidateTable({
       ),
     },
   ]
-  const sort = search.kwSort ?? 'volume'
+  const sort = candidateQuery(search).sort ?? 'volume'
   return (
     <div className="kd-table">
       <DataTable
@@ -459,6 +498,7 @@ export function FilterBar({
   total,
   counts,
   topics,
+  place,
   exportCsv,
   exporting,
 }: {
@@ -466,6 +506,8 @@ export function FilterBar({
   // Rows per quick filter, origin, intent and purchase under the other filters.
   counts: CandidatePage['counts'] | undefined
   topics: { id: string; name: string; count: number }[]
+  // The choice of the town.
+  place: ReactNode
   exportCsv: () => void
   exporting: boolean
 }) {
@@ -596,14 +638,17 @@ export function FilterBar({
         />
       }
       end={
-        <Button
-          icon={exporting ? 'loading' : 'download'}
-          className="icon-only"
-          aria-label={t('kdCsv')}
-          title={t('kdCsv')}
-          disabled={exporting}
-          onClick={exportCsv}
-        />
+        <>
+          {place}
+          <Button
+            icon={exporting ? 'loading' : 'download'}
+            className="icon-only"
+            aria-label={t('kdCsv')}
+            title={t('kdCsv')}
+            disabled={exporting}
+            onClick={exportCsv}
+          />
+        </>
       }
       quick={quick}
       quickValue={quickOf(search)}

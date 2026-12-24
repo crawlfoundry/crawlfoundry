@@ -350,6 +350,17 @@ await test('the domain profile enriches, shares within a customer and stays insi
     row = await read()
     assert.equal(row?.metrics?.value.volume, 70)
     assert.equal(row?.metrics?.value.difficulty, 30)
+    // The profile is national, so the same keyword with a place gets nothing.
+    const munich = randomUUID()
+    await t.admin.query(
+      `INSERT INTO data.keyword(workspace_id,id,phrase,normalized,market,language,device,engine,location,source,tracked,lists,created_at,updated_at)
+       VALUES ($1,$2,'Rosen schneiden','rosen schneiden','DE','de','desktop','google','Munich,Bavaria,Germany','manual',false,'{}',$3,$3)`,
+      [a, munich, Date.now()],
+    )
+    const all = await library(t.app, owner, a, { page: 1, order: 'changed', desc: true })
+    const local = all.items.find((item) => item.id === munich)
+    assert.ok(local)
+    assert.equal(local.metrics, null)
   })
 
   await suite.test('the action center reads market signals and spam from the profile', async () => {

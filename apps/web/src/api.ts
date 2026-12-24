@@ -210,6 +210,15 @@ import {
 } from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
 import type { PlaceApi } from '@crawlfoundry/server/places'
+import type { LocalVolumeApi } from '@crawlfoundry/server/local-volume'
+import {
+  LocalVolumeOrder,
+  LocalVolumeOrders,
+  LocalVolumeQuote,
+  QuoteLocalVolume,
+  type AskLocalVolume,
+  type ConfirmLocalVolume,
+} from '@crawlfoundry/contracts/local-volume'
 import { PlacePage, type PlaceQuery } from '@crawlfoundry/contracts/market-places'
 import type { SettingsApi } from '@crawlfoundry/server/settings'
 import type { SessionApi } from '@crawlfoundry/server/session'
@@ -370,6 +379,9 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
   const https = sources['public-https']
   const records = hc<DocumentApi>('/', { headers }).api.v1.workspaces[':workspaceId'].documents
   const terms = hc<KeywordApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords
+  const volumes = hc<LocalVolumeApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords[
+    'local-volume'
+  ]
   const towns = hc<PlaceApi>('/', { headers }).api.v1.workspaces[':workspaceId'].keywords.places
   const settings = hc<SettingsApi>('/', { headers }).api.v1.workspaces[':workspaceId'].settings
   const param = { workspaceId }
@@ -423,6 +435,15 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       if (result.item && result.item.workspaceId !== workspaceId) throw new RequestError('proxy')
       return result
     },
+    localVolumeQuote: (json: AskLocalVolume, signal: AbortSignal) =>
+      read(
+        volumes.quotes.$post({ param, json: QuoteLocalVolume.parse(json) }, { init: { signal } }),
+        LocalVolumeQuote,
+      ),
+    buyLocalVolume: (json: ConfirmLocalVolume) =>
+      read(volumes.orders.$post({ param, json }), LocalVolumeOrder),
+    localVolumeOrders: (signal: AbortSignal) =>
+      read(volumes.orders.$get({ param }, { init: { signal } }), LocalVolumeOrders),
     places: (query: PlaceQuery, signal: AbortSignal) =>
       read(towns.$get({ param, query }, { init: { signal } }), PlacePage),
     requestPlaces: (market: PlaceQuery['market']) =>

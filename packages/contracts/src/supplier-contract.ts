@@ -2,6 +2,7 @@ import { z } from 'zod'
 
 export const purchaseProducts = [
   'keywordMetrics',
+  'localKeywordMetrics',
   'organic',
   'keywordDiscovery',
   'area',

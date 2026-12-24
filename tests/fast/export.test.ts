@@ -265,6 +265,7 @@ await test('files keep every column and check exactly the exported keywords', ()
     'cpc',
     'currency',
     'metrics_source',
+    'metrics_scope',
     'metrics_at',
     'position',
     'change',

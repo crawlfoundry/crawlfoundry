@@ -891,7 +891,7 @@ export function Trend({
 }
 
 export { TimeChart, type ChartEvents, type ChartSource, type SeriesPoint } from './monitor-report.tsx'
-export { SuggestField } from './suggest-field.tsx'
+export { SuggestField, type Suggestion } from './suggest-field.tsx'
 export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
 import { MoreTabs } from './more-tabs.tsx'
 export { Pager, type PagerText } from './pager.tsx'

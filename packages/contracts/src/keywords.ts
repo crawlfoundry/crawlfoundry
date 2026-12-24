@@ -60,7 +60,9 @@ import {
   percent,
   date,
   FilterFields,
+  LocalVolumeState,
 } from './keyword-filters.ts'
+import { Place } from './market-places.ts'
 export {
   KeywordId,
   Phrase,
@@ -105,6 +107,7 @@ export {
   ListRules,
   Filter,
   BulkFilter,
+  LocalVolumeState,
   rangeFields,
   type RangeField,
   type RangeBounds,
@@ -645,6 +648,10 @@ export const SavedViewState = z.strictObject({
   volumeMax: FilterFields.shape.volumeMax,
   difficultyMin: FilterFields.shape.difficultyMin,
   difficultyMax: FilterFields.shape.difficultyMax,
+  place: FilterFields.shape.place,
+  localMin: FilterFields.shape.localMin,
+  localMax: FilterFields.shape.localMax,
+  localState: FilterFields.shape.localState,
   positionMin: FilterFields.shape.positionMin,
   positionMax: FilterFields.shape.positionMax,
   cpcMin: FilterFields.shape.cpcMin,
@@ -732,6 +739,32 @@ export const Position = z.strictObject({
   compact: z.literal(true).optional(),
 })
 export type Position = z.infer<typeof Position>
+// Figures of one keyword in the chosen town.
+export const KeywordLocal = z.strictObject({
+  state: LocalVolumeState,
+  volume: Statistics.shape.volume,
+  competition: Statistics.shape.competition,
+  cpc: Statistics.shape.cpc,
+  trend: Statistics.shape.trend,
+  observedAt: time.nullable(),
+  // The spelling Google used instead, and how many other keywords carry the same value.
+  spelled: Phrase.nullable(),
+  shared: count,
+})
+export type KeywordLocal = z.infer<typeof KeywordLocal>
+// The whole selection in the chosen town. volume counts a shared value once.
+export const KeywordTotals = z.strictObject({
+  // null: nothing is known about the town.
+  place: Place.nullable(),
+  // The current list does not carry the town any more. Stored values stay, nothing new is bought.
+  retired: z.boolean(),
+  volume: z.int().nonnegative().nullable(),
+  states: z.record(LocalVolumeState, count),
+  // Twelve newest months, a shared value once.
+  demand: z.array(z.strictObject({ month: date, volume: count })).max(12),
+  since: time.nullable(),
+})
+export type KeywordTotals = z.infer<typeof KeywordTotals>
 // A measurement after the shown position did not contain the website. It is held
 // back until a second one agrees (docs/rankings-read.md). depth: the results it
 // proves. shallow: the list ended above the shown position and says nothing.
@@ -744,6 +777,7 @@ export const RankDoubt = z.strictObject({
 })
 export type RankDoubt = z.infer<typeof RankDoubt>
 export const KeywordRow = Keyword.extend({
+  local: KeywordLocal.optional(),
   history: z.array(Position).max(12).optional(),
   // Latest reading per UTC day for the tracked keyword matrix.
   dailyHistory: z.array(Position).max(12).optional(),
@@ -756,6 +790,7 @@ export const KeywordRow = Keyword.extend({
     .array(z.strictObject({ url: PublicPage, organic: Result.shape.organic.unwrap() }))
     .max(100)
     .optional(),
+  // Source 'provider' is always national, also for a keyword with a location.
   metrics: Reading.options[0].nullable(),
   position: Position.nullable(),
   previous: Position.nullable(),
@@ -787,6 +822,8 @@ export type ContentRankings = z.infer<typeof ContentRankings>
 export const Library = z.strictObject({
   // Empty selections may still have a private order awaiting reconciliation.
   hasOrders: z.boolean().optional(),
+  // Only with a chosen town.
+  local: KeywordTotals.optional(),
   summary: z
     .strictObject({
       volume: z.int().nonnegative().nullable(),

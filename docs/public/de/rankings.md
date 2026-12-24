@@ -45,6 +45,8 @@ Schalte im Zeitplan **Schwellenwert erreicht** ein und wähle verlorene Plätze 
 
 Eine fehlende Messung belegt keinen verlorenen Platz. `>10` heißt, dass deine Website auf den zehn geprüften Positionen nicht vorkam. **Nicht gefunden** braucht eine Prüfung von 100 Positionen oder das belegte Ende der Ergebnisliste.
 
+Recherchiertes Suchvolumen und recherchierte Klickpreise gelten für das ganze Land, auch bei Keywords mit Ort. Selbst eingetragene Werte erscheinen so, wie sie eingetragen wurden.
+
 Der Reiter **Suchergebnisse** zeigt, welche zusätzlichen Elemente Google angezeigt hat und ob sie deine Website nennen. Er umfasst AI Overviews, hervorgehobene Snippets und lokale Ergebnisse.
 
 | Stand                       | Bedeutung                                                                    |

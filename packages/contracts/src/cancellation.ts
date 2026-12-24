@@ -6,7 +6,7 @@ import { reasonEnum } from './errors.ts'
 // is charged, the rest of the reservation is released. A repeated cancellation
 // answers the same settlement. An order that had already ended answers its own
 // final state with cancelled false.
-export const CancelKind = z.enum(['market', 'keywords', 'discovery'])
+export const CancelKind = z.enum(['market', 'keywords', 'discovery', 'localVolume'])
 export type CancelKind = z.infer<typeof CancelKind>
 export const Cancellation = z.strictObject({
   kind: CancelKind,

@@ -19,6 +19,9 @@ import { PricedOrder } from './keyword-library-price.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import { ExportKeywords } from './keyword-library-export.tsx'
 import { useLibrary } from './keyword-library-query.ts'
+import { lacksNational } from './keyword-library-state.ts'
+import { townAction } from './keyword-library-town.tsx'
+import type { LocalSource } from './local-volume-query.ts'
 import { KeywordBar } from './keyword-window-bar.tsx'
 
 type Change = ModifyKeywords['change']
@@ -39,6 +42,7 @@ export function SelectionActions({
   tags,
   topics,
   orders,
+  loadLocal,
   selectAll,
   clear,
   done,
@@ -54,6 +58,8 @@ export function SelectionActions({
   tags: string[]
   topics: string[]
   orders: OrderAccess
+  // Opens the purchase for one town. Left out for people who cannot buy.
+  loadLocal: ((source: LocalSource) => void) | undefined
   selectAll: () => void
   clear: () => void
   done: (message: string) => void
@@ -74,13 +80,13 @@ export function SelectionActions({
   const [exporting, setExporting] = useState(false)
   // All matches: the keywords without figures, at most one order of 100.
   const missing = useLibrary(
-    { ...filter, focus: 'missing', order: 'phrase', desc: false, page: 1, size: 100 },
+    { ...filter, focus: 'buyable', order: 'phrase', desc: false, page: 1, size: 100 },
     all && site.canStart && orders.allowed,
   )
   const unticked = new Set(except)
   const toEnrich = all
     ? (missing.data?.items ?? []).filter((row) => !unticked.has(row.id))
-    : rows.filter((row) => !row.metrics)
+    : lacksNational(rows)
   const enrichable = all ? (missing.data?.total ?? 0) - except.length <= 100 : true
   const listed = list && manualLists.includes(list) ? list : undefined
   function apply(change: Change) {
@@ -127,6 +133,7 @@ export function SelectionActions({
           },
         ]
       : []),
+    ...townAction(t, loadLocal, { all, except, filter, rows, count }),
     {
       id: 'track',
       label: t('klBulkTrack'),

@@ -7,6 +7,7 @@ import { log, type evidence, type Command } from './maintenance-command.ts'
 import { hasKeywordOrders, hasMarketOrders, requireKeywordIdle } from './maintenance-status.ts'
 import { usageJournal } from './maintenance-usage.ts'
 import { checkJournal } from './maintenance-checks.ts'
+import { localVolumeJournal } from './maintenance-local-volume.ts'
 import { discoveryJournal } from './maintenance-discovery.ts'
 import { installationOwner } from './maintenance-sites.ts'
 import { acceptBooks, connectBooks } from './maintenance-handoff.ts'
@@ -88,7 +89,9 @@ async function orderJournal(db: Client, epoch: string) {
 async function purchaseJournal(db: Client, epoch: string) {
   const purchases = await orderJournal(db, epoch)
   const checks = await checkJournal(db)
-  const orders = checks ? fingerprint(['check-journal/v1', epoch, purchases, checks]) : purchases
+  const checked = checks ? fingerprint(['check-journal/v1', epoch, purchases, checks]) : purchases
+  const volume = await localVolumeJournal(db)
+  const orders = volume ? fingerprint(['volume-journal/v1', epoch, checked, volume]) : checked
   const books = await connectBooks(db)
   const journal = books.length ? fingerprint(['connect-books/v1', epoch, orders, books]) : orders
   const welcome = await welcomeJournal(db)

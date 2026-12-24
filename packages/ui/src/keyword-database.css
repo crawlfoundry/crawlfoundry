@@ -72,7 +72,23 @@
 .kl .table-filters.compact .table-filter-end {
   flex-shrink: 0;
 }
-@container (max-width: 46rem) {
+.kl .table-filters.compact .table-filter-end .select {
+  max-width: 10rem;
+}
+@container (max-width: 66rem) {
+  .kl .table-filters.compact .table-filter-end .select {
+    max-width: 8rem;
+  }
+  .kl .table-filters.compact .table-place {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+@container (max-width: 54rem) {
   .kl .table-filters.compact :is(.table-filter-label, .kl-label) {
     position: absolute;
     width: 1px;
@@ -82,11 +98,18 @@
     white-space: nowrap;
   }
 }
-@container (max-width: 30rem) {
+@container (max-width: 48rem) {
+  .kl .table-filters.compact .table-quick .btn.table-chip b {
+    display: none;
+  }
+}
+@container (max-width: 44rem) {
   .kl .table-filters.compact .table-filter-row {
     flex-wrap: wrap;
   }
   .kl .table-filters.compact .table-filter-end {
+    flex-wrap: wrap;
+    max-width: 100%;
     margin-inline-start: 0;
   }
 }
@@ -456,6 +479,41 @@
 }
 .kt th.num .kt-sort {
   flex-direction: row-reverse;
+}
+.kt-place {
+  display: inline-block;
+  line-height: 1.3;
+}
+.kt-place > .sub {
+  display: block;
+  font-weight: 500;
+}
+/* The keyword stays in place while the figures scroll. */
+.kt :is(th, td).kt-phrase {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+  background-clip: padding-box;
+}
+.kt thead th.kt-phrase {
+  z-index: 2;
+  background-color: var(--inset);
+}
+.kt tbody tr:hover th.kt-phrase {
+  background: var(--inset) padding-box;
+}
+/* Every tint lies on an opaque ground, so nothing shines through. */
+.kt tbody tr.lit th.kt-phrase {
+  background: color-mix(in srgb, var(--viz-info) 14%, var(--surface)) padding-box;
+}
+.kt tbody tr.chosen th.kt-phrase {
+  background: var(--teal-bg) padding-box;
+}
+@media (max-width: 760px) {
+  .kt-phrase {
+    max-width: 9rem;
+  }
 }
 .kt-sum :is(th, td) {
   background: var(--inset);

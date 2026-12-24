@@ -6,6 +6,7 @@ import {
   type Filter,
   type KeywordRow,
   type KeywordTag,
+  type KeywordTotals,
   type Library,
   type LibraryColumn,
 } from '@crawlfoundry/contracts/keywords'
@@ -15,6 +16,7 @@ import {
   estimateClicks,
   intentKey,
   monthChange,
+  nationalAtPlace,
   rankChange,
   originLabel,
 } from './keyword-library-data.ts'
@@ -22,6 +24,7 @@ import { intentTone } from './keyword-library-filters.tsx'
 import { DoubtNote } from './rank-doubt.tsx'
 import { StageBar } from './keyword-library-rail.tsx'
 import { useStages } from './keyword-library-stages.ts'
+import { LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
 import type { Translate } from './messages.ts'
 
 export { intentKey } from './keyword-library-data.ts'
@@ -81,6 +84,16 @@ const numeric = new Set<LibraryColumn>([
   'potential',
   'position',
 ])
+// With a town these columns carry its values, the others in national stay as they are.
+const inTown = new Set<LibraryColumn>(['change', 'trend', 'cpc'])
+const national = new Set<LibraryColumn>(['volume', 'difficulty', 'intent'])
+type Shown = LibraryColumn | 'local'
+// The town stands right before the national volume, or first without it.
+function withTown(columns: LibraryColumn[]): Shown[] {
+  const at = Math.max(0, columns.indexOf('volume'))
+  return [...columns.slice(0, at), 'local', ...columns.slice(at)]
+}
+const classOf = (c: Shown) => 'kt-col-' + c + (c === 'local' || numeric.has(c) ? ' num' : '')
 
 const dash = <span className="kt-nil">–</span>
 export function Delta({ value }: { value: number | null }) {
@@ -142,10 +155,13 @@ export function Spark({
   )
 }
 
+const unloaded = ({ open = 0, refused = 0 }: KeywordTotals['states']) => open + refused
+
 export function KeywordTable({
   rows,
   columns,
   library,
+  town,
   tags,
   order,
   desc,
@@ -164,6 +180,7 @@ export function KeywordTable({
   rows: KeywordRow[]
   columns: LibraryColumn[]
   library: Library | undefined
+  town: ShownTown | undefined
   tags: KeywordTag[]
   order: Filter['order']
   desc: boolean
@@ -198,7 +215,12 @@ export function KeywordTable({
     )
   }
   const numberCell = (value: number | null | undefined) => (value == null ? dash : n(value))
-  const cells: Record<LibraryColumn, (row: KeywordRow) => ReactNode> = {
+  const shown: Shown[] = town ? withTown(columns) : columns
+  const trendOf = (row: KeywordRow) => (town ? row.local : row.metrics?.value)?.trend ?? []
+  const cpcOf = (row: KeywordRow) => (town ? row.local : row.metrics?.value)?.cpc
+  const demand = (town ? library?.local?.demand : library?.demand) ?? []
+  const cells: Record<Shown, (row: KeywordRow) => ReactNode> = {
+    local: (row) => town && <LocalValue row={row} town={town} />,
     intent: (row) => {
       const m = row.metrics?.value
       return m?.intent ? (
@@ -211,9 +233,9 @@ export function KeywordTable({
       )
     },
     volume: (row) => numberCell(row.metrics?.value.volume),
-    change: (row) => <Delta value={row.metrics ? monthChange(row.metrics.value.trend) : null} />,
+    change: (row) => <Delta value={monthChange(trendOf(row))} />,
     trend: (row) => {
-      const points = (row.metrics?.value.trend ?? []).slice(-12)
+      const points = trendOf(row).slice(-12)
       const first = points[0]
       const last = points.at(-1)
       const volumes = points.map((p) => p.volume)
@@ -236,7 +258,7 @@ export function KeywordTable({
       )
     },
     difficulty: (row) => <DifficultyBar value={row.metrics?.value.difficulty} />,
-    cpc: (row) => (row.metrics?.value.cpc ? currency(row.metrics.value.cpc, locale) : dash),
+    cpc: (row) => (cpcOf(row) ? currency(cpcOf(row), locale) : dash),
     competition: (row) => numberCell(row.metrics?.value.competition),
     potential: (row) => {
       const clicks = estimateClicks(row.metrics?.value.volume, 1)
@@ -348,11 +370,17 @@ export function KeywordTable({
     updated: (row) => date(row.updatedAt),
   }
   // Sum row: totals of the selection, with the coverage instead of misleading sums.
-  function sum(column: LibraryColumn): ReactNode {
+  function sum(column: Shown): ReactNode {
     const lib = library
     if (!lib) return null
     const s = lib.summary
     switch (column) {
+      case 'local': {
+        const local = lib.local
+        if (local?.volume == null) return dash
+        const known = n(lib.total - unloaded(local.states))
+        return <span title={t('lvCoverage', { known, total: n(lib.total) })}>{n(local.volume)}</span>
+      }
       case 'intent': {
         const intents = lib.intents
         if (!intents) return null
@@ -380,7 +408,7 @@ export function KeywordTable({
           </span>
         )
       case 'change': {
-        const d = lib.demand ?? []
+        const d = demand
         const last = d.at(-1)
         const prior = d.at(-2)
         return (
@@ -394,7 +422,7 @@ export function KeywordTable({
         )
       }
       case 'trend': {
-        const d = lib.demand ?? []
+        const d = demand
         return (
           <Spark
             values={d.map((p) => p.volume)}
@@ -434,10 +462,34 @@ export function KeywordTable({
         return null
     }
   }
-  const head = (column: LibraryColumn) => {
-    const criterion = sortOf[column]
-    const title = t(columnTitle[column])
-    if (!criterion) return title
+  // Which place the values of a column belong to. Only said while a town is chosen.
+  const placeOf = (column: Shown) =>
+    !town
+      ? undefined
+      : column === 'local' || inTown.has(column)
+        ? town.name
+        : national.has(column)
+          ? town.country
+          : undefined
+  function criterionOf(column: Shown): Filter['order'] | undefined {
+    if (column === 'local') return 'localVolume'
+    if (town && column === 'change') return undefined
+    return town && column === 'cpc' ? 'localCpc' : sortOf[column]
+  }
+  const head = (column: Shown) => {
+    const criterion = criterionOf(column)
+    const name = t(column === 'local' ? 'klVolume' : columnTitle[column])
+    const place = placeOf(column)
+    const title = place ? name + ', ' + place : name
+    const label = place ? (
+      <span className="kt-place" title={title}>
+        {name}
+        <span className="sub">{shortTown(place)}</span>
+      </span>
+    ) : (
+      name
+    )
+    if (!criterion) return label
     const active = criterion === order && (column !== 'potential' || order !== 'volume')
     return (
       <Button
@@ -448,7 +500,7 @@ export function KeywordTable({
           sort(criterion, active ? !desc : column !== 'position' && column !== 'difficulty')
         }
       >
-        {title}
+        {label}
         <Icon name={active ? (desc ? 'down' : 'up') : 'sort'} />
       </Button>
     )
@@ -482,8 +534,8 @@ export function KeywordTable({
                 <Icon name={order === 'phrase' ? (desc ? 'down' : 'up') : 'sort'} />
               </Button>
             </th>
-            {columns.map((c) => (
-              <th key={c} className={'kt-col-' + c + (numeric.has(c) ? ' num' : '')}>
+            {shown.map((c) => (
+              <th key={c} className={classOf(c)}>
                 {head(c)}
               </th>
             ))}
@@ -503,8 +555,8 @@ export function KeywordTable({
               <th className="kt-phrase" scope="row">
                 {t('klAllCount', { count: n(library.total) })}
               </th>
-              {columns.map((c) => (
-                <td key={c} className={'kt-col-' + c + (numeric.has(c) ? ' num' : '')}>
+              {shown.map((c) => (
+                <td key={c} className={classOf(c)}>
                   {sum(c)}
                 </td>
               ))}
@@ -542,9 +594,14 @@ export function KeywordTable({
                 >
                   {row.phrase}
                 </Button>
+                {nationalAtPlace(row, row.metrics?.source) && (
+                  <div className="sub">
+                    {t('klNationalFigures')} · {row.location}
+                  </div>
+                )}
               </th>
-              {columns.map((c) => (
-                <td key={c} className={'kt-col-' + c + (numeric.has(c) ? ' num' : '')}>
+              {shown.map((c) => (
+                <td key={c} className={classOf(c)}>
                   {cells[c](row)}
                 </td>
               ))}

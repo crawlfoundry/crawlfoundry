@@ -16,8 +16,6 @@ import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
 export {
-  rankingExportAllowed,
-  discoveryExportKeys,
   library,
   rankingsForPage,
   detail,
@@ -29,6 +27,8 @@ export {
   spread,
   serpMoves,
 } from './keyword-library.ts'
+export { volumeCandidates } from './keyword-candidates.ts'
+export { discoveryExportKeys, rankingExportAllowed } from './keyword-export.ts'
 export * from './keyword-lists.ts'
 export * from './keyword-catalog.ts'
 

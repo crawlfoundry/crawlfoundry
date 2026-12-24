@@ -12,7 +12,9 @@ import {
   Market,
   TagName,
   SavedViewName,
+  LocalVolumeState,
 } from '@crawlfoundry/contracts/keywords'
+import { PlaceCode } from '@crawlfoundry/contracts/market-places'
 import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
 import {
@@ -398,6 +400,14 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kbView: SavedViewName.optional().catch(undefined),
+  // The town whose search volume stands beside the national one, by its number.
+  kbPlace: z.coerce.number().pipe(PlaceCode).optional().catch(undefined),
+  kbLocal: z
+    .string()
+    .regex(/^\d{0,11}-\d{0,11}$/)
+    .optional()
+    .catch(undefined),
+  kbLocalState: LocalVolumeState.optional().catch(undefined),
   // A check of any domain by its number inside the paying organization (path).
   check: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check', 'checker']).optional().catch(undefined),

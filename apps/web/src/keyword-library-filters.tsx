@@ -21,6 +21,7 @@ import { intentKey } from './keyword-library-data.ts'
 import { useLibrary, useSpread } from './keyword-library-query.ts'
 import {
   cleared,
+  countryFilter,
   intentValues,
   priorityValues,
   rangeKeys,
@@ -29,6 +30,7 @@ import {
   selection,
   writeRange,
 } from './keyword-library-state.ts'
+import type { ShownTown } from './local-volume-cells.tsx'
 import type { Locale, Translate } from './messages.ts'
 import { manyAddress, readMany } from './rankings-data.ts'
 
@@ -50,7 +52,7 @@ const scale = (field: RangeField) => (field === 'cpc' ? 100 : 1)
 const stepsOf = (field: RangeField) => rangeSteps[field].map((n) => n / scale(field))
 const rangeOf = (id: string | undefined) => rangeFields.find((field) => field === id)
 
-function valuesOf(search: Search): FilterValues {
+function valuesOf(search: Search, inTown: boolean): FilterValues {
   const values: FilterValues = {}
   const intents = listOf(search.kbIntent, intentValues)
   const priorities = listOf(search.kbPriority, priorityValues)
@@ -58,7 +60,10 @@ function valuesOf(search: Search): FilterValues {
   if (intents.length) values.intent = { kind: 'choice', values: intents }
   if (priorities.length) values.priority = { kind: 'choice', values: priorities }
   if (topics.length) values.topic = { kind: 'choice', values: topics }
+  if (countryFilter(search)) values.region = { kind: 'choice', values: ['only'] }
+  if (inTown && search.kbData) values.national = { kind: 'choice', values: ['missing'] }
   for (const field of rangeFields) {
+    if (field === 'local' && !inTown) continue
     const { min, max } = readRange(search[rangeKeys[field]])
     if (min === undefined && max === undefined) continue
     const shown = (n: number | undefined) => (n === undefined ? null : n / scale(field))
@@ -68,12 +73,15 @@ function valuesOf(search: Search): FilterValues {
     values.position = { kind: 'range', from: null, to: null, missing: true }
   return values
 }
-function searchOf(values: FilterValues): Search {
+function searchOf(values: FilterValues, inTown: boolean): Search {
   const chosen = (value: FilterValue | undefined) => (value?.kind === 'choice' ? value.values : [])
   const search: Search = {
     kbIntent: chosen(values.intent).join(',') || undefined,
     kbPriority: chosen(values.priority).join(',') || undefined,
     kbTopic: manyAddress(chosen(values.topic)),
+    // Without a town the quick filter above the table sets it.
+    ...(inTown && { kbData: chosen(values.national).length ? ('missing' as const) : undefined }),
+    ...(!inTown && !chosen(values.region).length && cleared(['kwMarket', 'kwLanguage'])),
     page: undefined,
   }
   for (const field of rangeFields) {
@@ -89,11 +97,23 @@ function searchOf(values: FilterValues): Search {
   return search
 }
 
+// Offered only while it applies. The dialog for the place sets it.
+function regionField(search: Search, t: Translate, locale: Locale): FilterField[] {
+  if (!countryFilter(search)) return []
+  const { kwMarket, kwLanguage } = search
+  const name = (type: 'region' | 'language', code: string | undefined) =>
+    code ? [new Intl.DisplayNames(locale, { type }).of(code) ?? code] : []
+  const label = [...name('region', kwMarket), ...name('language', kwLanguage)].join(', ')
+  return [{ id: 'region', label: t('lvRegion'), kind: 'choice', options: [{ value: 'only', label }] }]
+}
+
 function fieldsOf(
   base: Library,
   data: Library | undefined,
   t: Translate,
   locale: Locale,
+  town: ShownTown | undefined,
+  search: Search,
 ): FilterField[] {
   const n = (value: number) => value.toLocaleString(locale)
   const from = (value: number) => ({ label: t('klAtLeast', { value: n(value) }), from: value, to: null })
@@ -106,7 +126,32 @@ function fieldsOf(
   const topics = base.topics ?? []
   // Of all keywords: counted within the active filter, the other intents would read 0.
   const counts = base.intents
+  // Beside a town the national figures name their country.
+  const national = (label: string) => (town ? label + ' (' + town.country + ')' : label)
+  const local: FilterField[] = town
+    ? [
+        {
+          id: 'local',
+          label: t('lvVolume', { place: town.name }),
+          kind: 'range',
+          steps: stepsOf('local'),
+          min: 0,
+          presets: [from(10), from(100), from(1000)],
+        },
+      ]
+    : []
+  const missing: FilterField[] = town
+    ? [
+        {
+          id: 'national',
+          label: t('lvNational'),
+          kind: 'choice',
+          options: [{ value: 'missing', label: t('klQuickMissing') }],
+        },
+      ]
+    : []
   return [
+    ...local,
     {
       id: 'position',
       label: t('kwPosition'),
@@ -124,7 +169,7 @@ function fieldsOf(
     },
     {
       id: 'volume',
-      label: t('klVolume'),
+      label: town ? t('lvVolume', { place: town.country }) : t('klVolume'),
       kind: 'range',
       steps: stepsOf('volume'),
       min: 0,
@@ -154,7 +199,7 @@ function fieldsOf(
     },
     {
       id: 'cpc',
-      label: t('klCpc'),
+      label: national(t('klCpc')),
       kind: 'range',
       steps: stepsOf('cpc'),
       // Prices have no gaps: up to 1 € and from 1 € meet.
@@ -183,7 +228,7 @@ function fieldsOf(
     },
     {
       id: 'momentum',
-      label: t('klMoM'),
+      label: national(t('klMoM')),
       kind: 'range',
       steps: stepsOf('momentum'),
       min: -100,
@@ -221,6 +266,8 @@ function fieldsOf(
         ...topics.map((topic) => ({ value: topic, label: topic })),
       ],
     },
+    ...missing,
+    ...regionField(search, t, locale),
   ]
 }
 
@@ -233,6 +280,7 @@ export function LibraryFilters({
   data,
   total,
   missing,
+  town,
   navigate,
   end,
 }: {
@@ -242,6 +290,8 @@ export function LibraryFilters({
   total: number | undefined
   // Keywords without figures.
   missing: number
+  // The town of the table, undefined without one.
+  town: ShownTown | undefined
   navigate: (changes: Search) => void
   end: ReactNode
 }) {
@@ -253,7 +303,8 @@ export function LibraryFilters({
     const timer = window.setTimeout(() => settle(draft), draft ? 200 : 0)
     return () => window.clearTimeout(timer)
   }, [draft])
-  const planned = { ...search, ...(settled && searchOf(settled.values)), kbSize: undefined }
+  const inTown = town !== undefined
+  const planned = { ...search, ...(settled && searchOf(settled.values, inTown)), kbSize: undefined }
   const counted = useLibrary(readState(planned, filterText, 5).filter, settled !== undefined)
   // The bars of a figure show what the other conditions leave, not its own range.
   const field = rangeOf(draft?.id)
@@ -282,15 +333,29 @@ export function LibraryFilters({
       }
       quick={[
         { id: 'all', label: t('klQuickAll') },
-        { id: 'missing', label: t('klQuickMissing'), count: search.kbData ? undefined : missing },
+        // The chosen town comes first, what is missing nationally is a filter of the dialog then.
+        inTown
+          ? {
+              id: 'open',
+              label: t('lvOpen'),
+              count: search.kbLocalState ? undefined : data?.local?.states.open,
+            }
+          : { id: 'missing', label: t('klQuickMissing'), count: search.kbData ? undefined : missing },
       ]}
-      quickValue={search.kbData ? 'missing' : 'all'}
-      quickChange={(id) =>
-        navigate({ kbData: id === 'missing' ? 'missing' : undefined, page: undefined })
+      quickValue={
+        inTown ? (search.kbLocalState === 'open' ? 'open' : 'all') : search.kbData ? 'missing' : 'all'
       }
-      fields={fieldsOf(base, data, t, locale)}
-      values={valuesOf(search)}
-      change={(next) => navigate(searchOf(next))}
+      quickChange={(id) =>
+        navigate({
+          ...(inTown
+            ? { kbLocalState: id === 'open' ? 'open' : undefined }
+            : { kbData: id === 'missing' ? 'missing' : undefined }),
+          page: undefined,
+        })
+      }
+      fields={fieldsOf(base, data, t, locale, town, search)}
+      values={valuesOf(search, inTown)}
+      change={(next) => navigate(searchOf(next, inTown))}
       // The last count stays until the next one arrives, so the button keeps still.
       panes={{
         total: (settled ? counted.data : data)?.total,

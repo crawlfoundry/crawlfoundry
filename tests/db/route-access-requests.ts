@@ -326,6 +326,17 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     },
     'GET site/keywords/places': { query: '?market=DE&for=results&q=Muster' },
     'POST site/keywords/places': { body: { market: 'DE' } },
+    'POST site/keywords/local-volume/quotes': {
+      body: {
+        ...{ market: 'DE', language: 'de', place: 1004234, refresh: false },
+        source: { kind: 'phrases', phrases: ['neu'] },
+      },
+    },
+    'POST site/keywords/local-volume/orders': { body: x.localVolumeQuote },
+    'POST site/keywords/local-volume/orders/:orderId/cancel': { at: { orderId: x.localVolumeOrderId } },
+    'POST site/keywords/local-volume/orders/:orderId/cancel (own)': {
+      at: { orderId: x.editorVolumeOrderId },
+    },
     'POST site/keywords/orders': {
       headers: { 'Idempotency-Key': randomUUID() },
       body: { ...x.keywordQuote, confirmed: true },

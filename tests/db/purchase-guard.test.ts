@@ -241,6 +241,21 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ])
     return { id: await work(wake), seller }
   }
+  await cash.query(
+    `INSERT INTO data.market_place(code,country,name,kind,search,volume,results,edition)
+     VALUES (1004234,'DE','Teststadt,Testland,Germany','City','teststadt',true,true,'2026-12-01')`,
+  )
+  const volume = randomUUID()
+  await insert(cash, 'jobs.local_volume_order', {
+    ...order,
+    id: volume,
+    market: 'DE',
+    language: 'de',
+    place: 1004234,
+    phrases: JSON.stringify([{ key: 'garden', phrase: 'garden' }]),
+    ordered: 1,
+    plan: { simulated: false },
+  })
   const orders: [source: string, id: string, product: (typeof purchaseProducts)[number]][] = [
     ['market', await market('domainSnapshot'), 'domainSnapshot'],
     ['market', await market('marketLinks'), 'marketLinks'],
@@ -254,6 +269,7 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ['visibility', batch, 'visibility'],
     ['visibility', rest, 'visibility'],
     ['agent', await work(null), 'agent'],
+    ['local_volume', volume, 'localKeywordMetrics'],
   ]
   return { orders, market, keyword, answer, exploration, approvedWork }
 }

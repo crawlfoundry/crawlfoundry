@@ -84,7 +84,8 @@ export function ListRail({
   lists: KeywordList[]
   tags: KeywordTag[]
   stages: Library['stages']
-  figures: { library: Library | undefined; scope: number }
+  // country: names it while the table also shows a town.
+  figures: { library: Library | undefined; scope: number; country?: string | undefined }
   list: string | undefined
   tag: string | undefined
   stage: KeywordStatus | undefined
@@ -253,7 +254,7 @@ export function ListRail({
         <div className="kr-foot">
           <dl className="kr-figures" aria-label={t('klFigures')}>
             <div>
-              <dt>{t('klVolume')}</dt>
+              <dt>{figures.country ? t('lvVolume', { place: figures.country }) : t('klVolume')}</dt>
               <dd>{lib?.summary?.volume == null ? '–' : compact(lib.summary.volume, locale)}</dd>
             </div>
             <div>

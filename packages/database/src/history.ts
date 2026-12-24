@@ -502,6 +502,9 @@ export const files = [
   'market_place.sql',
   'area_window.sql',
   'area_open_costs.sql',
+  'local_volume.sql',
+  'local_volume_orders.sql',
+  'local_volume_records.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

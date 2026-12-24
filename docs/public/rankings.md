@@ -45,6 +45,8 @@ Switch on **Threshold reached** in the schedule and choose lost positions or los
 
 A missing measurement does not prove a lost ranking. `>10` means that your website did not appear within the ten positions that were checked. **Not found** needs a check of 100 positions or the proven end of the result list.
 
+Researched search volume and cost per click apply to the whole country, also for keywords with a place. Figures you entered yourself appear as you entered them.
+
 The tab **Search results** shows which extra elements Google displayed and whether they name your website. It covers AI Overviews, featured snippets and local results.
 
 | State                  | Meaning                                                               |

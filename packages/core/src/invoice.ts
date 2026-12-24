@@ -67,6 +67,8 @@ const order = z.strictObject({
   source: z.enum([
     'market',
     'check',
+    // Search volume of towns.
+    'volume',
     'keyword',
     'area',
     'visibility',

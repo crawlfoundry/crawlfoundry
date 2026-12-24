@@ -20,6 +20,14 @@
   max-height: 22rem;
   overflow-y: auto;
 }
+.suggest-field.inline .suggest-list {
+  position: static;
+  margin-top: 4px;
+  box-shadow: none;
+}
+.suggest-list [role='option'] .sub {
+  margin-inline-start: 6px;
+}
 .suggest-list [role='listbox'] {
   margin: 0;
   padding: 0;
@@ -197,7 +205,7 @@
   }
 }
 @container (max-width: 880px) {
-  .kd-table :is(th, td):is(.col-trend, .col-cpc) {
+  .kd-table :is(th, td):is(.col-trend, .col-cpc, .col-localCpc) {
     display: none;
   }
 }
@@ -215,6 +223,26 @@
   width: 100%;
   min-width: 12rem;
   white-space: normal;
+}
+/* The keyword stays in place while the figures scroll. */
+.kd-table :is(th, td):nth-child(2) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface) padding-box;
+}
+.kd-table tbody tr:hover > :nth-child(2) {
+  background: var(--inset) padding-box;
+}
+.kd-table tbody tr.row-marked > :nth-child(2) {
+  background: var(--teal-bg) padding-box;
+}
+.kd-table thead th:nth-child(2) {
+  z-index: 3;
+  background: var(--surface);
+}
+.kd-town-note {
+  padding: 8px 14px 0;
 }
 .kd-table thead th {
   position: sticky;
@@ -280,8 +308,9 @@
 .kd-area .table-filters.compact .table-quick {
   gap: 4px;
 }
-@container (max-width: 68rem) {
-  .kd-area .table-filters.compact .table-filter-label {
+/* An active tag needs the room of the labels first. */
+@container (max-width: 88rem) {
+  .kd-area .table-filters.compact :has(> .table-tags.inline) :is(.table-filter-label, .table-place) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -290,19 +319,31 @@
     white-space: nowrap;
   }
 }
-@container (max-width: 58rem) {
-  .kd-area .table-filters.compact .table-quick .btn.table-chip b,
+@container (max-width: 78rem) {
+  .kd-area .table-filters.compact :is(.table-filter-label, .table-place) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .kd-area .table-filters.compact .table-tags.inline {
     display: none;
   }
 }
+@container (max-width: 68rem) {
+  .kd-area .table-filters.compact .table-quick .btn.table-chip b {
+    display: none;
+  }
+}
 /* Phones and narrow panels: the search takes its own line, the chips scroll sideways. */
-@container (max-width: 44rem) {
+@container (max-width: 54rem) {
   .kd-area .table-filters.compact .table-filter-row {
     flex-wrap: wrap;
   }
   .kd-area .table-filters.compact .table-filter-row > .field {
-    flex: 1 1 calc(100% - 7rem);
+    flex: 1 1 calc(100% - 10rem);
     order: 1;
   }
   .kd-area .table-filters.compact .table-filter-end {

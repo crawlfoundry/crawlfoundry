@@ -121,7 +121,8 @@ export const rankingsMessages = {
     'The exact address of this result is not stored. Its place and domain are correct.',
   ],
   rkUrlChanged: ['Vorher rankte {before}', 'Previously {before} ranked'],
-  rkVolume: ['Suchvolumen', 'Search volume'],
+  // Researched figures are national, also for a keyword with a place. Entered ones show as entered.
+  rkVolume: ['Suchvolumen, national', 'Search volume, national'],
   rkSerp: ['Merkmale', 'Features'],
   rkPlace: ['Ort', 'Location'],
   rkTags: ['Listen', 'Lists'],
@@ -441,7 +442,7 @@ export const rankingsMessages = {
   rkLayoutTable: ['Tabelle', 'Table'],
   rkLayoutHeatmap: ['Heatmap', 'Heatmap'],
   rkLayoutScatter: ['Streuung', 'Scatter'],
-  rkCpc: ['CPC', 'CPC'],
+  rkCpc: ['CPC, national', 'CPC, national'],
   rkTraffic: ['Klicks/Monat', 'Clicks/month'],
   rkTrafficHint: [
     'Geschätzte Klicks im Monat: Suchvolumen mal Klickrate der Position',

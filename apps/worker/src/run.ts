@@ -1,7 +1,8 @@
 import { cloudBinding } from '@crawlfoundry/core/cloud-metrics'
 import { keywordWorker } from './keyword-orders.ts'
 import { automationWorker } from './automation.ts'
-import { marketProcessor, marketWorker } from './market.ts'
+import { marketProcessor, marketWorker, type MarketAccount } from './market.ts'
+import { localVolumeWorker, type VolumeSource } from './local-volume.ts'
 import {
   freshAccount,
   placeRenewalInterval,
@@ -98,6 +99,17 @@ async function pollPlaces(db: Database, source: PlaceSource, stop: AbortSignal) 
   return poll(() => renewPlaces(db, source), placeRenewalInterval, logged('places.renew_failed'), 'now')
 }
 
+// Search volume of towns. It also runs without an account, so an order still ends.
+async function pollVolume(
+  db: Database,
+  stop: AbortSignal,
+  source: VolumeSource,
+  former?: MarketAccount,
+) {
+  const tick = await localVolumeWorker(db, stop, source, former)
+  return poll(tick, 3000, logged('local_volume.reconcile_failed'), 'now')
+}
+
 // Without a mail service nobody could be warned, so its worker asks once an hour.
 export function contractWarnings(db: Database) {
   return poll(
@@ -131,7 +143,11 @@ export async function runConnectWorker(
     throw new Error('Expected a local Connect installation')
   // Connect sells no research. The free suggestions need no account.
   const stopResearch = await researchWorker(db, providerHub(db, undefined), research)
-  return runMetricsWorker(db, { rates: connect.rates, connect }, undefined, stopResearch)
+  const shutdown = new AbortController()
+  const stopVolume = await pollVolume(db, shutdown.signal, undefined)
+  return runMetricsWorker(db, { rates: connect.rates, connect }, shutdown, () =>
+    Promise.all([stopResearch(), stopVolume()]),
+  )
 }
 // One hosted account sells keyword data and, with its market profile, domain
 // and backlink data. SQL decides per product and customer what may be sent.
@@ -143,14 +159,11 @@ export async function runCloudWorker(
 ) {
   if (!cloudBinding(source.rates, db)) throw new Error('Expected a Cloud installation')
   const shutdown = new AbortController()
-  const market =
-    hub &&
-    (await marketWorker(
-      db,
-      shutdown.signal,
-      { scope: () => hub.marketScope(), resolve: (grant) => hub.supplierByGrant(grant) },
-      'defer',
-    ))
+  const account = hub && {
+    scope: () => hub.marketScope(),
+    resolve: (grant: string) => hub.supplierByGrant(grant),
+  }
+  const market = account && (await marketWorker(db, shutdown.signal, account, 'defer'))
   const stopMarket = market && poll(market, 3000, logged('supplier.reconcile_failed'), 'now')
   const stopResearch = hub && (await researchWorker(db, hub, research))
   const stopAreas = pollAreas(() =>
@@ -158,8 +171,16 @@ export async function runCloudWorker(
   )
   const stopChecks = hub && pollChecks(db, () => hub.checkAccount(), shutdown.signal)
   const stopPlaces = hub && (await pollPlaces(db, freshAccount(hub), shutdown.signal))
+  const stopVolume = await pollVolume(db, shutdown.signal, account)
   return runMetricsWorker(db, source, shutdown, () =>
-    Promise.all([stopMarket?.(), stopResearch?.(), stopAreas(), stopChecks?.(), stopPlaces?.()]),
+    Promise.all([
+      stopMarket?.(),
+      stopResearch?.(),
+      stopAreas(),
+      stopChecks?.(),
+      stopPlaces?.(),
+      stopVolume(),
+    ]),
   )
 }
 async function runMetricsWorker(
@@ -204,6 +225,7 @@ export async function runSupplierWorker(
     const stopKeywords = poll(keywords, 10000, onError, 'now')
     const stopChecks = pollChecks(db, () => checkAccount(config, false), shutdown.signal)
     const stopPlaces = await pollPlaces(db, () => checkAccount(config, false), shutdown.signal)
+    const stopVolume = await pollVolume(db, shutdown.signal, { config })
     const stopAreas =
       source?.rates.direct &&
       pollAreas(() =>
@@ -228,6 +250,7 @@ export async function runSupplierWorker(
         stopResearch(),
         stopChecks(),
         stopPlaces(),
+        stopVolume(),
       ])
     }
   } catch (error) {
@@ -305,16 +328,11 @@ export async function runInstallationSupplier(
     return found ?? undefined
   }
   try {
-    const market = await marketWorker(
-      db,
-      shutdown.signal,
-      { scope: () => hub.marketScope(), resolve: (grant) => hub.supplierByGrant(grant) },
-      'defer',
-    )
-    const former = marketProcessor(db, shutdown.signal, {
-      scope: () => hub.formerScope(),
-      resolve: (grant) => hub.supplierByGrant(grant),
-    })
+    const resolveGrant = (grant: string) => hub.supplierByGrant(grant)
+    const account = { scope: () => hub.marketScope(), resolve: resolveGrant }
+    const formerAccount = { scope: () => hub.formerScope(), resolve: resolveGrant }
+    const market = await marketWorker(db, shutdown.signal, account, 'defer')
+    const former = marketProcessor(db, shutdown.signal, formerAccount)
     const markets = async () => {
       await market()
       if (hub.formerScope()) await former.tick()
@@ -344,6 +362,7 @@ export async function runInstallationSupplier(
     const stopKeywords = poll(keywords, 10000, onError, 'now')
     const stopChecks = pollChecks(db, () => hub.checkAccount(), shutdown.signal)
     const stopPlaces = await pollPlaces(db, freshAccount(hub), shutdown.signal)
+    const stopVolume = await pollVolume(db, shutdown.signal, account, formerAccount)
     const stopLink = link && poll(link, 30_000, logged('connect.upkeep_failed'), 'now')
     const stopAreas = pollAreas(() => {
       let refreshed: Promise<boolean> | undefined
@@ -366,6 +385,7 @@ export async function runInstallationSupplier(
         stopResearch(),
         stopChecks(),
         stopPlaces(),
+        stopVolume(),
         stopLink?.(),
       ])
     }

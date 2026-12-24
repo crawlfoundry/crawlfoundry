@@ -13,6 +13,7 @@ import { visibilityFailureFamily } from './orders.ts'
 import { blockedFamily } from './cancellation.ts'
 import { impactReasonFamily } from './agents.ts'
 import { placeFailureFamily } from './market-places.ts'
+import { localVolumeFailureFamily } from './local-volume.ts'
 
 // Every stored failure reason by area, with its family (docs/adr/0013-errors.md).
 // Each enum is derived from its map where it is defined. This index lets the
@@ -32,6 +33,7 @@ export const reasonFamilies = {
   blocked: blockedFamily,
   impact: impactReasonFamily,
   place: placeFailureFamily,
+  localVolume: localVolumeFailureFamily,
 } as const satisfies Record<string, Readonly<Record<string, FailureFamily>>>
 export type ReasonArea = keyof typeof reasonFamilies
 export type Reason<A extends ReasonArea> = keyof (typeof reasonFamilies)[A] & string

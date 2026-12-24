@@ -1,8 +1,9 @@
 import { z } from 'zod'
 import { Cents, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
-import { Intent, ListName, Phrase, Statistics } from './keywords.ts'
+import { Intent, KeywordLocal, KeywordTotals, ListName, Phrase, Statistics } from './keywords.ts'
 import { NewPhrase } from './keyword-filters.ts'
+import { PlaceCode } from './market-places.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
 import { reasonEnum } from './errors.ts'
@@ -141,6 +142,8 @@ export const Candidate = z.strictObject({
     .string()
     .regex(/^[0-9a-f]{16}$/)
     .nullable(),
+  // Search volume of the chosen town. Absent without one.
+  local: KeywordLocal.optional(),
   createdAt: instant,
 })
 export type Candidate = z.infer<typeof Candidate>
@@ -215,6 +218,9 @@ export const CandidateSort = z.enum([
   'opportunity',
   'position',
   'created',
+  // Only with a town.
+  'local',
+  'localCpc',
 ])
 // Quick filters of the one table. fanout: searches an AI model ran or named.
 // easy: difficulty below 30. volume: at least 100 searches a month.
@@ -226,7 +232,7 @@ const range = (max: number) =>
       max: z.number().min(0).max(max).optional(),
     })
     .refine((r) => r.min === undefined || r.max === undefined || r.min <= r.max)
-export const CandidateQuery = z.strictObject({
+const CandidateFields = z.strictObject({
   tab: CandidateTab.default('all'),
   sort: CandidateSort.default('volume'),
   desc: z.boolean().default(true),
@@ -260,7 +266,13 @@ export const CandidateQuery = z.strictObject({
   // The phrase begins with this text, or is exactly this text.
   starts: text(180).optional(),
   exact: text(180).optional(),
+  // A town of the run's country. onlyOpen: rows without a stored answer for it.
+  place: PlaceCode.optional(),
+  onlyOpen: z.boolean().optional(),
 })
+export const CandidateQuery = CandidateFields.refine(
+  (q) => q.place !== undefined || (!q.onlyOpen && q.sort !== 'local' && q.sort !== 'localCpc'),
+)
 export type CandidateQuery = z.input<typeof CandidateQuery>
 
 // Detail of one candidate: its own position history from stored rankings at
@@ -320,6 +332,10 @@ export const CandidatePage = z.strictObject({
   }),
   terms: z.array(z.strictObject({ term: text(80), count })).max(30),
   questions: z.array(z.strictObject({ word: QuestionWord, count })).max(40),
+  // The chosen town for all matches: rows without an answer and the oldest value.
+  local: KeywordTotals.pick({ place: true, retired: true, since: true })
+    .extend({ open: count })
+    .optional(),
 })
 export type CandidatePage = z.infer<typeof CandidatePage>
 

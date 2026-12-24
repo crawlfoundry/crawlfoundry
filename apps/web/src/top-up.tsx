@@ -31,9 +31,14 @@ import { pagerText } from './overview-pager.ts'
 import { paymentApi } from './payments-api.ts'
 import './top-up.css'
 
+// Also inside a purchase of a website, which knows the organization but not its whole view.
+type TopUpPage = Omit<OrganizationPage, 'view' | 'change'> & {
+  view: Pick<OrganizationPage['view'], 'organization'>
+}
+
 export const sourceNames = { polar: 'Polar', stripe: 'Stripe' } as const
 
-function usePayments({ data, generation, view }: OrganizationPage, page = 1) {
+function usePayments({ data, generation, view }: TopUpPage, page = 1) {
   const { organization: o } = view
   const scope = [generation, o.organizationId, o.accessRevision]
   const api = paymentApi(data.identity.session, o)
@@ -60,7 +65,7 @@ function usePayments({ data, generation, view }: OrganizationPage, page = 1) {
 export function TopUpButton({
   variant = 'plain',
   ...page
-}: OrganizationPage & { variant?: 'primary' | 'plain' }) {
+}: TopUpPage & { variant?: 'primary' | 'plain' }) {
   const { t, go, path, search } = page
   const [open, setOpen] = useState(false)
   const { query } = usePayments(page)
@@ -115,7 +120,7 @@ const blocks: Record<PaymentBlock, Label> = {
   limit_reached: 'payBlockLimit',
 }
 
-function Order({ payments, ...page }: OrganizationPage & { payments: PaymentView }) {
+function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
   const { t, locale } = page
   const { api, query } = usePayments(page)
   const { accounts, quotes, confirmed, privateBuyer, availableCents, debtCents } = payments
@@ -277,7 +282,7 @@ function Outcome({
 
 // The address only names the purchase. Whether it is paid comes from the server,
 // which asks the provider.
-function Returned({ id, close, ...page }: OrganizationPage & { id: string; close: () => void }) {
+function Returned({ id, close, ...page }: TopUpPage & { id: string; close: () => void }) {
   const { t, locale } = page
   const { api, query, refresh, scope } = usePayments(page)
   const [since] = useState(() => Date.now())

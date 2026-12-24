@@ -162,6 +162,13 @@
   align-items: center;
   gap: 8px;
 }
+/* The chosen place on its button. Narrow rows fold it like the other labels. */
+.table-place {
+  max-width: 9rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .table-count {
   display: inline-grid;
   place-items: center;

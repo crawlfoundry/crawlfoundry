@@ -7,6 +7,7 @@
   "exports": {
     "./market": "./src/market.ts",
     "./places": "./src/places.ts",
+    "./local-volume": "./src/local-volume.ts",
     "./gateway": "./src/gateway/proxy.ts",
     "./targets": "./src/gateway/targets.ts",
     "./bridge": "./src/gateway/bridge.ts",

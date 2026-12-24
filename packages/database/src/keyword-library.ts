@@ -37,22 +37,9 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import * as town from './keyword-local.ts'
 import { doubted, doubts } from './keyword-doubt.ts'
 import { stages } from './keyword-catalog.ts'
-
-export async function rankingExportAllowed(tx: Tx, s: Scope, ids: string[]) {
-  const result = await tx.execute(
-    sql`SELECT data.keyword_csv(${s.site},${sql.param(ids)}::uuid[]) AS permitted`,
-  )
-  return result.rows[0]?.permitted === true
-}
-
-export async function discoveryExportKeys(tx: Tx, s: Scope, run: string, keys: string[]) {
-  const result = await tx.execute(
-    sql`SELECT data.discovery_csv(${s.site},${run},${sql.param(keys)}::text[]) AS key`,
-  )
-  return new Set(z.array(z.string()).parse(result.rows.map((row) => row.key)))
-}
 
 // A manual import and a purchased observation can share a timestamp.
 const newest = sql`observed_at DESC,(source='provider') DESC`
@@ -117,6 +104,7 @@ function fillMetrics(primary: SQL, fallback: SQL) {
 }
 // Fill gaps from research of the same website, market and language, then from
 // the customer's domain profile. A known value (including zero) always wins.
+// Both sources are national, so a keyword with a place gets neither.
 function knownMetrics(s: Scope, ids: SQL) {
   const own = sql`SELECT keyword_id,observed_at,source,value,
      CASE WHEN value->>'volume' IS NOT NULL THEN observed_at END AS volume_at
@@ -127,7 +115,7 @@ function knownMetrics(s: Scope, ids: SQL) {
      'intent',d.intent,'trend',d.trend) AS value
    FROM data.keyword k JOIN data.discovery_metric d ON d.workspace_id=k.workspace_id AND d.market=k.market
      AND d.language=k.language AND d.key=data.rank_fold(k.normalized)
-   WHERE k.workspace_id=${s.site} AND (${ids} IS NULL OR k.id=ANY(${ids}))
+   WHERE k.workspace_id=${s.site} AND k.location='' AND (${ids} IS NULL OR k.id=ANY(${ids}))
      AND (d.volume IS NOT NULL OR d.difficulty IS NOT NULL OR d.competition IS NOT NULL
        OR d.cpc_minor IS NOT NULL OR d.intent IS NOT NULL OR jsonb_array_length(d.trend)>0)`
   const domain = sql`SELECT keyword_id::uuid AS keyword_id,observed_at,'provider'::text AS source,
@@ -203,10 +191,11 @@ export function recent(
     id,
     daily,
     rankDepth,
-  }: Pick<Filter, 'since' | 'daily' | 'rankDepth'> & { addresses?: string[]; id?: KeywordId },
+    place,
+  }: Pick<Filter, 'since' | 'daily' | 'rankDepth' | 'place'> & { addresses?: string[]; id?: KeywordId },
 ) {
   if (wholeSet({ addresses, id }))
-    return sql`LEFT JOIN cf_metrics m ON m.keyword_id=k.id LEFT JOIN cf_positions p ON p.keyword_id=k.id`
+    return sql`LEFT JOIN cf_metrics m ON m.keyword_id=k.id LEFT JOIN cf_positions p ON p.keyword_id=k.id${town.localJoin(s, { place })}`
   const known = knownMetrics(s, sql`${sql.param(id ? [id] : null)}::uuid[]`)
   const metrics = sql`LEFT JOIN (
     SELECT keyword_id,${readingProjection} AS metrics FROM (${known}) available
@@ -271,6 +260,8 @@ const ranges: Record<RangeField, SQL> = {
   potential: sql`round(${volume}*${topClickRate}::numeric/100)`,
   momentum,
   competition,
+  // Joined only with a place, and no filter names it without one.
+  local: town.localOrder.localVolume,
 }
 const priorityScore = sql`CASE k.priority WHEN 'high' THEN 3 WHEN 'medium' THEN 2 WHEN 'low' THEN 1 END`
 // Board order: the stage a keyword has reached.
@@ -280,6 +271,7 @@ export const focuses = {
   tracked: sql`k.tracked`,
   untracked: sql`NOT k.tracked`,
   missing: sql`${volume} IS NULL`,
+  buyable: sql`${volume} IS NULL AND k.location=''`,
   easy: sql`${difficulty}<=40`,
   top3: sql`${latestOrganic}<=3`,
   top10: sql`${latestOrganic}<=10`,
@@ -383,7 +375,7 @@ async function listFilterClause(tx: Tx, s: Scope, q: Pick<BulkFilter, 'list' | '
   }
   return undefined
 }
-async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
+export async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   const clauses = [sql`k.workspace_id=${s.site}`]
   if (q.text) clauses.push(sql`strpos(k.normalized,${normalize(q.text)})>0`)
   if (q.url) clauses.push(sql`strpos(lower((p.latest).url),lower(${q.url}))>0`)
@@ -419,6 +411,7 @@ async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
     if (min !== undefined) clauses.push(sql`${ranges[field]}>=${min}`)
     if (max !== undefined) clauses.push(sql`${ranges[field]}<=${max}`)
   }
+  clauses.push(...town.localClauses(q))
   return sql.join(clauses, sql` AND `)
 }
 export async function library(tx: Tx, s: Scope, q: Filter) {
@@ -446,6 +439,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     status: statusScore,
     topic: sql`lower(k.topic)`,
     created: sql`k.created_at`,
+    ...town.localOrder,
   }[q.order]
   const size = q.size ?? pageSize
   const metaSql = sql`SELECT count(*)::int AS total,count(*) FILTER(WHERE p.tracked)::int AS tracked,
@@ -480,7 +474,8 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
    jsonb_build_object(${sql.join(
      Intent.options.map((v) => sql`${v}::text,count(*) FILTER(WHERE p.cf_intent=${v})`),
      sql`,`,
-   )},'unknown',count(*) FILTER(WHERE p.cf_intent IS NULL)) AS intents
+   )},'unknown',count(*) FILTER(WHERE p.cf_intent IS NULL)) AS intents,
+   ${town.localSummary(q)} AS local
  FROM sel p`
   const readings = rankReadings(s, q.since, q.rankDepth)
   // Resolve the archive and volume history for just the visible IDs. Depth
@@ -530,7 +525,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     await tx.execute(sql`WITH ${sql.join([...recentCtes(s, q), sql`sel AS MATERIALIZED (`], sql`,`)}
     SELECT k.id,k.tracked,k.status,${order} AS sort_key,
       ${volume} AS cf_volume,${difficulty} AS cf_difficulty,${intentCol} AS cf_intent,m.value->'trend' AS trend,
-      p.latest,p.prior,p.previous_position,p.comparable,p.extras,p.prior_extras
+      p.latest,p.prior,p.previous_position,p.comparable,p.extras,p.prior_extras${town.localColumns(q)}
     FROM data.keyword k ${joins} WHERE ${filter}), visible AS (
       SELECT page.*,row_number() OVER (ORDER BY ${ordering}) AS cf_rank FROM (
         SELECT * FROM sel ORDER BY ${ordering} LIMIT ${size} OFFSET ${(q.page - 1) * size}) page
@@ -543,9 +538,9 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     (SELECT coalesce(jsonb_agg(r ORDER BY r.cf_rank),'[]') FROM (
       SELECT ${keywordProjection},
       CASE WHEN m.value IS NOT NULL THEN (SELECT ${readingProjection} FROM (SELECT m.*) reading) END AS metrics,
-      ${latest} AS position,to_jsonb(p.prior)||p.prior_extras AS previous${history}${tracking},p.cf_rank
+      ${latest} AS position,to_jsonb(p.prior)||p.prior_extras AS previous${history}${tracking}${town.localRow(q)},p.cf_rank
       FROM visible p JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=p.id
-      LEFT JOIN cf_metrics m ON m.keyword_id=p.id) r) AS items`)
+      LEFT JOIN cf_metrics m ON m.keyword_id=p.id${town.localJoin(s, q)}) r) AS items`)
   const result = z
     .object({
       meta: z.unknown(),
@@ -553,7 +548,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       items: z.array(z.record(z.string(), z.unknown())),
     })
     .parse(statement.rows[0])
-  const { hasOrders, positionPeriod, ...data } = z
+  const { hasOrders, positionPeriod, local, ...data } = z
     .strictObject({
       hasOrders: z.boolean(),
       total: z.int(),
@@ -569,6 +564,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       tags: z.array(TagName),
       stages: Library.shape.stages.unwrap(),
       intents: Library.shape.intents.unwrap(),
+      local: town.LocalSummary.nullable(),
     })
     .parse(result.meta)
   const held = await doubts(
@@ -586,6 +582,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     ...data,
     ...(positionPeriod ? { positionPeriod } : {}),
     ...(hasOrders ? { hasOrders: true } : {}),
+    ...(local ? { local } : {}),
     demand,
     page: q.page,
     items: result.items.map((row) => {

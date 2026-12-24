@@ -4,8 +4,8 @@ import { CancelKind, type Cancellation } from '@crawlfoundry/contracts/cancellat
 import { cancellations, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault, workspaceCommand } from './access.ts'
 
-// Stops a paid fetch: a market purchase, a keyword order or a keyword discovery
-// task (paid_cancel.sql). Only what was delivered and stored is charged, the
+// Stops a paid fetch: a market purchase, a keyword order, a keyword discovery task
+// (paid_cancel.sql) or search volume of a town (local_volume_orders.sql). Only what was delivered and stored is charged, the
 // rest of the reservation is released. The person who started it or a manager
 // may stop it. Another organization's order is not_found, a reader is
 // forbidden by the write access the command needs. Repeating it is harmless.

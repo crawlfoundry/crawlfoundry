@@ -6,6 +6,7 @@ const outstanding = new Map([
   ['market', 'market orders or reservations'],
   ['discovery', 'Discovery orders or reservations'],
   ['check', 'domain checks or reservations'],
+  ['volume', 'orders for search volume of towns or reservations'],
   ['connect', 'Connect sales and reservations'],
   ['agent', 'agent orders, reservations or supplier calls'],
   ['wallet', 'wallet reservations'],

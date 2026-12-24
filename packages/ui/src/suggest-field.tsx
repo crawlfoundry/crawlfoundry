@@ -1,5 +1,8 @@
 import { useId, useState, type ReactNode } from 'react'
-import { Icon } from './primitives.tsx'
+import { Icon, type SymbolName } from './primitives.tsx'
+
+// Texts repeat for things such as towns. These bring an id and what tells them apart.
+export type Suggestion = { id: string; label: string; detail?: string }
 
 // A search field with a list of suggestions below it (ARIA combobox). Arrow keys
 // move through the list, Enter takes the highlighted one, Escape closes it. Enter
@@ -13,16 +16,22 @@ export function SuggestField({
   placeholder,
   note,
   disabled = false,
+  icon = 'search',
+  inline = false,
 }: {
   label: string
   value: string
   change: (value: string) => void
-  suggestions: string[]
+  suggestions: readonly (string | Suggestion)[]
+  // Receives the text, or the id of an entry that has one.
   pick: (value: string) => void
   placeholder?: string
   // One line above the list, for example who receives the typed text.
   note?: ReactNode
   disabled?: boolean
+  icon?: SymbolName
+  // In a dialog the list takes its own space instead of covering what follows.
+  inline?: boolean
 }) {
   const id = useId()
   const [open, setOpen] = useState(false)
@@ -33,10 +42,10 @@ export function SuggestField({
     if (item === undefined) return
     setOpen(false)
     setActive(-1)
-    pick(item)
+    pick(typeof item === 'string' ? item : item.id)
   }
   return (
-    <div className="suggest-field">
+    <div className={'suggest-field' + (inline ? ' inline' : '')}>
       <label className="field search">
         <span className="sr">{label}</span>
         <Icon name="search" />
@@ -88,7 +97,7 @@ export function SuggestField({
           <ul id={id} role="listbox" aria-label={label}>
             {suggestions.map((item, index) => (
               <li
-                key={item}
+                key={typeof item === 'string' ? item : item.id}
                 id={id + '-' + index}
                 role="option"
                 aria-selected={index === active}
@@ -96,8 +105,14 @@ export function SuggestField({
                 onPointerDown={(event) => event.preventDefault()}
                 onClick={() => choose(index)}
               >
-                <Icon name="search" />
-                <bdi>{item}</bdi>
+                <Icon name={icon} />
+                <bdi>{typeof item === 'string' ? item : item.label}</bdi>
+                {typeof item !== 'string' && item.detail && (
+                  <>
+                    {/* The space keeps both apart in the name a screen reader says. */}{' '}
+                    <span className="sub">{item.detail}</span>
+                  </>
+                )}
               </li>
             ))}
           </ul>

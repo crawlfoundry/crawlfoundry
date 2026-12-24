@@ -50,6 +50,7 @@ const Booking = z.strictObject({
       'discovery',
       'area',
       'brief',
+      'local_volume',
       'connect',
     ])
     .optional(),

@@ -33,6 +33,7 @@
     "./market-supplier-secret": "./src/market-supplier-secret.ts",
     "./market-places": "./src/market-places.ts",
     "./market-supplier": "./src/providers/market-supplier.ts",
+    "./local-volume": "./src/local-volume.ts",
     "./market-library": "./src/market-publications.ts",
     ".": "./src/index.ts",
     "./log": "./src/log.ts",

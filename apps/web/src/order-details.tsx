@@ -20,6 +20,7 @@ import { reportLink, reportNames, reportOwner } from './market-report-data.ts'
 import { useFailureLabel } from './failure-reasons.ts'
 import { RunLines } from './visibility-run-lines.tsx'
 import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
+import { volumeHint } from './local-volume-hint.ts'
 
 const kinds = {
   audit: 'audit',
@@ -30,6 +31,7 @@ const kinds = {
   marketLinks: 'odLinks',
   visibility: 'odQuery',
   companyBrief: 'odBrief',
+  localVolume: 'odVolume',
 } as const
 const origins = { manual: 'odManual', schedule: 'odSchedule', automatic: 'odAutomatic' } as const
 const states = { waiting: 'koWaiting', partial: 'koPartial', checking: 'mlChecking' } as const
@@ -67,6 +69,8 @@ function billingLabel(d: Detail): Label | null {
   if (d.channel === 'brief') return fromBalance(d) ? channels.cloud : 'odDirect'
   if (d.channel === 'visibilityRun') return d.payer === 'operator' ? 'odDirect' : null
   if (d.channel === 'market') return d.simulated ? null : 'odDirect'
+  if (d.channel === 'localVolume')
+    return d.simulated ? null : d.externalUsd === null ? channels.cloud : 'odDirect'
   return channels[d.channel]
 }
 
@@ -74,7 +78,7 @@ export function OrderCost({ order }: { order: Order }) {
   const { locale, t } = usePage()
   const d = order.detail
   function amount() {
-    const market = d.channel === 'market' || d.channel === 'bundle'
+    const market = d.channel === 'market' || d.channel === 'bundle' || d.channel === 'localVolume'
     if (d.channel === 'selfhost' || (market && d.externalUsd != null)) {
       if (d.actualUsd != null) return usd(d.actualUsd, locale)
       if (order.status === 'unresolved' || (market && d.finishedAt !== null)) return t('odNoAmount')
@@ -93,26 +97,28 @@ export function OrderCost({ order }: { order: Order }) {
   )
 }
 
+// What was held and not used in the end.
+function releasedCents(d: Detail, maximumCents: number) {
+  if (d.channel === 'audit') return d.releasedCents
+  if (d.chargedCents === null) return null
+  if (d.channel === 'visibilityRun')
+    return d.payer === 'wallet' ? maximumCents - d.chargedCents - (d.restCents ?? 0) : null
+  return fromBalance(d) || ('simulated' in d && (d.simulated || d.channel === 'cloud'))
+    ? maximumCents - d.chargedCents
+    : null
+}
+
 function Charges({ order }: { order: SingleOrder }) {
   const { t, locale } = usePage()
   const d = order.detail
   const { chargedCents, maximumCents } = d
   if (maximumCents === null) return <p className="sub">{t('odHidden')}</p>
-  const released =
-    d.channel === 'audit'
-      ? d.releasedCents
-      : d.channel === 'visibilityRun'
-        ? chargedCents !== null && d.payer === 'wallet'
-          ? maximumCents - chargedCents - (d.restCents ?? 0)
-          : null
-        : chargedCents !== null &&
-            (fromBalance(d) || ('simulated' in d && (d.simulated || d.channel === 'cloud')))
-          ? maximumCents - chargedCents
-          : null
+  const released = releasedCents(d, maximumCents)
   const budget = 'budget' in d ? d.budget : undefined
   const directMarket =
     (d.channel === 'brief' && !fromBalance(d)) ||
-    (d.channel === 'market' && (!!budget || d.externalUsd != null))
+    (d.channel === 'market' && (!!budget || d.externalUsd != null)) ||
+    (d.channel === 'localVolume' && !d.simulated && d.externalUsd !== null)
   const own = d.channel === 'selfhost' || directMarket
   const platformCharge = directMarket ? 0 : chargedCents
   const pending = ['queued', 'running', 'checking', 'waiting', 'acceptance_unknown'].includes(
@@ -194,6 +200,21 @@ function Scope({ detail: d }: { detail: Detail }) {
       <>
         <dt>{t('odBriefSource')}</dt>
         <dd>{t(briefSources[d.source])}</dd>
+      </>
+    )
+  if (d.channel === 'localVolume')
+    return (
+      <>
+        <dt>{t('odVolumePlace')}</dt>
+        <dd>
+          <bdi>{d.place}</bdi>
+        </dd>
+        <dt>{t('odMarket')}</dt>
+        <dd>{d.market + ' · ' + d.language}</dd>
+        <dt>{t('odRequest')}</dt>
+        <dd>{t('koCount', { count: d.requested })}</dd>
+        <dt>{t('odDelivered')}</dt>
+        <dd>{d.delivered}</dd>
       </>
     )
   if (d.channel === 'visibility')
@@ -301,6 +322,7 @@ export function orderHint(
 ): Label | null {
   if (d.channel === 'brief')
     return status === 'unresolved' ? 'odBriefOpen' : d.result === 'little' ? 'odBriefLittle' : null
+  if (d.channel === 'localVolume') return volumeHint(d, status) ?? (d.failure && failure(d.failure))
   if (d.channel === 'visibility') {
     if (d.failure)
       return (

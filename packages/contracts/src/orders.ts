@@ -9,6 +9,7 @@ import { DocumentId, SnapshotInfo } from './documents.ts'
 import { OrderBundle } from './market-orders.ts'
 import { MarketReport } from './market-reports.ts'
 import { MarketFailure } from './backlinks.ts'
+import { LocalVolumeFailure } from './local-volume.ts'
 import { reasonEnum } from './errors.ts'
 import { VisibilityTerms } from './visibility.ts'
 import { VisibilityRunLine, VisibilityRunStatus } from './visibility-schedule.ts'
@@ -30,6 +31,7 @@ export const OrderKind = z.enum([
   'marketLinks',
   'visibility',
   'companyBrief',
+  'localVolume',
 ])
 export type OrderKind = z.infer<typeof OrderKind>
 export const OrderOrigin = z.enum(['manual', 'schedule', 'automatic'])
@@ -199,6 +201,30 @@ export const Order = z.discriminatedUnion('kind', [
       chargedCents: cents,
       finishedAt: instant.nullable(),
       priceVersion: z.int().positive().nullable(),
+    }),
+  }),
+  // Search volume of one town or region.
+  z.strictObject({
+    ...base,
+    kind: z.literal('localVolume'),
+    status: z.enum(['queued', 'checking', 'completed', 'failed', 'unresolved', 'cancelled']),
+    detail: z.strictObject({
+      ...purchase,
+      channel: z.literal('localVolume'),
+      externalUsd: usd,
+      actualUsd: usd,
+      place: z.string().min(1).max(200),
+      market: z.string().length(2),
+      language: z.string().length(2),
+      requested: count,
+      delivered: count,
+      failure: LocalVolumeFailure.nullable(),
+      // The supplier billed an answer that never arrived or could not be read.
+      lost: z.boolean(),
+      // It could not be read. It is kept and read again for free.
+      kept: z.boolean(),
+      // The receipt is still looked for.
+      searching: z.boolean(),
     }),
   }),
   // Everything one click ordered. Each part is its newest order, so one that was

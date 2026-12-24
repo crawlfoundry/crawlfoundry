@@ -5,6 +5,9 @@ import {
   rangeFields,
   type BulkFilter,
   type Filter,
+  type KeywordRow,
+  type Library,
+  type Market,
   type RangeBounds,
   type RangeField,
   type SavedViewState,
@@ -68,6 +71,7 @@ export const rangeKeys = {
   potential: 'kbPotential',
   momentum: 'kbMomentum',
   competition: 'kbCompetition',
+  local: 'kbLocal',
 } as const satisfies Record<RangeField, keyof Search>
 // What the server accepts, for addresses typed by hand.
 const limits: Record<RangeField, readonly [number, number]> = {
@@ -78,6 +82,7 @@ const limits: Record<RangeField, readonly [number, number]> = {
   potential: [0, 10_000_000_000],
   momentum: [-100, 1_000_000],
   competition: [0, 100],
+  local: [0, 10_000_000_000],
 }
 // "10-20", "10-" and "-20", with a sign of its own for changes: "-20--5".
 export function readRange(value: string | undefined): {
@@ -121,8 +126,12 @@ export function readState(search: Search, text: string, fit: number): LibrarySta
     .filter((topic) => topic === null || topic.length <= 64)
     .slice(0, 50)
   const size = search.kbSize
+  // A town belongs to one country and language. Without them the address names none.
+  const place = search.kwMarket && search.kwLanguage ? search.kbPlace : undefined
+  const order = search.kbSort ?? (place === undefined ? defaultOrder.order : 'localVolume')
+  const lonely = place === undefined && (order === 'localVolume' || order === 'localCpc')
   const filter: Filter = {
-    order: search.kbSort ?? defaultOrder.order,
+    order: lonely ? defaultOrder.order : order,
     desc: search.kbSort ? search.kbAsc !== '1' : defaultOrder.desc,
     page: search.page ?? 1,
     size: size ?? fit,
@@ -135,13 +144,24 @@ export function readState(search: Search, text: string, fit: number): LibrarySta
     ...(topics.length > 0 && { topics }),
     ...(search.kbData && { focus: 'missing' as const }),
     ...(search.kbPosition === 'none' && { positionBand: 'unranked' as const }),
-    ...readBounds(search),
+    ...readBounds(place === undefined ? { ...search, kbLocal: undefined } : search),
     ...(search.kwMarket && { market: search.kwMarket }),
     ...(search.kwLanguage && { language: search.kwLanguage }),
     ...(search.kwDevice && { device: search.kwDevice }),
+    ...(place !== undefined && {
+      place,
+      ...(search.kbLocalState && { localState: search.kbLocalState }),
+    }),
   }
   return { filter, mode: search.kbMode ?? 'table', columns: readColumns(search.kbCols), size }
 }
+
+// Keywords of a filter without national figures.
+export const withoutFigures = (data: Library | undefined) => (data ? data.total - data.withMetrics : 0)
+// Rows whose national figures can be bought. A keyword with a place of its own has none, and
+// one of them would refuse the order for all others.
+export const lacksNational = (rows: readonly KeywordRow[]) =>
+  rows.filter((row) => !row.metrics && !row.location)
 
 // The selection of a filter without paging and sorting, for bulk changes,
 // the matrix and the board.
@@ -163,6 +183,8 @@ export const filterKeys = [
   'kbPriority',
   'kbVolume',
   'kbDifficulty',
+  'kbLocal',
+  'kbLocalState',
   'kbPosition',
   'kbCpc',
   'kbPotential',
@@ -179,16 +201,43 @@ export const libraryKeys = [
   'kbCols',
   'kbList',
   'kbView',
+  'kbPlace',
 ] as const satisfies readonly (keyof Search)[]
 export function cleared(keys: readonly (keyof Search)[]): Search {
   return Object.fromEntries(keys.map((key) => [key, undefined]))
 }
-export function sortSearch(order: Filter['order'], desc: boolean): Search {
-  const isDefault = order === defaultOrder.order && desc === defaultOrder.desc
+export function sortSearch(order: Filter['order'], desc: boolean, place?: number): Search {
+  const first = place === undefined ? defaultOrder.order : 'localVolume'
+  const isDefault = order === first && desc === defaultOrder.desc
   return isDefault
     ? { kbSort: undefined, kbAsc: undefined, page: undefined }
     : { kbSort: order, kbAsc: desc ? undefined : '1', page: undefined }
 }
+
+// The town, its country and language always change together. National filters stay.
+// Without a town the given country and language remain a filter. See countryFilter.
+export function placeSearch(
+  town?: { place?: number | undefined } & Pick<Market, 'market' | 'language'>,
+): Search {
+  return {
+    kbPlace: town?.place,
+    kwMarket: town?.market,
+    kwLanguage: town?.language,
+    ...cleared(['kbLocal', 'kbLocalState', 'kbSort', 'kbAsc', 'page']),
+  }
+}
+
+// A country and language without a town are a filter of their own, shown as a tag.
+export const countryFilter = (search: Search) =>
+  !!(search.kwMarket || search.kwLanguage) && readState(search, '', 25).filter.place === undefined
+
+export const isFiltered = (search: Search) =>
+  filterKeys.some((key) => search[key] !== undefined) || countryFilter(search)
+export const withoutFilters = (search: Search): Search => ({
+  ...cleared(filterKeys),
+  ...(countryFilter(search) && cleared(['kwMarket', 'kwLanguage'])),
+  page: undefined,
+})
 
 export function toView(state: LibraryState, text: string): SavedViewState {
   const f = state.filter
@@ -203,6 +252,12 @@ export function toView(state: LibraryState, text: string): SavedViewState {
     ...(f.focus && { focus: f.focus }),
     ...(f.positionBand && { positionBand: f.positionBand }),
     ...boundsOf(f),
+    ...(f.market && { market: f.market }),
+    ...(f.language && { language: f.language }),
+    ...(f.place !== undefined && {
+      place: f.place,
+      ...(f.localState && { localState: f.localState }),
+    }),
     order: f.order,
     desc: f.desc,
     columns: 'standard',
@@ -236,10 +291,15 @@ export function fromView(name: string, v: SavedViewState): Search {
     ranges[rangeKeys[field]] = writeRange(v[`${field}Min`], v[`${field}Max`])
   return {
     ...cleared(libraryKeys),
+    kbView: name,
+    ...placeSearch(),
+    kwMarket: v.market,
+    kwLanguage: v.language,
+    kbPlace: v.market && v.language ? v.place : undefined,
+    ...sortSearch(v.order, v.desc, v.place),
     ...ranges,
     ...(v.positionBand === 'unranked' && { kbPosition: 'none' }),
-    kbView: name,
-    ...sortSearch(v.order, v.desc),
+    kbLocalState: v.localState,
     kbMode: mode === 'table' ? undefined : mode,
     kbSize: v.size,
     kbCols: writeColumns(columns),

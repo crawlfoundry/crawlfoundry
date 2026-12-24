@@ -38,6 +38,7 @@ const tools: Record<SpendTool, Label> = {
   area: 'fundsArea',
   agent: 'fundsAgent',
   companyBrief: 'odBrief',
+  localVolume: 'odVolume',
   connect: 'koConnect',
 }
 export const toolName = (t: Translate, tool: SpendTool | null) => t(tool ? tools[tool] : 'fundsHidden')

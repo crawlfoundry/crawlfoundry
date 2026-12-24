@@ -30,6 +30,14 @@ import { OrderStatus } from './keyword-library-orders.tsx'
 import { ExportButton } from './keyword-library-export.tsx'
 import { useKeywordViews } from './keyword-library-views.tsx'
 import {
+  TownDialogs,
+  TownLoad,
+  TownNote,
+  useLibraryTown,
+  type TownDialog,
+} from './keyword-library-town.tsx'
+import { LocalVolumeNotice } from './local-volume.tsx'
+import {
   ListDialog,
   useKeywordLists,
   type ListChangeEvent,
@@ -51,14 +59,19 @@ import {
 import { TagsDialog, useKeywordTags } from './keyword-library-tags.tsx'
 import {
   cleared,
-  filterKeys,
+  defaultOrder,
   fromView,
   libraryKeys,
   pageSizes,
+  isFiltered,
+  lacksNational,
+  placeSearch,
   readState,
   selection as toSelection,
   sortSearch,
   toView,
+  withoutFigures,
+  withoutFilters,
   writeColumns,
   writeRange,
 } from './keyword-library-state.ts'
@@ -85,6 +98,7 @@ type Dialogs =
   | { kind: 'add' }
   | { kind: 'columns' }
   | { kind: 'tags' }
+  | TownDialog
   | { kind: 'list'; list?: KeywordList; start?: ListStart }
 
 function useLibraryNavigate() {
@@ -141,7 +155,7 @@ function Contents({ base }: { base: Library }) {
   const scatter = useScatter(scope, mode === 'matrix')
   // The matrix offers figures for keywords without them, one order of 100 at most.
   const unmeasured = useLibrary(
-    { ...scope, focus: 'missing', order: 'phrase', desc: false, page: 1, size: 100 },
+    { ...scope, focus: 'buyable', order: 'phrase', desc: false, page: 1, size: 100 },
     mode === 'matrix' && canEdit,
   )
   const [lit, light] = useState<CellRange>()
@@ -181,13 +195,14 @@ function Contents({ base }: { base: Library }) {
   const rows = data?.items ?? []
   const total = data?.total ?? 0
   const selectedCount = chosen.all ? Math.max(0, total - chosen.except.length) : chosen.rows.length
-  const withoutData = data ? data.total - data.withMetrics : 0
-  const missingOnPage = rows.filter((r) => !r.metrics)
-  const filtered = !!(filterText.trim() || filterKeys.some((k) => search[k] !== undefined))
+  const missingOnPage = lacksNational(rows)
+  const unmeasuredRows = unmeasured.data?.items ?? []
+  const town = useLibraryTown(data, base.total)
+  const filtered = !!(filterText.trim() || isFiltered(search))
 
   function reset() {
     setFilterText('')
-    navigate({ ...cleared(filterKeys), page: undefined })
+    navigate(withoutFilters(search))
   }
   function setStage(row: KeywordRow, status: KeywordStatus) {
     if (!canEdit || inline.pending) return
@@ -203,7 +218,16 @@ function Contents({ base }: { base: Library }) {
   function applyView(view: SavedView | undefined) {
     if (!view) {
       setFilterText('')
-      go(path, { ...search, site: site.workspaceId, ...cleared(libraryKeys) }, true)
+      go(
+        path,
+        {
+          ...search,
+          site: site.workspaceId,
+          ...cleared(libraryKeys),
+          ...placeSearch(),
+        },
+        true,
+      )
       return
     }
     setFilterText(view.state.text ?? '')
@@ -271,6 +295,7 @@ function Contents({ base }: { base: Library }) {
       rows={rowsShown}
       columns={columns}
       library={lib}
+      town={lib?.local && town.town}
       tags={tags}
       order={filter.order}
       desc={filter.desc}
@@ -291,7 +316,7 @@ function Contents({ base }: { base: Library }) {
       }
       everything={chosen.all && !chosen.except.length}
       chooseEverything={(on) => select(on ? { ...none, all: true } : none)}
-      sort={(order, desc) => navigate(sortSearch(order, desc))}
+      sort={(order, desc) => navigate(sortSearch(order, desc, filter.place))}
       open={browse}
       setStage={setStage}
       busy={inline.pending}
@@ -373,13 +398,12 @@ function Contents({ base }: { base: Library }) {
               light={light}
               enrich={
                 canEdit &&
-                unmeasured.data &&
-                unmeasured.data.items.length > 0 && (
+                unmeasuredRows.length > 0 && (
                   <PricedOrder
                     status={orders}
-                    rows={unmeasured.data.items}
+                    rows={unmeasuredRows}
                     disabled={inline.pending}
-                    label={t('klEnrichCount', { count: n(unmeasured.data.items.length) })}
+                    label={t('klEnrichCount', { count: n(unmeasuredRows.length) })}
                   />
                 )
               }
@@ -396,7 +420,12 @@ function Contents({ base }: { base: Library }) {
     return (
       <>
         <ResultPanel query={result}>{(lib) => table(lib.items, lib)}</ResultPanel>
-        {total > 0 && <div className="kl-foot">{pager(filter.size ?? fit.rows ?? 25)}</div>}
+        {total > 0 && (
+          <div className="kl-foot">
+            <TownNote data={data} town={town} cpc={columns.includes('cpc')} />
+            {pager(filter.size ?? fit.rows ?? 25)}
+          </div>
+        )}
       </>
     )
   }
@@ -404,7 +433,9 @@ function Contents({ base }: { base: Library }) {
   const tabs = useModeTabs()
   function renderHeader() {
     // One primary action at a time: buying figures wins while the page lacks them.
-    const enrich = canEdit && missingOnPage.length > 0 && !selectedCount && mode === 'table'
+    // The chosen town comes first, its missing values are what the table is open for.
+    const buyLocal = town.buy && !town.loading && !selectedCount && mode === 'table'
+    const enrich = canEdit && missingOnPage.length > 0 && !selectedCount && mode === 'table' && !buyLocal
     return (
       <PageHeader
         title={t('keywordLibrary')}
@@ -412,6 +443,17 @@ function Contents({ base }: { base: Library }) {
         actions={
           <>
             <OrderStatus status={orders} />
+            <TownLoad
+              town={town}
+              offer={buyLocal}
+              buy={() =>
+                open({
+                  kind: 'local',
+                  fixed: true,
+                  source: { kind: 'filter', filter: { ...scope, localState: 'open' } },
+                })
+              }
+            />
             {enrich && (
               <span className="kl-enrich" title={t('klEnrichHint', { count: n(missingOnPage.length) })}>
                 <PricedOrder status={orders} rows={missingOnPage} disabled={inline.pending} />
@@ -428,7 +470,10 @@ function Contents({ base }: { base: Library }) {
             {exportScope && <ExportButton {...exportScope} picked={chosen} />}
             {canEdit && (
               <Button
-                {...(enrich || selectedCount || (base.total === 0 && !filtered && !filter.list)
+                {...(enrich ||
+                buyLocal ||
+                selectedCount ||
+                (base.total === 0 && !filtered && !filter.list)
                   ? {}
                   : { variant: 'primary' as const })}
                 icon="plus"
@@ -453,7 +498,11 @@ function Contents({ base }: { base: Library }) {
           lists={lists}
           tags={tags}
           stages={base.stages}
-          figures={{ library: data ?? base, scope: data?.total ?? base.total }}
+          figures={{
+            library: data ?? base,
+            scope: data?.total ?? base.total,
+            country: data?.local && town.country,
+          }}
           list={filter.list}
           tag={filter.tag}
           stage={filter.status}
@@ -496,10 +545,19 @@ function Contents({ base }: { base: Library }) {
               base={base}
               data={data}
               total={filtered ? total : undefined}
-              missing={withoutData}
+              missing={withoutFigures(data)}
+              town={town.chosen}
               navigate={navigate}
               end={
                 <>
+                  <Button
+                    icon="place"
+                    aria-haspopup="dialog"
+                    title={t('lvPlace') + ': ' + (data?.local ? town.name : town.country)}
+                    onClick={() => open({ kind: 'place' })}
+                  >
+                    <span className="table-place">{data?.local ? town.name : town.country}</span>
+                  </Button>
                   <Select
                     label={t('klView')}
                     value={search.kbView ?? ''}
@@ -558,6 +616,7 @@ function Contents({ base }: { base: Library }) {
           tags={tags.map((g) => g.name)}
           topics={base.topics ?? []}
           orders={orders}
+          loadLocal={town.canBuy ? (source) => open({ kind: 'local', source, fixed: false }) : undefined}
           selectAll={() => select({ ...none, all: true })}
           clear={() => select(none)}
           done={(message) => {
@@ -574,6 +633,7 @@ function Contents({ base }: { base: Library }) {
       {renderHeader()}
       {inline.problem}
       {views.problem}
+      {town.latest && <LocalVolumeNotice order={town.latest} />}
       {renderLayout()}
       {renderSelection()}
       {toast && (
@@ -597,8 +657,10 @@ function Contents({ base }: { base: Library }) {
             const stored = keep
               ? viewState
               : {
-                  order: viewState.order,
-                  desc: viewState.desc,
+                  // A view without the town cannot sort by it.
+                  ...(viewState.order === 'localVolume' || viewState.order === 'localCpc'
+                    ? defaultOrder
+                    : { order: viewState.order, desc: viewState.desc }),
                   columns: viewState.columns,
                   visible: next,
                   ...(viewState.mode && { mode: viewState.mode }),
@@ -626,6 +688,19 @@ function Contents({ base }: { base: Library }) {
           }}
         />
       )}
+      <TownDialogs
+        dialog={dialog}
+        home={town.home}
+        start={town.start}
+        retired={town.retired}
+        close={() => open(undefined)}
+        choose={navigate}
+        ordered={(place) => {
+          select(none)
+          town.check()
+          inform(t('lvStarted', { place }))
+        }}
+      />
       {dialog?.kind === 'tags' && (
         <TagsDialog tags={tags} canEdit={canEdit} close={() => open(undefined)} done={inform} />
       )}

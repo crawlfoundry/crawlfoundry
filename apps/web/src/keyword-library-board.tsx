@@ -13,6 +13,8 @@ import { useCommand } from './feature-state.tsx'
 import { useLibrary } from './keyword-library-query.ts'
 import { useKeywordStages, useStages, type StageLook, type Stages } from './keyword-library-stages.ts'
 import { Swatches } from './keyword-library-tags.tsx'
+import { shortTown } from './local-volume-cells.tsx'
+import { placeName } from './place-names.ts'
 
 // Cards per page of a column. Every column pages on its own.
 const cardLimit = 8
@@ -267,6 +269,7 @@ function Stage({
   const rows = query.data?.items ?? []
   const total = query.data?.total ?? 0
   const pages = Math.max(1, Math.ceil(total / cardLimit))
+  const place = query.data?.local?.place
   const color = new Map(tags.map((g) => [g.name, g.color]))
   function drop(event: DragEvent) {
     event.preventDefault()
@@ -356,7 +359,7 @@ function Stage({
                   {row.phrase}
                 </Button>
               </span>
-              <Facts row={row} color={color} />
+              <Facts row={row} color={color} town={place ? placeName(place, locale) : undefined} />
               {editable && (
                 <span className="kb-move">
                   <Button
@@ -415,19 +418,36 @@ function Stage({
 const cards = new Map<string, KeywordRow>()
 
 // Volume, position and tag colours: only what is known, so a card stays one line.
-function Facts({ row, color }: { row: KeywordRow; color: Map<string, string> }) {
+function Facts({
+  row,
+  color,
+  town,
+}: {
+  row: KeywordRow
+  color: Map<string, string>
+  town: string | undefined
+}) {
   const { t, locale } = usePage()
   const volume = row.metrics?.value.volume
+  // With a town its figure decides the order, so it stands first and both name their area.
+  const local = row.local?.volume
+  const country = new Intl.DisplayNames(locale, { type: 'region' }).of(row.market) ?? row.market
   const organic = row.position?.organic
   const tags = row.tags ?? []
-  if (volume == null && organic == null && tags.length === 0)
+  if (local == null && volume == null && organic == null && tags.length === 0)
     return <span className="kb-facts sub">{t('klNoFigures')}</span>
   return (
     <span className="kb-facts">
+      {local != null && (
+        <span title={town && t('lvVolume', { place: town })}>
+          {local.toLocaleString(locale)}
+          <small> {town ? shortTown(town) : t('klVolumeShort')}</small>
+        </span>
+      )}
       {volume != null && (
-        <span title={t('klVolume')}>
+        <span title={row.local ? t('lvVolume', { place: country }) : t('klVolume')}>
           {volume.toLocaleString(locale)}
-          <small> {t('klVolumeShort')}</small>
+          <small> {row.local ? country : t('klVolumeShort')}</small>
         </span>
       )}
       {organic != null && (

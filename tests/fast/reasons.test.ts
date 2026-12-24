@@ -9,6 +9,7 @@ import { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { SearchRowFailure } from '@crawlfoundry/contracts/analytics'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
+import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
 import { FetchFailure } from '@crawlfoundry/contracts/fetch'
 import { RenderFailure } from '@crawlfoundry/contracts/render'
 import { LabFailure } from '@crawlfoundry/contracts/audit-performance'
@@ -43,6 +44,7 @@ const enums = {
   blocked: BlockedReason,
   impact: ImpactReason,
   place: PlaceFailure,
+  localVolume: LocalVolumeFailure,
 } satisfies Record<ReasonArea, { options: readonly string[] }>
 
 function capture() {

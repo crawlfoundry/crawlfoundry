@@ -16,6 +16,7 @@
     "./documents": "./src/routes/documents.ts",
     "./keywords": "./src/routes/keywords.ts",
     "./places": "./src/routes/places.ts",
+    "./local-volume": "./src/routes/local-volume.ts",
     "./keyword-discovery": "./src/routes/keyword-discovery.ts",
     "./rankings": "./src/routes/rankings.ts",
     "./competitors": "./src/routes/competitors.ts",

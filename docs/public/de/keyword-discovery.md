@@ -37,6 +37,24 @@ Das Ergebnis trennt beobachtete Suchanfragen, die das Modell wirklich gesendet h
 
 Geht eine Antwort verloren, bleibt der Auftrag offen und stoppt weitere Käufe dieses Laufs. Der Höchstbetrag zählt bis zu 24 Stunden weiter. [Prüfe die Rechnung](invoice-check.md), statt noch einmal zu kaufen.
 
+## Suchvolumen einer Stadt oder Region
+
+Wähle über der Tabelle der Keyword-Datenbank oder einer Recherche einen Ort. Eine Spalte zeigt dann das Suchvolumen dort neben dem nationalen Wert. Auch Trend und Klickpreis gelten dann für den Ort, Schwierigkeit und Suchabsicht immer für das ganze Land. Klickpreise eines Ortes sind in US-Dollar angegeben.
+
+Gekaufte Kennzahlen gelten immer für das ganze Land. Bei einem Keyword mit Ort sind sie in Tabelle und Detailansicht als national gekennzeichnet, und der Export nennt, wofür sie gelten. Selbst für den Ort eingetragene Werte bleiben ohne Kennzeichen.
+
+Ein Abruf umfasst bis zu 1.000 Keywords zu einem Preis, egal ob du eines oder alle lädst. Sammle Keywords deshalb und lade sie zusammen. Vorhandene Werte sind 30 Tage kostenlos. Das Angebot nennt den Höchstbetrag, nicht abrufbare Keywords und solche, die schon unterwegs sind. Sind mehr als 1.000 offen, kommen die meistgesuchten zuerst, und das Angebot nennt, wie viele danach offen bleiben.
+
+Der Abruf wird auch berechnet, wenn Google für den Ort keine oder nur teilweise Werte hat. Danach siehst du, wie viele Keywords keinen lokalen Wert haben, nur mit ähnlicher Schreibweise beantwortet oder nicht geliefert wurden.
+
+- **Nicht abgerufen** heißt, dass für diesen Ort noch niemand gefragt hat.
+- **Nicht abrufbar** heißt, dass Google das Keyword nicht annimmt, zum Beispiel wegen eines Sonderzeichens, mehr als 80 Zeichen oder mehr als 10 Wörtern.
+- **Kein lokaler Wert** heißt, dass Google für diesen Ort kein Volumen nennt. Das ist keine Null, und der nationale Wert springt nie ein.
+- **Nur ähnliche Schreibweise** heißt, dass Google das Keyword nur zusammen mit einer anderen Schreibweise beantwortet.
+- **geteilt** kennzeichnet Keywords, für die Google einen gemeinsamen Wert nennt. Die Summe zählt ihn einmal.
+
+Lokales Suchvolumen gibt es für Deutsch und Englisch, und es braucht einen eigenen Zugang für gekaufte Daten. Über Connect und in der Cloud wird es noch nicht angeboten.
+
 ## Themen und Priorität
 
 Keywords mit gemeinsamen Wortstämmen bilden Themen. Die Chance reicht von 0 bis 100 und verbindet Suchvolumen (50 %), geringe Schwierigkeit (35 %) und deine eigene Position (15 %, die Positionen 4 bis 20 zählen am meisten). Ab 70 ist sie hoch, ab 40 mittel, darunter niedrig. Die Seite nennt auch den nächsten Schritt, zum Beispiel eine Seite verbessern oder neue Inhalte anlegen.

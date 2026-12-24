@@ -257,6 +257,7 @@ export const jobLook = {
   visibility: ['actvQuery', 'bot'],
   companyBrief: ['odBrief', 'bot'],
   domainCheck: ['actvCheck', 'tools'],
+  localVolume: ['actvVolume', 'place'],
 } as const satisfies Record<ActivityJobKind, [Label, SymbolName]>
 // A check is named after its tool.
 const checkName = {
@@ -271,8 +272,11 @@ export const jobName = (
   { recheck, check }: Pick<ActivityJob, 'recheck' | 'check'> = {},
 ) => (recheck ? t('actvRecheck') : check ? t(checkName[check.kind]) : t(jobLook[kind][0], { count: 1 }))
 
-// What a check cost and when it ended. While it runs, the most it can cost.
-export function checkParts({ t, locale }: Pick<Words, 't' | 'locale'>, check: ActivityJob['check']) {
+// What a check or search volume cost and when it ended. While it runs, the most it can cost.
+export function checkParts(
+  { t, locale }: Pick<Words, 't' | 'locale'>,
+  check: Pick<NonNullable<ActivityJob['check']>, 'cents' | 'maximumCents' | 'endedAt'> | undefined,
+) {
   if (!check) return []
   const { cents, maximumCents, endedAt } = check
   const time = (at: number) =>

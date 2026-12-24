@@ -127,7 +127,7 @@ export function rankingArea({
       (row) => row.url ?? (row.position === null ? null : t('rkUrlCut')),
     ),
     column('target_page', t('klTargetPage'), 'text', 34, (row) => row.targetPage),
-    column('volume', t('exkcVolume'), 'number', 24, (row) => row.volume),
+    column('volume', t('rkVolume'), 'number', 24, (row) => row.volume),
     column('search_console_position', t('exrGscPosition'), 'number', 26, (row) =>
       row.searchConsole ? Math.round(row.searchConsole.position * 10) / 10 : null,
     ),
@@ -144,7 +144,7 @@ export function rankingArea({
     column('topic', t('klTopic'), 'text', 20, (row) => row.topic),
     column('lists', t('rkTags'), 'text', 24, (row) => row.lists.join(' | ')),
     column('estimated_clicks', t('exrTraffic'), 'number', 26, (row) => row.traffic),
-    column('cpc', t('rkCpc'), 'number', 10, (row) => (row.cpc ? row.cpc.minor / 100 : null)),
+    column('cpc', t('rkCpc'), 'number', 15, (row) => (row.cpc ? row.cpc.minor / 100 : null)),
     column('currency', t('exkcCurrency'), 'text', 11, (row) => row.cpc?.currency ?? null),
     column(
       'search_console_clicks',

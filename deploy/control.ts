@@ -524,8 +524,10 @@ function ensureSettled(i: Installation, selected: ProviderSet | undefined, runti
   const connect = previous?.connect || selected?.connect
   if (!marketService(previous) && !connect) return
   const status = control(i, { action: 'status' })
-  if (status.marketPending || status.keywordPending || status.checkPending)
-    throw new Error('Resolve open market, keyword and domain check orders before changing providers')
+  if (status.marketPending || status.keywordPending || status.checkPending || status.volumePending)
+    throw new Error(
+      'Resolve open market, keyword, domain check and search volume orders before changing providers',
+    )
   if (connect) requireConnectIdle(status, previous?.connect, selected?.connect)
   if (
     !connectSide(i) &&

@@ -6,10 +6,12 @@ import {
   type QuoteDiscovery,
   type RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
+import { localVolumeLimit } from '@crawlfoundry/contracts/local-volume'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useMarketExport } from './market-export.tsx'
 import { useModels, usePrice, withoutModels, type Discovery } from './keyword-discovery-data.ts'
+import type { ResearchTown } from './keyword-discovery-local.tsx'
 import type { Purchases } from './keyword-discovery-buy.tsx'
 import type { Selection } from './keyword-discovery-table.tsx'
 import type { Row } from './keyword-discovery-view.ts'
@@ -27,6 +29,7 @@ export function ActionBar({
   selection,
   select,
   purchases,
+  town,
   notify,
   save,
 }: {
@@ -38,6 +41,7 @@ export function ActionBar({
   selection: Selection
   select: (next: Selection) => void
   purchases: Purchases
+  town: ResearchTown
   notify: (text: string) => void
   save: (tracked: boolean) => void
 }) {
@@ -125,7 +129,7 @@ export function ActionBar({
     setBusy('export')
     try {
       const rows = await selected()
-      const text = typeof rows === 'string' ? rows : toCsv(rows)
+      const text = typeof rows === 'string' ? rows : toCsv(rows, town.place?.town)
       const link = document.createElement('a')
       link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
       link.download = 'keywords-' + run.number + '-auswahl.csv'
@@ -169,6 +173,21 @@ export function ActionBar({
       run: () => {
         if (ready) purchases.start(related, relatedPrice.data, unsent)
       },
+    })
+  const buyLocal = town.buy
+  if (buyLocal && (selection.all || chosen.length > 0))
+    actions.push({
+      id: 'local',
+      label: t('lvAction'),
+      short: t('lvActionShort'),
+      icon: 'place',
+      priority: 2,
+      run: () =>
+        buyLocal(
+          selection.all
+            ? { kind: 'run', run: run.number, filter: { ...query, page: 1 } }
+            : { kind: 'phrases', phrases: chosen.slice(0, localVolumeLimit).map((row) => row.phrase) },
+        ),
     })
   if (write && !selection.all && settled.picked.length > 0 && !withoutModels(models.data))
     actions.push({
@@ -261,8 +280,10 @@ function cell(value: string | number | null | undefined) {
   const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text
   return /[",\n]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe
 }
-function toCsv(rows: Row[]) {
-  const head = 'keyword,volume,difficulty,cpc_minor,cpc_currency,intent,position,opportunity,sources'
+function toCsv(rows: Row[], town?: string) {
+  const head =
+    'keyword,volume,difficulty,cpc_minor,cpc_currency,intent,position,opportunity,sources' +
+    (town ? ',local_place,local_volume,local_state,local_cpc_usd,local_at' : '')
   return [
     head,
     ...rows.map((r) =>
@@ -276,6 +297,15 @@ function toCsv(rows: Row[]) {
         r.position?.position,
         r.opportunity,
         r.sources.join(' '),
+        ...(town
+          ? [
+              town,
+              r.local?.volume,
+              r.local?.state,
+              r.local?.cpc && r.local.cpc.minor / 100,
+              r.local?.observedAt && new Date(r.local.observedAt).toISOString(),
+            ]
+          : []),
       ]
         .map(cell)
         .join(','),

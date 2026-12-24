@@ -397,6 +397,32 @@ export async function routeObjects(
       people.editor,
     )
     const marketQuote = await offer('shop.example')
+    await t.admin.query(
+      `INSERT INTO data.market_place(code,country,name,kind,search,volume,results,edition)
+       VALUES (1004234,'DE','Teststadt,Testland,Germany','City','teststadt',true,true,'2026-12-01'),
+         (1004235,'DE','Musterdorf,Testland,Germany','City','musterdorf',true,true,'2026-12-01')`,
+    )
+    const volume = async (place: number, phrase: string, who = owner) => {
+      const q = await post(
+        'site/keywords/local-volume/quotes',
+        {
+          ...{ market: 'DE', language: 'de', place, refresh: false },
+          source: { kind: 'phrases', phrases: [phrase] },
+        },
+        {},
+        who,
+      )
+      const { id, maximumCents, priceVersion, pricing } = q.offer as Json
+      return {
+        ...{ id, maximumCents, priceVersion, confirmed: true },
+        ...(pricing ? { externalUsd: (pricing as Json).externalUsd } : {}),
+      }
+    }
+    const buyVolume = async (place: number, who = owner) =>
+      post('site/keywords/local-volume/orders', await volume(place, 'bestellt', who), {}, who)
+    const localVolumeOrder = await buyVolume(1004234)
+    const editorVolumeOrder = await buyVolume(1004235, people.editor)
+    const localVolumeQuote = await volume(1004234, 'angebot')
     const series = await (async () => {
       const p = await post('site/documents/preview-market-series', {
         selection: selection('serie.example'),
@@ -815,6 +841,9 @@ export async function routeObjects(
       promptId,
       marketSeriesId: text(series.id),
       marketQuote,
+      localVolumeQuote,
+      localVolumeOrderId: text(localVolumeOrder.id),
+      editorVolumeOrderId: text(editorVolumeOrder.id),
       marketOrderId: text(marketOrder.id),
       sourceId: text(source.id),
       sourceKey: await binding(text(source.id)),

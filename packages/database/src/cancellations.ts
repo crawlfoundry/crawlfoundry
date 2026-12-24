@@ -18,6 +18,7 @@ const functions = {
   market: sql`jobs.cancel_market`,
   keywords: sql`jobs.cancel_keyword_order`,
   discovery: sql`data.cancel_discovery`,
+  localVolume: sql`jobs.cancel_local_volume`,
 } as const satisfies Record<CancelKind, unknown>
 
 export async function cancel(tx: Tx, s: Scope, kind: CancelKind, id: string) {

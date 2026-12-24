@@ -86,6 +86,13 @@ export const words = (text: string | undefined) =>
     .slice(0, 10)
     .map((w) => w.slice(0, 80))
 
+// The town, its order and an order without it.
+const orderOf = (search: Search): Pick<CandidateQuery, 'place' | 'sort'> => {
+  const place = search.kbPlace
+  if (place !== undefined) return { place, sort: search.kwSort ?? 'local' }
+  const local = search.kwSort === 'local' || search.kwSort === 'localCpc'
+  return { sort: local ? 'volume' : (search.kwSort ?? 'volume') }
+}
 export function candidateQuery(search: Search): CandidateQuery {
   const phrase = (search.kwText ?? '').trim().slice(0, 180)
   const include = search.kwMatch ? [] : words(search.kwText)
@@ -99,7 +106,7 @@ export function candidateQuery(search: Search): CandidateQuery {
   const topics = topicsOf(search)
   return {
     tab: quickTab[quickOf(search)],
-    sort: search.kwSort ?? 'volume',
+    ...orderOf(search),
     desc: search.kwAsc !== '1',
     page: search.page ?? 1,
     pageSize: pageSizeOf(search),

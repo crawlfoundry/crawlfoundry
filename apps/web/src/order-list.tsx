@@ -251,6 +251,7 @@ const service = {
   marketLinks: 'backlinks',
   visibility: 'visibility',
   companyBrief: 'content',
+  localVolume: 'rankings',
 } as const
 const serviceOf = (order: Order) =>
   order.kind !== 'bundle' ? service[order.kind] : order.detail.name === 'links' ? 'backlinks' : 'reports'

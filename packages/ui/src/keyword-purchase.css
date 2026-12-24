@@ -93,6 +93,9 @@ dialog:has(.kd-buy) > .dialog-content {
 }
 .kd-buy-body {
   display: grid;
+  /* A low window scrolls. Without this a message shrinks to its minimum and its text and
+     button slide under the next part. */
+  grid-auto-rows: max-content;
   gap: 16px;
   min-height: 0;
   padding: var(--pad);

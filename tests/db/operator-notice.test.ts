@@ -8,6 +8,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { KeywordFailure } from '@crawlfoundry/contracts/keyword-orders'
+import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { operatorReasons } from '@crawlfoundry/contracts/reasons'
@@ -18,6 +19,7 @@ const hex = () => createHash('sha256').update(randomUUID()).digest('hex')
 const checks = [
   { table: 'jobs.market_order', name: 'market_failure', values: MarketFailure.options },
   { table: 'jobs.keyword_order', name: 'keyword_failure', values: KeywordFailure.options },
+  { table: 'jobs.local_volume_order', name: 'local_volume_failure', values: LocalVolumeFailure.options },
   { table: 'app.mail_outbox', name: 'mail_outbox_bound', values: MailFailure.options },
   { table: 'data.market_place_load', name: 'market_place_failure', values: PlaceFailure.options },
 ]

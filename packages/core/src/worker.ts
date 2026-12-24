@@ -739,6 +739,7 @@ export {
   runAutomationPlannerTick,
 } from './automation.ts'
 export {
+  noticeLostVolume,
   noticeOperator,
   reportOutage,
   warnAgreements,

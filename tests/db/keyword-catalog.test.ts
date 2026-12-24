@@ -540,3 +540,66 @@ await test('keyword stages: own board columns per website, moves on removal, sel
   assert.deepEqual([lane.volume[0], lane.volume.at(-1)], [100, 1000])
   assert.equal(lane.median, null)
 })
+
+await test('research and profile figures are national and never reach a keyword with a place', async () => {
+  await using t = await setup()
+  const { a, editor, reader } = t.fixture
+  const add = async (location: string | null) => {
+    const saved = await importKeywords(t.app, editor, a, {
+      ...market,
+      location,
+      source: 'manual',
+      list: null,
+      tracked: false,
+      maximumCents: 0,
+      entries: ['zahnarzt', 'kompost'].map((phrase) => ({ phrase, topic: null })),
+    })
+    return saved.ids.map((id) => KeywordId.parse(id))
+  }
+  const [national, nationalOwn] = await add(null)
+  const [munich, munichOwn] = await add('Munich,Bavaria,Germany')
+  assert.ok(national && nationalOwn && munich && munichOwn)
+  await t.admin.query(
+    `INSERT INTO data.discovery_metric(workspace_id,market,language,key,phrase,volume,difficulty,cpc_minor,cpc_currency,intent,trend,measured_at)
+     VALUES ($1,'DE','de','zahnarzt','zahnarzt',90500,31,120,'EUR','commercial',$3,$2),
+            ($1,'DE','de','kompost','kompost',2400,20,null,null,null,'[]',$2)`,
+    [a, at(today - 2), JSON.stringify([{ month: '2026-11-01', volume: 90500 }])],
+  )
+  // A figure the customer entered for the place itself stays.
+  await addReading(t.app, editor, a, {
+    id: munichOwn,
+    reading: {
+      kind: 'metrics',
+      source: 'manual',
+      costCents: 0,
+      observedAt: at(today - 1),
+      value: { volume: 70, difficulty: null, competition: null, cpc: null, intent: null, trend: [] },
+    },
+  })
+  const all = await library(t.app, reader, a, { page: 1, order: 'phrase', desc: false, size: 10 })
+  const metrics = (id: string) => all.items.find((item) => item.id === id)?.metrics?.value
+  assert.equal(metrics(national)?.volume, 90500)
+  assert.equal(metrics(munich) ?? null, null)
+  assert.equal(metrics(munichOwn)?.volume, 70)
+  // Not even a single field is filled from the national figures.
+  assert.equal(metrics(munichOwn)?.difficulty, null)
+  // The keyword with a place adds no national figure to the sums and the monthly demand.
+  assert.equal(all.summary?.volume, 90500 + 2400 + 70)
+  assert.equal(all.demand?.at(-1)?.volume, 90500)
+  // Filter, "no data" and the detail see the same.
+  const large = await library(t.app, reader, a, {
+    page: 1,
+    order: 'volume',
+    desc: true,
+    volumeMin: 1000,
+  })
+  assert.deepEqual(new Set(large.items.map((item) => item.id)), new Set([national, nationalOwn]))
+  const missing = await previewKeywordList(t.app, reader, a, {
+    rules: { match: 'all', conditions: [{ field: 'data', operator: 'missing' }] },
+  })
+  assert.deepEqual(
+    missing.items.map((item) => item.id),
+    [munich],
+  )
+  assert.equal((await keyword(t.app, reader, a, munich)).entry.metrics, null)
+})

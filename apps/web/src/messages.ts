@@ -1,5 +1,7 @@
 import { orderMessages } from './order-messages.ts'
 import { purchasePreviewMessages } from './purchase-preview-messages.ts'
+import { placeMessages } from './place-messages.ts'
+import { localVolumeMessages } from './local-volume-messages.ts'
 import { connectMessages } from './connect-messages.ts'
 import { translate, type Texts } from './translator.ts'
 export type Locale = 'de' | 'en'
@@ -135,6 +137,8 @@ export const messages = {
   ...marketLibraryMessages,
   ...orderMessages,
   ...purchasePreviewMessages,
+  ...placeMessages,
+  ...localVolumeMessages,
   ...connectMessages,
   ...attentionMessages,
   ...domainOverviewMessages,

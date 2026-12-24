@@ -51,6 +51,15 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string): Refusal | nu
   const { metadata, baseUsd, rowUsd } = products[kind]
   const api = z.record(z.string(), z.unknown()).parse(price[metadata.api])
   const live = z.object({ live: rateList })
+  const short = () =>
+    units(money.balance) < units(DecimalAmount.parse(maximumUsd)) ? ('balance' as const) : null
+  // One price per task. An extra line, such as a price per keyword, would change the maximum.
+  if (metadata.api === 'keywords_data') {
+    const ads = z.object({ search_volume: live }).parse(api[metadata.se])
+    const [only, ...more] = ads.search_volume.live.priority_normal
+    const same = only?.cost_type === 'per_request' && units(only.cost) === units(baseUsd)
+    return same && !more.length ? short() : 'rates'
+  }
   const rates = (
     metadata.api === 'serp' ? rateList.parse(api.task_post) : live.parse(api[metadata.function]).live
   ).priority_normal
@@ -69,7 +78,7 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string): Refusal | nu
     )
       return 'rates'
   }
-  return units(money.balance) < units(DecimalAmount.parse(maximumUsd)) ? 'balance' : null
+  return short()
 }
 
 // Status codes of the supplier, at the top or on the task. 20000 is success.
@@ -226,7 +235,11 @@ export async function coversLiveSearch(
 export type DataAccount = Pick<
   ReturnType<typeof authorizedAccount>,
   'prepare' | 'review' | 'limited' | 'repeats'
-> & { for: (order?: Order) => DataAccount }
+> &
+  // Only an account that asks the supplier itself knows how long it has been silent.
+  Partial<Pick<ReturnType<typeof authorizedAccount>, 'silentMs'>> & {
+    for: (order?: Order) => DataAccount
+  }
 // checkValid: how long one account check covers further requests of this order.
 export function dataAccount(config: MarketSupplier, override?: Transport, checkValid = 0): DataAccount {
   const settings = config.dataforseo
@@ -235,7 +248,7 @@ export function dataAccount(config: MarketSupplier, override?: Transport, checkV
   const entitled = (kind: ProductKey) => {
     if (kind === 'domainSnapshot' || kind === 'marketLinks') return !!config[kind]
     if (kind === 'metrics' || kind === 'serp' || kind === 'tracking') return settings.keywords
-    if (isDiscovery(kind)) return settings.keywords
+    if (isDiscovery(kind) || kind === 'localKeywordMetrics') return settings.keywords
     return !!config[reportKind(kind)]
   }
   return isLinkLogin(settings.login)
@@ -274,6 +287,8 @@ function authorizedAccount(
     'Basic ' + Buffer.from(settings.login + ':' + settings.password).toString('base64')
   // The last refused check only met the supplier's speed limit.
   let limited = false
+  // Since when the check waits for an answer. Our own pace and pauses do not count.
+  let askedAt: number | undefined
   // The last accepted check of an order and the maximum approved since. Its
   // balance has to cover that sum, so a reused check never approves more than
   // a new one would have.
@@ -314,18 +329,23 @@ function authorizedAccount(
     // waits and asks again. An ambiguous tariff or a short balance ends the order.
     let refusal: Refusal | null = 'busy'
     limited = false
+    askedAt = undefined
     for (let attempt = 0; attempt <= accountPace.retries.length; attempt++) {
       if (attempt > 0) await accountPace.sleep(accountPace.retries[attempt - 1] ?? 0)
       if (!override) await slot(pace)
       let raw: string
       try {
+        // Kept over tries that failed, so a supplier that never answers shows as silent.
+        askedAt ??= Date.now()
         raw = await connect(canPreview)({ method: 'GET', url: apiRoot + 'appendix/user_data' })
       } catch (error) {
         // Without the permission to look, such as after the day changed, stop.
         if (!(await canPreview())) return 'busy'
         limited = error instanceof ProviderError && error.issue === 'quota'
+        if (limited) askedAt = undefined
         continue
       }
+      askedAt = undefined
       try {
         const status = statusOf(raw)
         limited = status === 'limited'
@@ -360,6 +380,7 @@ function authorizedAccount(
     prepare,
     review,
     limited: () => limited,
+    silentMs: () => (askedAt === undefined ? 0 : Date.now() - askedAt),
     // A second request would be a second purchase. Only a receipt tells.
     repeats: false,
     // This account knows its purchases by their own tags.

@@ -94,6 +94,14 @@ export const activityMessages = {
     '{count, plural, =1 {Domain-Prüfung} other {# Domain-Prüfungen}}',
     '{count, plural, =1 {Domain check} other {# domain checks}}',
   ],
+  actvVolume: [
+    '{count, plural, =1 {Suchvolumen je Ort} other {# Abrufe Suchvolumen je Ort}}',
+    '{count, plural, =1 {Search volume by place} other {# search volume requests by place}}',
+  ],
+  actvVolumeScope: [
+    '{place}, {count, plural, =1 {ein Keyword} other {# Keywords}}',
+    '{place}, {count, plural, =1 {one keyword} other {# keywords}}',
+  ],
   actvCheckMost: ['höchstens {amount}', 'up to {amount}'],
   actvCheckEnd: ['beendet {time}', 'ended {time}'],
   actvCount: ['{count, number} {state}', '{count, number} {state}'],

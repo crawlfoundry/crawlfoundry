@@ -1,5 +1,12 @@
 import { keywordChecks } from './market-export-data.ts'
-import { intentKey, originLabel, readingLabel, undecided, type Entry } from './keyword-library-data.ts'
+import {
+  intentKey,
+  nationalAtPlace,
+  originLabel,
+  readingLabel,
+  undecided,
+  type Entry,
+} from './keyword-library-data.ts'
 import {
   type Chart,
   type ExportArea,
@@ -27,9 +34,21 @@ import {
 } from './export-values.ts'
 import type { Locale, Translate } from './messages.ts'
 
+const scopeKey = { national: 'exkScopeCountry', place: 'exkScopePlace' } as const
+const metricsScope = (row: NonNullable<Entry['saved']>) =>
+  !row.location || nationalAtPlace(row, row.metrics?.source) ? 'national' : 'place'
 const priorityKey = { high: 'klPriorityHigh', medium: 'klPriorityMedium', low: 'klPriorityLow' } as const
 
-function columnsOf(t: Translate): ExportColumn<Entry>[] {
+const stateKey = {
+  value: 'lvKnown',
+  none: 'lvNone',
+  omitted: 'lvOmitted',
+  open: 'lvOpen',
+  refused: 'lvUnfit',
+} as const
+
+// town: the chosen place, whose values follow the national ones.
+function columnsOf(t: Translate, town?: string): ExportColumn<Entry>[] {
   const column = (
     key: string,
     label: string,
@@ -133,12 +152,54 @@ function columnsOf(t: Translate): ExportColumn<Entry>[] {
       saved((s) => s.metrics && t(readingLabel(s.metrics.source))),
     ),
     column(
+      'metrics_scope',
+      t('exkcMetricsScope'),
+      'text',
+      22,
+      saved((s) => s.metrics && metricsScope(s)),
+      saved((s) => s.metrics && t(scopeKey[metricsScope(s)])),
+    ),
+    column(
       'metrics_at',
       t('exkcMetricsAt'),
       'date',
       18,
       saved((s) => isoTime(s.metrics?.observedAt)),
     ),
+    ...(town
+      ? [
+          column('local_place', t('plField'), 'text', 20, () => town),
+          column(
+            'local_volume',
+            t('lvVolume', { place: town }),
+            'number',
+            24,
+            saved((s) => s.local?.volume),
+          ),
+          column(
+            'local_state',
+            t('lvState'),
+            'text',
+            22,
+            saved((s) => s.local?.state),
+            saved((s) => s.local && t(stateKey[s.local.state])),
+          ),
+          column(
+            'local_cpc_usd',
+            t('lvCpc') + ' (USD)',
+            'number',
+            20,
+            saved((s) => (s.local?.cpc ? s.local.cpc.minor / 100 : null)),
+          ),
+          column(
+            'local_at',
+            t('lvAt'),
+            'date',
+            18,
+            saved((s) => isoTime(s.local?.observedAt)),
+          ),
+        ]
+      : []),
     column('position', t('kwPosition'), 'number', 11, (row) => row.position),
     column(
       'change',
@@ -199,10 +260,12 @@ export function keywordArea({
   t,
   locale,
   domain,
+  town,
 }: {
   t: Translate
   locale: Locale
   domain: string
+  town?: string | undefined
 }): ExportArea<Entry> {
   const n = (value: number) => value.toLocaleString(locale)
   const count = (value: number) => ({ count: value })
@@ -382,7 +445,7 @@ export function keywordArea({
   return {
     title: t('keywordLibrary'),
     file: 'keywords',
-    columns: columnsOf(t),
+    columns: columnsOf(t, town),
     checks: (rows) => keywordChecks(rows.map((row) => row.id)),
     sources,
     content(rows, limit) {

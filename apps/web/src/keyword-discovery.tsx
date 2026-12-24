@@ -68,6 +68,7 @@ import {
 } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 import { ActionBar } from './keyword-discovery-actions.tsx'
+import { useResearchTown } from './keyword-discovery-local.tsx'
 
 // Keyword research: free sources right after a search, paid expansions one by one,
 // every run addressed by its number (…/keywords/r/<n>).
@@ -133,6 +134,10 @@ function Research() {
   for (const row of rows) known.current.set(row.key, row)
   const missing = run.error instanceof RequestError && run.error.code === 'not_found'
   const forbidden = runs.error instanceof RequestError && runs.error.code === 'forbidden'
+  const town = useResearchTown(discovery, current, candidates.data, base, (text) => {
+    select(noSelection)
+    setNotice(text)
+  })
   const progress = collecting || purchases.running
   async function exportCsv() {
     if (!current) return
@@ -176,6 +181,7 @@ function Research() {
             total={candidates.data?.total}
             counts={candidates.data?.counts}
             topics={topicList}
+            place={town.choice}
             exportCsv={() => {
               exportCsv().catch(() => undefined)
             }}
@@ -191,6 +197,7 @@ function Research() {
               selection={selection}
               select={select}
               purchases={purchases}
+              town={town}
               notify={setNotice}
               save={(tracked) =>
                 setSaving({
@@ -247,12 +254,14 @@ function Research() {
             <>
               <CandidateTable
                 page={candidates.data}
+                town={town.shown}
                 topics={topicNames}
                 selection={selection}
                 select={select}
                 open={open}
                 save={quickSave}
               />
+              {town.note}
               <TablePager
                 total={candidates.data.total}
                 page={candidates.data.page}
@@ -284,12 +293,15 @@ function Research() {
           )
         }
         actions={
-          <HeadActions
-            discovery={discovery}
-            runs={runs.data?.runs ?? []}
-            open={current}
-            purchases={purchases}
-          />
+          <>
+            {!selection.all && !selection.keys.length && town.button}
+            <HeadActions
+              discovery={discovery}
+              runs={runs.data?.runs ?? []}
+              open={current}
+              purchases={purchases}
+            />
+          </>
         }
         status={
           progress ? (
@@ -329,10 +341,12 @@ function Research() {
           />
           {!current && <StartPage discovery={discovery} research={setBasis} />}
           {notice && <ToastLine toast={{ text: notice }} close={() => setNotice(undefined)} />}
+          {town.notice}
           {renderResults()}
         </>
       )}
       {purchases.elements}
+      {town.dialog}
       {detail && current && (
         <KeywordDetail
           key={detail.key}

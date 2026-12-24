@@ -9,6 +9,7 @@ import {
   currency,
   estimateClicks,
   monthChange,
+  nationalAtPlace,
   rankChange,
   recentDemand,
 } from './keyword-library-data.ts'
@@ -123,6 +124,13 @@ function PositionFoot({ row, searched }: { row: KeywordRow; searched: Searched |
   )
 }
 
+// Bought figures of a keyword with a place are named for what they are.
+function useScope(row: KeywordRow) {
+  const { t } = usePage()
+  const national = nationalAtPlace(row, row.metrics?.source)
+  return (label: string) => (national ? t('klNationalOf', { label }) : label)
+}
+
 export function MetricCards({
   row,
   data,
@@ -151,6 +159,7 @@ export function MetricCards({
   )
   const n = (v: number) => v.toLocaleString(locale)
   const value = row.metrics?.value
+  const scoped = useScope(row)
   const volume = value?.volume ?? null
   const trend = value?.trend ?? []
   const change = monthChange(trend)
@@ -163,7 +172,7 @@ export function MetricCards({
   return (
     <div className="kp-cards">
       <Card
-        label={t('kpMonthlyVolume')}
+        label={scoped(t('kpMonthlyVolume'))}
         value={volume === null ? '–' : n(volume)}
         chart={
           <CardChart
@@ -185,7 +194,7 @@ export function MetricCards({
         }
       />
       <Card
-        label={t('kwDifficulty')}
+        label={scoped(t('kwDifficulty'))}
         value={
           difficulty === null ? (
             '–'
@@ -238,7 +247,7 @@ export function MetricCards({
         foot={<PositionFoot row={row} searched={data?.results?.value.searched} />}
       />
       <Card
-        label={t('klCost')}
+        label={scoped(t('klCost'))}
         value={currency(value?.cpc, locale)}
         chart={
           cpc && (
@@ -280,6 +289,7 @@ const levelNext = { easy: 'kpEasyNext', mid: 'kpMidNext', hard: 'kpHardNext' } a
 // Twelve months of demand as bars, the peak month marked.
 export function DemandCard({ row }: { row: KeywordRow }) {
   const { t, locale } = usePage()
+  const scoped = useScope(row)
   const points = recentDemand(row.metrics?.value.trend ?? [])
   const known = points.filter((p): p is { date: string; value: number } => p.value !== null)
   const peak = known.reduce<(typeof known)[number] | undefined>(
@@ -296,7 +306,7 @@ export function DemandCard({ row }: { row: KeywordRow }) {
   return (
     <section className="panel kp-chart" aria-label={t('klDemand')}>
       <header className="kp-chart-head">
-        <h2>{t('klDemand')}</h2>
+        <h2>{scoped(t('klDemand'))}</h2>
         {peak && (
           <span className="kp-chart-end">
             {change !== null && <Delta value={change} />}

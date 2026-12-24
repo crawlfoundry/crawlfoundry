@@ -37,6 +37,24 @@ The result separates observed search queries, which the model really sent, from 
 
 If an answer is lost, the order stays open and stops further purchases of this run. The maximum keeps counting for up to 24 hours. [Check the invoice](invoice-check.md) instead of buying again.
 
+## Search volume of a town or region
+
+Choose a place above the table of the keyword database or of a search. A column then shows the search volume there beside the national figure. Trend and cost per click also change to the place, difficulty and intent always apply to the whole country. Click prices of a place are in US dollars.
+
+Bought keyword figures always cover the whole country. For a keyword with a place they are marked as national in the table and the detail, and the export names what they cover. Figures you entered for the place stay unmarked.
+
+One request covers up to 1,000 keywords at one price, whether you load one or all of them. Collect keywords first and load them together. Stored values are free for 30 days. The quote names the maximum, keywords that cannot be requested and those already on their way. With more than 1,000 open keywords the most searched come first, and the quote says how many stay open.
+
+The request is charged even if Google has no values or only some for the place. Afterwards you see how many keywords have no local value, were answered with a similar spelling only or were not delivered.
+
+- **Not loaded** means nobody asked for this place yet.
+- **Cannot be requested** means Google does not accept the keyword, for example because of a special character, more than 80 characters or more than 10 words.
+- **No local value** means Google names no volume for this place. That is not zero, and the national figure never takes its place.
+- **Similar spelling only** means Google answers the keyword only together with another spelling.
+- **shared** marks keywords for which Google gives one common value. The total counts it once.
+
+Local volume is available for German and English and needs your own access for bought data. It is not offered through Connect or in the cloud yet.
+
 ## Topics and priority
 
 Keywords with common word stems form topics. The opportunity runs from 0 to 100 and combines volume (50%), low difficulty (35%) and your own position (15%, with positions 4 to 20 counting most). From 70 it is high, from 40 medium, below that low. The page also names the next step, for example improving a page or creating new content.

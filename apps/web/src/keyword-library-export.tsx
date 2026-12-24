@@ -11,6 +11,7 @@ import { RequestError } from './api.ts'
 import { ExportDialog } from './export-dialog.tsx'
 import { keywordArea } from './export-keywords.ts'
 import { toEntry } from './keyword-library-data.ts'
+import { placeName } from './place-names.ts'
 import { selection } from './keyword-library-state.ts'
 
 // Sorting and paging do not narrow a list, every other field does.
@@ -50,7 +51,12 @@ export function ExportKeywords({
   close: () => void
 }) {
   const { client, feed, generation, site, t, locale } = usePage()
-  const area = useMemo(() => keywordArea({ t, locale, domain: site.domain }), [t, locale, site.domain])
+  const place = data.local?.place
+  const town = place ? placeName(place, locale) : undefined
+  const area = useMemo(
+    () => keywordArea({ t, locale, domain: site.domain, town }),
+    [t, locale, site.domain, town],
+  )
   // Reads every page of one unchanged result. A change in between must not
   // drop or repeat a keyword, so it ends the export with a conflict.
   async function collect(signal: AbortSignal, progress: (done: number) => void) {

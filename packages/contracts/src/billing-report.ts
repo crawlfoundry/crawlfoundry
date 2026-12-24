@@ -31,6 +31,7 @@ const line = z
       'discovery',
       'area',
       'brief',
+      'local_volume',
       ...Measurement.options,
     ]),
     // undelivered: the supplier billed an answer that never arrived as data. The

@@ -511,7 +511,7 @@ function ListKeywords({
                 />
               )}
               {item.tracked && <span className="sub rk-add-mark">{t('rkAddAlready')}</span>}
-              <span className={'rk-num' + (volume === null ? ' rk-nil' : '')} title={t('rkVolume')}>
+              <span className={'rk-num' + (volume === null ? ' rk-nil' : '')} title={t('kwVolume')}>
                 {volume === null ? '–' : n(volume)}
               </span>
             </li>

@@ -27,7 +27,7 @@ export type PurchaseKind = MarketSelection['kind'] | Measurement
 // Keyword discovery expansions. They need the keyword data tariff.
 export const discoveryProducts = ['relatedKeywords', 'keywordSuggestions', 'keywordIdeas'] as const
 export type DiscoveryProduct = (typeof discoveryProducts)[number]
-export type ProductKey = PurchaseKind | MarketReportType | DiscoveryProduct
+export type ProductKey = PurchaseKind | MarketReportType | DiscoveryProduct | 'localKeywordMetrics'
 
 // One catalogue binds each purchase to a price, exact submission endpoint
 // and expected receipt metadata. Tracking uses the same organic task.
@@ -79,6 +79,13 @@ export const products = {
   relatedKeywords: labs('related_keywords'),
   keywordSuggestions: labs('keyword_suggestions'),
   keywordIdeas: labs('keyword_ideas'),
+  // Google Ads search volume of a town. One price per task, whatever the number of keywords.
+  localKeywordMetrics: {
+    path: 'keywords_data/google_ads/search_volume/live',
+    metadata: { api: 'keywords_data', function: 'search_volume', se: 'google_ads' },
+    baseUsd: '0.09',
+    rowUsd: null,
+  },
 } as const satisfies Record<ProductKey, unknown>
 
 export type PurchasePath = (typeof products)[ProductKey]['path']

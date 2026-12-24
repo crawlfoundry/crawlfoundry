@@ -120,8 +120,8 @@ export function RankingDetail({
             <dd>{row.volume === null ? '–' : row.volume.toLocaleString(locale)}</dd>
           </div>
           <div>
-            <dt>{t('kdCpc')}</dt>
-            <dd>{cpcText(detail.data?.entry.metrics?.value.cpc ?? null, locale)}</dd>
+            <dt>{t('rkCpc')}</dt>
+            <dd>{cpcText(row.cpc ?? detail.data?.entry.metrics?.value.cpc ?? null, locale)}</dd>
           </div>
           <div>
             <dt>{t('rkPlace')}</dt>

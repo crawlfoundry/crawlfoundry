@@ -29,6 +29,7 @@ import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
   keywordDiscovery as store,
   keywords,
+  localVolume,
   modules,
   settings,
   type Database,
@@ -41,6 +42,7 @@ import { checkQuietPurchase } from './account.ts'
 import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { importKeywords } from './keywords.ts'
+import { placeOf } from './market-places.ts'
 import type { AutocompleteConfig } from './providers/autocomplete.ts'
 import type { InstallationProfile, ProviderScope } from './provider-settings.ts'
 import type { MarketSupplier } from './providers/market-supplier.ts'
@@ -158,6 +160,12 @@ function order(run: Run, t: store.TaskRow): DiscoveryOrder {
   })
 }
 
+// place null: nothing is known about the town. retired: nothing new can be bought for it.
+async function townOf(tx: Tx, run: Run, place: number) {
+  const town = await localVolume.townOf(tx, run.market, place)
+  return { place: town ? placeOf(town) : null, retired: town?.retired ?? true }
+}
+
 export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
   const now = () => Date.now()
   const quotes = discoveryQuotes(db, deps)
@@ -222,6 +230,10 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
         },
         terms: page.terms,
         questions: page.questions,
+        ...(page.local &&
+          query.place !== undefined && {
+            local: { ...page.local, ...(await townOf(tx, run, query.place)) },
+          }),
       }
     })
   }
@@ -569,11 +581,11 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
 
   async function exportCsv(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
     const query = candidateFilter({ ...(raw as object), page: 1, pageSize: runLimits.pageSize })
-    const rows = await current(
+    const { rows, town } = await current(
       actor,
       site,
       number,
-      z.array(z.custom<store.CandidateRow>()),
+      z.object({ rows: z.array(z.custom<store.CandidateRow>()), town: z.string().optional() }),
       async (tx, s, run) => {
         const selected = await store.candidateList(tx, s.site, run, query)
         const allowed = await keywords.discoveryExportKeys(
@@ -582,10 +594,15 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
           run.id,
           selected.map((row) => row.key),
         )
-        return selected.filter((row) => allowed.has(row.key))
+        const { place } =
+          query.place === undefined ? { place: null } : await townOf(tx, run, query.place)
+        return {
+          rows: selected.filter((row) => allowed.has(row.key)),
+          ...(place && { town: place.town }),
+        }
       },
     )
-    return csv(rows.map(toCandidate))
+    return csv(rows.map(toCandidate), town)
   }
 
   return {

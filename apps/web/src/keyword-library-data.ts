@@ -120,6 +120,11 @@ export function recentDemand(points: Statistics['trend']) {
     return { date, value: byMonth.get(date) ?? null }
   })
 }
+// Bought keyword figures cover the whole country, also for a keyword with a
+// place. Figures the customer entered there belong to the place.
+export function nationalAtPlace(row: Pick<KeywordRow, 'location'>, source?: Position['source']) {
+  return !!row.location && source === 'provider'
+}
 export function toEntry(row: KeywordRow): Entry {
   return {
     id: row.id,

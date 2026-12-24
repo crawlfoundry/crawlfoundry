@@ -150,7 +150,9 @@ function JobTitle({ scope, job }: { scope: ActivityScope; job: JobRow }) {
         {job.check?.domain && job.check.domain + ', '}
         {job.model && job.model + ', '}
         <Outcomes parts={outcomeParts(t, { [job.status]: 1 })} />
-        {checkParts(scope.page, job.check).map((part) => ', ' + part)}
+        {job.volume &&
+          ', ' + t('actvVolumeScope', { place: job.volume.place, count: job.volume.keywords })}
+        {checkParts(scope.page, job.check ?? job.volume).map((part) => ', ' + part)}
       </span>
     </>
   )

@@ -1,7 +1,13 @@
 import type { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { MailAddress } from '@crawlfoundry/contracts/mail'
 import { familyOf, type OperatorReason } from '@crawlfoundry/contracts/reasons'
-import { marketOrders, purchaseChannels, type Database, type Tx } from '@crawlfoundry/database'
+import {
+  localVolume,
+  marketOrders,
+  purchaseChannels,
+  type Database,
+  type Tx,
+} from '@crawlfoundry/database'
 import { logEvent } from './log.ts'
 import { enqueueMail } from './mail.ts'
 
@@ -110,6 +116,35 @@ export async function noticeOperator(
         key: 'operator:market:' + reason + ':' + notice.day,
         to: to.data,
         ...operatorMail(reason, notice.day),
+      })
+    return true
+  })
+}
+
+// The supplier billed search volume that never reached the customer. The balance paid nothing,
+// so the operator carries the costs. One mail per order.
+export async function noticeLostVolume(db: Database, orderId: string) {
+  return db.process(async (tx) => {
+    const notice = await localVolume.notice(tx, orderId, 'receipt')
+    if (!notice) return false
+    logEvent('warn', 'operator.notice', { operationId: orderId, code: 'receipt', family: 'operator' })
+    const to = MailAddress.safeParse(notice.operator)
+    if (to.success)
+      await enqueueMail(tx, db.queue, {
+        key: 'operator:local-volume:' + orderId,
+        to: to.data,
+        subject: 'Crawl Foundry · Search volume billed without an answer',
+        text: [
+          'Crawl Foundry · Betreiberhinweis / Operator notice',
+          '',
+          'DataForSEO hat Suchvolumen je Ort berechnet, aber die Antwort kam nicht an oder war nicht lesbar.',
+          'Der Kunde hat nichts bezahlt. Die Kosten trägst du. Neu bestellt wurde nichts.',
+          'Auftrag: ' + orderId,
+          '',
+          'DataForSEO billed search volume of a town, but the answer never arrived or could not be read.',
+          'The customer paid nothing. You carry the costs. Nothing was ordered again.',
+          'Order: ' + orderId,
+        ].join('\r\n'),
       })
     return true
   })

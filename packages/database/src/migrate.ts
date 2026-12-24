@@ -130,6 +130,11 @@ async function quarantine(conn: Client, { mode, epoch, policy }: Target) {
           WHERE settled_at IS NULL;
       END IF;
       IF to_regclass('jobs.check_order') IS NOT NULL THEN DELETE FROM jobs.check_order WHERE state='quoted'; END IF;
+      IF to_regclass('jobs.local_volume_order') IS NOT NULL THEN
+        DELETE FROM jobs.local_volume_order WHERE state='quoted';
+        UPDATE jobs.local_volume_order SET generation=generation+1,lease_until=NULL
+          WHERE settled_at IS NULL;
+      END IF;
       IF to_regclass('billing.agent_dispatch') IS NOT NULL THEN
         -- Fence an in-flight call exactly once. Receipt matching requires dispatch generation + 1.
         UPDATE jobs.agent_run r SET failure='acceptance_unknown',generation=r.generation+1

@@ -45,6 +45,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   keywords,
   evidence,
+  localVolume,
   auditQueries,
   changed,
   settings,
@@ -55,6 +56,7 @@ import {
   type Scope,
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import { placeOf } from './market-places.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
 export type LibraryQuery =
@@ -101,9 +103,14 @@ export function library(
       keywords.matrix(tx, s, parsed),
     )
   }
-  return moduleQuery('keywords', db, actor, id, Library, (tx, s) =>
-    keywords.library(tx, s, Filter.parse(query)),
-  )
+  const filter = Filter.parse(query)
+  return moduleQuery('keywords', db, actor, id, Library, async (tx, s) => {
+    const { local, ...result } = await keywords.library(tx, s, filter)
+    if (!local || filter.place === undefined || !filter.market) return result
+    const town = await localVolume.townOf(tx, filter.market, filter.place)
+    const place = town ? placeOf(town) : null
+    return { ...result, local: { ...local, place, retired: town?.retired ?? true } }
+  })
 }
 export function lookupKeywords(db: Database, actor: Principal, id: WorkspaceId, input: KeywordLookup) {
   const query = KeywordLookup.parse(input)

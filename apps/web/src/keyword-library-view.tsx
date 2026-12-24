@@ -2,7 +2,7 @@ import { Badge } from '@crawlfoundry/ui'
 import type { KeywordRow, Position, Statistics } from '@crawlfoundry/contracts/keywords'
 import { displayDate, usePage } from './context.ts'
 import type { Translate } from './messages.ts'
-import { originLabel, type Entry } from './keyword-library-data.ts'
+import { nationalAtPlace, originLabel, type Entry } from './keyword-library-data.ts'
 
 export function positionText(position: Position | null, t: Translate) {
   if (!position) return '–'
@@ -16,6 +16,7 @@ export function MarketInfo({ row }: { row: KeywordRow }) {
       {row.market} · {row.language.toUpperCase()} ·{' '}
       {t(row.device === 'mobile' ? 'kwMobile' : 'kwDesktop')}
       {row.location ? ' · ' + row.location : ''}
+      {nationalAtPlace(row, row.metrics?.source) && ' · ' + t('klNationalFigures')}
     </div>
   )
 }

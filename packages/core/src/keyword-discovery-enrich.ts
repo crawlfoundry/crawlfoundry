@@ -79,6 +79,7 @@ export function toCandidate(row: store.CandidateRow): Enriched {
         ? null
         : { position: row.position, url: row.position_url, source: row.position_source },
     topic: row.topic,
+    ...(row.local && { local: row.local }),
     createdAt: row.created_at,
     opportunity: row.opportunity,
   }
@@ -214,7 +215,8 @@ function cell(value: string | number | null) {
   const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text
   return /[",\n]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe
 }
-export function csv(rows: readonly Enriched[]) {
+// town: the chosen place, whose values follow the national ones.
+export function csv(rows: readonly Enriched[], town?: string) {
   const head = [
     'keyword',
     'volume',
@@ -225,6 +227,7 @@ export function csv(rows: readonly Enriched[]) {
     'position',
     'opportunity',
     'sources',
+    ...(town ? ['local_place', 'local_volume', 'local_state', 'local_cpc_usd', 'local_at'] : []),
   ]
   return (
     head.join(',') +
@@ -241,6 +244,15 @@ export function csv(rows: readonly Enriched[]) {
           r.position?.position ?? null,
           r.opportunity,
           r.sources.join(' '),
+          ...(town
+            ? [
+                town,
+                r.local?.volume ?? null,
+                r.local?.state ?? null,
+                r.local?.cpc ? r.local.cpc.minor / 100 : null,
+                r.local?.observedAt ? new Date(r.local.observedAt).toISOString() : null,
+              ]
+            : []),
         ]
           .map(cell)
           .join(','),

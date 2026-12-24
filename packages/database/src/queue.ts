@@ -17,6 +17,8 @@ export const automationQueue = 'automation-v1'
 export const discoveryQueue = 'keyword-discovery-v1'
 // Loads the list of towns of one country. data.market_place_load is the durable state.
 export const placeQueue = 'market-places-v1'
+// Search volume of one town. jobs.local_volume_order is the durable state.
+export const localVolumeQueue = 'local-volume-v1'
 // One admitted agent run. The run row and its generation are the durable state.
 export const agentQueue = 'agent-v1'
 // A retry only resumes the durable state machine. It cannot POST again.
@@ -51,6 +53,7 @@ export const deliveryOptions = {
   [marketQueue]: orderOptions,
   [discoveryQueue]: orderOptions,
   [placeQueue]: orderOptions,
+  [localVolumeQueue]: orderOptions,
   // A retry composes the same slot again. The delivery is the document identity.
   [editionQueue]: {
     retryLimit: 3,
