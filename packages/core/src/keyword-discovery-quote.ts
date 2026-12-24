@@ -1,3 +1,4 @@
+import type { z } from 'zod'
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
@@ -23,13 +24,14 @@ import { digest, Fault } from './access.ts'
 import { requireMarketService } from './market-service.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { ceilingCents, quotePrice, type PriceInput } from './pricing.ts'
-import { decimal } from './amount.ts'
+import { decimal, units } from './amount.ts'
 import { products } from './providers/dataforseo-products.ts'
 import { maximumUsd, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
 import { fanoutModels } from './keyword-discovery-fanout.ts'
 import { fanoutPrompts, fold } from './keyword-discovery-text.ts'
 import { candidateFilter } from './keyword-discovery-enrich.ts'
 import { storeDiscoveryRows } from './keyword-discovery-rows.ts'
+import { relatedPurchase } from './keyword-discovery-related.ts'
 import { discoveryBinding, hostedBinding } from './keyword-discovery-grant.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 
@@ -60,28 +62,49 @@ async function metricSelection(
   return selected
 }
 
-function relatedRequests(
-  request: Extract<ReturnType<typeof QuoteDiscovery.parse>, { kind: 'related' }>,
-  seeds: string[],
+type Purchase<K> = Extract<z.output<typeof QuoteDiscovery>, { kind: K }>
+// The keywords a purchase of related keywords starts from. Selected candidates
+// expand like seeds, and results name them as origin.
+async function wantedOf(
+  tx: Tx,
+  s: Scope,
+  run: store.RunRow,
+  { seeds, keys, filter }: Purchase<'related'>,
+  selected: (keys: string[]) => Promise<string[]>,
 ) {
-  const requests: DiscoveryRequest[] = []
-  for (const mode of request.modes) {
-    if (mode === 'ideas') {
-      for (let i = 0; i < seeds.length; i += 20)
-        requests.push({
-          product: 'keywordIdeas',
-          keywords: seeds.slice(i, i + 20),
-          limit: request.limit,
-        })
-    } else
-      for (const seed of seeds)
-        requests.push({
-          product: mode === 'related' ? 'relatedKeywords' : 'keywordSuggestions',
-          keyword: seed,
-          limit: request.limit,
-        })
+  if ([seeds, keys, filter].filter(Boolean).length > 1) throw new Fault('invalid_request')
+  if (seeds?.some((seed) => !run.seeds.some((x) => fold(x) === fold(seed))))
+    throw new Fault('invalid_request')
+  const wanted = keys
+    ? await selected(keys)
+    : filter
+      ? (await store.candidateList(tx, s.site, run, candidateFilter(filter))).map((r) => r.phrase)
+      : (seeds ?? run.seeds)
+  if (!wanted.length) throw new Fault('invalid_request')
+  return wanted
+}
+// Own questions, or the generated ones for as many keywords as one purchase takes.
+function questionsOf(request: Purchase<'fanout'>, wanted: string[], run: store.RunRow) {
+  if (request.prompts)
+    return {
+      prompts: request.prompts.map((text) => ({ text, seed: run.seeds[0]! })),
+      subjects: [],
+      omitted: null,
+    }
+  const each = fanoutPrompts(['x'], run.language, request.scope).length
+  const subjects = wanted.slice(0, Math.floor(runLimits.prompts / each))
+  const phrases = wanted.slice(subjects.length)
+  return {
+    prompts: fanoutPrompts(subjects, run.language, request.scope),
+    subjects,
+    omitted: phrases.length ? { count: phrases.length, phrases, reason: 'purchase' as const } : null,
   }
-  return requests
+}
+// What the questions usually cost, rounded up to a cent and never above the maximum.
+function usualCents(models: { estimatedEur?: string | undefined }[], prompts: number, maximum: number) {
+  if (models.some((m) => m.estimatedEur === undefined)) return null
+  const usual = models.reduce((sum, m) => sum + units(m.estimatedEur ?? '0'), 0n)
+  return Math.min(maximum, ceilingCents(decimal(usual * BigInt(prompts))))
 }
 
 // The price of a discovery offer goes through the shared price path, so every
@@ -191,6 +214,8 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           reused: number
           purchased: number
           subjects?: string[]
+          omitted?: DiscoveryPreview['omitted']
+          estimatedCents?: number | null
           lines: DiscoveryQuote['lines']
           maximumCents: number
           externalUsd: string | null
@@ -222,6 +247,8 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           kind: request.kind,
           ...fields,
           subjects: fields.subjects ?? [],
+          omitted: fields.omitted ?? null,
+          estimatedCents: fields.estimatedCents ?? null,
           payer: wallet ? 'wallet' : 'operator',
           walletCents: wallet ? fields.maximumCents : 0,
           createdAt: at,
@@ -252,6 +279,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         selection: object,
         reused: number,
         subjects: string[] = [],
+        omitted: DiscoveryPreview['omitted'] = null,
       ) => {
         const t = tariff('dataforseo', s)
         if (!t?.eurPerUsd) throw new Fault('unavailable')
@@ -285,6 +313,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           {
             reused,
             subjects,
+            omitted,
             purchased: requests.reduce(
               (n, r) => n + (r.product === 'metrics' ? r.keywords.length : r.limit),
               0,
@@ -323,13 +352,26 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           )
         }
         case 'related': {
-          if (request.seeds && request.keys) throw new Fault('invalid_request')
-          // Selected candidates expand like seeds. Results name them as origin.
-          const seeds = request.keys ? await selected(request.keys) : (request.seeds ?? run.seeds)
-          if (!request.keys && seeds.some((seed) => !run.seeds.some((x) => fold(x) === fold(seed))))
-            throw new Fault('invalid_request')
-          const requests = relatedRequests(request, seeds)
-          return dataforseo(requests, { market: run.market, language: run.language }, 0, seeds)
+          const wanted = await wantedOf(tx, s, run, request, selected)
+          const { requests, subjects, reused, omitted } = relatedPurchase(
+            request,
+            wanted,
+            await store.tasks(tx, s.site, run.id),
+            runLimits.candidates - (run.candidates ?? 0),
+            at - 30 * day,
+          )
+          if (!requests.length) {
+            // Nothing left to buy, or the run holds as many keywords as it can.
+            if (omitted) throw new Fault('limit_reached')
+            return free(reused)
+          }
+          return dataforseo(
+            requests,
+            { market: run.market, language: run.language },
+            reused,
+            subjects,
+            omitted,
+          )
         }
         case 'competitor': {
           // The address is a domain name for the supplier. It is never fetched here.
@@ -397,11 +439,11 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           if (new Set(models.map((m) => m.provider + '\n' + m.model)).size !== models.length)
             throw new Fault('invalid_request')
           if (request.prompts && request.keys) throw new Fault('invalid_request')
-          const subjects = request.keys ? await selected(request.keys) : run.seeds
-          const questions = request.prompts
-            ? request.prompts.map((text) => ({ text, seed: run.seeds[0]! }))
-            : fanoutPrompts(subjects, run.language, request.scope)
-          const prompts = questions.slice(0, 60)
+          const { prompts, subjects, omitted } = questionsOf(
+            request,
+            request.keys ? await selected(request.keys) : run.seeds,
+            run,
+          )
           const lines = models.map((m) => ({
             id: m.provider + ':' + m.model,
             quantity: prompts.length,
@@ -428,7 +470,9 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           return result(
             {
               reused: 0,
-              subjects: request.prompts ? [] : [...new Set(prompts.map((p) => p.seed))],
+              subjects,
+              omitted,
+              estimatedCents: usualCents(models, prompts.length, maximumCents),
               purchased: prompts.length * models.length,
               lines: lines.map((l) => ({ ...l, currency: 'EUR' as const })),
               maximumCents,

@@ -48,6 +48,8 @@ export type FanoutModel = {
   model: string
   maximumCents: number
   tariff?: string
+  // What one cell usually costs. Only information beside the binding maximum.
+  estimatedEur?: string
 }
 // The one standard model per maker, asked over OpenRouter. They follow the
 // consumer defaults of the AI visibility registry (ChatGPT and Gemini), so a
@@ -106,6 +108,7 @@ export function fanoutTarget(
       model,
       maximumCents: offer.externalMaximumCents,
       tariff: offer.profile,
+      ...(route && { estimatedEur: eurOfUsd(route.estimatedUsd, entry.settings.eurPerUsd) }),
     }
   } catch {
     // A model name the price table cannot bind stays unavailable.

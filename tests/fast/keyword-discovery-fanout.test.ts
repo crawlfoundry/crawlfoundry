@@ -190,13 +190,14 @@ const suggestion = (content: string) => ({
 })
 
 await test('an observing OpenRouter model costs one search request and one reservation', async () => {
-  assert.equal(fanoutTariff(luna)?.maximumUsd, '1.9146')
-  assert.equal(fanoutTariff(flash)?.maximumUsd, '0.831972192')
-  assert.equal(fanoutTariff('openai/gpt-5.2')?.maximumUsd, '2.8882')
+  // Four rounds of 96,000 input and 1,200 output tokens plus three searches.
+  assert.equal(fanoutTariff(luna)?.maximumUsd, '0.1098')
+  assert.equal(fanoutTariff(flash)?.maximumUsd, '0.009488064')
+  assert.equal(fanoutTariff('openai/gpt-5.2')?.maximumUsd, '0.7602')
   assert.equal(fanoutTarget(profile(['unknown/model']), 'openrouter', 'unknown/model'), null)
   for (const [model, limit, prompt, completion] of [
-    [luna, 177, 0.1, 0.5],
-    ['openai/gpt-5.2', 266, 1.75, 14],
+    [luna, 11, 0.1, 0.5],
+    ['openai/gpt-5.2', 70, 1.75, 14],
   ] as const) {
     const { result, seen, calls, target, intents } = await ask(model, [
       JSON.stringify(observation(model)),
@@ -206,8 +207,16 @@ await test('an observing OpenRouter model costs one search request and one reser
     assert.equal(seen.length, 1)
     const body = JSON.parse(seen[0]?.body ?? '{}') as Record<string, unknown>
     assert.equal(body.tool_choice, 'required')
-    assert.equal(body.stop_server_tools_when, undefined)
-    assert.equal(body.max_tool_calls, 3)
+    // The provider ends the loop at three steps or at this spend. The round
+    // that exceeds it and one last answer still fit under the maximum.
+    const route = fanoutTariff(model)!
+    assert.deepEqual(body.stop_server_tools_when, [
+      { type: 'step_count_is', step_count: 3 },
+      { type: 'max_cost', max_cost_in_dollars: Number(route.stopUsd) },
+    ])
+    const round = (Number(route.maximumUsd) - 0.021) / 4
+    assert.ok(Number(route.stopUsd) + 2 * round + 0.021 <= Number(route.maximumUsd) + 1e-12)
+    assert.equal(body.max_tool_calls, undefined)
     assert.equal(body.max_output_tokens, 1200)
     assert.equal(body.service_tier, 'default')
     assert.deepEqual(body.provider, {
@@ -286,8 +295,8 @@ await test('Gemini books only the structured suggestion, never a search', async 
   ])
   assert.equal(result.state, 'stated')
   assert.deepEqual(result.queries, ['autofotografie kamera'])
-  assert.deepEqual(calls, ['reserve 77', 'settle 1'])
-  assert.deepEqual(intents, [[0, '0.77']])
+  assert.deepEqual(calls, ['reserve 1', 'settle 1'])
+  assert.deepEqual(intents, [[0, '0.01']])
   assert.equal(seen.length, 1)
   const body = JSON.parse(seen[0]?.body ?? '{}') as Record<string, unknown>
   assert.equal(body.tools, undefined)
@@ -297,7 +306,8 @@ await test('Gemini books only the structured suggestion, never a search', async 
     only: ['google-ai-studio'],
     allow_fallbacks: false,
     require_parameters: true,
-    max_price: { prompt: 0.75, completion: 3.75, request: 0 },
+    // The rates from 1 January 2027, so the change does not refuse a request.
+    max_price: { prompt: 1.5, completion: 7.5, request: 0 },
   })
   assert.deepEqual(result.parts, [
     {
@@ -323,7 +333,7 @@ await test('a failed search never asks for stated queries and keeps the original
   const { result, seen, calls, target } = await ask('openai/gpt-5.2', [new Error('network')])
   assert.equal(result.state, 'failed')
   assert.equal(seen.length, 1)
-  assert.deepEqual(calls, ['reserve 266'])
+  assert.deepEqual(calls, ['reserve 70'])
   assert.equal(result.costCents, target.maximumCents)
   // Without a receipt the part stays open: the order ends unresolved.
   assert.deepEqual(result.parts, [{ part: 0, costEur: null }])
@@ -346,8 +356,8 @@ await test('misrouted, BYOK, missing and out-of-budget invoices stay unresolved 
     },
     { usage: { is_byok: true, cost: 0 } },
     { usage: {} },
-    { usage: { cost: '1.914600000000000001' } },
-    { usage: { cost: 0.1, input_tokens: 4200001 } },
+    { usage: { cost: '0.109800000000000001' } },
+    { usage: { cost: 0.1, input_tokens: 384001 } },
     { usage: { cost: 0.1, output_tokens: 4801 } },
     { usage: { cost: 0.1, server_tool_use_details: { web_search_requests: 4 } } },
     { usage: { cost: 0.1, server_tool_use_details: { tool_calls_executed: 0 } } },
@@ -359,13 +369,39 @@ await test('misrouted, BYOK, missing and out-of-budget invoices stay unresolved 
     ])
     assert.equal(result.state, 'failed', JSON.stringify(change))
     assert.deepEqual(result.queries, [])
-    assert.deepEqual(calls, ['reserve 177'])
-    assert.equal(result.costCents, 177)
+    assert.deepEqual(calls, ['reserve 11'])
+    assert.equal(result.costCents, 11)
     assert.equal(seen.length, 1)
     assert.equal(result.parts[0]?.costEur, null)
     assert.equal(result.parts[0]?.receipt?.provider, 'openrouter')
-    if (change.usage?.cost === '1.914600000000000001')
+    if (change.usage?.cost === '0.109800000000000001')
       assert.equal(result.parts[0]?.receipt?.usd, change.usage.cost)
+  }
+})
+
+await test('a question that breaks the priced input never leaves and costs nothing', async () => {
+  // The longest prompt the contract allows, in a script of three bytes per letter.
+  const longest = 'あ'.repeat(400)
+  for (const model of [luna, flash]) {
+    const seen: string[] = []
+    const run = (text: string) =>
+      askFanout(
+        profile([model]),
+        meter(),
+        fanoutTarget(profile([model]), 'openrouter', model)!,
+        { ...question, text },
+        randomUUID(),
+        () => Promise.resolve(true),
+        (request) => {
+          seen.push(request.url)
+          return Promise.reject(new Error('stop'))
+        },
+      )
+    await run(longest)
+    assert.equal(seen.length, 1)
+    const refused = await run('あ'.repeat(1100))
+    assert.deepEqual([refused.state, refused.costCents, refused.parts], ['failed', 0, []])
+    assert.equal(seen.length, 1)
   }
 })
 

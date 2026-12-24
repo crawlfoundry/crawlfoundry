@@ -27,7 +27,13 @@ AI questions are currently not available in a Docker installation. The card for 
 
 The quote shows every line and a maximum and is valid for 10 minutes. You pay the actual amount, rounded up to a full cent, never more than the maximum. Metrics from the last 30 days are not bought again, and a competitor analysis from the domain overview is reused for free.
 
-For AI questions the result separates observed search queries, which the model really sent, from stated ones it only suggested. A model may also answer without searching. That costs money as well and is not repeated automatically.
+One purchase of related keywords uses up to 100 search terms, from the seeds, a selection or all filtered results. The dialog names the terms it uses and those it leaves out, with the reason. The same selection then continues with the next ones, and what a run already loaded in the last 30 days is not bought again. A run holds 5,000 keywords. Close to that limit a purchase asks for fewer keywords per term.
+
+A running purchase shows how many requests are answered and how many new keywords arrived. With 100 terms this takes a few minutes, and you can close the page meanwhile. At the end you see the result or the reason why there is none, and what was charged. "Nothing charged" appears only when that is settled.
+
+AI questions ask each model one question per keyword, or three with the larger scope, and at most 60 per purchase. The dialog shows the usual cost beside the maximum, because a model seldom uses the full amount of searches and text the maximum has to cover.
+
+The result separates observed search queries, which the model really sent, from stated ones it only suggested. A model may also answer without searching. That costs money as well and is not repeated automatically.
 
 If an answer is lost, the order stays open and stops further purchases of this run. The maximum keeps counting for up to 24 hours. [Check the invoice](invoice-check.md) instead of buying again.
 

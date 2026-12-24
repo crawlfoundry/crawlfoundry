@@ -10,7 +10,6 @@ import {
   Loading,
   Notice,
   Segments,
-  SuggestField,
   type SymbolName,
   type Tone,
 } from '@crawlfoundry/ui'
@@ -29,8 +28,8 @@ import { errorLabel } from './api.ts'
 import { hundredths } from './billing-report-data.ts'
 import { displayDate, usePage } from './context.ts'
 import {
-  finished,
   unavailable,
+  useCompetitorPrice,
   useCompetitors,
   useModels,
   useOrders,
@@ -47,6 +46,10 @@ import { cost, decimal, euro, usdCeiling } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import { CancelOrder } from './order-cancel.tsx'
 import { blockedPrice, changedPrice, useDiscoveryCheckout } from './keyword-discovery-checkout.ts'
+import { PurchaseLine, usePurchaseStatus } from './keyword-discovery-progress.tsx'
+import { active, reasonOf } from './keyword-discovery-result.ts'
+import { RivalPicker } from './keyword-discovery-rivals.tsx'
+import { PurchaseScope } from './keyword-discovery-scope.tsx'
 import { usePurchasePreference } from './purchase-preference.ts'
 
 type Kind = QuoteDiscovery['kind']
@@ -72,7 +75,6 @@ export function defaultModels(list: FanoutModels['models']) {
 }
 const modelId = (m: { provider: string; model: string }) => m.provider + '/' + m.model
 
-export type Toast = { text: string; order?: string | undefined; results?: string | undefined }
 // Metrics add no rows, the other purchases do.
 const showsResults = (order: DiscoveryOrder) => order.found > 0 && order.kind !== 'metrics'
 // A purchase to start. Competitors and AI searches ask for their input first.
@@ -83,7 +85,7 @@ export type Draft =
 // for small amounts if the person allows it, the dialog otherwise, then the order
 // is watched until it is final.
 export function usePurchases(discovery: Discovery, run: RunSummary | undefined) {
-  const { t, locale, search, go, path } = usePage()
+  const { t, search, go, path } = usePage()
   const preference = usePurchasePreference()
   const refresh = useRefresh(discovery)
   // Filters the table to exactly the rows one purchase delivered.
@@ -92,65 +94,33 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
     setToast(undefined)
     go(path, { ...search, kwList: undefined, kwFrom: undefined, kwOrder: order.id, page: undefined })
   }
-  const [open, setOpen] = useState<{ request: Draft; updated?: boolean }>()
-  const [watched, setWatched] = useState<string[]>([])
-  const [toast, setToast] = useState<Toast>()
+  const [open, setOpen] = useState<Opened>()
+  const [silent, setSilent] = useState<string[]>([])
+  const [toast, setToast] = useState<string>()
   // undefined: closed, '': the list of purchases, an id: that receipt.
   const [receipt, setReceipt] = useState<string>()
   const { busy, buy, retry } = useDiscoveryCheckout(discovery, run)
   const [setup, setSetup] = useState(false)
   const [problem, setProblem] = useState<unknown>()
-  const orders = useOrders(discovery, run?.number, watched.length > 0)
+  const orders = useOrders(discovery, run?.number)
+  const status = usePurchaseStatus(run?.id ?? '', orders.data?.orders ?? [], refresh)
   const number = run?.number
   useEffect(() => {
-    const done = orders.data?.orders.filter((o) => watched.includes(o.id) && finished(o)) ?? []
-    if (!done.length) return
-    setWatched((ids) => ids.filter((id) => !done.some((o) => o.id === id)))
-    refresh()
-    const last = done.at(-1)
-    if (last)
-      setToast({
-        text: orderText(last),
-        order: last.id,
-        results: showsResults(last) ? last.id : undefined,
-      })
-  }, [orders.data])
-  useEffect(() => {
-    setWatched([])
     setOpen(undefined)
   }, [number, discovery.scope, run?.id])
-  function orderText(order: DiscoveryOrder) {
-    const price = euro(order.chargedCents ?? order.maximumCents, locale)
-    if (order.state === 'failed')
-      return order.chargedCents ? t('kdOrderFailedCharged', { price }) : t('kdOrderFailed')
-    if (order.state === 'unresolved')
-      return order.heldUntil
-        ? t('kdOrderUnresolved', {
-            price: euro(order.heldCents || order.maximumCents, locale),
-            date: displayDate(order.heldUntil, locale),
-          })
-        : t('kdOrderUnresolvedOpen', { price })
-    return t(order.state === 'partial' ? 'kdOrderPartial' : 'kdOrderDone', {
-      count: order.found,
-      price,
-    })
-  }
-  function placed(order: DiscoveryOrder, silent: boolean) {
+  function placed(order: DiscoveryOrder, quiet: boolean) {
     setOpen(undefined)
-    setWatched((ids) => [...ids, order.id])
-    setToast({
-      text: t(silent ? 'kdQuietBought' : 'kdOrderStarted', {
-        price: euro(order.maximumCents, locale),
-      }),
-      order: order.id,
-    })
+    setToast(undefined)
+    status.track(order.id)
+    if (quiet) setSilent((ids) => [...ids, order.id])
   }
   function reused() {
     setOpen(undefined)
     refresh()
-    setToast({ text: t('kdAllThere') })
+    setToast(t('kdAllThere'))
   }
-  async function start(request: Draft, price?: DiscoveryPreview) {
+  // unsent: selected keywords the request could not even name.
+  async function start(request: Draft, price?: DiscoveryPreview, unsent = 0) {
     if (!number || busy || open) return
     setProblem(undefined)
     const quiet = price && preference.quietPurchase(price.maximumCents)
@@ -159,9 +129,12 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
       request.kind === 'fanout' ||
       !price ||
       blockedPrice(price) ||
+      // Keywords left out are named before the purchase, however small it is.
+      price.omitted ||
+      unsent ||
       !quiet
     )
-      return setOpen({ request })
+      return setOpen({ request, unsent })
     try {
       const order = await buy(request, price, quiet)
       if (order === null) reused()
@@ -214,26 +187,30 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
           />
         </OwnLimit>
       )}
-      {toast && (
-        <ToastLine
-          toast={toast}
-          close={() => setToast(undefined)}
-          open={(order) => setReceipt(order)}
-          results={(id) => {
-            const order = orders.data?.orders.find((o) => o.id === id)
-            if (order) results(order)
-          }}
-        />
+      {(status.shown.length > 0 || toast) && (
+        <div className="kd-toasts" role="status">
+          {status.shown.map((order) => (
+            <PurchaseLine
+              key={order.id}
+              order={order}
+              silent={silent.includes(order.id)}
+              receipt={() => setReceipt(order.id)}
+              results={!active(order) && showsResults(order) ? () => results(order) : undefined}
+              close={() => status.close(order)}
+            />
+          ))}
+          {toast && <ToastText text={toast} close={() => setToast(undefined)} />}
+        </div>
       )}
     </>
   )
   return {
     // Failures surface inside the flow (dialog, notice), callers only start it.
-    start: (request: Draft, preview?: DiscoveryPreview) => {
-      start(request, preview).catch(() => undefined)
+    start: (request: Draft, preview?: DiscoveryPreview, unsent?: number) => {
+      start(request, preview, unsent).catch(() => undefined)
     },
     busy,
-    running: watched.length > 0,
+    running: status.running,
     elements,
     setup: () => setSetup(true),
     receipts: () => setReceipt(''),
@@ -249,41 +226,31 @@ const originLabels = {
   none: 'kdOriginNone',
 } as const
 
-export function ToastLine({
-  toast,
-  close,
-  open,
-  results,
-}: {
-  toast: Toast
-  close: () => void
-  open?: (order: string) => void
-  results?: (order: string) => void
-}) {
+// One short notice that leaves by itself, such as "3 keywords copied".
+function ToastText({ text, close }: { text: string; close: () => void }) {
   const { t } = usePage()
   useEffect(() => {
     const timer = setTimeout(close, 12000)
     return () => clearTimeout(timer)
-  }, [toast])
+  }, [text])
   return (
-    <div className="kd-toast" role="status">
+    <div className="kd-toast">
       <Icon name="done" />
-      <span>{toast.text}</span>
-      {toast.order && open && (
-        <Button variant="link" onClick={() => open(toast.order ?? '')}>
-          {t('kdReceipt')}
-        </Button>
-      )}
-      {toast.results && results && (
-        <Button variant="link" onClick={() => results(toast.results ?? '')}>
-          {t('kdShowNew')}
-        </Button>
-      )}
+      <span>{text}</span>
       <Button variant="ghost" icon="close" aria-label={t('close')} onClick={close} />
     </div>
   )
 }
+export type Toast = { text: string }
+export function ToastLine({ toast, close }: { toast: Toast; close: () => void }) {
+  return (
+    <div className="kd-toasts" role="status">
+      <ToastText text={toast.text} close={close} />
+    </div>
+  )
+}
 
+type Opened = { request: Draft; updated?: boolean; unsent?: number }
 function BuyDialog({
   discovery,
   preference,
@@ -300,7 +267,7 @@ function BuyDialog({
   retry: ReturnType<typeof useDiscoveryCheckout>['retry']
   run: RunSummary
   reused: () => void
-  initial: { request: Draft; updated?: boolean }
+  initial: Opened
   close: () => void
   placed: (order: DiscoveryOrder) => void
   setup: () => void
@@ -312,12 +279,8 @@ function BuyDialog({
     initial.request.kind === 'competitor' && 'domain' in initial.request ? initial.request.domain : '',
   )
   const competitors = useCompetitors(discovery, kind === 'competitor')
-  const typedDomain = domain.trim().toLowerCase()
-  // Known competitors of the website: Brain, rankings, stored result lists.
-  const rivals = (competitors.data?.competitors ?? [])
-    .map((c) => c.domain)
-    .filter((d) => d !== typedDomain && d.includes(typedDomain))
-    .slice(0, 8)
+  // Before a domain is chosen the dialog already names the highest price.
+  const highest = useCompetitorPrice(discovery, run, kind === 'competitor')
   const [gapOnly, setGapOnly] = useState(false)
   const [scope, setScope] = useState<'compact' | 'extended'>('compact')
   const [error, setError] = useState<unknown>()
@@ -377,6 +340,7 @@ function BuyDialog({
     }
   }
   const price = current ? euro(current.maximumCents, locale) : undefined
+  const estimate = current?.estimatedCents ?? null
   const rest = current?.budget.remainingCents ?? null
   const blocked = current && blockedPrice(current)
   // The operator has not enabled the purchase, and nothing stored replaces it.
@@ -397,34 +361,48 @@ function BuyDialog({
       />
     )
   function renderOrder() {
+    if (off) return null
+    const waiting = !current && !!request && !quote.isError
+    if (!current && !waiting && kind !== 'competitor') return null
     return (
-      current &&
-      !off && (
-        <div className="kd-order">
-          <span className={'tile ' + (blocked ? 'amber' : 'teal')}>
-            <Icon name={icons[kind]} />
-          </span>
-          <div>
-            <strong>{request && orderLine(current, request, run.seeds, t, locale)}</strong>
-            <span className="sub">
-              {nothing
+      <div className="kd-order">
+        <span className={'tile ' + (blocked ? 'amber' : current ? 'teal' : 'neutral')}>
+          <Icon name={waiting ? 'loading' : icons[kind]} />
+        </span>
+        <div>
+          <strong>
+            {current && request
+              ? orderLine(current, request, t)
+              : t(waiting ? 'kdPricing' : 'kdRivalLine')}
+          </strong>
+          <span className="sub">
+            {!current
+              ? t(waiting ? 'kdPricePreview' : 'kdRivalPick')
+              : nothing
                 ? t('kdNothingToBuy')
                 : current.reused > 0
                   ? t('kdReused', { count: current.reused })
                   : t('kdPricePreview')}
-              {current.externalUsd &&
-                current.eurPerUsd &&
-                ` · ${usdCeiling(current.externalUsd, locale)} · 1 USD = ${decimal(current.eurPerUsd, locale)} EUR`}
-            </span>
-          </div>
-          <span className="kd-price">
-            <b>{price}</b>
-            <span className="sub">
-              {t(current.payer === 'wallet' ? 'kdFromBalance' : 'kdOperatorCost')}
-            </span>
+            {current?.externalUsd &&
+              current.eurPerUsd &&
+              ` · ${usdCeiling(current.externalUsd, locale)} · 1 USD = ${decimal(current.eurPerUsd, locale)} EUR`}
           </span>
         </div>
-      )
+        {(current || highest.data) && (
+          <span className="kd-price">
+            <span className="sub">{t('kdReceiptMaximum')}</span>
+            <b>{price ?? euro(highest.data?.maximumCents ?? 0, locale)}</b>
+            {estimate !== null && current && estimate < current.maximumCents && (
+              <span className="sub">{t('kdUsually', { price: euro(estimate, locale) })}</span>
+            )}
+          </span>
+        )}
+        {current && (
+          <span className="sub kd-payer">
+            {t(current.payer === 'wallet' ? 'kdFromBalance' : 'kdOperatorCost')}
+          </span>
+        )}
+      </div>
     )
   }
 
@@ -454,7 +432,11 @@ function BuyDialog({
     return (
       <div className="actions end">
         <Button onClick={close}>{t('cancel')}</Button>
-        {current && blocking?.canRaise ? (
+        {kind === 'competitor' && !request ? (
+          <Button variant="primary" icon={icons[kind]} disabled>
+            {t('kdBuyCompetitorShort')}
+          </Button>
+        ) : current && blocking?.canRaise ? (
           <Button variant="primary" icon="wallet" onClick={() => setRaising(true)}>
             {t('kdRaiseBudget')}
           </Button>
@@ -476,79 +458,78 @@ function BuyDialog({
 
   return (
     <Dialog title={t(titles[kind])} close={close} closeLabel={t('close')}>
-      <div className="stack kd-buy">
-        {kind === 'competitor' && (
-          <>
-            <SuggestField
-              label={t('kdCompetitorDomain')}
-              placeholder="example.com"
-              value={domain}
-              change={setDomain}
-              suggestions={rivals}
-              note={rivals.length ? t('kdKnownCompetitors') : undefined}
-              pick={setDomain}
-            />
-            <Check label={t('kdGapOnly')} checked={gapOnly} change={setGapOnly} />
-            {known.day && (
-              <p className="sub kd-known">
-                <Icon name="check" />
-                {t('kdKnownRanked', {
-                  domain: validDomain.data ?? '',
-                  date: formatDay(known.day, locale),
-                })}
-              </p>
-            )}
-          </>
-        )}
-        {kind === 'fanout' &&
-          (models.isError ? (
-            <Notice tone="red" title={t(errorLabel(models.error))} />
-          ) : !models.data ? (
-            <Loading label={t('loading')} />
-          ) : (
+      <div className="kd-buy">
+        <div className="kd-buy-body">
+          {kind === 'competitor' && (
             <>
-              <div className="kd-models">
-                <span className="sub">{t('kdModels')}</span>
-                <ul>
-                  {standard.map((m) => (
-                    <li key={modelId(m)}>
-                      <Icon name="bot" />
-                      <strong>{m.label}</strong>
-                      <span className="sub">{t(originLabels[m.queryOrigin])}</span>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-              <Segments
-                label={t('kdScope')}
-                value={scope}
-                change={setScope}
-                options={[
-                  { value: 'compact', label: t('kdCompact') },
-                  { value: 'extended', label: t('kdExtended') },
-                ]}
+              <RivalPicker
+                value={domain}
+                change={setDomain}
+                rivals={competitors.data?.competitors ?? []}
+                disabled={busy}
               />
+              <Check label={t('kdGapOnly')} checked={gapOnly} change={setGapOnly} />
+              {known.day && (
+                <p className="sub kd-known">
+                  <Icon name="check" />
+                  {t('kdKnownRanked', {
+                    domain: validDomain.data ?? '',
+                    date: formatDay(known.day, locale),
+                  })}
+                </p>
+              )}
             </>
-          ))}
-        {request && !current && !quote.isError && <Loading label={t('kdPricing')} />}
-        {quote.isError && !unavailable(quote.error) && (
-          <Notice tone="red" alert title={t(errorLabel(quote.error))} />
-        )}
-        {initial.updated && <Notice tone="amber" title={t('dvBuyUpdated')} />}
-        {renderOrder()}
-        {renderBudgetWarning()}
-        {current && !blocked && current.maximumCents < preference.limitCents && !preference.quiet && (
-          <Check
-            label={t('kdSkipSmall', { limit: euro(preference.limitCents, locale) })}
-            checked={skipSmall}
-            change={setSkipSmall}
-          />
-        )}
-        {error !== undefined && (
-          <OwnLimit error={error}>
-            <Notice tone="red" alert title={t(errorLabel(error))} />
-          </OwnLimit>
-        )}
+          )}
+          {kind === 'fanout' &&
+            (models.isError ? (
+              <Notice tone="red" title={t(errorLabel(models.error))} />
+            ) : !models.data ? (
+              <Loading label={t('loading')} />
+            ) : (
+              <>
+                <div className="kd-models">
+                  <span className="sub">{t('kdModels')}</span>
+                  <ul>
+                    {standard.map((m) => (
+                      <li key={modelId(m)}>
+                        <Icon name="bot" />
+                        <strong>{m.label}</strong>
+                        <span className="sub">{t(originLabels[m.queryOrigin])}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+                <Segments
+                  label={t('kdScope')}
+                  value={scope}
+                  change={setScope}
+                  options={[
+                    { value: 'compact', label: t('kdCompact') },
+                    { value: 'extended', label: t('kdExtended') },
+                  ]}
+                />
+              </>
+            ))}
+          {quote.isError && !unavailable(quote.error) && (
+            <Notice tone="red" alert title={t(errorLabel(quote.error))} />
+          )}
+          {initial.updated && <Notice tone="amber" title={t('dvBuyUpdated')} />}
+          {renderOrder()}
+          {current && !off && <PurchaseScope preview={current} unsent={initial.unsent} />}
+          {renderBudgetWarning()}
+          {current && !blocked && current.maximumCents < preference.limitCents && !preference.quiet && (
+            <Check
+              label={t('kdSkipSmall', { limit: euro(preference.limitCents, locale) })}
+              checked={skipSmall}
+              change={setSkipSmall}
+            />
+          )}
+          {error !== undefined && (
+            <OwnLimit error={error}>
+              <Notice tone="red" alert title={t(errorLabel(error))} />
+            </OwnLimit>
+          )}
+        </div>
         {renderActions()}
       </div>
     </Dialog>
@@ -697,36 +678,24 @@ function RaiseLimit({
 function orderLine(
   quote: DiscoveryPreview,
   request: QuoteDiscovery,
-  seeds: string[],
   t: ReturnType<typeof usePage>['t'],
-  locale: ReturnType<typeof usePage>['locale'],
 ) {
   switch (request.kind) {
     case 'metrics':
       return t('kdLineMetrics', { count: quote.purchased })
-    case 'related': {
-      // subjects: the keywords this purchase expands, the seeds or the selection.
-      const subjects = quote.subjects.length || request.seeds?.length || seeds.length
-      return t('kdLineRelated', {
-        count: (request.limit ?? 100) * subjects,
-        seeds: subjects.toLocaleString(locale),
-      })
-    }
+    case 'related':
+      // The server counts the rows it buys and the search terms it uses.
+      return t('kdLineRelated', { count: quote.purchased, seeds: quote.subjects.length })
     case 'competitor':
       return t('kdLineCompetitor', {
         domain: request.domain,
         count: quote.purchased || quote.reused,
       })
     case 'fanout':
-      return quote.subjects.length && request.keys
-        ? t('kdLineFanoutSelected', {
-            count: quote.subjects.length,
-            models: request.models.length,
-          })
-        : t('kdLineFanout', {
-            prompts: request.scope === 'extended' ? 20 : 5,
-            models: request.models.length,
-          })
+      return t('kdLineFanout', {
+        prompts: Math.round(quote.purchased / request.models.length),
+        models: request.models.length,
+      })
   }
 }
 
@@ -792,7 +761,7 @@ function ReceiptDialog({
   results: (order: DiscoveryOrder) => void
 }) {
   const { t, locale } = usePage()
-  const orders = useOrders(discovery, run, false)
+  const orders = useOrders(discovery, run)
   if (focus)
     return (
       <Receipt
@@ -882,6 +851,7 @@ function Receipt({
   const data = receipt.data
   const when = (at: number | null | undefined) => (at ? displayDate(at, locale) : '–')
   const heldUntil = order?.heldUntil ?? null
+  const reason = order && order.state !== 'unresolved' && reasonOf(order, { t, locale })
   return (
     <Dialog title={t('kdReceipt')} close={close} closeLabel={t('close')}>
       <div className="stack kd-receipt">
@@ -919,6 +889,7 @@ function Receipt({
                 }
               />
             )}
+            {reason && <p className="sub">{reason}</p>}
             {data.items.length > 0 && (
               <ul className="kd-receipt-items" aria-label={t('kdReceiptItems')}>
                 {data.items.map((item) => (
@@ -933,7 +904,7 @@ function Receipt({
               <div>
                 <dt>{t('kdReceiptCharged')}</dt>
                 <dd>
-                  {data.state === 'cancelled' && data.chargedCents === 0
+                  {data.chargedCents === 0 && data.heldCents === 0
                     ? t('koNothingCharged')
                     : cost(data.chargedCents, locale)}
                 </dd>

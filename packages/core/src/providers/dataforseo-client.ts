@@ -5,7 +5,7 @@ import { ProviderError } from '../fault.ts'
 import { transportFor, type Transport } from './provider-http.ts'
 import { validNative } from './dataforseo-config.ts'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
-import { units } from '../amount.ts'
+import { decimal, units } from '../amount.ts'
 import { free, invoiceJson, taskId } from './dataforseo-protocol.ts'
 import { reportKind } from '@crawlfoundry/contracts/market-reports'
 import { isLinkLogin, relayAccount, type Order } from '../connect-relay/account.ts'
@@ -227,7 +227,8 @@ export type DataAccount = Pick<
   ReturnType<typeof authorizedAccount>,
   'prepare' | 'review' | 'limited' | 'repeats'
 > & { for: (order?: Order) => DataAccount }
-export function dataAccount(config: MarketSupplier, override?: Transport): DataAccount {
+// checkValid: how long one account check covers further requests of this order.
+export function dataAccount(config: MarketSupplier, override?: Transport, checkValid = 0): DataAccount {
   const settings = config.dataforseo
   if (!settings || !validNative(config)) throw new Error('Invalid direct account')
   // A module needs the operator's tariff for its parent market kind.
@@ -239,7 +240,7 @@ export function dataAccount(config: MarketSupplier, override?: Transport): DataA
   }
   return isLinkLogin(settings.login)
     ? relayAccount(settings, entitled)
-    : authorizedAccount(settings, entitled, override)
+    : authorizedAccount(settings, entitled, override, checkValid)
 }
 
 type Credentials = Pick<NonNullable<MarketSupplier['dataforseo']>, 'login' | 'password'>
@@ -266,12 +267,17 @@ function authorizedAccount(
   settings: Credentials,
   entitled: (kind: ProductKey) => boolean,
   override?: Transport,
+  checkValid = 0,
 ) {
   const pace = createHash('sha256').update(settings.login).digest('hex')
   const authorization =
     'Basic ' + Buffer.from(settings.login + ':' + settings.password).toString('base64')
   // The last refused check only met the supplier's speed limit.
   let limited = false
+  // The last accepted check of an order and the maximum approved since. Its
+  // balance has to cover that sum, so a reused check never approves more than
+  // a new one would have.
+  let checked: { raw: string; at: number; approved: bigint } | undefined
   const connect = (authorize: Authorize, timeout?: number): Transport => {
     const send = transportFor(authorize, timeout)(override)
     return (req) => send({ ...req, headers: { ...req.headers, authorization } })
@@ -284,6 +290,26 @@ function authorizedAccount(
   ): Promise<Transport | Refusal> {
     const product = products[kind]
     if (!product || !entitled(kind)) return 'tariff'
+    const purchase = () => {
+      // The time limit starts here, so the wait for the check never shortens the purchase.
+      const submit = connect(authorize, product.path.endsWith('/live') ? liveTimeout : undefined)
+      let used = false
+      const send: Transport = async (request) => {
+        if (used || request.method !== 'POST' || request.url !== apiRoot + product.path || !request.body)
+          throw new Error('Invalid purchase request')
+        used = true
+        return submit(request)
+      }
+      return send
+    }
+    if (checked && Date.now() - checked.at < checkValid) {
+      const approved = checked.approved + units(maximumUsd)
+      if (covers(checked.raw, kind, decimal(approved)) === null) {
+        checked.approved = approved
+        return purchase()
+      }
+    }
+    checked = undefined
     // A check without an answer, such as a rate limit during a burst of parts,
     // waits and asks again. An ambiguous tariff or a short balance ends the order.
     let refusal: Refusal | null = 'busy'
@@ -306,20 +332,14 @@ function authorizedAccount(
         if (status === 'throttled' || status === 'limited') continue
         if (status !== 'ok') return status
         refusal = covers(raw, kind, maximumUsd)
+        if (!refusal && checkValid) checked = { raw, at: Date.now(), approved: units(maximumUsd) }
       } catch {
         refusal = 'rates'
       }
       break
     }
     if (refusal) return refusal
-    const submit = connect(authorize, product.path.endsWith('/live') ? liveTimeout : undefined)
-    let used = false
-    return async (request) => {
-      if (used || request.method !== 'POST' || request.url !== apiRoot + product.path || !request.body)
-        throw new Error('Invalid purchase request')
-      used = true
-      return submit(request)
-    }
+    return purchase()
   }
   function review(kind: ProductKey, authorize: Authorize): Transport {
     const { metadata } = products[kind]

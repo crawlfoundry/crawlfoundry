@@ -24,9 +24,10 @@ const statedQueries = 8
 // https://openrouter.ai/api/v1/models/google/gemini-3.8-flash/endpoints
 // https://openrouter.ai/api/v1/models/mistralai/mistral-large-4-0/endpoints
 // Standard USD per million only. Price filters use list input/output rates.
-// For the reserve also allow every token to incur a cache write, including
-// the Luna long-context rates (0.20 + 0.25 input, 0.75 output). Gemini's
-// cache-write allowance rounds 0.041666... upwards. No automatic tier change.
+// For the reserve also allow every token to incur a cache write. Requests stay
+// far below the long-context tier of Luna, which starts at 272,000 tokens.
+// Gemini doubles all rates on 1 January 2027, so its reserve and its price
+// filter already use the higher ones. The invoice remains authoritative.
 type Tariff = NonNullable<ReturnType<typeof openRouterTariff>> & {
   worstInput?: string
   worstOutput?: string
@@ -41,20 +42,19 @@ const tariffs = new Map<string, Tariff>([
       completion: 0.5,
       endpoint: 'openai',
       snapshot: '20260922',
-      worstInput: '0.45',
-      worstOutput: '0.75',
+      worstInput: '0.225',
     },
   ],
   [
     'google/gemini-3.8-flash',
     {
       context: 1_048_576,
-      prompt: 0.75,
-      completion: 3.75,
+      prompt: 1.5,
+      completion: 7.5,
       endpoint: 'google-ai-studio',
       snapshot: '20260902',
       provider: 'Google AI Studio',
-      worstInput: '0.792',
+      worstInput: '1.584',
     },
   ],
   [
@@ -72,20 +72,53 @@ const tariffs = new Map<string, Tariff>([
 
 // https://openrouter.ai/docs/guides/features/server-tools
 // https://openrouter.ai/docs/guides/features/server-tools/web-search
-// max_tool_calls allows a final model round. stop_server_tools_when
-// overrides that bound. Native engines can ignore max_uses and max_results.
-// Pin Exa auto with <=10 results per call, plus the whole context every round.
+// The step limit allows a final model round. stop_server_tools_when overrides
+// max_tool_calls and adds a spend limit, so both conditions are set there.
+// Native engines can ignore max_uses and max_results.
+// Pin Exa auto with <=10 results per call.
+//
+// The reserve covers what a request can hold, not the whole context window. A
+// token is at least one byte. A search request holds the question, at most nine
+// results of 1,500 characters (6,000 bytes) with their address and title
+// (2,000 bytes) and the earlier outputs: below 82,000 tokens in every round.
+// A stated request holds the question and a fixed instruction only. The
+// question is measured before it leaves (fits).
+const searchInput = 96_000
+const statedInput = 4096
+const promptBytes = 3072
+// A usual answer runs two searches. Shown beside the maximum, never binding.
+const usual = { searches: 2, rounds: 3, input: 8000, output: 500, statedInput: 400, statedOutput: 150 }
 export function fanoutTariff(model: string) {
   const tariff: Tariff | undefined = tariffs.get(model) ?? openRouterTariff(model)
   if (!tariff) return null
   const calls = openRouterOrigin(model) === 'stated' ? 0 : searchCalls
+  const input = Math.min(tariff.context, calls ? searchInput : statedInput)
   const output = calls ? 1200 : 400
   const rounds = calls + 1
-  const inputCost = BigInt(tariff.context) * units(tariff.worstInput ?? String(tariff.prompt))
-  const outputCost = BigInt(output) * units(tariff.worstOutput ?? String(tariff.completion))
-  const toolCost = BigInt(calls) * units(VISIBILITY_MODEL_DEFAULTS.openrouter.unitFeeUsd)
-  const maximumUsd = decimal((BigInt(rounds) * (inputCost + outputCost)) / 1_000_000n + toolCost)
-  return { ...tariff, model, calls, output, rounds, toolUsd: decimal(toolCost), maximumUsd }
+  const fee = units(VISIBILITY_MODEL_DEFAULTS.openrouter.unitFeeUsd)
+  const tokens = (inputs: number, outputs: number, worst: boolean) =>
+    (BigInt(inputs) * units((worst && tariff.worstInput) || String(tariff.prompt)) +
+      BigInt(outputs) * units((worst && tariff.worstOutput) || String(tariff.completion))) /
+    1_000_000n
+  const round = tokens(input, output, true)
+  const toolCost = BigInt(calls) * fee
+  const estimate = calls
+    ? BigInt(usual.searches) * fee + BigInt(usual.rounds) * tokens(usual.input, usual.output, false)
+    : tokens(usual.statedInput, usual.statedOutput, false)
+  return {
+    ...tariff,
+    model,
+    calls,
+    input,
+    output,
+    rounds,
+    toolUsd: decimal(toolCost),
+    maximumUsd: decimal(BigInt(rounds) * round + toolCost),
+    // The provider ends the search loop at this spend. The round that exceeds it
+    // and one last answer still fit under the maximum.
+    stopUsd: decimal(BigInt(Math.max(0, rounds - 2)) * round),
+    estimatedUsd: decimal(estimate),
+  }
 }
 type Route = NonNullable<ReturnType<typeof fanoutTariff>>
 
@@ -250,7 +283,7 @@ function billed(route: Route, json: unknown) {
     units(usd) > units(route.maximumUsd) ||
     toolUsd > units(route.toolUsd) ||
     toolUsd > units(usd) ||
-    Math.max(usage.input_tokens ?? 0, usage.prompt_tokens ?? 0) > route.context * route.rounds ||
+    Math.max(usage.input_tokens ?? 0, usage.prompt_tokens ?? 0) > route.input * route.rounds ||
     Math.max(usage.output_tokens ?? 0, usage.completion_tokens ?? 0) > route.output * route.rounds ||
     Math.max(
       tools?.web_search_requests ?? 0,
@@ -281,7 +314,10 @@ function searchBody(route: Route, question: FanoutQuestion) {
       },
     ],
     tool_choice: 'required',
-    max_tool_calls: route.calls,
+    stop_server_tools_when: [
+      { type: 'step_count_is', step_count: route.calls },
+      { type: 'max_cost', max_cost_in_dollars: Number(route.stopUsd) },
+    ],
     max_output_tokens: route.output,
   }
 }
@@ -312,6 +348,10 @@ function statedBody(route: Route, question: FanoutQuestion) {
   }
 }
 
+// The question is the only part of a request whose length we do not fix.
+const fits = (question: FanoutQuestion) =>
+  Buffer.byteLength(instruction(question) + question.text, 'utf8') <= promptBytes
+
 export async function askOpenRouter(
   config: OpenRouterFanoutConfig,
   question: FanoutQuestion,
@@ -320,7 +360,7 @@ export async function askOpenRouter(
 ): Promise<OpenRouterOutcome> {
   const origin = (config.origin ?? DEFAULT_ORIGIN).replace(/\/+$/, '')
   const route = fanoutTariff(config.model)
-  if (!route || (origin !== DEFAULT_ORIGIN && origin !== 'https://eu.openrouter.ai'))
+  if (!route || !fits(question) || (origin !== DEFAULT_ORIGIN && origin !== 'https://eu.openrouter.ai'))
     return { kind: 'failed', confirmedUnbilled: true }
   const res = await dispatchJsonPost({
     url: `${origin}/api/v1/${route.calls ? 'responses' : 'chat/completions'}`,

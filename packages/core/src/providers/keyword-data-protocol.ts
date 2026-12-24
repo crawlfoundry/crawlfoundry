@@ -176,7 +176,7 @@ export function matches(
 
 // Only explicit rejection before processing is final on a POST. Neither an
 // HTTP failure nor an unrecognised error proves that the purchase was refused.
-export function rejected(t: Task) {
+export function rejected(t: Pick<Task, 'cost' | 'status_code'>) {
   return (
     units(t.cost) === 0n &&
     [

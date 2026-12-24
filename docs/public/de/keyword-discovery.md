@@ -27,7 +27,13 @@ KI-Fragen gibt es in der Docker-Installation derzeit nicht. Die Karte „KI-Such
 
 Das Angebot zeigt jede Position und einen Höchstbetrag und gilt 10 Minuten. Du bezahlst den tatsächlichen Betrag, aufgerundet auf ganze Cent und nie mehr als den Höchstbetrag. Kennzahlen der letzten 30 Tage werden nicht noch einmal gekauft, und eine Wettbewerbsanalyse aus der Domain-Übersicht wird kostenlos wiederverwendet.
 
-Bei KI-Fragen trennt das Ergebnis beobachtete Suchanfragen, die das Modell wirklich gesendet hat, von genannten, die es nur vorgeschlagen hat. Ein Modell kann auch antworten, ohne zu suchen. Das kostet ebenfalls Geld und wird nicht automatisch wiederholt.
+Ein Kauf verwandter Keywords nutzt bis zu 100 Suchbegriffe, aus den Startbegriffen, einer Auswahl oder allen gefilterten Treffern. Der Dialog nennt die verwendeten Begriffe und die, die außen vor bleiben, samt Grund. Mit derselben Auswahl geht es danach mit den nächsten weiter, und was eine Recherche in den letzten 30 Tagen schon geladen hat, wird nicht noch einmal gekauft. Eine Recherche fasst 5.000 Keywords. Kurz vor dieser Grenze fragt ein Kauf weniger Keywords je Begriff ab.
+
+Ein laufender Kauf zeigt, wie viele Abfragen beantwortet und wie viele neue Keywords angekommen sind. Bei 100 Begriffen dauert das einige Minuten, du kannst die Seite so lange schließen. Am Ende siehst du das Ergebnis oder den Grund, warum es keines gibt, und was berechnet wurde. „Nichts berechnet“ erscheint nur, wenn das feststeht.
+
+KI-Fragen stellen jedem Modell eine Frage je Keyword, im größeren Umfang drei, und höchstens 60 je Kauf. Der Dialog zeigt neben dem Höchstbetrag die üblichen Kosten, denn ein Modell braucht selten so viele Suchen und so viel Text, wie der Höchstbetrag abdecken muss.
+
+Das Ergebnis trennt beobachtete Suchanfragen, die das Modell wirklich gesendet hat, von genannten, die es nur vorgeschlagen hat. Ein Modell kann auch antworten, ohne zu suchen. Das kostet ebenfalls Geld und wird nicht automatisch wiederholt.
 
 Geht eine Antwort verloren, bleibt der Auftrag offen und stoppt weitere Käufe dieses Laufs. Der Höchstbetrag zählt bis zu 24 Stunden weiter. [Prüfe die Rechnung](invoice-check.md), statt noch einmal zu kaufen.
 

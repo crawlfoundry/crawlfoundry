@@ -238,3 +238,103 @@ await test('a free status lookup requires one matching final task, metadata and 
     assert.equal(await recover([{ ...row, ...change }]), null)
   }
 })
+
+await test('a term without observations is a delivered empty answer, a refused term costs nothing', () => {
+  const requests: DiscoveryRequest[] = [
+    { product: 'relatedKeywords', keyword: 'seed', limit: 10 },
+    { product: 'keywordSuggestions', keyword: 'seed', limit: 10 },
+    { product: 'keywordIdeas', keywords: ['seed', 'other'], limit: 10 },
+  ]
+  for (const request of requests) {
+    const binding = discoveryOrder(request, { market: 'DE' }, 'de', tag)
+    const { path: route, metadata: method } = products[request.product]
+    const answer = (task: object, cost = 0.012, top: object = {}) =>
+      read(
+        JSON.stringify({
+          status_code: 20000,
+          cost,
+          tasks_count: 1,
+          tasks_error: 0,
+          tasks: [
+            {
+              ...header,
+              cost,
+              path: ['v3', ...route.split('/')],
+              data: { ...method, ...binding.sent },
+              ...task,
+            },
+          ],
+          ...top,
+        }),
+        binding,
+      )
+    const nothing = {
+      location_code: null,
+      language_code: null,
+      total_count: 0,
+      items_count: 0,
+      items: null,
+    }
+    const located = { ...nothing, location_code: 2276, language_code: 'de', total_count: null }
+    for (const task of [
+      { result: [nothing] },
+      { result: [{ ...nothing, total_count: null, items: [] }] },
+      { result: [{ ...nothing, total_count: undefined }] },
+      { result: [located] },
+      { result_count: 0, result: null },
+      { status_code: 40102, result_count: 0, result: null },
+    ])
+      assert.deepEqual(
+        answer(task),
+        {
+          ok: true,
+          costUsd: '0.012',
+          rows: [],
+          receipt: { provider: 'dataforseo', hash, usd: '0.012' },
+        },
+        request.product + JSON.stringify(task),
+      )
+    // Nothing found never bills rows, and no other market may hide behind it.
+    for (const [task, cost] of [
+      [{ result: [nothing] }, 0.01212],
+      [{ result_count: 0, result: null }, 0.01212],
+      [{ result: [{ ...nothing, items_count: 1 }] }, 0.012],
+      [{ result: [{ ...nothing, location_code: 2840 }] }, 0.012],
+      [{ result: [{ ...located, language_code: 'en' }] }, 0.012],
+      [{ result: null }, 0.012],
+      [{ status_code: 40601, result_count: 0, result: null }, 0.012],
+    ] as const)
+      assert.equal(answer(task, cost).ok, false, JSON.stringify(task))
+    const refused = answer({ status_code: 40501, result_count: 0, result: null }, 0, { tasks_error: 1 })
+    assert.deepEqual(refused, {
+      ok: false,
+      costUsd: '0',
+      code: 40501,
+      receipt: { provider: 'dataforseo', hash, usd: '0' },
+    })
+    // A refusal that names a price, and an error we do not know, stay open.
+    for (const [code, cost] of [
+      [40501, 0.012],
+      [50000, 0],
+    ] as const) {
+      const open = answer({ status_code: code, result_count: 0, result: null }, cost, { tasks_error: 1 })
+      assert.deepEqual([open.ok, open.costUsd], [false, null])
+    }
+    // One phrase without readable figures keeps the rest of a paid list.
+    const item = (keyword: string, volume: number) => {
+      const data = { keyword, keyword_info: { search_volume: volume } }
+      return request.product === 'relatedKeywords' ? { keyword_data: data } : data
+    }
+    const mixed = answer({
+      result: [{ ...group, items_count: 2, items: [item('good', 5), item('odd', -1)] }],
+    })
+    assert.ok(mixed.ok)
+    assert.deepEqual(
+      mixed.rows.map((r) => [r.phrase, r.stats?.volume ?? null]),
+      [
+        ['good', 5],
+        ['odd', null],
+      ],
+    )
+  }
+})

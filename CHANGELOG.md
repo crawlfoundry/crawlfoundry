@@ -16,7 +16,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### Keywords and rankings
 
-- Research keywords from Google suggestions, Search Console, saved keywords and the audit for free. Metrics, related terms and competitor keywords are bought one by one. AI questions are currently not available in a Docker installation. [Keyword research](docs/public/keyword-discovery.md).
+- Research keywords from Google suggestions, Search Console, saved keywords and the audit for free. Metrics, related terms and competitor keywords are bought one by one. A purchase of related terms covers up to 100 keywords and names those it leaves out. You see its progress, its result and what was charged. AI questions are currently not available in a Docker installation. [Keyword research](docs/public/keyword-discovery.md).
 - Organize saved keywords with lists, smart lists, tags and statuses, as a table, matrix or board. One import takes up to 10,000 keywords.
 - Filter saved keywords by position, volume, potential, difficulty, CPC, competition, change to the previous month, intent, priority and topic. You see how your keywords spread over each figure and how many match before you apply the filter, and saved views keep it.
 - Measure rankings once or on a schedule, for a country or a single place. See positions, visibility, pages, competitors and special search results. A running measurement counts the checked keywords, and one late result no longer holds back the others. [Measure rankings](docs/public/rankings.md).
@@ -94,7 +94,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### Keywords und Rankings
 
-- Finde Keywords kostenlos aus Google-Vorschlägen, Search Console, gespeicherten Keywords und dem Audit. Kennzahlen, verwandte Begriffe und Keywords von Wettbewerbern kaufst du einzeln dazu. KI-Fragen gibt es in der Docker-Installation derzeit nicht. [Keyword-Recherche](docs/public/de/keyword-discovery.md).
+- Finde Keywords kostenlos aus Google-Vorschlägen, Search Console, gespeicherten Keywords und dem Audit. Kennzahlen, verwandte Begriffe und Keywords von Wettbewerbern kaufst du einzeln dazu. Ein Kauf verwandter Begriffe nimmt bis zu 100 Keywords und nennt die, die außen vor bleiben. Du siehst Fortschritt, Ergebnis und was berechnet wurde. KI-Fragen gibt es in der Docker-Installation derzeit nicht. [Keyword-Recherche](docs/public/de/keyword-discovery.md).
 - Ordne gespeicherte Keywords mit Listen, smarten Listen, Tags und Status, als Tabelle, Matrix oder Board. Ein Import fasst bis zu 10.000 Keywords.
 - Filtere gespeicherte Keywords nach Position, Volumen, Potenzial, Schwierigkeit, CPC, Wettbewerb, Veränderung zum Vormonat, Intention, Priorität und Thema. Du siehst, wie sich deine Keywords auf jeden Wert verteilen und wie viele passen, schon vor dem Anwenden. Gespeicherte Ansichten behalten den Filter.
 - Miss Rankings einmalig oder nach Zeitplan, für ein Land oder einen einzelnen Ort. Du siehst Positionen, Sichtbarkeit, Seiten, Wettbewerber und besondere Suchergebnisse. Eine laufende Messung zählt die geprüften Keywords, und ein verspätetes Ergebnis hält die anderen nicht mehr auf. [Rankings messen](docs/public/de/rankings.md).

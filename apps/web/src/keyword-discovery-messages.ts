@@ -155,10 +155,6 @@ export const keywordDiscoveryMessages = {
   kdBarTrack: ['Tracken', 'Track'],
   kdBarList: ['Liste', 'List'],
   kdMoreActions: ['Weitere Aktionen', 'More actions'],
-  kdLineFanoutSelected: [
-    'KI-Suchen zu {count, plural, one {einem ausgewählten Keyword} other {# ausgewählten Keywords}} · {models} Modelle',
-    'AI searches for {count, plural, one {one selected keyword} other {# selected keywords}} · {models} models',
-  ],
   kdAiSelected: ['KI-Suchen dazu', 'AI searches for these'],
   kdKnownCompetitors: ['Bekannte Wettbewerber', 'Known competitors'],
   kdPurchase: ['Kauf', 'Purchase'],
@@ -208,8 +204,8 @@ export const keywordDiscoveryMessages = {
   ],
   kdOriginNone: ['zeigt keine Suchtexte', 'shows no search text'],
   kdScope: ['Umfang', 'Scope'],
-  kdCompact: ['Kompakt · 5 Fragen', 'Compact · 5 prompts'],
-  kdExtended: ['Erweitert · 20 Fragen', 'Extended · 20 prompts'],
+  kdCompact: ['1 Frage je Keyword', '1 question per keyword'],
+  kdExtended: ['3 Fragen je Keyword', '3 questions per keyword'],
   kdBuyMetrics: ['Kennzahlen laden', 'Load metrics'],
   kdBuyRelated: ['Verwandte Keywords laden', 'Load related keywords'],
   kdBuyCompetitor: ['Keywords eines Wettbewerbers', 'Keywords of a competitor'],
@@ -226,8 +222,8 @@ export const keywordDiscoveryMessages = {
     '{count, plural, one {Metrics for one new keyword} other {Metrics for # new keywords}}',
   ],
   kdLineRelated: [
-    'Bis zu {count, number} verwandte Keywords zu {seeds} Suchbegriffen',
-    'Up to {count, number} related keywords for {seeds} search terms',
+    '{seeds, plural, one {Bis zu {count, number} verwandte Keywords zu einem Suchbegriff} other {Bis zu {count, number} verwandte Keywords zu # Suchbegriffen}}',
+    '{seeds, plural, one {Up to {count, number} related keywords for one search term} other {Up to {count, number} related keywords for # search terms}}',
   ],
   kdCompetitorOff: [
     'Der Betreiber hat Domain-Daten nicht freigegeben. Kostenlos geladen werden nur Domains, die in den letzten 30 Tagen analysiert wurden.',
@@ -238,8 +234,8 @@ export const keywordDiscoveryMessages = {
     'Up to {count, number} keywords of {domain}',
   ],
   kdLineFanout: [
-    '{prompts} Fragen an {models, plural, one {ein Modell} other {# Modelle}}',
-    '{prompts} prompts to {models, plural, one {one model} other {# models}}',
+    '{prompts, plural, one {Eine Frage} other {# Fragen}} an {models, plural, one {ein Modell} other {# Modelle}}',
+    '{prompts, plural, one {One question} other {# questions}} to {models, plural, one {one model} other {# models}}',
   ],
   kdReused: [
     '{count, plural, one {Ein weiteres ist schon vorhanden und kostenlos} other {# weitere sind schon vorhanden und kostenlos}}',
@@ -310,28 +306,114 @@ export const keywordDiscoveryMessages = {
     'Alles war schon vorhanden, es wurde nichts gekauft.',
     'Everything was already there, nothing was bought.',
   ],
-  kdQuietBought: ['Ohne Nachfrage gekauft: höchstens {price}', 'Bought without asking: at most {price}'],
-  kdOrderStarted: ['Kauf gestartet: höchstens {price}', 'Purchase started: at most {price}'],
-  kdOrderDone: [
-    '{count, plural, one {Ein Keyword geladen} other {# Keywords geladen}} · {price}',
-    '{count, plural, one {One keyword loaded} other {# keywords loaded}} · {price}',
+  kdQuiet: ['ohne Nachfrage gekauft', 'bought without asking'],
+  kdAtMost: ['höchstens {price}', 'at most {price}'],
+  kdUsually: ['meist etwa {price}', 'usually about {price}'],
+  kdRunsMetrics: ['Kennzahlen werden geladen', 'Loading metrics'],
+  kdRunsRelated: ['Verwandte Keywords werden geladen', 'Loading related keywords'],
+  kdRunsCompetitor: ['Keywords des Wettbewerbers werden geladen', 'Loading keywords of the competitor'],
+  kdRunsFanout: ['KI-Modelle werden befragt', 'Asking the AI models'],
+  kdRunsWaiting: ['Antwort steht noch aus', 'Waiting for the answer'],
+  kdRunsSteps: [
+    '{done, number} von {total, number} Abfragen',
+    '{done, number} of {total, number} requests',
   ],
-  kdOrderPartial: [
-    'Teilweise geladen: {count, plural, one {ein Keyword} other {# Keywords}} · {price}',
-    'Partly loaded: {count, plural, one {one keyword} other {# keywords}} · {price}',
+  kdRunsFound: [
+    '{count, plural, one {ein neues Keyword} other {# neue Keywords}}',
+    '{count, plural, one {one new keyword} other {# new keywords}}',
   ],
-  kdOrderFailed: [
-    'Der Kauf ist fehlgeschlagen, es wurde nichts berechnet.',
-    'The purchase failed, nothing was charged.',
+  kdRunsLong: [
+    'Das dauert einige Minuten. Du kannst weiterarbeiten oder die Seite schließen.',
+    'This takes a few minutes. You can keep working or close the page.',
   ],
-  kdOrderFailedCharged: [
-    'Der Kauf ist fehlgeschlagen. Der Anbieter hat {price} berechnet.',
-    'The purchase failed. The provider charged {price}.',
+  kdEndRows: [
+    '{count, plural, one {Ein neues Keyword geladen} other {# neue Keywords geladen}}',
+    '{count, plural, one {One new keyword loaded} other {# new keywords loaded}}',
   ],
-  kdOrderUnresolved: [
-    'Abruf ungeklärt: {price} bleiben bis {date} reserviert.',
-    'Request unresolved: {price} stay held until {date}.',
+  kdEndNoRows: ['Keine neuen Keywords gefunden', 'No new keywords found'],
+  kdEndMetrics: [
+    '{count, plural, one {Kennzahlen für ein Keyword geladen} other {Kennzahlen für # Keywords geladen}}',
+    '{count, plural, one {Metrics loaded for one keyword} other {Metrics loaded for # keywords}}',
   ],
+  kdEndNoMetrics: ['Keine Kennzahlen gefunden', 'No metrics found'],
+  kdEndFailed: ['Der Kauf ist fehlgeschlagen', 'The purchase failed'],
+  kdEndCancelled: ['Der Kauf wurde abgebrochen', 'The purchase was cancelled'],
+  kdEndExpired: ['Der Kauf wurde nicht ausgeführt', 'The purchase was not carried out'],
+  kdReasonNoRows: [
+    'Zu diesen Suchbegriffen gibt es keine weiteren Keywords, oder sie stehen schon in der Tabelle.',
+    'There are no further keywords for these search terms, or they are already in the table.',
+  ],
+  kdReasonBusy: [
+    'Nicht alle Abfragen wurden beantwortet. Ein neuer Kauf lädt nur, was noch fehlt.',
+    'Not every request was answered. A new purchase loads only what is still missing.',
+  ],
+  kdReasonLimit: [
+    'Diese Recherche ist voll. Lege für weitere Keywords eine neue Recherche an.',
+    'This research is full. Start a new one for more keywords.',
+  ],
+  kdReasonUnavailable: [
+    'Der Zugang zu den Daten ist gerade nicht verfügbar oder wurde geändert.',
+    'Access to the data is unavailable right now or has changed.',
+  ],
+  kdReasonNotExposed: [
+    'Die Modelle haben ihre Suchanfragen nicht preisgegeben.',
+    'The models did not reveal their searches.',
+  ],
+  kdReasonUnresolved: [
+    'Eine Antwort kam nicht vollständig an, danach wurde nichts weiter abgefragt. Ein neuer Kauf lädt nur, was noch fehlt.',
+    'One answer did not arrive completely, so nothing further was requested. A new purchase loads only what is still missing.',
+  ],
+  kdHeldAmount: ['{price} reserviert', '{price} held'],
+  kdHeldAmountUntil: ['{price} reserviert bis {date}', '{price} held until {date}'],
+  kdScopeUsed: [
+    '{count, plural, one {Ein Suchbegriff wird verwendet} other {# Suchbegriffe werden verwendet}}',
+    '{count, plural, one {One search term is used} other {# search terms are used}}',
+  ],
+  kdScopeLeft: [
+    '{count, plural, one {Ein Suchbegriff bleibt außen vor} other {# Suchbegriffe bleiben außen vor}}',
+    '{count, plural, one {One search term is left out} other {# search terms are left out}}',
+  ],
+  kdScopeLeftOrder: [
+    'Ein Kauf nimmt höchstens {limit}. Danach lädst du mit derselben Auswahl die nächsten.',
+    'One purchase takes at most {limit}. The same selection then loads the next ones.',
+  ],
+  kdScopeLeftFanout: [
+    'Mit diesem Umfang nimmt ein Kauf höchstens {limit}.',
+    'With this scope one purchase takes at most {limit}.',
+  ],
+  kdScopeLeftRun: [
+    'Diese Recherche kann nicht mehr Keywords aufnehmen. Sie fasst {limit, number}.',
+    'This research cannot hold more keywords. Its limit is {limit, number}.',
+  ],
+  kdScopeMore: ['und {count, number} weitere', 'and {count, number} more'],
+  kdPriceItems: ['Preis im Einzelnen', 'Price in detail'],
+  kdPriceRelated: ['Ähnliche Suchen', 'Similar searches'],
+  kdPriceSuggestions: ['Vorschläge', 'Suggestions'],
+  kdPriceIdeas: ['Ideen', 'Ideas'],
+  kdPriceRequests: [
+    '{count, plural, one {eine Abfrage} other {# Abfragen}}',
+    '{count, plural, one {one request} other {# requests}}',
+  ],
+  kdPriceRows: [
+    '{count, plural, one {ein Ergebnis} other {# Ergebnisse}}',
+    '{count, plural, one {one result} other {# results}}',
+  ],
+  kdPriceQuestions: [
+    '{count, plural, one {eine Frage} other {# Fragen}}',
+    '{count, plural, one {one question} other {# questions}}',
+  ],
+  kdRivalSeen: [
+    '{count, plural, one {bei einem deiner Keywords} other {bei # deiner Keywords}}',
+    '{count, plural, one {for one of your keywords} other {for # of your keywords}}',
+  ],
+  kdRivalBest: ['beste\u00a0Position\u00a0{position}', 'best\u00a0position\u00a0{position}'],
+  kdRivalsAll: ['Alle {count} zeigen', 'Show all {count}'],
+  kdRivalPick: [
+    'Wähle einen Wettbewerber oder gib eine Domain ein.',
+    'Choose a competitor or enter a domain.',
+  ],
+  kdBuyCompetitorShort: ['Keywords laden', 'Load keywords'],
+  kdRivalLine: ['Rankende Keywords einer Domain', 'Ranked keywords of a domain'],
   kdReceipt: ['Beleg', 'Receipt'],
   kdReceipts: ['Käufe', 'Purchases'],
   kdNoReceipts: [
@@ -417,10 +499,6 @@ export const keywordDiscoveryMessages = {
   kdQuietPurchasesHint: [
     'Unter {limit} kaufst du ohne Dialog. Der Preis steht trotzdem am Knopf, danach erscheint ein Beleg. Gilt für dein Konto.',
     'Below {limit} you buy without a dialog. The price still shows on the button, a receipt follows. Applies to your account.',
-  ],
-  kdOrderUnresolvedOpen: [
-    'Abruf ungeklärt: bis zu {price} werden angerechnet.',
-    'Request unresolved: up to {price} are counted.',
   ],
   kdAreaAi: ['KI-Antworten', 'AI answers'],
   kdAreaKeywords: ['Keyword-Daten', 'Keyword data'],

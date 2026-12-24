@@ -3,12 +3,14 @@ import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-quer
 import type {
   CandidateQuery,
   DiscoveryOrder,
+  DiscoveryOrders,
   QuoteDiscovery,
   RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { keywordDiscoveryApi } from './keyword-discovery-api.ts'
+import { active } from './keyword-discovery-result.ts'
 
 // Queries of one workspace's keyword research. Every key starts with the session
 // generation and the workspace, so another workspace never reuses rows.
@@ -157,16 +159,27 @@ export function useDetail({ api, scope }: Discovery, run: number, key: string) {
 export const unavailable = (error: unknown) =>
   error instanceof RequestError && error.code === 'unavailable'
 
-export const finished = (order: DiscoveryOrder) =>
-  ['completed', 'partial', 'failed', 'unresolved', 'expired'].includes(order.state)
-export function useOrders({ api, scope }: Discovery, run: number | undefined, watching: boolean) {
+// The purchases of a run. While one is running, the list follows its progress.
+export function useOrders({ api, scope }: Discovery, run: number | undefined) {
   return useQuery({
     queryKey: [...scope, 'orders', run],
     queryFn: ({ signal }) => api.orders(run ?? 0, signal),
     enabled: run !== undefined,
     retry: false,
-    refetchInterval: watching ? 1500 : false,
+    refetchInterval: (query) => (query.state.data?.orders.some(active) ? 1500 : false),
   })
+}
+// A placed purchase is in the list at once, before the next answer of the server.
+export function usePlaced({ scope }: Discovery) {
+  const client = useQueryClient()
+  return (order: DiscoveryOrder) => {
+    const key = [...scope, 'orders', order.run]
+    client.setQueryData<DiscoveryOrders>(key, (last) => ({
+      run: order.run,
+      orders: [order, ...(last?.orders ?? []).filter((o) => o.id !== order.id)],
+    }))
+    client.invalidateQueries({ queryKey: key }).catch(() => undefined)
+  }
 }
 // After a purchase or a save: reload what the run shows.
 export function useRefresh({ scope }: Discovery) {

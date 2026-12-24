@@ -137,6 +137,8 @@ type Hooks = {
   dataforseo?: (request: ProviderRequest, reply: () => string) => Promise<string>
   ai?: (request: ProviderRequest, reply: () => string) => Promise<string>
   channel?: 'cloud' | 'connect' | 'selfhost'
+  // Waits between free receipt lookups. None by default, so a test never sleeps.
+  receiptDelays?: number[]
 }
 type Site = System['fixture']['a']
 type World = AsyncDisposable & {
@@ -244,6 +246,7 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
     autocomplete: () => ({ direct: 'google-web' as const }),
     meter: installationMeter(worker),
     supplier: workerHub.supplier,
+    receiptDelays: hooks.receiptDelays ?? [],
     send,
   })
   const drain = async () => {

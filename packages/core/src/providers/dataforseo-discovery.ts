@@ -8,6 +8,7 @@ import { invoiceJson, taskId } from './dataforseo-protocol.ts'
 import { providerReceipt } from './receipt.ts'
 import { findReceipts } from './dataforseo-lookup.ts'
 import type { Transport } from './provider-http.ts'
+import { rejected } from './keyword-data-protocol.ts'
 import { metrics } from './keyword-data-values.ts'
 import { locationCodes, products, type ProductKey } from './dataforseo-products.ts'
 
@@ -89,15 +90,15 @@ const reply = z.object({
   status_code: z.literal(20000),
   cost: DecimalAmount,
   tasks_count: z.literal(1),
-  tasks_error: z.literal(0),
+  tasks_error: z.union([z.literal(0), z.literal(1)]),
   tasks: z.tuple([
     z.object({
       id: taskId,
-      status_code: z.literal(20000),
+      status_code: z.int(),
       cost: DecimalAmount,
       data: z.record(z.string(), z.unknown()),
       path: z.array(z.string()),
-      result_count: z.literal(1),
+      result_count: z.union([z.literal(0), z.literal(1)]).nullish(),
       // Keep an otherwise bound amount as a cross-check on id_list even
       // when the live payload is missing. rowsOf still requires the group.
       result: z.unknown().optional(),
@@ -113,7 +114,7 @@ const resultGroup = z.object({
   ...marketFields,
   location_code: z.int(),
   language_code: z.string(),
-  total_count: z.int().nonnegative().optional(),
+  total_count: z.int().nonnegative().nullish(),
   items_count: z.int().nonnegative(),
   items: z.array(z.unknown()).max(1000).nullable(),
   seed_keyword: z.string().nullish(),
@@ -121,6 +122,15 @@ const resultGroup = z.object({
   target: z.string().nullish(),
   target1: z.string().nullish(),
   target2: z.string().nullish(),
+})
+// For a term without observations the Labs endpoints return explicit nulls
+// instead of the market. Only the echo of our own request supplies it then.
+const emptyGroup = z.looseObject({
+  location_code: z.null(),
+  language_code: z.null(),
+  total_count: z.literal(0).nullish(),
+  items_count: z.literal(0),
+  items: z.tuple([]).nullable(),
 })
 const row = z.object({
   ...marketFields,
@@ -147,7 +157,15 @@ export type DiscoveredRow = {
 }
 export type DiscoveryReading =
   | { ok: true; costUsd: string; rows: DiscoveredRow[]; receipt: ProviderReceipt }
-  | { ok: false; costUsd: null; receipt?: ProviderReceipt }
+  // costUsd '0': the supplier refused this request before it did any work.
+  // problem: where an unreadable answer broke off, never its content.
+  | {
+      ok: false
+      costUsd: '0' | null
+      receipt?: ProviderReceipt
+      problem?: 'envelope' | 'echo' | 'overspend' | 'result'
+      code?: number
+    }
 
 // Additional diagnostic fields may vary. Every sent parameter, including
 // the opaque tag and all limits, must be echoed by the right Labs method.
@@ -195,7 +213,7 @@ function matchesGroup(order: Order, group: z.infer<typeof resultGroup>) {
     group.language_code !== sent.language_code ||
     count !== (group.items?.length ?? 0) ||
     count > requestRows(request) ||
-    (group.total_count !== undefined && group.total_count < count)
+    (group.total_count == null ? group.total_count === null && count > 0 : group.total_count < count)
   )
     return false
   if (
@@ -216,8 +234,15 @@ function matchesGroup(order: Order, group: z.infer<typeof resultGroup>) {
   return group.target2 == null || (request.product === 'gap' && group.target2 === request.own)
 }
 
-function rowsOf(order: Order, result: unknown): DiscoveredRow[] | undefined {
-  const group = z.tuple([resultGroup]).safeParse(result).data?.[0]
+// Related searches extend the list, so one row without readable figures keeps
+// its phrase. Metrics are bought for exactly these figures and stay strict.
+const expanding = new Set<ProductKey>(['relatedKeywords', 'keywordSuggestions', 'keywordIdeas'])
+
+function rowsOf(order: Order, result: unknown, base: boolean): DiscoveredRow[] | undefined {
+  const [first] = z.tuple([z.unknown()]).safeParse(result).data ?? []
+  const { location_code, language_code } = order.sent
+  const none = base ? emptyGroup.safeParse(first).data : undefined
+  const group = resultGroup.safeParse(none ? { ...none, location_code, language_code } : first).data
   if (!group || !matchesGroup(order, group)) return
   const { request } = order
   const wanted = request.product === 'metrics' ? new Set(request.keywords.map(normalize)) : null
@@ -235,7 +260,8 @@ function rowsOf(order: Order, result: unknown): DiscoveredRow[] | undefined {
         return
     }
     const observation = metrics(value)
-    if (observation.state === 'partial' && !observation.metrics) return
+    if (observation.state === 'partial' && !observation.metrics && !expanding.has(request.product))
+      return
     rows.push({
       phrase: value.keyword,
       stats: observation.metrics ?? null,
@@ -260,16 +286,30 @@ export function read(raw: string, order: Order): DiscoveryReading {
   const id = identity.safeParse(json).data?.tasks[0].id
   const pending = id ? { ...failure, receipt: providerReceipt('dataforseo', id, null) } : failure
   const data = reply.safeParse(json).data
-  if (!data) return pending
+  if (!data) return { ...pending, problem: 'envelope' }
   const [task] = data.tasks
+  const { product } = order.request
+  const code = task.status_code
   if (
-    !isDeepStrictEqual(task.path, ['v3', ...products[order.request.product].path.split('/')]) ||
+    !isDeepStrictEqual(task.path, ['v3', ...products[product].path.split('/')]) ||
     !matches(order, task.data) ||
     units(data.cost) !== units(task.cost)
   )
-    return pending
+    return { ...pending, problem: 'echo', code }
   const receipt = providerReceipt('dataforseo', task.id, task.cost)
-  if (units(task.cost) > units(maximumUsd(order.request))) return { ...failure, receipt }
-  const rows = rowsOf(order, task.result)
-  return rows ? { ok: true, costUsd: task.cost, rows, receipt } : { ...failure, receipt }
+  // An invalid term or a short balance is refused before processing and costs nothing.
+  if (rejected(task)) return { ok: false, costUsd: '0', receipt, code }
+  if (units(task.cost) > units(maximumUsd(order.request)))
+    return { ...failure, receipt, problem: 'overspend', code }
+  // A term without observations is a delivered answer, but it cannot bill rows.
+  const base = units(task.cost) <= units(products[product].baseUsd)
+  const nothing = !task.result_count && (task.result === null || isDeepStrictEqual(task.result, []))
+  if (base && nothing && (code === 40102 || (code === 20000 && expanding.has(product))))
+    return { ok: true, costUsd: task.cost, rows: [], receipt }
+  if (code !== 20000 || data.tasks_error || task.result_count !== 1)
+    return { ...pending, problem: 'envelope', code }
+  const rows = rowsOf(order, task.result, base)
+  return rows
+    ? { ok: true, costUsd: task.cost, rows, receipt }
+    : { ...failure, receipt, problem: 'result', code }
 }

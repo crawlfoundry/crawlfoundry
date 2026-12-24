@@ -7,6 +7,7 @@ import {
   useRef,
   useState,
   type ReactNode,
+  useId,
 } from 'react'
 import {
   flexRender,
@@ -691,6 +692,49 @@ export function Radio({
         <span>{label}</span>
       )}
     </label>
+  )
+}
+// One choice of a named group as rows of one list: title, a second line and a fact
+// on the right that moves below the title on a phone.
+export function ChoiceRows({
+  legend,
+  options,
+  value,
+  change,
+  disabled = false,
+  children,
+}: {
+  legend: string
+  options: { value: string; title: string; note?: string | undefined; fact?: string | undefined }[]
+  value: string
+  change: (value: string) => void
+  disabled?: boolean
+  // Below the list, for example a button that shows the rest.
+  children?: ReactNode
+}) {
+  const name = useId()
+  return (
+    <fieldset className="choice-rows" disabled={disabled}>
+      <legend>{legend}</legend>
+      <div>
+        {options.map((option) => (
+          <label key={option.value}>
+            <input
+              type="radio"
+              name={name}
+              checked={option.value === value}
+              onChange={() => change(option.value)}
+            />
+            <span>
+              <strong>{option.title}</strong>
+              {option.note && <span className="sub">{option.note}</span>}
+            </span>
+            {option.fact && <span className="sub">{option.fact}</span>}
+          </label>
+        ))}
+      </div>
+      {children}
+    </fieldset>
   )
 }
 // One choice of a named group as a card: icon, title and one sentence.

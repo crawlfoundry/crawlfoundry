@@ -69,15 +69,21 @@ export function ActionBar({
       : settled.open.length
         ? { kind: 'metrics', keys: settled.open.slice(0, runLimits.metricsPerOrder) }
         : undefined
-  const related: QuoteDiscovery | undefined =
-    // Related keywords of the selected rows (at most the seed limit per order).
-    write && !selection.all && settled.picked.length
-      ? {
-          kind: 'related',
-          modes: ['related', 'suggestions', 'ideas'],
-          keys: settled.picked.slice(0, runLimits.seeds),
-        }
-      : undefined
+  // Related keywords of every selected row. The server names the ones a purchase
+  // leaves out, and the rows beyond one request count as left out as well.
+  const modes: Extract<QuoteDiscovery, { kind: 'related' }>['modes'] = [
+    'related',
+    'suggestions',
+    'ideas',
+  ]
+  const related: QuoteDiscovery | undefined = !write
+    ? undefined
+    : selection.all
+      ? { kind: 'related', modes, filter: { ...query, page: 1 } }
+      : settled.picked.length
+        ? { kind: 'related', modes, keys: settled.picked.slice(0, runLimits.selection) }
+        : undefined
+  const unsent = selection.all ? 0 : Math.max(0, settled.picked.length - runLimits.selection)
   const metricsPrice = usePrice(discovery, run, metrics)
   const relatedPrice = usePrice(discovery, run, related)
   const models = useModels(discovery, write)
@@ -161,7 +167,7 @@ export function ActionBar({
       busy: purchases.busy,
       disabled: !ready,
       run: () => {
-        if (ready) purchases.start(related, relatedPrice.data)
+        if (ready) purchases.start(related, relatedPrice.data, unsent)
       },
     })
   if (write && !selection.all && settled.picked.length > 0 && !withoutModels(models.data))
@@ -172,7 +178,12 @@ export function ActionBar({
       icon: 'bot',
       priority: 5,
       disabled: purchases.busy || !ready,
-      run: () => purchases.start({ kind: 'fanout', keys: settled.picked.slice(0, runLimits.seeds) }),
+      run: () =>
+        purchases.start(
+          { kind: 'fanout', keys: settled.picked.slice(0, runLimits.selection) },
+          undefined,
+          unsent,
+        ),
     })
   if (write) {
     actions.push({

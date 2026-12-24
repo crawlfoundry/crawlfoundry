@@ -123,6 +123,21 @@ export type DiscoveryDeps = {
 }
 
 type Run = store.RunRow
+// Paid requests of an order with stored results, and all of them. The plan and
+// the counter belong to the worker, an order without them shows no progress.
+const Steps = z.object({
+  plan: z.union([
+    z.object({ requests: z.array(z.unknown()) }).transform((p) => p.requests.length),
+    z
+      .object({ prompts: z.array(z.unknown()), models: z.array(z.unknown()) })
+      .transform((p) => p.prompts.length * p.models.length),
+  ]),
+  progress: z.object({ delivered: z.int().nonnegative().default(0) }),
+})
+function stepsOf(t: store.TaskRow) {
+  const { data } = Steps.safeParse(t)
+  return data && { progress: { done: Math.min(data.progress.delivered, data.plan), total: data.plan } }
+}
 function order(run: Run, t: store.TaskRow): DiscoveryOrder {
   return DiscoveryOrder.parse({
     id: t.id as DiscoveryOrder['id'],
@@ -139,6 +154,7 @@ function order(run: Run, t: store.TaskRow): DiscoveryOrder {
     finishedAt: t.finished_at,
     issue: t.issue,
     canCancel: t.can_cancel,
+    ...stepsOf(t),
   })
 }
 

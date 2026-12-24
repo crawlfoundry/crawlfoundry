@@ -39,6 +39,33 @@ const day = 86400000
 const maxLookupsPerTask = 400
 // The worker waits at most this long for the shared Google pace per lookup.
 const lookupPatience = 30000
+// SQL ends an order 30 minutes after its start and refuses later answers. The
+// last request leaves early enough to be stored.
+const orderPatience = 25 * 60000
+// A purchase can appear in the free listing a moment after its answer.
+const receiptDelays = [2000, 6000]
+// Consecutive refusals of single terms. More than that is no longer about terms.
+const refusalPatience = 10
+// Consecutive requests the account check held back, for example without a balance.
+const checkPatience = 5
+
+// How long one free account check covers the next requests of an order. The
+// supplier allows six checks a minute, an order can hold two hundred requests.
+const checkValid = 60000
+
+// Product names in log lines are lower case, see log-record.ts.
+const productName = (request: DiscoveryRequest) =>
+  request.product.replace(/[A-Z]/g, (c) => '_' + c.toLowerCase())
+function logUnread(
+  event: 'discovery.refused' | 'discovery.unreadable',
+  request: DiscoveryRequest,
+  { problem, code }: Extract<DiscoveryReading, { ok: false }>,
+) {
+  logEvent('warn', event, {
+    kind: productName(request) + (problem ? '.' + problem : ''),
+    ...(code !== undefined && { code: String(code) }),
+  })
+}
 
 class LeaseLost extends Error {}
 // Stable, opaque tag of one supplier request or AI reservation in an order.
@@ -53,6 +80,8 @@ export type RunnerDeps = Omit<DiscoveryDeps, 'channel'> & {
   supplier: (scope: ProviderScope) => MarketSupplier | undefined
   // The account before a change of the source. It finishes started research.
   former?: () => DataForSeoProfile | undefined
+  // Waits between free receipt lookups, in milliseconds. Tests shorten them.
+  receiptDelays?: readonly number[]
 }
 
 type Lease = {
@@ -68,6 +97,17 @@ type Lease = {
   // Set when the module was switched off or the person lost write access.
   flags: { revoked: boolean }
   purchase: Purchase
+}
+
+type Approved = NonNullable<ReturnType<typeof discoverySupplier>>
+// One request of an order and the account that sends it.
+type Sending = { account: NonNullable<ReturnType<typeof dataAccount>>; index: number }
+type Sent = {
+  order: ReturnType<typeof discoveryOrder>
+  sentAt: number
+  // Whether any answer came back, readable or not.
+  arrived: boolean
+  reading: DiscoveryReading
 }
 
 // Executes discovery tasks in the worker. Each transaction binds the claimed
@@ -301,7 +341,7 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
       .nonnegative()
       .max(lease.sent.size)
       .parse(task.progress.delivered ?? 0)
-    const account = approved && dataAccount(approved.market, deps.send?.dataforseo)
+    const account = approved && dataAccount(approved.market, deps.send?.dataforseo, checkValid)
     const open = new Set(task.sends.filter((s) => s.state === 'sent').map((s) => s.step))
     if (!approved || !account || (open.size && !account.repeats))
       return close(lease, {
@@ -310,90 +350,43 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         issue: 'unavailable',
         progress: {},
       })
-    const { binding, plan } = approved
+    const { plan } = approved
     const totalUsd = decimal(plan.requests.reduce((sum, r) => sum + units(maximumUsd(r)), 0n))
-    let succeeded = 0
-    let found = task.found
     const at = Date.now()
-    const marketRef = { market: run.market as 'DE' }
+    const { steps, startedAt } = progressOf(task, at)
+    let succeeded = 0
+    let refused = 0
+    let held = 0
+    let found = task.found
+    // A run holds a fixed number of candidates. Rows beyond it are not bought.
+    let room = runLimits.candidates - (run.candidates ?? 0)
+    let full = false
     for (const [index, request] of plan.requests.entries()) {
       // Through Connect a step that already left returns its first result.
       const repeated = open.has(index)
       if ((lease.sent.has(index) && !repeated) || lease.flags.revoked) continue
       // A stopping service buys nothing more. The next claim continues with this request.
       if (purchase.stop.aborted) throw new LeaseLost()
-      const maximum = maximumUsd(request)
-      let allowed = false
-      const permit = async (dispatch: boolean) => {
-        if (dispatch && !purchase.leave()) return false
-        const decision = await db.process((tx) =>
-          store.labsPermission(tx, task.id, lease.id, index, binding, request, maximum, dispatch),
-        )
-        if (decision === 'lost') throw new LeaseLost()
-        if (decision !== 'ok') lease.flags.revoked = true
-        return decision === 'ok'
+      full = request.product !== 'metrics' && room <= 0
+      if (full || Date.now() - startedAt > orderPatience) break
+      const sent = await send(lease, approved, { account, index, repeated, totalUsd })
+      if (sent === 'held') {
+        if (++held >= checkPatience) break
+        continue
       }
-      const alive = () => permit(false)
-      const part = account.for({
-        operation: task.id,
-        product: 'keywordDiscovery',
-        part: index + 1,
-        parts: plan.requests.length,
-        totalUsd,
-      })
-      const prepared = repeated
-        ? part.review(request.product, async () => (allowed = await alive()))
-        : await untilStop(
-            part.prepare(request.product, maximum, async () => (allowed = await permit(true)), alive),
-            purchase.stop,
-            null,
-          )
-      if (purchase.stop.aborted) throw new LeaseLost()
-      const transport = typeof prepared === 'function' ? prepared : null
-      if (!transport) continue
-      const order = discoveryOrder(request, marketRef, run.language, requestId(task.id, index))
-      const sentAt = Date.now()
-      let raw: string | undefined
-      let missing = false
-      let reading: DiscoveryReading
-      try {
-        raw = await transport({
-          method: 'POST',
-          url: apiRoot + products[request.product].path,
-          body: JSON.stringify([order.sent]),
-        })
-        if (!allowed) continue
-        reading = read(raw, order)
-      } catch {
-        if (!allowed && purchase.stop.aborted) throw new LeaseLost()
-        if (lease.flags.revoked || !allowed) continue
-        reading = { ok: false, costUsd: null }
+      held = 0
+      if (sent === 'stopped') continue
+      const { reading } = sent
+      if (!reading.ok && reading.costUsd === '0') {
+        await turnedDown(lease, request, index, reading, found)
+        // Below 40500 the code is about the account or our speed, not about the term.
+        if ((reading.code ?? 0) < 40500 || ++refused >= refusalPatience) break
+        continue
       }
-      // id_list can recover a unique receipt but never a lost live payload.
-      // An absent or contradictory amount leaves the original intent open.
-      const proof = reading.ok
-        ? reading.receipt
-        : account.repeats
-          ? null
-          : await discoveryReceipt(
-              account.review(request.product, alive),
-              order,
-              sentAt,
-              reading.receipt,
-              () => {
-                missing = true
-              },
-            )
-      const costEur =
-        proof?.hash && proof.usd && units(proof.usd) <= units(maximumUsd(request))
-          ? eurOfUsd(proof.usd, plan.eurPerUsd)
-          : null
-      const answer = (tx: Tx) =>
-        raw === undefined && missing && !proof
-          ? store.markLost(tx, task.id, lease.id, index)
-          : store.answer(tx, task.id, lease.id, index, 0, costEur, proof ?? undefined)
+      if (!reading.ok) logUnread('discovery.unreadable', request, reading)
+      const { costEur, answer } = await settle(lease, approved, { account, index, sent })
       if (!reading.ok || costEur === null) {
-        if (costEur === null) logEvent('warn', 'discovery.unreceipted', { kind: request.product })
+        if (costEur === null) logEvent('warn', 'discovery.unreceipted', { kind: productName(request) })
         await receipt(lease, answer)
         if (costEur === null) break
         continue
@@ -403,26 +396,176 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
         .inLease(async (tx) => {
           const n = await apply(tx, lease, request, reading, plan.keys ?? [], at)
           const next = Math.min(runLimits.candidates, found + n)
-          if (
-            !(await answer(tx)) ||
-            !(await store.beat(tx, task.id, lease.id, { delivered: earlier + succeeded + 1 }, next))
-          )
+          const progress = {
+            delivered: earlier + succeeded + 1,
+            steps: [...steps, index],
+            startedAt,
+          }
+          if (!(await answer(tx)) || !(await store.beat(tx, task.id, lease.id, progress, next)))
             throw new LeaseLost()
-          return next
+          return { found: next, inserted: n }
         })
         .catch((error: unknown) => unstored(error, answer, task.kind))
       if (stored === null) break
-      found = stored
+      found = stored.found
+      room -= stored.inserted
+      steps.add(index)
       succeeded++
+      refused = 0
     }
-    const total = plan.requests.length
     const done = succeeded + earlier
+    const complete = done === plan.requests.length
     await close(lease, {
-      state: done === total ? 'completed' : done ? 'partial' : 'failed',
+      state: complete ? 'completed' : done ? 'partial' : 'failed',
       found,
-      issue: lease.flags.revoked ? 'unavailable' : done === total ? null : 'busy',
+      issue: lease.flags.revoked ? 'unavailable' : complete ? null : full ? 'limit' : 'busy',
       progress: {},
     })
+  }
+  // Rechecks access, budget and account, writes the intent and sends one request.
+  // 'held' never left. 'stopped' has no answer to use, because access ended or
+  // the final check refused. An answer that did not arrive reads as unknown cost.
+  async function send(
+    lease: Lease,
+    { binding, plan }: Approved,
+    { account, index, repeated, totalUsd }: Sending & { repeated: boolean; totalUsd: string },
+  ): Promise<'held' | 'stopped' | Sent> {
+    const { task, run, purchase } = lease
+    const request = plan.requests[index]!
+    const maximum = maximumUsd(request)
+    let allowed = false
+    const permit = permission(lease, binding, request, index)
+    const alive = () => permit(false)
+    const part = account.for({
+      operation: task.id,
+      product: 'keywordDiscovery',
+      part: index + 1,
+      parts: plan.requests.length,
+      totalUsd,
+    })
+    const prepared = repeated
+      ? part.review(request.product, async () => (allowed = await alive()))
+      : await untilStop(
+          part.prepare(request.product, maximum, async () => (allowed = await permit(true)), alive),
+          purchase.stop,
+          null,
+        )
+    if (purchase.stop.aborted) throw new LeaseLost()
+    if (typeof prepared !== 'function') return 'held'
+    const marketRef = { market: run.market as 'DE' }
+    const order = discoveryOrder(request, marketRef, run.language, requestId(task.id, index))
+    const sentAt = Date.now()
+    let raw: string | undefined
+    try {
+      raw = await prepared({
+        method: 'POST',
+        url: apiRoot + products[request.product].path,
+        body: JSON.stringify([order.sent]),
+      })
+      if (!allowed) return 'stopped'
+      return { order, sentAt, arrived: true, reading: read(raw, order) }
+    } catch {
+      if (!allowed && purchase.stop.aborted) throw new LeaseLost()
+      if (lease.flags.revoked || !allowed) return 'stopped'
+      return { order, sentAt, arrived: raw !== undefined, reading: { ok: false, costUsd: null } }
+    }
+  }
+  // The permission of one request, checked again in SQL. With dispatch it also
+  // writes the intent, right before the request leaves.
+  function permission(
+    lease: Lease,
+    binding: Approved['binding'],
+    request: DiscoveryRequest,
+    index: number,
+  ) {
+    const { task, purchase } = lease
+    const maximum = maximumUsd(request)
+    return async (dispatch: boolean) => {
+      if (dispatch && !purchase.leave()) return false
+      const decision = await db.process((tx) =>
+        store.labsPermission(tx, task.id, lease.id, index, binding, request, maximum, dispatch),
+      )
+      if (decision === 'lost') throw new LeaseLost()
+      if (decision !== 'ok') lease.flags.revoked = true
+      return decision === 'ok'
+    }
+  }
+  // The proven cost of an answer and the write that settles its intent. Without
+  // a proven amount the intent stays open and is never sent again.
+  async function settle(
+    lease: Lease,
+    { binding, plan }: Approved,
+    { account, index, sent }: Sending & { sent: Sent },
+  ) {
+    const { task, purchase } = lease
+    const { order, sentAt, arrived, reading } = sent
+    const request = plan.requests[index]!
+    const alive = () => permission(lease, binding, request, index)(false)
+    const { proof, missing } =
+      reading.ok || account.repeats
+        ? { proof: reading.ok ? reading.receipt : null, missing: false }
+        : await listed(purchase, (absent) =>
+            discoveryReceipt(
+              account.review(request.product, alive),
+              order,
+              sentAt,
+              reading.receipt,
+              absent,
+            ),
+          )
+    const costEur =
+      proof?.hash && proof.usd && units(proof.usd) <= units(maximumUsd(request))
+        ? eurOfUsd(proof.usd, plan.eurPerUsd)
+        : null
+    const answer = (tx: Tx) =>
+      !arrived && missing && !proof
+        ? store.markLost(tx, task.id, lease.id, index)
+        : store.answer(tx, task.id, lease.id, index, 0, costEur, proof ?? undefined)
+    return { costEur, answer }
+  }
+  // Steps with stored rows, which a later order of this run does not buy again,
+  // and the start of the whole order across deliveries.
+  function progressOf({ progress }: store.Claimed, at: number) {
+    return {
+      steps: new Set(z.array(z.int().nonnegative()).parse(progress.steps ?? [])),
+      startedAt: z.int().parse(progress.startedAt ?? at),
+    }
+  }
+  // The supplier refused one term and charged nothing. The others go on.
+  async function turnedDown(
+    lease: Lease,
+    request: DiscoveryRequest,
+    index: number,
+    reading: Extract<DiscoveryReading, { ok: false }>,
+    found: number,
+  ) {
+    logUnread('discovery.refused', request, reading)
+    await receipt(lease, (tx) =>
+      store.answer(tx, lease.task.id, lease.id, index, 0, '0', reading.receipt),
+    )
+    await beat(lease, {}, found)
+  }
+  // id_list can recover a unique receipt but never a lost live payload. An absent
+  // or contradictory amount leaves the original intent open. Only an answer that
+  // is not listed yet is worth another free look.
+  async function listed(
+    purchase: Purchase,
+    look: (absent: () => void) => ReturnType<typeof discoveryReceipt>,
+  ) {
+    let missing = false
+    const once = () => {
+      missing = false
+      return look(() => {
+        missing = true
+      })
+    }
+    let proof = await once()
+    for (const wait of deps.receiptDelays ?? receiptDelays) {
+      if (proof || !missing || purchase.stop.aborted) break
+      await untilStop(delay(wait), purchase.stop, undefined)
+      proof = await once()
+    }
+    return { proof, missing }
   }
   // A delivery that could not be stored. The supplier billed it, so its receipt
   // is recorded on its own. Nothing further is bought into the same defect.

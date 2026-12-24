@@ -13,6 +13,9 @@
   width: 100%;
   min-width: 0;
 }
+.dc-lead > .suggest-field {
+  flex: 1 1 18rem;
+}
 .dc-lead .field {
   flex: 1 1 0;
   min-width: 0;

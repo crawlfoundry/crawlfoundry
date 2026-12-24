@@ -5,6 +5,7 @@ import { withComponent } from './component-page.ts'
 import {
   ConfirmDiscovery,
   DiscoveryPreview,
+  DiscoveryPrice,
   DiscoveryQuote,
   FanoutModels,
   QuoteDiscovery,
@@ -100,6 +101,17 @@ await test('Discovery charges only the reviewed price after an explicit click', 
       const path = new URL(req.url()).pathname
       if (path === '/')
         return route.fulfill({ contentType: 'text/html', body: '<!doctype html><body></body>' })
+      // The dialog names the highest price before a domain is chosen.
+      if (path.endsWith('/price')) {
+        const { kind, lines, budget, blocked, blocking, ...rest } = preview()
+        const { maximumCents, externalUsd, eurPerUsd, priceVersion } = rest
+        return route.fulfill({
+          json: DiscoveryPrice.parse({
+            ...{ kind, maximumCents, lines, externalUsd, eurPerUsd, priceVersion },
+            ...{ budget, blocked, blocking },
+          }),
+        })
+      }
       if (path.endsWith('/competitors')) return route.fulfill({ json: { competitors: [] } })
       if (path.endsWith('/fanout-models') && req.method() === 'GET')
         return route.fulfill({ json: FanoutModels.parse({ models: [] }) })
@@ -246,7 +258,21 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         .click()
       await ready()
       const request = QuoteDiscovery.parse({ kind: 'metrics', filter: { exact: 'Rosen', page: 1 } })
-      assert.deepEqual(selections, [request, request])
+      const related = QuoteDiscovery.parse({
+        kind: 'related',
+        modes: ['related', 'suggestions', 'ideas'],
+        filter: { exact: 'Rosen', page: 1 },
+      })
+      // The finished purchase reads the prices again for free. It buys once.
+      for (const [kind, wanted] of [
+        ['metrics', request],
+        ['related', related],
+      ] as const) {
+        const read = selections.filter((s) => s.kind === kind)
+        assert.ok(read.length > 0)
+        for (const one of read) assert.deepEqual(one, wanted)
+      }
+      assert.equal(quotes, 1)
       assert.equal(orders.length, 1)
     })
     await t.test(

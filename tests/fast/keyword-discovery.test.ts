@@ -266,7 +266,11 @@ await test('DataForSEO discovery replies keep the exact cost and reject other ma
   assert.equal(foreign.ok, false)
   assert.equal(foreign.costUsd, null)
   assert.equal(foreign.receipt?.usd, null)
-  assert.deepEqual(read('{"status_code":40100,"tasks":[]}', relatedOrder), { ok: false, costUsd: null })
+  assert.deepEqual(read('{"status_code":40100,"tasks":[]}', relatedOrder), {
+    ok: false,
+    costUsd: null,
+    problem: 'envelope',
+  })
 })
 
 const profile = (kinds: ('openai' | 'gemini' | 'openrouter' | 'perplexity')[]): InstallationProfile => ({

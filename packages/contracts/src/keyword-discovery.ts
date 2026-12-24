@@ -12,8 +12,13 @@ const instant = z.int().positive()
 const count = z.int().min(0).max(10000000000)
 // kept: a workspace keeps its newest 20 runs. Older finished runs are deleted
 // when a new one starts (keyword_discovery_dispatch.sql), runs with open work stay.
+// expansion: keywords one purchase of related keywords expands. selection: keywords
+// a request may name. prompts: questions one AI purchase asks each model.
 export const runLimits = {
   seeds: 20,
+  expansion: 100,
+  selection: 500,
+  prompts: 60,
   candidates: 5000,
   metricsPerOrder: 700,
   pageSize: 200,
@@ -161,7 +166,7 @@ export const RunSummary = z.strictObject({
   id: DiscoveryRunId,
   number: RunNumber,
   workspaceId: WorkspaceId,
-  seeds: z.array(Phrase).max(runLimits.seeds * 5),
+  seeds: z.array(Phrase).max(runLimits.expansion),
   market: Preferences.shape.market,
   language: DiscoveryLanguage,
   groups: z.array(ExpansionGroup).max(5),
@@ -416,11 +421,16 @@ export const QuoteDiscovery = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('related'),
     modes: z.array(RelatedMode).min(1).max(3),
-    // Seeds of the run, or selected candidates (keys). Not both. Without
-    // either, every seed of the run. Each keyword is priced on its own.
-    seeds: z.array(Phrase).min(1).max(runLimits.seeds).optional(),
-    keys: z.array(CandidateKey).min(1).max(runLimits.seeds).optional(),
-    limit: z.int().min(10).max(1000).default(100),
+    // Seeds of the run, selected candidates (keys) or every filtered result.
+    // Only one of them. Without any, every seed of the run. A purchase expands
+    // the first runLimits.expansion keywords that are not expanded yet and
+    // names the others in omitted.
+    seeds: z.array(Phrase).min(1).max(runLimits.expansion).optional(),
+    keys: z.array(CandidateKey).min(1).max(runLimits.selection).optional(),
+    filter: CandidateQuery.optional(),
+    // Rows per request. Without a value up to 100, fewer when the run could not
+    // hold more.
+    limit: z.int().min(10).max(1000).optional(),
   }),
   z.strictObject({
     kind: z.literal('competitor'),
@@ -436,9 +446,10 @@ export const QuoteDiscovery = z.discriminatedUnion('kind', [
     models: z.array(FanoutModel).min(1).max(10),
     scope: z.enum(['compact', 'extended']),
     // Own prompts replace the generated questions. keys: questions are
-    // generated for these selected candidates instead of the seeds.
+    // generated for these selected candidates instead of the seeds, one each
+    // (compact) or three (extended), at most runLimits.prompts in all.
     prompts: z.array(text(400)).min(1).max(20).optional(),
-    keys: z.array(CandidateKey).min(1).max(runLimits.seeds).optional(),
+    keys: z.array(CandidateKey).min(1).max(runLimits.selection).optional(),
   }),
 ])
 export type QuoteDiscovery = z.input<typeof QuoteDiscovery>
@@ -485,7 +496,19 @@ export const DiscoveryQuote = z.strictObject({
   purchased: count,
   // Keywords the purchase expands (related and fanout), in order. Empty for
   // metrics and competitor purchases.
-  subjects: z.array(Phrase).max(runLimits.seeds * 5),
+  subjects: z.array(Phrase).max(runLimits.expansion),
+  // Selected keywords this purchase leaves out, with the first of them by name.
+  // purchase: one purchase takes no more. run: the research could not store more.
+  omitted: z
+    .strictObject({
+      count: z.int().min(1).max(runLimits.candidates),
+      phrases: z.array(Phrase).max(runLimits.selection),
+      reason: z.enum(['purchase', 'run']),
+    })
+    .nullable()
+    .optional(),
+  // What this purchase usually costs, in EUR cents. Only maximumCents is binding.
+  estimatedCents: Cents.nullable().optional(),
   lines: z
     .array(
       z.strictObject({
@@ -575,6 +598,8 @@ export const DiscoveryOrder = z.strictObject({
   issue: DiscoveryIssue.nullable(),
   // True while the task runs and this person may stop it. Answered requests stay charged.
   canCancel: z.boolean().optional(),
+  // Requests with stored results and all requests of the order.
+  progress: z.strictObject({ done: count, total: count }).optional(),
 })
 export type DiscoveryOrder = z.infer<typeof DiscoveryOrder>
 export const DiscoveryOrders = z.strictObject({

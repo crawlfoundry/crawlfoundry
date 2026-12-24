@@ -2,7 +2,6 @@
 
 .suggest-field {
   position: relative;
-  flex: 1 1 18rem;
   min-width: 0;
 }
 .suggest-field .field.search {
@@ -53,6 +52,10 @@
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
+}
+/* A width only in a row. In a column the same basis would be a height. */
+.kd-query > .suggest-field {
+  flex: 1 1 18rem;
 }
 .kd-query > .select {
   flex: 0 1 15rem;
@@ -394,6 +397,10 @@ dialog:has(.kd-detail) {
   display: grid;
   justify-items: end;
   text-align: right;
+  white-space: nowrap;
+}
+.kd-order > .kd-payer {
+  grid-column: 2 / -1;
 }
 .kd-price b {
   font-size: 1.25rem;
@@ -647,14 +654,10 @@ dialog:has(.kd-detail) {
 }
 
 .kd-toast {
-  position: fixed;
-  z-index: 60;
-  inset-inline-end: 20px;
-  bottom: 20px;
   display: flex;
   align-items: center;
   gap: 10px;
-  max-width: min(30rem, calc(100vw - 40px));
+  max-width: 100%;
   padding: 10px 12px;
   background: var(--surface);
   border: 1px solid var(--line);

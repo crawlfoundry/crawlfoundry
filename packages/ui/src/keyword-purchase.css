@@ -1,0 +1,230 @@
+/* Purchases of keyword discovery: their notices, the purchase dialog and its choices. */
+
+/* Running and finished purchases and short notices, above each other. */
+.kd-toasts {
+  position: fixed;
+  z-index: 60;
+  inset-inline-end: 20px;
+  bottom: 20px;
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+  width: min(26rem, calc(100vw - 40px));
+  pointer-events: none;
+}
+/* The bar of a selection keeps its place, so the purchases stand above it. */
+:root:has(.floating-selection) .kd-toasts {
+  bottom: 76px;
+}
+@media (max-width: 1030px) {
+  .kd-toasts {
+    bottom: 80px;
+  }
+  :root:has(.floating-selection) .kd-toasts {
+    bottom: 138px;
+  }
+}
+.kd-toasts > * {
+  pointer-events: auto;
+}
+.kd-status {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: start;
+  width: 100%;
+  padding: 12px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  box-shadow: 0 12px 32px #11192e24;
+}
+.kd-status > div {
+  display: grid;
+  gap: 4px;
+  min-width: 0;
+}
+.kd-status progress {
+  appearance: none;
+  width: 100%;
+  height: 4px;
+  margin-block: 4px;
+  border: 0;
+  border-radius: 2px;
+  overflow: hidden;
+  background: var(--hover);
+}
+.kd-status progress::-webkit-progress-bar {
+  background: var(--hover);
+}
+.kd-status progress::-webkit-progress-value {
+  background: var(--viz-info);
+}
+.kd-status progress::-moz-progress-bar {
+  background: var(--viz-info);
+}
+.kd-status-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+
+/* Purchase dialog: one scrolling body, price notes and buttons stay in sight. */
+dialog:has(.kd-buy) {
+  width: min(560px, calc(100vw - 28px));
+}
+dialog[open]:has(.kd-buy) {
+  display: flex;
+  flex-direction: column;
+}
+dialog:has(.kd-buy) > .dialog-heading {
+  flex: none;
+}
+dialog:has(.kd-buy) > .dialog-content {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 0;
+}
+.kd-buy {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.kd-buy-body {
+  display: grid;
+  gap: 16px;
+  min-height: 0;
+  padding: var(--pad);
+  overflow-y: auto;
+}
+.kd-buy > .actions {
+  flex: none;
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.kd-rivals {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+.choice-rows {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+.choice-rows > legend {
+  padding: 0;
+  margin-bottom: 8px;
+  color: var(--sub);
+  font-size: 0.92rem;
+}
+.choice-rows > div {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  overflow: hidden;
+}
+.choice-rows label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: 44px;
+  padding: 8px 12px;
+  cursor: pointer;
+}
+.choice-rows label + label {
+  border-top: 1px solid var(--line);
+}
+.choice-rows label:hover {
+  background: var(--hover);
+}
+.choice-rows label:has(:checked) {
+  background: var(--inset);
+}
+.choice-rows label:has(:focus-visible) {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.choice-rows input {
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 0;
+  outline: none;
+  accent-color: var(--primary);
+}
+.choice-rows label > span {
+  min-width: 0;
+  font-variant-numeric: tabular-nums;
+}
+.choice-rows label > span:first-of-type {
+  display: grid;
+  overflow-wrap: anywhere;
+}
+.choice-rows strong {
+  font-weight: 520;
+}
+@media (max-width: 520px) {
+  .choice-rows label > .sub {
+    grid-column: 2;
+  }
+  .kd-buy .kd-order {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+  .kd-buy .kd-order > .tile {
+    display: none;
+  }
+  .kd-buy .kd-order > .kd-payer {
+    grid-column: 1 / -1;
+  }
+}
+.kd-scope {
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.kd-scope details + details {
+  border-top: 1px solid var(--line);
+}
+.kd-scope summary {
+  align-items: baseline;
+  padding: 10px 12px;
+  line-height: 1.4;
+}
+.kd-scope summary > span {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  font-weight: 520;
+}
+.kd-scope summary .sub {
+  font-weight: 400;
+}
+.kd-scope .left-out strong {
+  font-weight: 520;
+  color: var(--viz-warn-text);
+}
+.kd-scope details > :is(p, dl) {
+  margin: 0;
+  padding: 0 12px 12px 31px;
+  color: var(--sub);
+  font-size: 0.92rem;
+  overflow-wrap: anywhere;
+}
+.kd-scope dl {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px 12px;
+  font-variant-numeric: tabular-nums;
+}
+.kd-scope dd {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  text-align: right;
+}

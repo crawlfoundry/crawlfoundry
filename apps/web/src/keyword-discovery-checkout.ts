@@ -7,7 +7,7 @@ import type {
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { RequestError } from './api-response.ts'
 import { usePage } from './context.ts'
-import type { Discovery } from './keyword-discovery-data.ts'
+import { usePlaced, type Discovery } from './keyword-discovery-data.ts'
 import type { QuietPurchase } from './purchase-preference.ts'
 
 export function blockedPrice(price: DiscoveryQuote | DiscoveryPreview) {
@@ -51,6 +51,7 @@ export function useDiscoveryCheckout(
   shared?: RefObject<Attempt | undefined>,
 ) {
   const { feed, generation, site } = usePage()
+  const placed = usePlaced(discovery)
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
   const ticket = useRef(0)
@@ -125,7 +126,6 @@ export function useDiscoveryCheckout(
         key,
         quietCents,
       )
-      if (!active()) return
       if (
         order.id !== quote.id ||
         order.run !== run.number ||
@@ -134,6 +134,8 @@ export function useDiscoveryCheckout(
       )
         throw new RequestError('proxy')
       retry.current = undefined
+      // The purchase runs even if the dialog changed meanwhile, so it is always shown.
+      placed(order)
       return order
     } catch (error) {
       if (!active()) return

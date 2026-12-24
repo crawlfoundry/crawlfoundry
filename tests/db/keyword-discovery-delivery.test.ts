@@ -57,10 +57,12 @@ await test('spellings with one key arrive as one candidate with the reading peop
     assert.equal(page.total, 1, exact)
     return [page.rows[0]?.phrase, page.rows[0]?.metrics?.volume]
   }
-  const related = { kind: 'related', modes: ['suggestions'], limit: 10 }
+  // More rows than before, because a run never buys the same answer twice.
+  let limit = 10
+  const related = () => ({ kind: 'related', modes: ['suggestions'], limit: limit++ })
   const competitor = { kind: 'competitor', domain: 'other.example', limit: 10 }
   for (const [name, request] of [
-    ['seo', related],
+    ['seo', related()],
     ['kauf', competitor],
     ['gap', { ...competitor, gapOnly: true }],
   ] as const) {
@@ -78,12 +80,12 @@ await test('spellings with one key arrive as one candidate with the reading peop
     assert.deepEqual(await row(strong + ' test'), [strong + ' test', 10], name)
   }
   // The order of the supplier decides nothing, and "no data" never wins.
-  await buy(related, [
+  await buy(related(), [
     ['Crème Brûlée', 700],
     ['creme brulee', 20],
   ])
   assert.deepEqual(await row('creme brulee'), ['Crème Brûlée', 700])
-  await buy(related, [
+  await buy(related(), [
     ['filter-kaffee', null],
     ['filter kaffee', 40],
   ])
@@ -91,7 +93,7 @@ await test('spellings with one key arrive as one candidate with the reading peop
   // Two requests of one order share their time. The weaker one comes last.
   assert.deepEqual(
     await buy(
-      { ...related, modes: ['related', 'suggestions'] },
+      { ...related(), modes: ['related', 'suggestions'] },
       [['mahl werk', 500]],
       [['mahl-werk', 5]],
     ),

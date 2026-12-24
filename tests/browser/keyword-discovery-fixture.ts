@@ -90,7 +90,7 @@ type Order = {
   id: string
   run: number
   kind: 'metrics' | 'related' | 'competitor' | 'fanout'
-  state: 'queued' | 'completed' | 'unresolved'
+  state: 'queued' | 'running' | 'completed' | 'partial' | 'failed' | 'unresolved'
   maximumCents: number
   chargedCents: number | null
   heldCents: number
@@ -99,7 +99,8 @@ type Order = {
   createdAt: number
   acceptedAt: number | null
   finishedAt: number | null
-  issue: null
+  issue: null | 'busy' | 'limit' | 'unavailable' | 'not_exposed'
+  progress?: { done: number; total: number }
 }
 
 // One fake backend for the discovery routes, kept in memory for one test.
@@ -297,25 +298,46 @@ export function discovery(workspaceId: string, release: string) {
   const budget = { remainingCents: 4680, limits: [monthly] }
   // tight: the limit is almost used up, so a competitor purchase is blocked.
   const limit = { tight: false, unconnected: false, noModels: false, slow: 0 }
+  // Purchases of related keywords stay in this state until a test changes it.
+  const flow: { related: Partial<Order> | null } = { related: null }
   function quote(body: Record<string, unknown>, preview: boolean) {
     const kind = body.kind as Order['kind']
     const keys = body.keys as string[] | undefined
+    // The search terms of a purchase as the server names them: at most 100.
+    const wanted = body.filter
+      ? rows.map((r) => r.phrase)
+      : (keys?.map((k) => rows.find((r) => r.key === k)?.phrase ?? k) ??
+        (body.seeds as string[] | undefined) ?? [seed])
+    const most = kind === 'fanout' ? (body.scope === 'extended' ? 20 : 60) : 100
+    const subjects = wanted.slice(0, most)
+    const left = wanted.slice(most)
+    const asked = subjects.length * (body.scope === 'extended' ? 3 : 1)
+    const requests = 2 * subjects.length + Math.ceil(subjects.length / 20)
+    const each = Math.min(100, Math.floor(4000 / requests))
     const cents =
       kind === 'metrics'
         ? keys
           ? Math.max(1, keys.filter((k) => !rows.find((r) => r.key === k)?.metrics).length * 4)
           : 180
         : kind === 'related'
-          ? 90
+          ? Math.ceil((requests * 0.012 + requests * each * 0.00012) * 92)
           : kind === 'fanout'
-            ? 32
+            ? asked * 12
             : 150
     const id = preview ? undefined : randomUUID()
     if (id) quotes.set(id, { kind, cents, ...(keys ? { keys } : {}) })
     const over = limit.tight && kind === 'competitor'
     const used = over ? { ...monthly, usedCents: 4900 } : monthly
     const purchased =
-      kind === 'metrics' ? (keys ? keys.length : total - rows.filter((r) => r.metrics).length) : 100
+      kind === 'metrics'
+        ? keys
+          ? keys.length
+          : total - rows.filter((r) => r.metrics).length
+        : kind === 'related'
+          ? requests * each
+          : kind === 'fanout'
+            ? asked * 2
+            : 100
     return {
       ...(id && { id }),
       previewId: createHash('sha256')
@@ -325,9 +347,58 @@ export function discovery(workspaceId: string, release: string) {
       kind,
       reused: kind === 'metrics' && !keys ? 600 : 0,
       purchased,
-      subjects:
-        kind === 'related' || kind === 'fanout' ? ((body.seeds as string[] | undefined) ?? [seed]) : [],
-      lines: [{ id: kind, quantity: purchased, unitPrice: '0.0045', currency: 'USD' }],
+      subjects: kind === 'related' || kind === 'fanout' ? subjects : [],
+      omitted:
+        (kind === 'related' || kind === 'fanout') && left.length
+          ? { count: left.length, phrases: left.slice(0, 500), reason: 'purchase' }
+          : null,
+      estimatedCents: kind === 'fanout' ? asked * 2 : null,
+      lines:
+        kind === 'related'
+          ? [
+              {
+                id: 'relatedKeywords:request',
+                quantity: subjects.length,
+                unitPrice: '0.012',
+                currency: 'USD',
+              },
+              {
+                id: 'relatedKeywords:row',
+                quantity: subjects.length * each,
+                unitPrice: '0.00012',
+                currency: 'USD',
+              },
+              {
+                id: 'keywordSuggestions:request',
+                quantity: subjects.length,
+                unitPrice: '0.012',
+                currency: 'USD',
+              },
+              {
+                id: 'keywordSuggestions:row',
+                quantity: subjects.length * each,
+                unitPrice: '0.00012',
+                currency: 'USD',
+              },
+              {
+                id: 'keywordIdeas:request',
+                quantity: Math.ceil(subjects.length / 20),
+                unitPrice: '0.012',
+                currency: 'USD',
+              },
+              {
+                id: 'keywordIdeas:row',
+                quantity: Math.ceil(subjects.length / 20) * each,
+                unitPrice: '0.00012',
+                currency: 'USD',
+              },
+            ]
+          : kind === 'fanout'
+            ? [
+                { id: 'openai:gpt-6-luna', quantity: asked, unitPrice: '0.11', currency: 'EUR' },
+                { id: 'google:gemini-3.8-flash', quantity: asked, unitPrice: '0.01', currency: 'EUR' },
+              ]
+            : [{ id: kind, quantity: purchased, unitPrice: '0.0045', currency: 'USD' }],
       maximumCents: cents,
       payer: 'operator',
       walletCents: 0,
@@ -414,6 +485,15 @@ export function discovery(workspaceId: string, release: string) {
             best: 1,
             analyzedAt: null,
           },
+          ...Array.from({ length: 6 }, (_, i) => ({
+            domain: 'mitbewerber-' + String(i + 1) + '.example',
+            label: null,
+            origins: ['results'],
+            keywords: 12 - i,
+            shared: 3,
+            best: 4 + i,
+            analyzedAt: null,
+          })),
         ],
       })
     if (path === 'search-console' && limit.unconnected)
@@ -552,19 +632,24 @@ export function discovery(workspaceId: string, release: string) {
       for (const order of orders)
         Object.assign(
           order,
-          order.maximumCents < 10
+          order.kind === 'related' && flow.related
             ? {
-                state: 'unresolved',
-                heldCents: order.maximumCents,
-                heldUntil: Date.now() + 86400000,
-                finishedAt: Date.now(),
+                ...flow.related,
+                ...(flow.related.finishedAt === undefined ? {} : { finishedAt: Date.now() }),
               }
-            : {
-                state: 'completed',
-                chargedCents: order.maximumCents,
-                found: 1,
-                finishedAt: Date.now(),
-              },
+            : order.maximumCents < 10
+              ? {
+                  state: 'unresolved',
+                  heldCents: order.maximumCents,
+                  heldUntil: Date.now() + 86400000,
+                  finishedAt: Date.now(),
+                }
+              : {
+                  state: 'completed',
+                  chargedCents: order.maximumCents,
+                  found: 1,
+                  finishedAt: Date.now(),
+                },
         )
       return json({ run: 7, orders })
     }
@@ -585,5 +670,5 @@ export function discovery(workspaceId: string, release: string) {
       })
     return json({ type: 'about:blank', title: 'not_found', status: 404, code: 'not_found' }, 404)
   }
-  return { handle, posted, suggests, saved, started, orders, deleted, limit }
+  return { handle, posted, suggests, saved, started, orders, deleted, limit, flow }
 }
