@@ -794,6 +794,9 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
             market,
             canBuy,
             direct,
+            withheld: (await backlinks.linksWithheld(tx, s, domain)).map(({ module }) =>
+              BacklinkModule.parse(module),
+            ),
             sources: groups
               .filter(([, parts]) => parts.length > 0)
               .map(([id, parts]) => {

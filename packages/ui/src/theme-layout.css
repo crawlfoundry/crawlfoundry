@@ -399,7 +399,8 @@ th:first-child {
 th:last-child {
   width: 19%;
 }
-tr:hover td {
+tr:hover td,
+tbody > tr:hover > th {
   background: var(--inset);
 }
 tr.row-marked td {

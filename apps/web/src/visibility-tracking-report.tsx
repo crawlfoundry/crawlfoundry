@@ -313,10 +313,11 @@ function Overview({
               identify={(topic) => topic}
               empty={null}
               columns={[
-                { id: 'topic', title: '', display: (topic) => topic },
+                { id: 'topic', title: '', mobile: true, display: (topic) => topic },
                 ...series.map(({ label: name }, i) => ({
                   id: 'm' + i,
                   title: name,
+                  mobile: true,
                   header: (
                     <span className="vt-heading">
                       <i aria-hidden="true" className={i % 6 ? 'other-' + (i % 6) : 'current'} />
@@ -445,6 +446,7 @@ function Matrix({
               {
                 id: 'question',
                 title: questions.length + ' ' + t('vtQuestions'),
+                mobile: true,
                 display: (q) => (
                   <Button
                     variant="link"
@@ -498,6 +500,7 @@ function Matrix({
               ...models.map((m, i) => ({
                 id: 'm' + i,
                 title: m.name,
+                mobile: true,
                 display: (q: Question) => (
                   <Cell
                     row={rows.find((o) => o.prompt === q.id && sameModel(o.model, m.name))}

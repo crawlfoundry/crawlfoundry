@@ -13,6 +13,7 @@ import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
 import { Mark, Meter, OriginMarks } from './backlinks-charts.tsx'
 import type { Fetch } from './backlinks-purchase.tsx'
+import { phoneColumns } from './backlinks-tables.tsx'
 import { ExportSituation } from './backlinks-export.tsx'
 import {
   authorityTone,
@@ -415,7 +416,7 @@ export function MergedList({
       <DataTable<MergedRow>
         caption={t('b3MergedList')}
         rows={data.rows}
-        columns={columns}
+        columns={phoneColumns(columns, 'links')}
         identify={(row) => row.domain}
         empty={<p className="sub bl2-empty-list">{t('b2NoRows')}</p>}
         serverSort={{

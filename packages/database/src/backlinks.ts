@@ -121,6 +121,14 @@ export async function linkFailures(tx: Tx, s: Scope, domain: string) {
     .parse(result.rows)
 }
 
+// Modules of one domain whose saved list would be free again today, but may not be shown.
+export async function linksWithheld(tx: Tx, s: Scope, domain: string) {
+  const result = await tx.execute(
+    sql`SELECT module FROM data.domain_withheld(${s.site},ARRAY[${nameList(domain)}]::text[]) ORDER BY module`,
+  )
+  return z.array(z.object({ module: z.string() })).parse(result.rows)
+}
+
 // Whether the website has a connected source for a module, such as Search Console.
 export async function sourceConnected(tx: Tx, s: Scope, feature: 'googleSearch' | 'monitoring') {
   try {

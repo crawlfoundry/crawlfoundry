@@ -596,14 +596,15 @@ export function Add({
         <p>{t('gkMeHint')}</p>
       )}
       {!mine && places.length > 1 && (
-        <Select
-          className="field"
-          label={t('gkFor')}
-          face={<span>{t('gkFor')}</span>}
-          value={id}
-          options={places.map((row) => ({ value: row.workspaceId, label: row.domain }))}
-          change={aim}
-        />
+        <div className="field">
+          <span>{t('gkFor')}</span>
+          <Select
+            label={t('gkFor')}
+            value={id}
+            options={places.map((row) => ({ value: row.workspaceId, label: row.domain }))}
+            change={aim}
+          />
+        </div>
       )}
     </Frame>
   )

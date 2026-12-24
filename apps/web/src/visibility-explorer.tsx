@@ -2,7 +2,7 @@ import './visibility-explorer-layout.css'
 import { Pages } from './documents.tsx'
 import { Comparison, copy, modelTitle } from './visibility-explorer-comparison.tsx'
 import { promptLimit } from '@crawlfoundry/contracts/visibility'
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Badge, Button, Dialog, Field, PageHeader, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { Prompt } from '@crawlfoundry/contracts/documents'
@@ -586,7 +586,7 @@ function Explorer({
               <dt>{t('validUntil')}</dt>
               <dd>{displayDate(quote.approval.expiresAt, locale)}</dd>
               {quote.lines.map((line) => (
-                <div key={line.provider} className="feature-row split">
+                <Fragment key={line.provider}>
                   <dt>
                     1 × {modelTitle(line)}{' '}
                     {line.unitFeeUsd && (
@@ -608,7 +608,7 @@ function Explorer({
                       <span className="sub"> · 1 USD = {decimal(line.eurPerUsd, locale)} EUR</span>
                     )}
                   </dd>
-                </div>
+                </Fragment>
               ))}
               {quote.totalEstimatedUsd && (
                 <>

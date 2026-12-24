@@ -24,6 +24,7 @@ function preview(cents = [1, 2, 3], direct = true) {
     market,
     canBuy: true,
     direct,
+    withheld: [],
     sources: [
       {
         id: 'profile',

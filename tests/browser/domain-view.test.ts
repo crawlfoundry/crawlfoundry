@@ -335,12 +335,40 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
       await page.screenshot({ path: shots + 'umschalter-nachher-hell.png', fullPage: true })
   }
   // No card scrolls sideways.
-  const wide = await page.evaluate(() =>
-    [...document.querySelectorAll('.dv-card .dv-table')]
-      .filter((n) => n.scrollWidth > n.clientWidth + 1)
-      .map((n) => n.closest('.dv-card')?.querySelector('h2')?.textContent),
+  const wide = () =>
+    page.evaluate(() =>
+      [...document.querySelectorAll('.dv-card .dv-table')]
+        .filter((n) => n.scrollWidth > n.clientWidth + 1)
+        .map((n) => n.closest('.dv-card')?.querySelector('h2')?.textContent),
+    )
+  assert.deepEqual(await wide(), [], 'no table in a card scrolls sideways')
+
+  // On a phone the switcher changes the number beside each competitor.
+  await page.setViewportSize({ width: 375, height: 900 })
+  const reading = (title: string) =>
+    card(title).locator('tbody tr').first().locator('td:visible').last().innerText()
+  for (const [view, numbers] of [
+    ['Gewinnt gerade', /^[\d.]+ gewonnen · [\d.]+ verloren$/],
+    ['Steht vorne', /^Du [\d.]+ · Wettbewerber [\d.]+$/],
+    ['Gemeinsam', /^[\d.]+$/],
+  ] as const) {
+    await card('Wettbewerber')
+      .getByRole('radio', { name: view })
+      .or(card('Wettbewerber').getByRole('button', { name: view, exact: true }))
+      .first()
+      .click()
+    assert.match((await reading('Wettbewerber')).trim(), numbers)
+    assert.ok(!(await wide()).includes('Wettbewerber'), view + ' fits on a phone')
+  }
+  // Page movements show the balance and what it is made of.
+  await open('&doTab=rankings')
+  await card('Seiten-Bewegungen').locator('tbody tr').first().waitFor()
+  assert.match(
+    (await reading('Seiten-Bewegungen')).trim(),
+    /^[+−-]?[\d.]+\s+[\d.]+ gewonnen · [\d.]+ verloren$/,
   )
-  assert.deepEqual(wide, [], 'no table in a card scrolls sideways')
+  assert.ok(!(await wide()).includes('Seiten-Bewegungen'), 'page movements fit on a phone')
+  await page.setViewportSize({ width: 1440, height: 940 })
   await open('')
 
   // Keywords can be chosen and handed on.

@@ -390,6 +390,9 @@ export const BacklinkPrices = z.strictObject({
   // Only people who manage the website can buy. Without an offer nothing can be bought.
   canBuy: z.boolean(),
   direct: z.boolean(),
+  // Lists of this domain that are saved but may not be shown right now. Only their names:
+  // whoever buys one again should know it, and learns nothing about its content.
+  withheld: z.array(BacklinkModule).max(BacklinkModule.options.length),
   sources: z.array(
     z.strictObject({
       id: BacklinkSource,

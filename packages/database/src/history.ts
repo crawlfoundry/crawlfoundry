@@ -489,6 +489,7 @@ export const files = [
   'domain_deliveries.sql',
   'domain_adoption_receipts.sql',
   'shared_market_document.sql',
+  'domain_withheld.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

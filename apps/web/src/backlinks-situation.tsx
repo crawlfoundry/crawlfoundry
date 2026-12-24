@@ -62,6 +62,13 @@ const tableTitles = {
   pages: 'b2Table_pages',
 } as const
 
+const tableModules = {
+  domains: 'referrers',
+  links: 'links',
+  anchors: 'anchors',
+  pages: 'linkPages',
+} as const satisfies Record<BacklinkTableName, BacklinkModule>
+
 // A row of cards of equal height. Cards without data leave no hole.
 function Row({ children, wide }: { children: ReactNode[]; wide?: boolean }) {
   const shown = children.filter(Boolean)
@@ -78,11 +85,14 @@ function EmptyStart({
   own,
   domain,
   have,
+  withheld,
 }: {
   fetch: Fetch
   own: boolean
   domain: string
   have: BacklinkView['modules']
+  // Some lists are saved but closed, so nothing here says that there are none.
+  withheld: boolean
 }) {
   const { t, locale } = usePage()
   const days = Object.values(have).toSorted()
@@ -101,7 +111,7 @@ function EmptyStart({
   return (
     <section className="panel bl2-card bl2-empty-start">
       <header className="panel-title">
-        <h2>{t(own ? 'b2EmptyTitle' : 'b2EmptyForeign', { domain })}</h2>
+        <h2>{t(own && !withheld ? 'b2EmptyTitle' : 'b2EmptyForeign', { domain })}</h2>
         <span className="sub bl2-note">{t('b2PreviewLead')}</span>
       </header>
       <div className="bl2-body">
@@ -116,7 +126,12 @@ function EmptyStart({
       </div>
       <footer className="bl2-foot bl2-empty-action">
         <Icon name="wallet" />
-        <span>{fetch.reason ?? t('b2EmptyPrice', { price: euro(fetch.total, locale) })}</span>
+        <span>
+          {fetch.reason ??
+            (withheld && !fetch.parts.length
+              ? t('b2EmptyLead')
+              : t('b2EmptyPrice', { price: euro(fetch.total, locale) }))}
+        </span>
         {newest && (
           <span className="sub">
             {t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}
@@ -343,6 +358,7 @@ export function BacklinkSituation() {
           header={header}
           target={target}
           table={table}
+          withheld={!!prices.data?.withheld.includes(tableModules[table])}
           openDomain={setDomain}
           openLink={setLink}
         />
@@ -385,6 +401,7 @@ export function BacklinkSituation() {
               own={target.own}
               domain={target.domain}
               have={data.modules}
+              withheld={!!prices.data?.withheld.length}
             />,
             sources,
           ]}

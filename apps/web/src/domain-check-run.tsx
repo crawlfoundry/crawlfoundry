@@ -380,7 +380,9 @@ function Result({
       )}
       {open === 'more' && <MoreDialog {...{ entry, team, terms, have, close }} open={area.open} />}
       {open === 'remove' && <RemoveDialog {...{ entry, team, close }} removed={area.back} />}
-      {open === 'adopt' && domain && <AdoptDialog {...{ entry, domain, team, close }} />}
+      {open === 'adopt' && domain && (
+        <AdoptDialog {...{ entry, domain, team, close }} stored={!!result && !gone} />
+      )}
       {open === 'rest' && rest && (
         <OfferDialog title={t('ckRest')} request={rest} {...{ team, terms, close }} open={area.open} />
       )}

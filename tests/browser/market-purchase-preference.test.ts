@@ -33,7 +33,7 @@ await test('small competitor and backlink purchases honor the current account pr
         }
         function Backlinks({parts}) {
           const maximumCents=parts.reduce((sum,p)=>sum+p.maximumCents,0)
-          const prices={workspaceId,market,domain,canBuy:true,direct:false,
+          const prices={workspaceId,market,domain,canBuy:true,direct:false,withheld:[],
             sources:[{id:'profile',parts,maximumCents,rows:null,detail:[]}]}
           const fetch=useFetch({domain},prices,()=>{})
           return <main data-busy={fetch.pending}>

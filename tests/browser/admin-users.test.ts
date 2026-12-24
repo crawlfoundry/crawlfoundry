@@ -84,7 +84,18 @@ await test('the operator finds a person, helps with credit and access, and remov
     await main.getByRole('button', { name: 'Guthaben geben: Studio Nord' }).click()
     const give = dialog.getByRole('button', { name: /geben$/ })
     await dialog.getByLabel('Betrag in Euro').fill('501')
-    await dialog.getByText(/^Mehr als 500,00/).waitFor()
+    // A refusal has the colour of an error, both while typing and after sending.
+    const refused = (text: RegExp) =>
+      dialog.getByText(text).evaluate((el) => {
+        const { color } = getComputedStyle(el)
+        const bad = document.createElement('i')
+        bad.style.color = 'var(--viz-bad-text)'
+        el.append(bad)
+        const same = getComputedStyle(bad).color === color
+        bad.remove()
+        return same
+      })
+    assert.ok(await refused(/^Mehr als 500,00/))
     await dialog.getByLabel('Grund').fill('Ticket 121')
     assert.ok(await give.isDisabled())
     await dialog.getByLabel('Betrag in Euro').fill('12,50')
@@ -98,7 +109,7 @@ await test('the operator finds a person, helps with credit and access, and remov
       await route.abort('connectionreset')
     })
     await give.click()
-    await dialog.getByText(/^Es kam keine Antwort/).waitFor()
+    assert.ok(await refused(/^Es kam keine Antwort/))
     assert.equal(lost, 1)
     assert.equal(Number(await balance()), before + 1250)
     await page.unroute('**/credit')

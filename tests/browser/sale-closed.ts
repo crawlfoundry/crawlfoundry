@@ -23,14 +23,15 @@ export async function saleClosed(
     const json = problemBody('conflict', randomUUID(), { reason: 'sale_closed' })
     return route.fulfill({ response, status: 409, json })
   })
+  const text = 'Der Verkauf ist für mindestens einen der gewählten Anbieter gerade gesperrt.'
   const confirm = dialog.getByRole('button', { name })
   await confirm.click()
   const alert = dialog.getByRole('alert')
-  await alert.getByText('Der Verkauf für diesen Anbieter ist gerade gesperrt.').waitFor()
+  await alert.getByText(text).waitFor()
   assert.equal(await confirm.count(), 0)
   await alert.getByRole('button', { name: 'Schließen', exact: true }).click()
   await dialog.waitFor({ state: 'detached' })
-  assert.equal(await page.getByText('Der Verkauf für diesen Anbieter ist gerade gesperrt.').count(), 0)
+  assert.equal(await page.getByText(text).count(), 0)
   assert.equal(refused, 1)
   await page.unroute(address)
 }

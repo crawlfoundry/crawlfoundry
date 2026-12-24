@@ -371,24 +371,27 @@ function MissingDialog({ missing, go }: { missing: Missing | null; go: () => voi
       <div className="dc-dialog">
         <p className="sub">{t(missing ? 'ckAdoptMissingText' : 'ckAdoptFailed')}</p>
         {missing && (
-          <Table caption={t('ckAdoptMissing')}>
-            <thead>
-              <tr>
-                <th>{t('ckPart')}</th>
-                <th>{t('ckAdoptReason')}</th>
-                <th className="num">{t('ckAdoptRows')}</th>
-              </tr>
-            </thead>
-            <tbody>
-              {missing.map(({ module, reason, rows }) => (
-                <tr key={module + reason}>
-                  <td>{partName(module)}</td>
-                  <td>{t(missingText[reason])}</td>
-                  <td className="num">{rows.toLocaleString(locale)}</td>
+          <div className="dc-table">
+            <Table caption={t('ckAdoptMissing')}>
+              <thead>
+                <tr>
+                  <th>{t('ckPart')}</th>
+                  <th className="num">{t('ckAdoptRows')}</th>
                 </tr>
-              ))}
-            </tbody>
-          </Table>
+              </thead>
+              <tbody>
+                {missing.map(({ module, reason, rows }) => (
+                  <tr key={module + reason}>
+                    <td>
+                      {partName(module)}
+                      <div className="sub">{t(missingText[reason])}</div>
+                    </td>
+                    <td className="num">{rows.toLocaleString(locale)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </Table>
+          </div>
         )}
         <div className="dc-actions">
           <Button variant="primary" onClick={go}>
@@ -404,11 +407,14 @@ export function AdoptDialog({
   entry,
   domain,
   team,
+  stored,
   close,
 }: {
   entry: CheckEntry
   domain: string
   team: Organization
+  // The lists themselves are still there. After 183 days only their figures are.
+  stored: boolean
   close: () => void
 }) {
   const page = useSessionPage()
@@ -517,12 +523,14 @@ export function AdoptDialog({
             />
           </div>
         )}
-        {links && (way === 'new' || (way === 'own' ? own : site)?.modules?.includes('backlinks')) && (
-          <p className="sub">
-            {t('ckAdoptFree')}
-            {entry.modules?.lostLinks && ' ' + t('ckAdoptLost')}
-          </p>
-        )}
+        {links &&
+          stored &&
+          (way === 'new' || (way === 'own' ? own : site)?.modules?.includes('backlinks')) && (
+            <p className="sub">
+              {t('ckAdoptFree')}
+              {entry.modules?.lostLinks && ' ' + t('ckAdoptLost')}
+            </p>
+          )}
         {command.problem}
         <div className="dc-actions">
           <Button onClick={close}>{t('cancel')}</Button>

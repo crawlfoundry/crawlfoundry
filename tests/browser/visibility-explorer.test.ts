@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { Client } from 'pg'
 import { z } from 'zod'
 import { ProviderResponse, type LocalVisibility } from '@crawlfoundry/core/providers'
+import { VisibilityAction } from '@crawlfoundry/contracts/visibility'
 import type { VisibilityConfig } from '../../packages/core/src/providers/visibility.ts'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
@@ -205,6 +206,21 @@ await test('Prompt Explorer previews itemized costs, enforces balance, uses simu
   const confirmBtn = dialog.getByRole('button', { name: /Verbindlich abfragen · max\./u })
   assert.equal(await confirmBtn.isDisabled(), true)
   assert.equal(calls.length, 0)
+  // Every provider keeps its name on the left and its price beside it, like the other lines.
+  const lines = await dialog.locator('dl.details').evaluate((list) => {
+    const box = (e: Element) => e.getBoundingClientRect()
+    return [...list.querySelectorAll('dt')].map((name) => {
+      const price = name.nextElementSibling!
+      return {
+        name: Math.round(box(name).left - box(list).left),
+        price: Math.round(box(price).left - box(list).left),
+        beside: box(price).top < box(name).bottom,
+      }
+    })
+  })
+  assert.ok(lines.length > 4)
+  assert.ok(lines.every((line) => line.name === 0 && line.price > 0 && line.beside))
+  assert.equal(new Set(lines.map((line) => line.price)).size, 1)
   await page.keyboard.press('Escape')
 
   const pg = new Client({ connectionString: site.urls.migrate })
@@ -215,13 +231,52 @@ await test('Prompt Explorer previews itemized costs, enforces balance, uses simu
     await pg.end()
   }
 
-  await click('Preis prüfen')
-  await dialog.getByText(/40,00\s*€/).waitFor()
-  assert.equal(await confirmBtn.isDisabled(), false)
-  await saleClosed(p, 'explorer-run', /^Verbindlich abfragen/u)
+  // The order names exactly the chosen providers, at the prices beside them in the window.
+  const choice = page.locator('button[aria-pressed]').filter({ hasText: 'max.' })
+  const cents = (text: string) => Number(/(\d+),(\d\d)\s*€/u.exec(text)?.slice(1).join(''))
+  const ordered = async (names: string[], order: () => Promise<void>) => {
+    const chosen = await choice.and(page.locator('[aria-pressed="true"]')).allTextContents()
+    const expected = chosen.map((text) => [text.split(' · ')[0], cents(text)])
+    assert.deepEqual(expected.map(([name]) => name).sort(), names.toSorted())
+    await click('Preis prüfen')
+    await dialog.getByText(/40,00\s*€/).waitFor()
+    assert.equal(await confirmBtn.isDisabled(), false)
+    const shown = await dialog
+      .locator('dl.details dt')
+      .filter({ hasText: /^1 × / })
+      .evaluateAll((all) => all.map((e) => [e.textContent, e.nextElementSibling?.textContent ?? '']))
+    const priced = shown.map(([name, price]) => [name!.slice(4).split(' · ')[0], cents(price!)])
+    assert.deepEqual(priced.toSorted(), expected.toSorted())
+    const sum = priced.reduce((all, [, price]) => all + Number(price), 0)
+    assert.ok(sum > 0)
+    assert.equal(cents(await confirmBtn.innerText()), sum)
+    const request = page.waitForRequest((r) => !!r.postData()?.includes('"explorer-run"'))
+    await order()
+    const sent = VisibilityAction.parse((await request).postDataJSON())
+    assert.ok(sent.action === 'explorer-run' && sent.approval)
+    assert.deepEqual(
+      sent.providers,
+      priced.map(([name]) => ids[name as keyof typeof ids]),
+    )
+    assert.equal(sent.maximumCents + sent.approval.externalMaximumCents, sum)
+    return sent.providers
+  }
+  const ids = {
+    ChatGPT: 'openai',
+    Gemini: 'gemini',
+    Perplexity: 'perplexity',
+    Claude: 'anthropic',
+    'Google AI Overview': 'google_ai_overview',
+    'Google AI Mode': 'google_ai_mode',
+  }
+  await choice.filter({ hasText: 'Claude' }).click()
+  await ordered(
+    Object.keys(ids).filter((name) => name !== 'Claude'),
+    () => saleClosed(p, 'explorer-run', /^Verbindlich abfragen/u),
+  )
   assert.equal(calls.length, 0)
-  await click('Preis prüfen')
-  await confirmBtn.click()
+  await choice.filter({ hasText: 'Claude' }).click()
+  const bought = await ordered(Object.keys(ids), () => confirmBtn.click())
 
   await page.getByRole('button', { name: 'Neue Frage' }).waitFor()
   assert.equal(await page.getByRole('searchbox', { name: 'Frage eingeben' }).count(), 0)
@@ -241,6 +296,7 @@ await test('Prompt Explorer previews itemized costs, enforces balance, uses simu
     .getByRole('heading', { name: 'Google AI Overview · google-ai-overview', exact: true })
     .waitFor()
   await page.getByRole('heading', { name: 'Google AI Mode · google-ai-mode', exact: true }).waitFor()
+  assert.deepEqual(calls.toSorted(), bought.toSorted())
   await page.getByText('https://garten.example/terrasse').waitFor()
   await page.getByRole('button', { name: 'ChatGPT · garten.example · Zitiert' }).click()
   await page.getByText('https://ratgeber.example/oai').waitFor()

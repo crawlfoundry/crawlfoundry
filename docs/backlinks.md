@@ -27,4 +27,5 @@ The entry page shows each referring domain once, keyed by its registrable domain
 
 - A failed part stores one short code in `jobs.market_order.failure`, never a supplier answer. `marketFailureFamily` in the contract says who can fix it.
 - One fetch consists of up to a dozen orders. They count against money budgets only, not against daily job counts or parallel slots, because they never reach the crawled host.
+- A list can be saved while the agreement of its account does not allow to show it. `withheld` in the prices then names its module, never its rows, day, domains or cost. The dialog does not choose such a source, but it stays on sale: after a change of the account a new fetch can be the only way to the data. `data.domain_withheld` uses the time limits of `jobs.reusable_market` and names lists of this website only.
 - Below `directStartCents` a purchase starts at once. From that amount on, a person confirms it first.

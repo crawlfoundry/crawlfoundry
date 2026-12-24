@@ -407,7 +407,9 @@
 }
 .choice-card input {
   flex: none;
+  min-height: 0;
   margin: 3px 0 0;
+  box-shadow: none;
   accent-color: var(--primary);
 }
 .choice-card-text {

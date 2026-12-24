@@ -247,7 +247,6 @@ export const checksMessages = {
     'Die Website ist angelegt, die Linklisten fehlen noch. Öffne die Prüfung und wähle noch einmal „Domain übernehmen“.',
     'The website was created, the link lists are still missing. Open the check and choose “Use this domain” again.',
   ],
-  ckAdoptReason: ['Grund', 'Reason'],
   ckAdoptRows: ['Zeilen', 'Rows'],
   ckAdoptErased: ['Auf der Website gelöscht', 'Deleted on the website'],
   ckAdoptExpired: ['Einzelne Zeilen nicht mehr gespeichert', 'Single rows no longer stored'],

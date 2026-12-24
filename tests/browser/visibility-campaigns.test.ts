@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import { randomUUID } from 'node:crypto'
 import { Visibility } from '@crawlfoundry/contracts/visibility'
 import { featureClient, ok } from '../features.ts'
+import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
 await test('draft questions stay in the explorer and only saved prompts enter tracking', async () => {
@@ -155,8 +156,27 @@ await test('stored measurements keep campaigns, repeated responses, weeks, domai
   await report.getByRole('slider').first().focus()
   await page.keyboard.press('Home')
   await screens('ai-campaign')
+  // A phone shows what is measured and the first assistant. The others are beside it.
+  async function phone(name: string, first: string) {
+    await page.setViewportSize({ width: 375, height: 900 })
+    const row = report.locator('.vt-scroll tbody tr').first()
+    assert.ok(await row.getByText(first, { exact: true }).isVisible(), name)
+    const cells = row.locator('.vt-cell')
+    assert.equal(await cells.count(), 2)
+    assert.ok(await cells.first().isVisible(), name)
+    const box = await cells.first().boundingBox()
+    assert.ok(box && box.x + box.width <= 375, name)
+    await cells.last().click()
+    await dialog.waitFor()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'hidden' })
+    await verifyLayout(page, name + ' 375')
+    await page.setViewportSize({ width: 1440, height: 940 })
+  }
+  await phone('Topics', 'Alle Antworten')
   await click('Fragen')
   await report.locator('.vt-track').first().waitFor()
+  await phone('Questions', 'Wo gibt es Rosen?')
   assert.equal(await report.locator('.vt-track button').count(), 3)
   assert.equal(await report.locator('.vt-cell').count(), 2)
   await click('Veränderungen')

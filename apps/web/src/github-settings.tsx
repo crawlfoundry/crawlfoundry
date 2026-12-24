@@ -165,12 +165,12 @@ function Accounts({
     </>
   )
   if (!view.accounts.length && !view.links.length) {
-    const [title, note] =
-      ready || view.canSetUp
+    const off = view.service === 'off'
+    const [title, note] = off
+      ? (['ghStill', view.canSetUp ? 'ghOffOwn' : 'ghWaitOff'] as const)
+      : ready || view.canSetUp
         ? (['gkNone', 'gkNoneHint'] as const)
-        : view.service === 'off'
-          ? (['ghStill', 'ghWaitOff'] as const)
-          : (['ghWaitTitle', 'ghWaitText'] as const)
+        : (['ghWaitTitle', 'ghWaitText'] as const)
     return (
       <>
         {notices}
@@ -183,10 +183,10 @@ function Accounts({
             (ready || view.canSetUp) && (
               <Button
                 variant="primary"
-                icon="plus"
+                {...(!off && { icon: 'plus' as const })}
                 onClick={() => show(ready ? { kind: 'add' } : { kind: 'setup' })}
               >
-                {t('gkAdd')}
+                {t(off ? 'ghStillGo' : 'gkAdd')}
               </Button>
             )
           }

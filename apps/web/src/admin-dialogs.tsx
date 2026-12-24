@@ -95,7 +95,11 @@ export function Form({
           <fieldset className="stack ad-form" disabled={busy}>
             {children}
           </fieldset>
-          {error && <p role="alert">{t(error)}</p>}
+          {error && (
+            <p role="alert" className="feature-error">
+              {t(error)}
+            </p>
+          )}
           <div className="actions end">
             <Button disabled={busy} onClick={close}>
               {t('cancel')}
@@ -142,7 +146,11 @@ export function CreditDialog({ team, close }: { team: Team; close: () => void })
         maxLength={10}
         autoComplete="off"
       />
-      {given > operatorCreditMaximumCents && <p role="alert">{t('adAmountHigh', { limit: maximum })}</p>}
+      {given > operatorCreditMaximumCents && (
+        <p role="alert" className="feature-error">
+          {t('adAmountHigh', { limit: maximum })}
+        </p>
+      )}
       <Field
         type="text"
         label={t('adReason')}
@@ -279,7 +287,9 @@ function TeamChoice({ team, choose }: { team: Team | undefined; choose: (team?: 
     <div className="stack compact">
       <Field label={t('adSearchOrgs')} value={search.text} change={search.setText} maxLength={120} />
       {query.isError ? (
-        <p role="alert">{t(errorLabel(query.error))}</p>
+        <p role="alert" className="feature-error">
+          {t(errorLabel(query.error))}
+        </p>
       ) : query.data && !found.length ? (
         <p className="sub">{t('adNoOrgs')}</p>
       ) : (

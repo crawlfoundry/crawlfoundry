@@ -14,7 +14,15 @@ import {
   spamTone,
   type SearchPage,
 } from './backlinks-state.ts'
-import { sourceNames, type Fetch } from './backlinks-purchase.tsx'
+import { moduleName, sourceNames, type Fetch } from './backlinks-purchase.tsx'
+
+// Saved lists that may not be shown right now. Buying one again is a choice, never an accident.
+export function WithheldNote({ prices }: { prices: BacklinkPrices | undefined }) {
+  const { t } = usePage()
+  if (!prices?.withheld.length) return null
+  const names = prices.withheld.map((module) => moduleName(module, t)).join(', ')
+  return <p className="sub">{t('b2WithheldParts', { names })}</p>
+}
 
 export function SourcesCard({
   fetch,
@@ -95,6 +103,7 @@ export function SourcesCard({
               )
             })}
           </ul>
+          <WithheldNote prices={prices.data} />
           <div className="bl2-source-sum">
             <span className="sub">
               {stand ? t('b2Stand', { date: longDay(stand, locale) }) : t('b2NoStand')}

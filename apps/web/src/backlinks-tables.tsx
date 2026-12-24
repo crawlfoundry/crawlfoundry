@@ -113,16 +113,48 @@ function Attribute({ row }: { row: BacklinkLinkRow }) {
   )
 }
 
+// A phone shows the name and the main number of a row. The other values stand below
+// the name, unless the row opens a detail that has them.
+export function phoneColumns<T>(columns: Column<T>[], main: string, opens = false): Column<T>[] {
+  const [name, ...others] = columns
+  if (!name) return columns
+  const below = others.filter((column) => column.id !== main)
+  return [
+    {
+      ...name,
+      mobile: true,
+      display: (row) => (
+        <>
+          {name.display(row)}
+          {!opens && (
+            <span className="bl2-phone sub">
+              {below.map((column) => (
+                <span key={column.id}>
+                  {column.title} {column.display(row)}
+                </span>
+              ))}
+            </span>
+          )}
+        </>
+      ),
+    },
+    ...others.map((column) => (column.id === main ? { ...column, mobile: true } : column)),
+  ]
+}
+
 // One list of the situation with server-side sort, filters and pages.
 export function BacklinkList({
   target,
   table,
+  withheld,
   header,
   openDomain,
   openLink,
 }: {
   target: BacklinkTarget
   table: BacklinkTableName
+  // The list is saved, but may not be shown right now.
+  withheld: boolean
   // The page head around the export button of this list.
   header: (output?: ReactNode) => ReactNode
   openDomain: (domain: string) => void
@@ -467,9 +499,16 @@ export function BacklinkList({
             <DataTable<unknown>
               caption={t(('b2Table_' + table) as 'b2Table_domains')}
               rows={rows}
-              columns={[select, ...columns]}
+              columns={[
+                select,
+                ...phoneColumns(columns, defaultSort[table], table === 'domains' || table === 'links'),
+              ]}
               identify={keyOf}
-              empty={<p className="sub bl2-empty-list">{t(data.date ? 'b2NoRows' : 'b2NoModule')}</p>}
+              empty={
+                <p className="sub bl2-empty-list">
+                  {t(data.date ? 'b2NoRows' : withheld ? 'b2Withheld' : 'b2NoModule')}
+                </p>
+              }
               serverSort={{
                 column: sort,
                 descending,
@@ -756,7 +795,14 @@ export function DomainDetail({
       ) : (
         <div className="bl2-detail">
           <div className="bl2-detail-head">
-            <span className="sub">{t('b2ReferringDomain')}</span>
+            <span className="sub">
+              {t('b2ReferringDomain')}
+              {row?.origins && (
+                <span className="bl2-phone">
+                  <OriginMarks origins={row.origins} />
+                </span>
+              )}
+            </span>
             {row && <StateBadge state={row.state} />}
           </div>
           {row ? (

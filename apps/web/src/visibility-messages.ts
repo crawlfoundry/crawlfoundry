@@ -192,8 +192,8 @@ export const visibilityMessages = {
   visEvidenceDay: ['Antworten nach Messtag (UTC)', 'Answers by measurement date (UTC)'],
   visAllDays: ['Alle Messtage', 'All measurement dates'],
   visSaleClosed: [
-    'Der Verkauf für diesen Anbieter ist gerade gesperrt. Es wurde nichts berechnet.',
-    'Answers from this provider are not on sale right now. Nothing was charged.',
+    'Der Verkauf ist für mindestens einen der gewählten Anbieter gerade gesperrt. Es wurde nichts berechnet.',
+    'Answers from at least one of the selected providers are not on sale right now. Nothing was charged.',
   ],
   visLocalOff: [
     'Für KI-Abfragen muss der Betreiber mindestens einen Anbieter oder ein kostenloses lokales Modell einrichten.',

@@ -47,6 +47,14 @@ input {
 details > summary:hover {
   background: var(--hover);
 }
+/* A fold that is a panel itself: its line fills the round corners. */
+details.panel > summary {
+  border-radius: inherit;
+}
+details.panel[open] > summary {
+  border-end-start-radius: 0;
+  border-end-end-radius: 0;
+}
 .btn.link:hover {
   text-decoration: underline;
   text-underline-offset: 3px;

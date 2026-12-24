@@ -431,3 +431,56 @@
     justify-content: flex-start;
   }
 }
+
+/* Lists, earlier checks and the purchase review on a phone: the name and one number stay
+   columns, everything else stands below the name. Same width as .wide-cell. */
+.bl2-phone {
+  display: none;
+}
+@container (max-width:49.3rem) {
+  .bl2-phone {
+    display: block;
+    overflow-wrap: anywhere;
+    white-space: normal;
+  }
+  .bl2-phone.sub {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 2px 10px;
+    margin-top: 3px;
+    font-size: 0.8rem;
+  }
+  /* The class of a brand anchor is also the one of the logo. */
+  .bl2-phone .bl2-kind {
+    display: inline;
+    font-size: inherit;
+    font-weight: inherit;
+  }
+  .bl2-table .bl2-meter {
+    display: none;
+  }
+  .bl2-table :is(.bl2-clip, .bl2-path),
+  .bl3-checks .bl3-two > * {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .bl2-table :is(.col-links, .col-authority) {
+    width: 7rem;
+  }
+  .bl3-merged.bl2-table table {
+    table-layout: fixed;
+  }
+  .bl3-merged.bl2-table :is(th, td).col-domain:first-child {
+    width: auto;
+  }
+  .bl2-review .bl2-review-grid tr > :last-child {
+    width: 6.5rem;
+  }
+  .bl2-review-grid .bl2-phone {
+    margin-top: 4px;
+    font-size: 0.8rem;
+  }
+  .bl2-review-grid .bl2-phone .sub {
+    margin-top: 4px;
+  }
+}

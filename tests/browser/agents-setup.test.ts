@@ -153,8 +153,50 @@ await test('a team is set up in three steps, survives a failure and starts withi
   await page.goto(site.origin + '/#/action?site=' + a + '&action=agenten')
   await main.locator('.ac-agents-table tbody tr').nth(4).waitFor()
   await screens('agents-tab')
+  await narrowAgents(p)
   p.clean()
 })
+
+// On a phone the table names, pauses and removes an agent like on a wide screen.
+async function narrowAgents({ page, dialog }: Awaited<ReturnType<typeof product>>) {
+  const table = page.getByRole('main').locator('.ac-agents-table')
+  const row = table.locator('tbody tr').filter({ hasText: 'Linkaufbau' })
+  const cell = (id: string) => row.locator('td.col-' + id)
+  await cell('actions').waitFor()
+  assert.equal(await table.locator('thead th').last().innerText(), 'Aktionen')
+  assert.equal(await row.locator('.ac-cell-name:visible').count(), 0)
+  await page.setViewportSize({ width: 375, height: 900 })
+  await cell('actions').waitFor({ timeout: 5000 })
+  assert.deepEqual(await row.locator('.ac-cell-name:visible').allInnerTexts(), [
+    'Darf',
+    'Wie oft',
+    'Modell',
+    'Budget',
+    'Nächster Start',
+  ])
+  const place = async (id: string) => {
+    const box = await cell(id).boundingBox()
+    assert.ok(box)
+    return box
+  }
+  const [pace, next] = [await place('pace'), await place('next')]
+  assert.ok(next.y >= pace.y + pace.height && Math.abs(next.x - pace.x) < 1)
+  // The longest choice of the pace needs the whole line.
+  assert.ok(pace.width >= 250)
+  assert.deepEqual(await row.evaluate((e) => [e.scrollWidth - e.clientWidth]), [0])
+
+  await row.getByRole('button', { name: 'Linkaufbau pausieren' }).click()
+  const resume = row.getByRole('button', { name: 'Linkaufbau fortsetzen' })
+  await resume.waitFor()
+  await cell('next').getByText('Pausiert', { exact: true }).waitFor()
+  await resume.click()
+  await row.getByRole('button', { name: 'Linkaufbau pausieren' }).waitFor()
+  await row.getByRole('button', { name: 'Linkaufbau entfernen' }).click()
+  await dialog.getByRole('button', { name: 'Entfernen', exact: true }).click()
+  await dialog.waitFor({ state: 'detached' })
+  await row.waitFor({ state: 'detached' })
+  await page.setViewportSize({ width: 1440, height: 940 })
+}
 
 // The server has no route for models and computers yet. Both answers follow their
 // contract here, everything else is the real server.

@@ -16,7 +16,7 @@ export const actionMessages = {
   acPlanned: ['Geplant', 'Planned'],
   acWorking: ['In Arbeit', 'In progress'],
   acLane: ['Spalte im Plan', 'Plan column'],
-  acEmptyReview: ['Nichts wartet auf deine Entscheidung.', 'Nothing needs your attention.'],
+  acEmptyReview: ['Keine Vorschläge zu prüfen.', 'No suggestions to review.'],
   acEmptyPlanned: [
     'Hier stehen ausstehende Nachprüfungen und wartende Aufträge.',
     'Pending rechecks and queued jobs appear here.',

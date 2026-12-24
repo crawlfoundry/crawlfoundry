@@ -19,6 +19,7 @@ import {
   Panel,
   Select,
   Share,
+  type Column,
 } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
@@ -46,6 +47,7 @@ import {
   when,
 } from './agents-labels.ts'
 import { KnowledgeBasics } from './knowledge-basics.tsx'
+import { topicTitle } from './knowledge-topics.ts'
 import { RepositoryCard } from './repository-connect.tsx'
 
 // Adds an agent from the type catalog. It sits on the agents table.
@@ -92,7 +94,7 @@ function Budget({ agent }: { agent: AgentRow }) {
 type Open = { kind: 'model' | 'budget' | 'remove'; agent: AgentRow } | { kind: 'knowledge' }
 
 function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
-  const { t, site, openSite } = usePage()
+  const { t, locale, site, openSite } = usePage()
   const basics = useBasics().data?.basics
   const active = view.agents.filter((agent) => agent.state !== 'removed')
   const [name, hint, icon] = environmentLabel[view.environment.kind]
@@ -100,7 +102,7 @@ function Cards({ view, show }: { view: View; show: (open: Open) => void }) {
     ...new Set(view.models.filter((m) => m.available).map((m) => t(providerLabel[m.provider]))),
   ]
   const rules = basics?.topics.reduce((sum, topic) => sum + topic.ruleCount, 0) ?? 0
-  const shown = basics?.topics.slice(0, 3).map((topic) => topic.title) ?? []
+  const shown = basics?.topics.slice(0, 3).map((topic) => topicTitle(topic, locale)) ?? []
   const more = (basics?.topics.length ?? 0) - shown.length
   return (
     <div className="ac-cards">
@@ -312,6 +314,24 @@ function ModelCell({
   )
 }
 
+// Narrow screens show every agent as a block without the head of the table (agents.css),
+// so each cell carries the name of its column.
+function named(columns: Column<AgentRow>[]): Column<AgentRow>[] {
+  return columns.map((column) =>
+    column.id === 'agent' || column.id === 'actions'
+      ? column
+      : {
+          ...column,
+          display: (agent) => (
+            <>
+              <span className="ac-cell-name sub">{column.title}</span>
+              {column.display(agent)}
+            </>
+          ),
+        },
+  )
+}
+
 function Table({ view, show }: { view: View; show: (open: Open) => void }) {
   const models = useAgentModels().data?.models
   const { t, locale } = usePage()
@@ -323,7 +343,7 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
         rows={agents}
         identify={(agent) => agent.agentId}
         empty={null}
-        columns={[
+        columns={named([
           {
             id: 'agent',
             title: t('agAgent'),
@@ -390,9 +410,9 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
                 <Button
                   variant="row"
                   className="ac-budget-button"
-                  aria-label={t('agBudgetOf', { agent: displayName(t, agent) })}
                   onClick={() => show({ kind: 'budget', agent })}
                 >
+                  <span className="sr">{t('agBudgetOf', { agent: displayName(t, agent) })}: </span>
                   <Budget agent={agent} />
                 </Button>
               ) : (
@@ -429,7 +449,7 @@ function Table({ view, show }: { view: View; show: (open: Open) => void }) {
                 },
               ]
             : []),
-        ]}
+        ])}
       />
       {models && view.environment.kind === 'crawlfoundry' && (
         <div className="as-needed">

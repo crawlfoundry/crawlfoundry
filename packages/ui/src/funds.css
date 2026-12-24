@@ -14,10 +14,26 @@ dialog:has(.billing-report) {
 .billing-report td {
   overflow-wrap: anywhere;
 }
+/* The basis below the cost needs more room than the last column of other tables. */
+.billing-report th:first-child {
+  width: 28%;
+}
+.billing-report th:last-child {
+  width: 34%;
+}
 /* Dialogs moved to the body are outside of the container #root. */
 @media (max-width: 40rem) {
   .br-controls {
     grid-template-columns: minmax(0, 1fr);
+  }
+  .billing-report th:first-child {
+    width: 40%;
+  }
+  .billing-report th:last-child {
+    width: 38%;
+  }
+  .billing-report :is(th, td) {
+    padding-inline: 4px;
   }
 }
 .funds-info {

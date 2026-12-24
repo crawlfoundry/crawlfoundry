@@ -282,3 +282,19 @@
     gap: 6px;
   }
 }
+/* Every assistant keeps its column on a phone. The table scrolls beside the first one. */
+@container (max-width:49.3rem) {
+  .vt-report .vt-scroll table,
+  .vt-report .vt-topics .vt-scroll table {
+    table-layout: auto;
+  }
+  .vt-report .vt-scroll th {
+    width: auto;
+  }
+  .vt-report .vt-scroll :is(th, td):first-child {
+    min-width: 150px;
+    position: sticky;
+    inset-inline-start: 0;
+    background: var(--surface);
+  }
+}

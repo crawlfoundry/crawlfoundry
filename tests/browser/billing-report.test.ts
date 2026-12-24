@@ -57,6 +57,24 @@ await test('an owner limits daily spending, reviews the original customer and ex
   for (const width of [1440, 768, 375]) {
     await page.setViewportSize({ width, height: 900 })
     await verifyLayout(page, 'Client billing ' + width)
+    // No column is so narrow that a word breaks in the middle.
+    const broken = await panel.locator('table :is(th, td)').evaluateAll((cells) =>
+      cells.flatMap((cell) => {
+        const words: string[] = []
+        const texts = document.createTreeWalker(cell, NodeFilter.SHOW_TEXT)
+        while (texts.nextNode()) {
+          const node = texts.currentNode
+          for (const word of (node.textContent ?? '').matchAll(/[^\s-]+/g)) {
+            const range = document.createRange()
+            range.setStart(node, word.index)
+            range.setEnd(node, word.index + word[0].length)
+            if (range.getClientRects().length > 1) words.push(word[0])
+          }
+        }
+        return words
+      }),
+    )
+    assert.deepEqual(broken, [], 'Client billing ' + width)
     if (width !== 768) await accessibility(page)
   }
   const downloading = page.waitForEvent('download')

@@ -811,6 +811,14 @@ export const backlinksMessages = {
     'Diese Liste ist noch nicht abgerufen. Wähle die Quelle auf der Übersicht.',
     'This list has not been fetched yet. Choose its source on the overview.',
   ],
+  b2Withheld: [
+    'Diese Liste ist gespeichert, ihre Anzeige ist aber gerade nicht freigegeben. Der Betreiber kann das klären. Ein neuer Abruf kostet noch einmal.',
+    'This list is saved, but showing it is not released right now. The operator can sort this out. Another fetch is charged again.',
+  ],
+  b2WithheldParts: [
+    '{names}: gespeichert, die Anzeige ist aber gerade nicht freigegeben. Der Betreiber kann das klären. Ein neuer Abruf kostet noch einmal.',
+    '{names}: saved, but showing it is not released right now. The operator can sort this out. Another fetch is charged again.',
+  ],
   b2NoOffer: [
     'Für diese Domain bietet der Lieferant keinen Abruf an.',
     'The supplier offers no fetch for this domain.',

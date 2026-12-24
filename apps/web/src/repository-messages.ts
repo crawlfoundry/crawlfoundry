@@ -296,6 +296,10 @@ export const repositoryMessages = {
   ghSetupOrg: ['In einer Organisation', 'In an organization'],
   ghSetupName: ['Name der Organisation bei GitHub', 'Name of the organization on GitHub'],
   ghSetupGo: ['Weiter zu GitHub', 'Continue to GitHub'],
+  ghOffOwn: [
+    'Schalte GitHub auf dem Server ein. Danach kannst du Konten verbinden.',
+    'Turn on GitHub on the server. After that you can connect accounts.',
+  ],
   ghOffTitle: ['GitHub auf dem Server einschalten', 'Turn on GitHub on the server'],
   ghOffText: [
     'Der Dienst für GitHub läuft auf dieser Installation nicht. Dieser Befehl startet ihn. Lade danach diese Seite neu.',

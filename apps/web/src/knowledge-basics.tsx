@@ -2,10 +2,11 @@ import { Dialog, Notice } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useBasics } from './action-api.ts'
+import { topicTitle } from './knowledge-topics.ts'
 
 // The SEO basics every agent reads before it works: topics with their rules.
 export function KnowledgeBasics({ close }: { close: () => void }) {
-  const { t } = usePage()
+  const { t, locale } = usePage()
   const query = useBasics()
   const basics = query.data?.basics
   const rules = basics?.topics.reduce((sum, topic) => sum + topic.ruleCount, 0) ?? 0
@@ -26,7 +27,7 @@ export function KnowledgeBasics({ close }: { close: () => void }) {
             <ul className="feature-plain ac-topics">
               {basics.topics.map((topic) => (
                 <li key={topic.topic}>
-                  <strong>{topic.title}</strong>
+                  <strong>{topicTitle(topic, locale)}</strong>
                   <span className="sub">{t('agRuleCount', { count: topic.ruleCount })}</span>
                   {topic.summary && <p className="sub">{topic.summary}</p>}
                 </li>

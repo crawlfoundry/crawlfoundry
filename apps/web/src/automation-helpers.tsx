@@ -116,12 +116,17 @@ export function runReason(reason: string, t: Translate): string {
   return key ? t(key) : t('autoReasonOther')
 }
 
+function clock(timeOfDay: string, locale: Locale) {
+  const time = Date.parse(`2000-01-01T${timeOfDay}Z`)
+  return new Intl.DateTimeFormat(locale, { timeStyle: 'short', timeZone: 'UTC' }).format(time)
+}
+
 export function formatRhythm(rhythm: ScheduleRhythm, locale: Locale): string {
   const names =
     locale === 'de'
       ? ['', 'Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
       : ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun']
-  const t = rhythm.timeOfDay
+  const t = clock(rhythm.timeOfDay, locale)
   if (rhythm.frequency === 'once') {
     return locale === 'de' ? `Einmalig · ${rhythm.startDate} ${t}` : `Once · ${rhythm.startDate} ${t}`
   }

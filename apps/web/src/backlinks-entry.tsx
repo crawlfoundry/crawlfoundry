@@ -1,5 +1,10 @@
 import { useEffect, useState } from 'react'
-import type { BacklinkCheck, BacklinkPart, BacklinkSource } from '@crawlfoundry/contracts/backlinks'
+import type {
+  BacklinkCheck,
+  BacklinkPart,
+  BacklinkPrices,
+  BacklinkSource,
+} from '@crawlfoundry/contracts/backlinks'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { DomainAnswer } from './domain-field.tsx'
 import {
@@ -21,7 +26,7 @@ import { useCommand } from './feature-state.tsx'
 import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
-import { Ghost } from './backlinks-cards.tsx'
+import { Ghost, WithheldNote } from './backlinks-cards.tsx'
 import { ReviewDialog, shortList, useFetch, type Fetch } from './backlinks-purchase.tsx'
 import { SituationSections } from './backlinks-situation.tsx'
 import { ExportMerged } from './backlinks-export.tsx'
@@ -62,6 +67,7 @@ function QueryCard({
   domain,
   rivals,
   fetch,
+  prices,
   pricesReady,
   check,
   quiet,
@@ -71,6 +77,7 @@ function QueryCard({
   domain: string | undefined
   rivals: string[]
   fetch: Fetch
+  prices: BacklinkPrices | undefined
   pricesReady: boolean
   check: () => void
   // The empty state above carries the primary action.
@@ -200,6 +207,7 @@ function QueryCard({
           )
         })}
       </div>
+      <WithheldNote prices={prices} />
       {!fetch.review && fetch.origin === 'page' && fetch.problem}
     </section>
   )
@@ -238,10 +246,21 @@ function CheckRow({
             <span className="sub">
               #{index} · {longDay(check.date, locale)} · {t(check.own ? 'b3OwnSite' : 'b3Foreign')}
             </span>
+            <span className="bl2-phone sub">
+              <span>
+                {t('b3Parts')} {check.sources.length}/{sourceCount}
+              </span>
+              <span>
+                {t('b2Strength')} {check.score ?? '–'}
+              </span>
+              <span>
+                {t('b3Cost')} {check.costCents === null ? '–' : euro(check.costCents, locale)}
+              </span>
+            </span>
           </span>
         </Button>
       </td>
-      <td className="num">
+      <td className="num wide-cell">
         <span
           className="bl3-parts"
           title={check.sources.map((s) => t(names[s])).join(' · ')}
@@ -251,14 +270,14 @@ function CheckRow({
         </span>
       </td>
       <td className="num">{check.domains === null ? '–' : number(check.domains, locale)}</td>
-      <td className="num">
+      <td className="num wide-cell">
         {check.score === null ? (
           <span className="bl2-nil">–</span>
         ) : (
           <b className={'bl2-num ' + scoreTone(check.score)}>{check.score}</b>
         )}
       </td>
-      <td className="num">{check.costCents === null ? '–' : euro(check.costCents, locale)}</td>
+      <td className="num wide-cell">{check.costCents === null ? '–' : euro(check.costCents, locale)}</td>
       <td className="bl3-row-end">
         {remove && (
           <Button
@@ -305,10 +324,10 @@ function ChecksCard({
           <thead>
             <tr>
               <th>{t('b2Domain')}</th>
-              <th className="num">{t('b3Parts')}</th>
+              <th className="num wide-cell">{t('b3Parts')}</th>
               <th className="num">{t('b2DomainsShort')}</th>
-              <th className="num">{t('b2Strength')}</th>
-              <th className="num">{t('b3Cost')}</th>
+              <th className="num wide-cell">{t('b2Strength')}</th>
+              <th className="num wide-cell">{t('b3Cost')}</th>
               <th>
                 <span className="sr">{t('b3Remove')}</span>
               </th>
@@ -565,6 +584,7 @@ export function BacklinkEntry() {
         domain={parsed}
         rivals={rivals}
         fetch={fetch}
+        prices={own ? ownPrices.data : prices.data}
         pricesReady={pricesReady}
         check={check}
         quiet={first}

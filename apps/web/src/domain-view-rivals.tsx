@@ -166,12 +166,11 @@ export function useRivalColumns(
     sort: (r) => swingOf(r).gained - swingOf(r).lost,
     display: (r) => {
       const s = swingOf(r)
+      const info = t('dvSwingInfo', { gained: fmt.int(s.gained), lost: fmt.int(s.lost) })
       return (
-        <span
-          className="dv-swing"
-          title={t('dvSwingInfo', { gained: fmt.int(s.gained), lost: fmt.int(s.lost) })}
-        >
+        <span className="dv-swing" title={info}>
           <Diverge lost={s.lost} gained={s.gained} max={maxSwing} />
+          <span className="dv-narrow">{info}</span>
         </span>
       )
     },
@@ -184,11 +183,9 @@ export function useRivalColumns(
     display: (r) => {
       const own = sharedTop10(r.ownShared?.organic) ?? 0
       const them = sharedTop10(r.shared?.organic) ?? 0
+      const info = t('dvLeadInfo', { own: fmt.int(own), them: fmt.int(them) })
       return (
-        <span
-          className="dv-lead-bar"
-          title={t('dvLeadInfo', { own: fmt.int(own), them: fmt.int(them) })}
-        >
+        <span className="dv-lead-bar" title={info}>
           <Stack
             label={t('dvLead')}
             parts={[
@@ -206,6 +203,7 @@ export function useRivalColumns(
               },
             ]}
           />
+          <span className="dv-narrow">{info}</span>
         </span>
       )
     },
@@ -244,7 +242,9 @@ export function useRivalColumns(
     winners: swingCell,
     leaders: leadCell,
   }
-  return { duel, full, card: (view: View) => [domainCell, views[view], compareCell] }
+  // The chosen reading stays beside the domain on a phone.
+  const card = (view: View) => [domainCell, { ...views[view], mobile: true }, compareCell]
+  return { duel, full, card }
 }
 
 // Organic competitors with their place in the comparison and three readings.

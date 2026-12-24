@@ -403,6 +403,8 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
     .sort((a, b) => (b.up ?? 0) + (b.down ?? 0) - (a.up ?? 0) - (a.down ?? 0))
     .slice(0, 5)
   const max = Math.max(1, ...top.flatMap((p) => [p.up ?? 0, p.down ?? 0]))
+  const moved = (p: PageRow) =>
+    t('dvSwingInfo', { gained: shared.fmt.int(p.up), lost: shared.fmt.int(p.down) })
   const columns: Column<PageRow>[] = [
     {
       id: 'page',
@@ -425,7 +427,7 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
       id: 'swing',
       title: t('dvSwing'),
       display: (p) => (
-        <span title={t('dvSwingInfo', { gained: shared.fmt.int(p.up), lost: shared.fmt.int(p.down) })}>
+        <span title={moved(p)}>
           <Diverge lost={p.down ?? 0} gained={p.up ?? 0} max={max} />
         </span>
       ),
@@ -434,10 +436,14 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
       id: 'net',
       title: t('dvNet'),
       numeric: true,
+      mobile: true,
       display: (p) => {
         const net = (p.up ?? 0) - (p.down ?? 0)
         return (
-          <Num text={shared.fmt.signed(net)} tone={net > 0 ? 'good' : net < 0 ? 'bad' : 'neutral'} />
+          <>
+            <Num text={shared.fmt.signed(net)} tone={net > 0 ? 'good' : net < 0 ? 'bad' : 'neutral'} />
+            <span className="dv-narrow">{moved(p)}</span>
+          </>
         )
       },
     },

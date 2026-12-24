@@ -134,7 +134,9 @@ export function useFetch(
   const command = useCommand('backlinks-fetch')
   const preference = usePurchasePreference()
   // Competitors cost a history each and are only fetched when someone ticks them.
-  const [off, setOff] = useState<BacklinkSource[]>(['rivals'])
+  const [unticked, setUnticked] = useState<BacklinkSource[]>(['rivals'])
+  // Sources with a saved but closed list that someone ticked for this domain.
+  const [again, setAgain] = useState<string[]>([])
   const [saved, setReview] = useState<Review>()
   const [waiting, setWaiting] = useState<Waiting | undefined>(() => storedWait(target.domain))
   const done = !!waiting && arrived(waiting, have)
@@ -163,6 +165,15 @@ export function useFetch(
       false,
     )
   const reason = block ? t(backlinkBlock[block]) : undefined
+  // A closed list would be bought twice, so its source starts unticked for every domain.
+  const againKey = (id: BacklinkSource) => target.domain + ' ' + id
+  const off = sources
+    .filter(
+      (s) =>
+        unticked.includes(s.id) ||
+        (!again.includes(againKey(s.id)) && s.parts.some((p) => isWithheld(p, prices))),
+    )
+    .map((s) => s.id)
   const chosen = sources.filter((s) => !off.includes(s.id))
   const partsOf = (s: BacklinkPrices['sources'][number]) =>
     s.id === 'rivals' && daily ? [...s.parts, ...s.detail] : s.parts
@@ -189,7 +200,8 @@ export function useFetch(
     generation,
     target.domain,
     target.draft,
-    off,
+    unticked,
+    again,
     daily,
   ])
   const ticket = useRef(0)
@@ -386,7 +398,10 @@ export function useFetch(
     parts,
     total,
     off,
-    toggle: (id: BacklinkSource, on: boolean) => setOff(on ? off.filter((x) => x !== id) : [...off, id]),
+    toggle: (id: BacklinkSource, on: boolean) => {
+      setUnticked((now) => [...now.filter((x) => x !== id), ...(on ? [] : [id])])
+      if (on) setAgain((now) => [...new Set([...now, againKey(id)])])
+    },
     daily,
     setDaily,
     partsOf,
@@ -457,6 +472,23 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
       return { id, lines, domains, cents }
     })
     .filter((g) => g.lines.length > 0)
+  // The domains of a part, after a change with the amount and price of every request.
+  const content = ({ domains, lines }: (typeof groups)[number]) => (
+    <>
+      <bdi title={domains.join(', ')}>{shortList(domains, t)}</bdi>
+      {review.changed &&
+        lines.map((i) => {
+          const part = review.parts[i]!
+          const quote = review.offers[i]!.quote
+          return (
+            <div key={quote.id} className="sub">
+              {moduleName(part.module, t)} · {t('b2SrcRows', { count: quote.rows })} ·{' '}
+              {euro(quote.maximumCents, locale)}
+            </div>
+          )
+        })}
+    </>
+  )
   return (
     <Dialog title={t('b2ReviewTitle')} close={fetch.cancel} closeLabel={t('close')}>
       <div className="bl2-review">
@@ -475,7 +507,9 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
             <thead>
               <tr>
                 <th scope="col">{t('b2ReviewPart')}</th>
-                <th scope="col">{t('b2Domain')}</th>
+                <th scope="col" className="wide-cell">
+                  {t('b2Domain')}
+                </th>
                 <th scope="col" className="num">
                   {t('b2Price')}
                 </th>
@@ -492,21 +526,9 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
                         {t('b2ReviewCalls', { count: g.lines.length })}
                       </span>
                     </span>
+                    <div className="bl2-phone">{content(g)}</div>
                   </th>
-                  <td>
-                    <bdi title={g.domains.join(', ')}>{shortList(g.domains, t)}</bdi>
-                    {review.changed &&
-                      g.lines.map((i) => {
-                        const part = review.parts[i]!
-                        const quote = review.offers[i]!.quote
-                        return (
-                          <div key={quote.id} className="sub">
-                            {moduleName(part.module, t)} · {t('b2SrcRows', { count: quote.rows })} ·{' '}
-                            {euro(quote.maximumCents, locale)}
-                          </div>
-                        )
-                      })}
-                  </td>
+                  <td className="wide-cell">{content(g)}</td>
                   <td className="num">{euro(g.cents, locale)}</td>
                 </tr>
               ))}
@@ -547,6 +569,10 @@ export function ReviewDialog({ fetch }: { fetch: Fetch }) {
   )
 }
 
+// A saved list that may not be shown right now is never offered as a missing one.
+const isWithheld = (part: BacklinkPart, prices: BacklinkPrices | undefined) =>
+  part.domain === prices?.domain && prices.withheld.includes(part.module)
+
 // Parts the saved state lacks: failed ones, also of competitors, and parts of a source
 // older than its newest part after a partial or refused fetch.
 export function missingParts(view: BacklinkView | undefined, prices: BacklinkPrices | undefined) {
@@ -555,7 +581,7 @@ export function missingParts(view: BacklinkView | undefined, prices: BacklinkPri
     view.failed.some((f) => f.domain === p.domain && f.module === p.module)
   return prices.sources.flatMap((source) => {
     if (source.id === 'rivals') return [...source.parts, ...source.detail].filter(failed)
-    const own = source.parts.filter((p) => p.domain === view.domain)
+    const own = source.parts.filter((p) => p.domain === view.domain && !isWithheld(p, prices))
     const days = own.map((p) => view.modules[p.module]).filter((d): d is string => !!d)
     const newest = days.toSorted().at(-1)
     return own.filter((p) => failed(p) || (!!newest && (view.modules[p.module] ?? '') < newest))
@@ -610,6 +636,7 @@ export function dailyParts(view: BacklinkView, prices: BacklinkPrices | undefine
     (p) =>
       p.domain === view.domain &&
       (p.module === 'linkDays' || p.module === 'linkChanges') &&
+      !isWithheld(p, prices) &&
       !freshCopy(view, p.module),
   )
 }
