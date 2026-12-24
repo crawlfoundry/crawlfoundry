@@ -45,7 +45,7 @@ const settings = {
   eurPerUsd: '0.9',
   rateValidUntil: '2099-01-01',
   dataforseo: { login: 'test@example.com', password: 'not-real' },
-  openrouter: { apiKey: 'simulated-0123456789' },
+  openrouter: { apiKey: 'simulated-simulated' },
 }
 const config = relayConfig(settings)
 const tag = digest('order'),
@@ -203,7 +203,7 @@ await test('the catalogue accepts the real requests of every product at the righ
   }
   const chat = await captured((send) =>
     askOpenRouterVisibility(
-      { apiKey: 'simulated-0123456789' },
+      { apiKey: 'simulated-simulated' },
       prompt,
       randomUUID(),
       () => Promise.resolve(true),

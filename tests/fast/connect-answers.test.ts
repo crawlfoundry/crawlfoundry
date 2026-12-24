@@ -140,7 +140,7 @@ await test('the offers name who pays, and only two suppliers can cost one more c
   const google = offers(true, false)
   assert.deepEqual(google.map((o) => o.provider).sort(), ['google_ai_mode', 'google_ai_overview'])
   assert.equal(answerRounding(google), 0)
-  const mixed = offers(true, false, { openai: { apiKey: 'simulated-0123456789', eurPerUsd: '1' } })
+  const mixed = offers(true, false, { openai: { apiKey: 'simulated-simulated', eurPerUsd: '1' } })
   assert.equal(mixed.find((o) => o.provider === 'openai')?.via, undefined)
   assert.equal(payer(mixed), 'cnFromBoth')
   assert.equal(payer(mixed.filter((o) => o.provider === 'openai')), 'visOperatorPays')

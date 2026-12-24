@@ -29,7 +29,7 @@ const config = relayConfig({
   eurPerUsd: '0.9',
   rateValidUntil: '2099-01-01',
   dataforseo: { login: 'test@example.com', password: 'not-real' },
-  openrouter: { apiKey: 'simulated-0123456789' },
+  openrouter: { apiKey: 'simulated-simulated' },
 })
 const search = (keyword: string) => ({
   keyword,
@@ -47,7 +47,7 @@ const search = (keyword: string) => ({
 async function question() {
   let body: unknown
   await askOpenRouterVisibility(
-    { apiKey: 'simulated-0123456789' },
+    { apiKey: 'simulated-simulated' },
     { id: randomUUID(), text: 'Welches Tool?', brand: 'Demo', market: 'DE', language: 'de' } as never,
     randomUUID(),
     () => Promise.resolve(true),

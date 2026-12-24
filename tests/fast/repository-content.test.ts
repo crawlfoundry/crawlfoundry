@@ -61,5 +61,5 @@ await test('structured data and plain words are no credentials, real ones still 
   assert.ok(!accepts(file, JSON.stringify({ note: 'sk-abcdefghijkl' })))
   for (const url of ['https://user:geheim@example.com/x', "https://user:ge'heim@example.com"])
     assert.ok(!accepts(file, JSON.stringify({ url })), url)
-  assert.ok(!accepts(file, JSON.stringify({ apiKey: 'abcdef123456' })))
+  assert.ok(!accepts(file, JSON.stringify({ apiKey: 'abcabc123123' })))
 })

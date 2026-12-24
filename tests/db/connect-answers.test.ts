@@ -46,7 +46,7 @@ const config = relayConfig({
   eurPerUsd: '0.9',
   rateValidUntil: '2099-01-01',
   dataforseo: { login: 'test@example.com', password: 'not-real' },
-  openrouter: { apiKey: 'simulated-0123456789' },
+  openrouter: { apiKey: 'simulated-simulated' },
 })
 const Chat = z.object({ model: z.string(), messages: z.array(z.object({ content: z.string() })) })
 const Live = z.array(z.looseObject({ keyword: z.string(), tag: z.string() })).length(1)
