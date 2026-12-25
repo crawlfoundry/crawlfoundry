@@ -82,8 +82,14 @@ await test('a www website gets the real reason on every page', async () => {
     assert.doesNotMatch(await main.innerText(), /0,00\s€/)
     await page.unroute('**/backlinks/prices*')
 
-    // A direct account offers no price for the regular check of a www website, and the
-    // dialog says why. The simulated supplier here has no such limit.
+    // The regular check of a www website has a price and can be switched on.
+    await open('/backlinks?site=' + ws)
+    await page.locator('.auto-ctl').click()
+    const activate = dialog.getByRole('button', { name: /aktivieren/ })
+    await activate.and(page.locator(':enabled')).waitFor()
+    assert.equal(await dialog.getByText('www. im Namen noch nicht').count(), 0)
+
+    // Without a price the dialog names the missing account, not the website name.
     await page.route('**/automation/preview', async (route) => {
       const answer = await route.fetch()
       const value = CostPreviewResponse.parse(await answer.json())
@@ -98,9 +104,8 @@ await test('a www website gets the real reason on every page', async () => {
     })
     await open('/backlinks?site=' + ws)
     await page.locator('.auto-ctl').click()
-    await dialog.getByText(/^Regelmäßige Backlink-Prüfungen gibt es für Websites mit www\./).waitFor()
-    assert.equal(await dialog.getByText('eigenes DataForSEO-Konto').count(), 0)
-    assert.ok(await dialog.getByRole('button', { name: /aktivieren/ }).isDisabled())
+    await dialog.getByText(/^Regelmäßige Backlink-Prüfungen brauchen ein eigenes/).waitFor()
+    assert.ok(await activate.isDisabled())
 
     // Both names of the website are one line in the comparison.
     await open('/domains?site=' + ws + '&term=x-trem1.example&rivals=rivale.example')

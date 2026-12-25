@@ -516,6 +516,8 @@ export const files = [
   'target_withheld.sql',
   'index_monitor.sql',
   'index_alerts.sql',
+  'market_domain_names.sql',
+  'market_domain_names.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

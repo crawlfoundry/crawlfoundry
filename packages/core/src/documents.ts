@@ -167,8 +167,8 @@ export function storeDocument(
   const { body } = saved
   return moduleCommand(ownerOf[body.kind], db, actor, workspace, (tx, s) => {
     if (body.kind !== 'domainSnapshot' && body.kind !== 'marketLinks') return store(tx, s, saved)
-    // Agents look up the website's own data under its full name (data.evidence_domain).
-    // Every other reader takes both names.
+    // The website's own data keeps its full name. Every reader takes both names
+    // (marketNames, data.market_names).
     const target = marketDomain(body.domain)
     const domain = target === marketDomain(s.domain) ? s.domain : target
     return store(tx, s, { ...saved, body: { ...body, domain } })

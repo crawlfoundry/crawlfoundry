@@ -1,3 +1,4 @@
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
 import { MarketSelection, type MarketPlan } from '@crawlfoundry/contracts/market-library'
 import type { ScheduleRhythm } from '@crawlfoundry/contracts/automation'
@@ -35,7 +36,7 @@ export function linkTerms(
   // Parsed like an order from the page. The purchase key depends on the field order.
   const selection = MarketSelection.parse({
     kind: 'marketLinks',
-    domain,
+    domain: marketDomain(domain),
     market: { market, language, device: 'desktop', engine: 'google', location: null },
     from: day,
     to: day,

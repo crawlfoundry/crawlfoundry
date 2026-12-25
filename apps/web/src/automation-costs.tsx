@@ -8,7 +8,6 @@ import type {
   ScheduleRhythm,
   ScheduleScope,
 } from '@crawlfoundry/contracts/automation'
-import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { Button, Field, Icon, Notice } from '@crawlfoundry/ui'
 import { automationApi, siteAccess } from './automation-api.ts'
 import { AutoMeter, euroCents } from './automation-helpers.tsx'
@@ -21,11 +20,7 @@ import { lineLabels } from './purchase-preview.tsx'
 // Both schedule ceilings are PostgreSQL integer columns.
 const maximumCents = 2_147_483_647
 
-function previewIssue(
-  request: CostPreviewRequest,
-  preview: CostPreviewResponse,
-  domain: string | undefined,
-): Label | undefined {
+function previewIssue(request: CostPreviewRequest, preview: CostPreviewResponse): Label | undefined {
   if (preview.mode === 'quota') return request.toolKind === 'audit' ? undefined : 'koStale'
   if (
     request.toolKind === 'audit' ||
@@ -38,8 +33,7 @@ function previewIssue(
     (preview.rateVersion === null || preview.priceValidUntil === null)
   )
     return 'autoNoTrackingPrice'
-  if (request.toolKind === 'links' && preview.rateVersion === null)
-    return domain && marketDomain(domain) !== domain ? 'autoNoLinksWww' : 'autoNoLinksPrice'
+  if (request.toolKind === 'links' && preview.rateVersion === null) return 'autoNoLinksPrice'
   return undefined
 }
 
@@ -53,7 +47,6 @@ export function useScheduleCosts(
   const { data, t, locale } = usePage()
   const { session } = data.identity
   const access = siteAccess(data.sites, workspaceId)
-  const domain = data.sites.find((s) => s.workspaceId === workspaceId)?.domain
   const isQuotaTool = scope.kind === 'audit'
   const isReport = scope.kind === 'reports'
   const isIndex = scope.kind === 'index'
@@ -127,7 +120,7 @@ export function useScheduleCosts(
   const price = settled?.price
   const deadline = price?.priceValidUntil ?? Infinity
   const expired = useExpired(deadline)
-  const issue = expired ? 'koExpired' : price && previewIssue(draft.input, price, domain)
+  const issue = expired ? 'koExpired' : price && previewIssue(draft.input, price)
   const preview = issue ? undefined : price
   // Recheck the deadline at the click even if a background tab delayed its timer.
   const current = () =>

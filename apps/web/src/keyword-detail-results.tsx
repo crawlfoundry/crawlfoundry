@@ -9,6 +9,7 @@ import {
   type SerpFeatures,
   type SerpMoves,
 } from '@crawlfoundry/contracts/keywords'
+import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { usePage } from './context.ts'
@@ -73,6 +74,8 @@ export function SearchResults({
     if (e.url && !elements.has(e.url)) elements.set(e.url, e)
     if (e.organic !== null) places.set(e.organic, e)
   }
+  // The hosts below carry no www., so the website needs its name without it as well.
+  const home = marketDomain(site.domain)
   const hits: Hit[] = (result?.value.results ?? []).map((r) => {
     const host = new URL(r.url).hostname.replace(/^www\./, '')
     const element =
@@ -83,7 +86,7 @@ export function SearchResults({
       title: r.title ?? element?.title ?? null,
       text: element?.text ?? null,
       host,
-      own: host === site.domain || host.endsWith('.' + site.domain),
+      own: host === home || host.endsWith('.' + home),
     }
   })
   const size = id ? paging.size : Math.max(1, hits.length)

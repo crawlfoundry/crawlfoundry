@@ -380,11 +380,6 @@ export const automationMessages = {
     'Regelmäßige Backlink-Prüfungen brauchen ein eigenes DataForSEO-Konto in den Einstellungen. Über Connect laufen sie noch nicht.',
     'Regular backlink checks need your own DataForSEO account in the settings. They do not run through Connect yet.',
   ],
-  // The admission of scheduled checks still compares with the full website name.
-  autoNoLinksWww: [
-    'Regelmäßige Backlink-Prüfungen gibt es für Websites mit www. im Namen noch nicht. Unter Backlinks kannst du sie einzeln abrufen.',
-    'Regular backlink checks are not available yet for websites with www. in their name. You can fetch them one at a time under Backlinks.',
-  ],
   autoNoTrackingPrice: [
     'Für das Rank-Tracking fehlt ein gültiger Preis. Prüfe den Preis erneut.',
     'Rank tracking has no valid price. Check the price again.',

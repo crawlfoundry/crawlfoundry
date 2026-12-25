@@ -171,14 +171,14 @@ await test('a name without a website behind www stays refused with its own reaso
   assert.equal(previewMarket(scope, { selection, refresh: true }, config), undefined)
 })
 
-// The admission in SQL still compares the terms of a scheduled link check with the raw
-// name of the website (jobs.admit_automation_links). Without an offer no schedule can be
-// created whose every run would fail.
-await test('scheduled link checks of a www website stay without an offer', () => {
+// The admission in SQL accepts the same name (jobs.admit_automation_links).
+await test('scheduled link checks of a www website order the shared target', () => {
   const plan = (domain: string) =>
     linkTerms(scope, { domain, market: 'DE', language: 'de' }, () => config)
-  assert.ok(plan('x-trem1.de'))
-  assert.equal(plan('www.x-trem1.de'), null)
+  assert.equal(plan('x-trem1.de')?.selection.domain, 'x-trem1.de')
+  assert.deepEqual(plan('www.x-trem1.de'), plan('x-trem1.de'))
+  // Nothing can be bought for a name without a website behind www.
+  assert.equal(plan('www.de'), null)
 })
 
 await test('a missing first fetch names its real reason', () => {
