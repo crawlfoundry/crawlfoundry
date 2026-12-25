@@ -24,6 +24,7 @@ export function proxyDefinition(
 ${origin} {
 ${tls}  reverse_proxy app:3000 {
     header_up -X-Crawl-Visitor
+    header_up X-Crawl-Address {remote_host}
     header_up -Forwarded
     flush_interval -1
   }
@@ -39,6 +40,7 @@ ${tls}  reverse_proxy app:3000 {
   proxy_set_header Forwarded "";
   proxy_set_header X-Forwarded-For "";
   proxy_set_header X-Crawl-Visitor "";
+  proxy_set_header X-Crawl-Address $remote_addr;
   proxy_http_version 1.1;
   proxy_set_header Connection "";
   proxy_redirect off;

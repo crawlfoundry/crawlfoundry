@@ -62,6 +62,10 @@ export function operatorUserService(db: Database, origin: string) {
           settle(await records.remove(tx, id, revision, change.reason, change.email))
           return { user: null }
         }
+        if (change.action === 'resetFactor') {
+          settle(await records.clearFactor(tx, id, revision, change.reason))
+          return { user: permitted(await records.user(tx, id)) }
+        }
         const token = change.action === 'resetPassword' ? randomBytes(32).toString('base64url') : null
         const ticket = token && digest(token)
         const contact = settle(await records.change(tx, id, revision, change, ticket))

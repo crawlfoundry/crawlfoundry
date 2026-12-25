@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { AuditSummary, SiteCrawl } from '@crawlfoundry/contracts/audit'
-import { exportPageLimit } from '@crawlfoundry/contracts/audit'
+import { crawlConsent, exportPageLimit } from '@crawlfoundry/contracts/audit'
 import { areaPath } from './crawl-area.ts'
 import type { AuditId } from '@crawlfoundry/contracts/access'
 import {
@@ -174,10 +174,15 @@ function NewCrawl({ state }: { state: State }) {
     if (!defaults) return
     const { maxDepth, exclude } = defaults
     const scoped = include.length > 0 || exclude.length > 0 || maxDepth !== null
+    // A restricted crawl reads the homepage and at least one more page. The free first
+    // audit ends at its own size.
+    const limit = Math.min(
+      scoped ? Math.max(2, defaults.pageLimit) : defaults.pageLimit,
+      site.freeAuditPages ?? Infinity,
+    )
     start((key) =>
       client.crawl(key, {
-        // A restricted crawl reads the homepage and at least one more page.
-        pageLimit: scoped ? Math.max(2, defaults.pageLimit) : defaults.pageLimit,
+        pageLimit: limit,
         ...(scoped && {
           scope: {
             ...(maxDepth !== null && { maxDepth }),
@@ -188,7 +193,7 @@ function NewCrawl({ state }: { state: State }) {
         ...(status.data?.rendering && rendering !== 'auto' && { rendering }),
         ...(whole && subdomains && { subdomains: true as const }),
         // The price the person saw. A newer version answers conflict.
-        ...(site.crawlPriceVersion != null && { priceVersion: site.crawlPriceVersion }),
+        ...crawlConsent(site, limit),
       } satisfies SiteCrawl),
     )
   }

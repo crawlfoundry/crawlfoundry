@@ -22,7 +22,7 @@ import {
   jobsArea,
   type Route,
 } from './context.ts'
-import { Appearance } from './login.tsx'
+import { Appearance } from './appearance.tsx'
 import { api } from './api.ts'
 import { useSitePeriod } from './period-header.tsx'
 import { HeaderBalance } from './header-balance.tsx'

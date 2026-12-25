@@ -7,6 +7,7 @@ export type Personal =
   | '/dashboard'
   | '/organisation/neu'
   | '/betreiber'
+  | '/start'
   | '/einladung'
   | '/passwort'
   | '/adresse'

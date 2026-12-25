@@ -1,0 +1,409 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import { SignupInput, type SignupStarted } from '@crawlfoundry/contracts/signup'
+import { Setup, type Capabilities } from '@crawlfoundry/contracts/session'
+import { Button, Field, Loading, Notice, type SymbolName } from '@crawlfoundry/ui'
+import { errorLabel, RequestError } from './api.ts'
+import type { Shell } from './context.ts'
+import { CodeField, EntryForm, EntryPage, Head, Password, Steps } from './entry.tsx'
+import { human } from './human.ts'
+import type { Label } from './messages.ts'
+import { signupApi } from './signup-api.ts'
+
+export type EntryPlace = '/' | '/signup' | '/forgot'
+export type EntryProps = {
+  shell: Shell
+  capabilities: Capabilities
+  // The address moves from the sign-in to the next page.
+  email: string
+  setEmail: (email: string) => void
+  go: (place: EntryPlace) => void
+  // first: the account is new, so its first website comes next.
+  success: (first?: boolean) => void
+}
+export const audience = (capabilities: Capabilities) => (capabilities.hosted ? 'cloud' : 'selfhost')
+export const isEmail = (email: string) => Setup.shape.email.safeParse(email.trim()).success
+
+export function Problem({ t, error }: Pick<Shell, 't'> & { error: Label | undefined }) {
+  return error ? <Notice alert tone="red" title={t(error)} /> : null
+}
+export function Submit({
+  busy,
+  ready,
+  icon,
+  children,
+}: {
+  busy: boolean
+  ready: boolean
+  icon?: SymbolName
+  children: ReactNode
+}) {
+  return (
+    <Button type="submit" variant="primary" disabled={busy || !ready} icon={busy ? 'loading' : icon}>
+      {children}
+    </Button>
+  )
+}
+
+// Only the ticket survives a reload. The password never leaves the page.
+const kept = {
+  key: 'cf.signup',
+  read: () => sessionStorage.getItem(kept.key) ?? '',
+  write: (ticket: string) => sessionStorage.setItem(kept.key, ticket),
+  clear: () => sessionStorage.removeItem(kept.key),
+}
+
+function Terms({ t, links }: Pick<Shell, 't'> & Pick<Capabilities, 'links'>) {
+  if (!links?.terms && !links?.privacy) return null
+  const link = (href: string | null, label: Label) =>
+    href && (
+      <a href={href} target="_blank" rel="noopener noreferrer">
+        {t(label)}
+      </a>
+    )
+  return (
+    <p className="entry-note">
+      {links.terms && (
+        <>
+          {t('suTermsBefore')} {link(links.terms, 'suTerms')}
+          {t('suTermsAfter')}{' '}
+        </>
+      )}
+      {links.privacy && (
+        <>
+          {t('suPrivacyBefore')} {link(links.privacy, 'suPrivacy')}.
+        </>
+      )}
+    </p>
+  )
+}
+
+export function SignupPage(props: EntryProps) {
+  const { shell, capabilities, email, setEmail, go, success } = props
+  const { t } = shell
+  const way = capabilities.signup ?? 'closed'
+  const [started, setStarted] = useState<SignupStarted>()
+  const [restoring, setRestoring] = useState(() => !!kept.read())
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<Label>()
+  // A person who reloads while waiting for the mail stays at the code.
+  useEffect(() => {
+    const ticket = kept.read()
+    if (!ticket) return
+    let current = true
+    signupApi
+      .state(ticket)
+      .then((state) => {
+        if (!current) return
+        setEmail(state.email)
+        setStarted({ ...state, ticket })
+      })
+      .catch((e: unknown) => {
+        if (e instanceof RequestError && e.code === 'not_found') kept.clear()
+      })
+      .finally(() => {
+        if (current) setRestoring(false)
+      })
+    return () => {
+      current = false
+    }
+  }, [setEmail])
+  const restart = () => {
+    kept.clear()
+    setStarted(undefined)
+    setPassword('')
+    setError(undefined)
+  }
+  const leave = () => {
+    kept.clear()
+    go('/')
+  }
+  const news = audience(capabilities)
+  const signIn = (
+    <>
+      {t('suHaveAccount')}
+      <Button variant="link" onClick={leave}>
+        {t('signIn')}
+      </Button>
+    </>
+  )
+  if (restoring)
+    return (
+      <EntryPage shell={shell} title={t('suTitle')} news={news}>
+        <Loading label={t('loading')} />
+      </EntryPage>
+    )
+  if (started?.step === 'code')
+    return (
+      <EntryPage shell={shell} title={t('suCodeTitle')} news={news} home={leave} foot={signIn}>
+        <CodeStep
+          shell={shell}
+          started={started}
+          password={password}
+          steps
+          done={() => {
+            kept.clear()
+            success(true)
+          }}
+          again={restart}
+          known={leave}
+        />
+      </EntryPage>
+    )
+  if (started)
+    return (
+      <EntryPage shell={shell} title={t('suAskedTitle')} home={leave}>
+        <div className="stack">
+          <Head title={t(started.step === 'approved' ? 'suApprovedTitle' : 'suAskedTitle')}>
+            {t(started.step === 'approved' ? 'suApprovedText' : 'suAskedText')}
+          </Head>
+          <Button variant="primary" onClick={leave}>
+            {t('rsLeave')}
+          </Button>
+        </div>
+      </EntryPage>
+    )
+  if (way === 'closed')
+    return (
+      <EntryPage shell={shell} title={t('suClosedTitle')} home={leave}>
+        <div className="stack">
+          <Head title={t('suClosedTitle')}>{t('suClosedText')}</Head>
+          <Button variant="primary" onClick={leave}>
+            {t('rsLeave')}
+          </Button>
+        </div>
+      </EntryPage>
+    )
+  const input = SignupInput.omit({ proof: true }).safeParse({ email: email.trim(), password })
+  const submit = () => {
+    if (busy || !input.success) return
+    setBusy(true)
+    setError(undefined)
+    human
+      .take()
+      .then((proof) => signupApi.start(input.data.email, password, proof))
+      .then((next) => {
+        kept.write(next.ticket)
+        setStarted(next)
+      })
+      .catch((e: unknown) => setError(errorLabel(e)))
+      .finally(() => setBusy(false))
+  }
+  const title = t(way === 'approval' ? 'suAskTitle' : 'suTitle')
+  const promise =
+    capabilities.welcome === 'gift' ? 'suGift' : capabilities.welcome === 'audit' ? 'suAudit' : 'suFree'
+  return (
+    <EntryPage shell={shell} title={title} news={news} home={leave} foot={signIn}>
+      <EntryForm submit={submit} focus>
+        <Steps t={t} at={1} of={3} />
+        <Head title={title}>
+          {t(way === 'approval' ? 'suAskText' : capabilities.hosted ? promise : 'suOwnText')}
+        </Head>
+        <Field
+          type="email"
+          name="email"
+          label={t('email')}
+          autoComplete="email"
+          value={email}
+          change={(next) => {
+            human.prepare()
+            setEmail(next)
+          }}
+        />
+        <Password t={t} value={password} change={setPassword} fresh />
+        <Problem t={t} error={error} />
+        <Submit busy={busy} ready={input.success}>
+          {title}
+        </Submit>
+        <Terms t={t} links={capabilities.links} />
+      </EntryForm>
+    </EntryPage>
+  )
+}
+
+// The mailed code, for a new account and for a new person with an invitation.
+export function CodeStep({
+  shell,
+  started,
+  password,
+  steps = false,
+  done,
+  again,
+  known,
+}: {
+  shell: Shell
+  started: SignupStarted
+  password: string
+  steps?: boolean
+  done: () => void
+  again: () => void
+  // The account exists, but this password does not open it.
+  known: () => void
+}) {
+  const { t } = shell
+  const [code, setCode] = useState('')
+  // Asked once more only after a reload.
+  const [ask] = useState(!password)
+  const [typed, setTyped] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(false)
+  const [state, setState] = useState<'open' | 'spent' | 'gone' | 'known'>('open')
+  const [error, setError] = useState<Label>()
+  const secret = ask ? typed : password
+  const failed = (e: unknown) => {
+    setCode('')
+    if (e instanceof RequestError && e.code === 'not_found') setState('gone')
+    else setError(errorLabel(e))
+  }
+  const submit = () => {
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    signupApi
+      .confirm(started.ticket, code, secret)
+      .then(({ result }) => {
+        if (result === 'done') return done()
+        setCode('')
+        if (result === 'wrong') setError('suCodeWrong')
+        else setState(result)
+      })
+      .catch((e: unknown) => {
+        // The code was right and the account stands, only the password differs.
+        if (e instanceof RequestError && e.code === 'unauthorized') setState('known')
+        else failed(e)
+      })
+      .finally(() => setBusy(false))
+  }
+  const renew = () => {
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    signupApi
+      .renew(started.ticket)
+      .then(() => {
+        setCode('')
+        setSent(true)
+        setState('open')
+      })
+      .catch(failed)
+      .finally(() => setBusy(false))
+  }
+  if (state === 'gone' || state === 'known')
+    return (
+      <div className="stack">
+        <Head title={t(state === 'gone' ? 'suGoneTitle' : 'suReadyTitle')}>
+          {t(state === 'gone' ? 'suGoneText' : 'suReadyText')}
+        </Head>
+        <Button variant="primary" onClick={state === 'gone' ? again : known}>
+          {t(state === 'gone' ? 'suAgain' : 'rsLeave')}
+        </Button>
+      </div>
+    )
+  return (
+    <EntryForm submit={submit} focus>
+      {steps && <Steps t={t} at={2} of={3} />}
+      <Head title={t('suCodeTitle')}>{t('suCodeText', { email: started.email })}</Head>
+      {state === 'spent' ? (
+        <>
+          <Notice alert tone="amber" title={t('suSpentTitle')} description={t('suSpentText')} />
+          <Problem t={t} error={error} />
+          <Button variant="primary" disabled={busy} onClick={renew}>
+            {t('suCodeNew')}
+          </Button>
+        </>
+      ) : (
+        <>
+          <CodeField label={t('suCode')} value={code} change={setCode} />
+          {ask && <Password t={t} value={typed} change={setTyped} />}
+          <Problem t={t} error={error} />
+          <Submit busy={busy} ready={code.length === 6 && secret.length >= 12}>
+            {t('suNext')}
+          </Submit>
+        </>
+      )}
+      <p className="entry-note">
+        <span role="status">{t(sent ? 'suSent' : 'suNoMail')}</span>{' '}
+        {state === 'open' && !sent && (
+          <Button variant="link" disabled={busy} onClick={renew}>
+            {t('suCodeNew')}
+          </Button>
+        )}{' '}
+        <Button variant="link" disabled={busy} onClick={again}>
+          {t(steps ? 'suOtherAddress' : 'suBack')}
+        </Button>
+      </p>
+    </EntryForm>
+  )
+}
+
+export function ForgotPage({ shell, capabilities, email, setEmail, go }: EntryProps) {
+  const { t } = shell
+  const [busy, setBusy] = useState(false)
+  const [sent, setSent] = useState(false)
+  const [error, setError] = useState<Label>()
+  const back = (
+    <Button variant="link" onClick={() => go('/')}>
+      {t('orgInviteBack')}
+    </Button>
+  )
+  const submit = () => {
+    if (busy || !isEmail(email)) return
+    setBusy(true)
+    setError(undefined)
+    human
+      .take()
+      .then((proof) => signupApi.forgot(email.trim(), proof))
+      .then(() => setSent(true))
+      .catch((e: unknown) => setError(errorLabel(e)))
+      .finally(() => setBusy(false))
+  }
+  const page = (children: ReactNode) => (
+    <EntryPage
+      shell={shell}
+      title={t('suForgotTitle')}
+      news={audience(capabilities)}
+      home={() => go('/')}
+      foot={back}
+    >
+      {children}
+    </EntryPage>
+  )
+  if (!capabilities.mail)
+    return page(
+      <div className="stack">
+        <Head title={t('suForgotTitle')}>{t('suForgotNoMail')}</Head>
+        <details className="entry-note">
+          <summary>{t('suForgotOwn')}</summary>
+          <p>{t('suForgotCommand')}</p>
+          <code>node dist/cf.mjs reset</code>
+        </details>
+      </div>,
+    )
+  if (sent)
+    return page(
+      <div className="stack">
+        <Head title={t('suForgotSent')}>{t('suForgotSentText', { email: email.trim() })}</Head>
+        <p className="entry-note">{t('suForgotWait')}</p>
+      </div>,
+    )
+  return page(
+    <EntryForm submit={submit} focus>
+      <Head title={t('suForgotTitle')}>{t('suForgotText')}</Head>
+      <Field
+        type="email"
+        name="email"
+        label={t('email')}
+        autoComplete="email"
+        value={email}
+        change={(next) => {
+          human.prepare()
+          setEmail(next)
+        }}
+      />
+      <Problem t={t} error={error} />
+      <Submit busy={busy} ready={isEmail(email)}>
+        {t('adResetSend')}
+      </Submit>
+    </EntryForm>,
+  )
+}

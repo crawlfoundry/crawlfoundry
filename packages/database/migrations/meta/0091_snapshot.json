@@ -1346,6 +1346,13 @@
           "notNull": true,
           "default": true
         },
+        "allow_registration": {
+          "name": "allow_registration",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
+        },
         "disabled_modules": {
           "name": "disabled_modules",
           "type": "text[]",
@@ -4284,6 +4291,13 @@
           "type": "timestamp with time zone",
           "primaryKey": false,
           "notNull": true
+        },
+        "twoFactorEnabled": {
+          "name": "twoFactorEnabled",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": false
         }
       },
       "indexes": {},
@@ -8169,7 +8183,7 @@
           "name": "total",
           "type": "integer",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "daily": {
           "name": "daily",
@@ -8182,6 +8196,20 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": true
+        },
+        "free_audit": {
+          "name": "free_audit",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true,
+          "default": true
+        },
+        "address_days": {
+          "name": "address_days",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true,
+          "default": 0
         }
       },
       "indexes": {},
@@ -8193,6 +8221,10 @@
         "welcome_budget": {
           "name": "welcome_budget",
           "value": "\"billing\".\"welcome_campaign\".\"singleton\" and \"billing\".\"welcome_campaign\".\"total\">0 and \"billing\".\"welcome_campaign\".\"daily\">0 and \"billing\".\"welcome_campaign\".\"monthly\">0"
+        },
+        "welcome_address_days": {
+          "name": "welcome_address_days",
+          "value": "\"billing\".\"welcome_campaign\".\"address_days\" between 0 and 3650"
         }
       },
       "isRLSEnabled": true

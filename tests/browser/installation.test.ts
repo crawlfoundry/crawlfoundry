@@ -1,5 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { Client } from 'pg'
 import { launch } from './browser.ts'
 import { accessibility, verifyLayout } from './checks.ts'
@@ -12,6 +13,7 @@ await test('mobile first owner, no URL or saved ticket, explicit sample audit an
   await using t = await blankInstallation({ web: true })
   const code = await issueCode(t.urls.migrate, t.epoch)
   const password = secret()
+  await using cleanup = new AsyncDisposableStack()
   const browser = await launch()
   try {
     const context = await browser.newContext({ viewport: { width: 375, height: 820 } })
@@ -24,11 +26,13 @@ await test('mobile first owner, no URL or saved ticket, explicit sample audit an
     await first.waitFor()
     await page.screenshot({ path: '.agent-work/staging/browser/setup.png', fullPage: true })
     await page.getByLabel('Einmalcode').fill(code)
-    await page.getByLabel('Dein Name oder deine Firma').fill('Meine Agentur')
     await page.locator('input[type=email]').fill('linden@owner.example')
-    await page.getByLabel(/Passwort/).fill(password)
-    await page.getByRole('button', { name: 'Inhaberkonto anlegen' }).click()
-    await page.getByRole('heading', { name: 'Dashboard' }).waitFor()
+    await page.locator('input[name=password]').fill(password)
+    await page.getByRole('button', { name: 'Weiter', exact: true }).click()
+    await page.getByRole('heading', { name: 'Deine erste Website' }).waitFor()
+    await page.getByRole('button', { name: 'Erst mal umsehen' }).waitFor()
+    await verifyLayout(page, 'First website')
+    await accessibility(page)
     assert.equal(await page.locator('input[type=password]').count(), 0)
     assert.ok(
       urls.every(
@@ -40,6 +44,28 @@ await test('mobile first owner, no URL or saved ticket, explicit sample audit an
     )
     assert.ok(!storage.includes(code) && !storage.includes(password))
     assert.ok(!urls.some((url) => url.endsWith('/audits')))
+    // The rest needs the sample website, which no form offers any more.
+    const admin = new Client({ connectionString: t.urls.migrate })
+    await admin.connect()
+    cleanup.defer(() => admin.end())
+    const client = randomUUID()
+    const site = randomUUID()
+    await admin.query(
+      'INSERT INTO app.customer(id,organization_id) SELECT $1,id FROM app.organization',
+      [client],
+    )
+    await admin.query(
+      `INSERT INTO app.workspace(id,organization_id,customer_id,domain)
+       SELECT $1,organization_id,id,'garten.example' FROM app.customer WHERE id=$2`,
+      [site, client],
+    )
+    await admin.query(
+      `INSERT INTO billing.budget(id,kind,subject,unit,period,maximum)
+       VALUES(gen_random_uuid(),'workspace',$1,'jobs','parallel',1)`,
+      [site],
+    )
+    await page.goto(t.origin)
+    await page.getByRole('heading', { name: 'Dashboard' }).waitFor()
     await page.getByRole('button', { name: 'garten.example', exact: true }).first().click()
     // The overview of a website without data starts its first audit itself.
     await page.getByRole('button', { name: 'Beispiel prüfen', exact: true }).click()
@@ -76,9 +102,7 @@ await test('mobile first owner, no URL or saved ticket, explicit sample audit an
     await verifyLayout(page, 'Admin system')
     await accessibility(page)
     await page.screenshot({ path: '.agent-work/staging/browser/diagnostics.png', fullPage: true })
-    const admin = new Client({ connectionString: t.urls.migrate })
-    await admin.connect()
-    try {
+    {
       const now = Date.now() - 4000
       await admin.query('UPDATE app.installation SET recovered_at=$1,source_backup_at=$2', [
         now - 5000,
@@ -114,8 +138,6 @@ await test('mobile first owner, no URL or saved ticket, explicit sample audit an
       await page.unroute('**/api/v1/operator')
       await refresh.click()
       await page.getByText('Geprüft', { exact: true }).waitFor()
-    } finally {
-      await admin.end()
     }
   } finally {
     await browser.close()

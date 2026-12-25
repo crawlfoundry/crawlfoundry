@@ -50,10 +50,13 @@ function LockedAsk({ scope, action }: { scope: AccessScope; action: LockedAction
 export const crawlPriceChanged = (e: unknown) =>
   e instanceof RequestError && e.code === 'conflict' && !e.reason
 
-export function useCrawlPrice(rendering: 'auto' | 'all' | 'off' = 'off') {
+// Without a page limit the text is about the first audit.
+export function useCrawlPrice(rendering: 'auto' | 'all' | 'off' = 'off', pageLimit = 0) {
   const { t, site, locale } = usePage()
   const plain = site.crawlCentsPer1000Pages
   if (plain == null) return t('esFree')
+  if (site.freeAuditPages && pageLimit <= site.freeAuditPages)
+    return t('osFreeAudit', { count: site.freeAuditPages.toLocaleString(locale) })
   const format = (cents: number) =>
     new Intl.NumberFormat(locale, {
       style: 'currency',

@@ -52,10 +52,10 @@ export function inspectFile(file, content = readFileSync(file, 'utf8'), cache) {
     if (!specifier || !ts.isStringLiteralLike(specifier))
       throw new Error('Unresolved import in ' + label)
     const spec = specifier.text
-    if (owner === 'apps/web' && spec.startsWith('.') && spec.endsWith('.css')) {
-      const css = resolve(dirname(file), spec)
-      if (!name(css).startsWith('apps/web/src/') || !ts.sys.fileExists(css))
-        throw new Error('Invalid stylesheet ' + spec + ' in ' + label)
+    if (owner === 'apps/web' && spec.startsWith('.') && /\.(css|svg)$/.test(spec)) {
+      const asset = resolve(dirname(file), spec)
+      if (!name(asset).startsWith('apps/web/src/') || !ts.sys.fileExists(asset))
+        throw new Error('Invalid stylesheet or image ' + spec + ' in ' + label)
       return
     }
     const target =

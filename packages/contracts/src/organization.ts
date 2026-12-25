@@ -4,7 +4,7 @@ import { Setup } from './session.ts'
 import { WebsiteDomain } from './settings.ts'
 import { OrgSlug } from './slugs.ts'
 
-const Name = Setup.shape.organization
+const Name = Setup.shape.organization.unwrap()
 const Access = Site.shape.accessRevision
 const Person = Identity.shape.subject
 const Role = z.enum(['owner', 'admin', 'member'])

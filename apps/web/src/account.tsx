@@ -10,6 +10,7 @@ import { LoadProblem } from './evidence.tsx'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { accountKey } from './purchase-preference.ts'
+import { FactorSetting } from './factor-setup.tsx'
 import { SettingDialog } from './site-settings-form.tsx'
 import { SettingsFrame } from './site-settings-frame.tsx'
 
@@ -468,6 +469,7 @@ function Security({
             </Button>
           )}
         </div>
+        {state.passwordEnabled && <FactorSetting />}
       </Panel>
       {password && (
         <Dialog title={t('acPassword')} close={() => togglePassword(false)} closeLabel={t('close')}>

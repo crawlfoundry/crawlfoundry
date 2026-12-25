@@ -63,7 +63,7 @@ function button(page: Page, name: string) {
 
 async function register(page: Page, name: string, password: string) {
   await page.getByLabel('Dein Name').fill(name)
-  await page.getByLabel('Passwort mit mindestens 12 Zeichen').fill(password)
+  await page.getByLabel('Passwort', { exact: true }).fill(password)
   await button(page, 'Konto anlegen und beitreten').click()
 }
 
@@ -226,7 +226,7 @@ await test('invitation links open privately and end at the appropriate organizat
         const name = page.getByLabel('Dein Name')
         await name.waitFor()
         assert.equal(await name.inputValue(), '')
-        assert.equal(await page.getByLabel('Passwort mit mindestens 12 Zeichen').inputValue(), '')
+        assert.equal(await page.getByLabel('Passwort', { exact: true }).inputValue(), '')
         await register(page, 'Mara König', password)
         await destination(page, '/org/berichte', 'Freigegebene Berichte')
         const body = await page.locator('body').innerText()

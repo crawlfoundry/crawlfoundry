@@ -16,7 +16,7 @@ import {
 } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, type Shell } from './context.ts'
-import { Appearance } from './login.tsx'
+import { Appearance } from './appearance.tsx'
 import type { Feed } from './live.ts'
 import type { Label } from './messages.ts'
 import { readLegacyHash } from './paths.ts'

@@ -46,6 +46,7 @@ export const users = auth.table('user', {
   image: text(),
   createdAt: instant('createdAt').notNull(),
   updatedAt: instant('updatedAt').notNull(),
+  twoFactorEnabled: boolean().notNull().default(false),
 })
 export const appearance = app
   .table(
@@ -128,6 +129,7 @@ export const installation = app.table(
     paused: boolean().notNull().default(false),
     enabled: boolean().notNull().default(true),
     allowOrganizations: boolean('allow_organizations').notNull().default(true),
+    allowRegistration: boolean('allow_registration').notNull().default(false),
     ...moduleSelection(),
     operatorId: text('operator_id').references(() => users.id),
     setupHash: text('setup_hash'),

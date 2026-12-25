@@ -898,6 +898,16 @@ export async function routeObjects(
       sourceKey: await binding(text(source.id)),
       searchSourceId,
       indexPageId: Number(indexPage.id),
+      // Somebody who waits for the approval of the operator.
+      signupId: text(
+        (
+          await row(
+            `INSERT INTO app.signup_request(email,password,step,ticket_hash,epoch,created_at,expires_at)
+             SELECT 'wartet@example.com',repeat('x',64),'approval',$1,epoch,1,$2 FROM app.installation RETURNING id`,
+            ['c'.repeat(64), Date.now() + 86_400_000],
+          )
+        ).id,
+      ),
       userId: people.reader.subject,
       userRevision: Number(
         (

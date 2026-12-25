@@ -153,3 +153,5 @@ export {
   type DiscoveryDeps,
 } from './keyword-discovery.ts'
 export { discoveryRunner, type RunnerDeps } from './keyword-discovery-runner.ts'
+export * from './signup.ts'
+export * from './welcome.ts'

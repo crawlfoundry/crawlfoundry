@@ -76,5 +76,8 @@ export async function authConnection(url: string, epoch: string, policy: string)
   // A blocked account keeps its password, so sign-in asks here before a session exists.
   const open = async (userId: string) =>
     (await db.query('SELECT 1 WHERE app.account_open($1)', [userId])).rowCount === 1
-  return { db, duringLogin, live, open, close }
+  // The operator of a hosted installation must keep the second step (second_factor.sql).
+  const factorRequired = async (userId: string) =>
+    (await db.query('SELECT 1 WHERE app.factor_required($1)', [userId])).rowCount === 1
+  return { db, duringLogin, live, open, factorRequired, close }
 }

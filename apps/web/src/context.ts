@@ -195,6 +195,7 @@ export const searchSchema = z.object({
         'users',
         'organizations',
         'connect',
+        'registration',
       ])
       .optional()
       .catch(undefined),
@@ -470,6 +471,7 @@ export const routes = [
   '/org/guthaben',
   '/org/berichte',
   '/betreiber',
+  '/start',
   '/einladung',
   '/passwort',
   '/adresse',
@@ -513,6 +515,7 @@ export const pageTitles = {
   '/org/guthaben': 'orgFunds',
   '/org/berichte': 'orgCustomerReports',
   '/betreiber': 'adArea',
+  '/start': 'osTitle',
   '/einladung': 'orgInvitation',
   '/passwort': 'rsTitle',
   '/adresse': 'emTitle',

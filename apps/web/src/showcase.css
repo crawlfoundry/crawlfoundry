@@ -1,0 +1,61 @@
+/* Ziel: apps/web/src/showcase.css */
+.showcase {
+  width: min(520px, 100%);
+  display: grid;
+  gap: 12px;
+  align-content: start;
+}
+/* The frame has its size before the picture arrives. */
+.showcase-picture {
+  aspect-ratio: 8 / 5;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid var(--line);
+  background: var(--inset);
+  margin-bottom: 12px;
+}
+.showcase-picture img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.showcase-picture img[data-for='dark'],
+[data-theme='dark'] .showcase-picture img[data-for='light'] {
+  display: none;
+}
+[data-theme='dark'] .showcase-picture img[data-for='dark'] {
+  display: block;
+}
+.showcase h2 {
+  margin: 0;
+  font-size: 1.55rem;
+  line-height: 1.25;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+}
+.showcase p {
+  margin: 0;
+  font-size: 1.02rem;
+  line-height: 1.55;
+  color: var(--sub);
+  overflow-wrap: anywhere;
+}
+.showcase a {
+  justify-self: start;
+  min-height: 28px;
+  display: inline-flex;
+  align-items: center;
+  color: var(--primary);
+  font-weight: 560;
+  text-underline-offset: 3px;
+}
+@media (max-width: 860px) {
+  .showcase h2 {
+    font-size: 1.25rem;
+  }
+  .showcase-picture {
+    margin-bottom: 4px;
+  }
+}

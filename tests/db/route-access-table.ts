@@ -496,6 +496,8 @@ export const table: readonly Row[] = [
     // Signed in is enough. The answer contains only what the person may see.
     who: signedIn,
     routes: [
+      'GET /api/v1/account/factor',
+      'POST /api/v1/account/factor',
       'POST /api/v1/organizations',
       'GET /api/v1/access-requests/notices',
       'POST /api/v1/access-requests/notices/read',
@@ -519,10 +521,27 @@ export const table: readonly Row[] = [
     ],
   },
   {
+    // Everybody in the organization sees whether starting credit is open.
+    who: members,
+    routes: ['GET team/welcome'],
+  },
+  {
+    // Taking it needs the right to pay.
+    who: [...admins, 'billing'],
+    routes: ['POST team/welcome'],
+  },
+  {
     // The operator of the installation.
     who: ['operator'],
     routes: [
       'POST /api/v1/operator/organizations',
+      'GET /api/v1/operator/registration',
+      'POST /api/v1/operator/registration',
+      'POST /api/v1/operator/registration/links',
+      'POST /api/v1/operator/registration/:id',
+      'GET /api/v1/operator/welcome',
+      'POST /api/v1/operator/welcome',
+      'POST /api/v1/operator/welcome/:userId',
       'GET /api/v1/operator/agent-models',
       'PUT /api/v1/operator/agent-models',
       'GET /api/v1/operator/agent-models/tests',
@@ -581,6 +600,10 @@ export const table: readonly Row[] = [
       'GET /api/v1/capabilities',
       'POST /api/v1/demo',
       'POST /api/v1/login',
+      // Without a first step these only say that there is nothing to finish.
+      'POST /api/v1/login/factor',
+      'POST /api/v1/signup/confirm',
+      'GET /api/v1/human',
       'GET /.well-known/oauth-protected-resource/mcp',
       'GET /.well-known/oauth-protected-resource',
       'GET /.well-known/oauth-authorization-server',
@@ -626,6 +649,11 @@ export const table: readonly Row[] = [
       'POST /api/v1/password-reset',
       'GET /api/v1/google/callback',
       'POST /api/v1/setup',
+      'POST /api/v1/signup',
+      'POST /api/v1/signup/invited',
+      'POST /api/v1/signup/state',
+      'POST /api/v1/signup/renew',
+      'POST /api/v1/password-forgotten',
       'POST /api/v1/connect-test',
       'POST /oauth/token',
       'POST /oauth/revoke',

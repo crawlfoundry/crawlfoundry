@@ -1,5 +1,18 @@
 # Your account
 
+## Forgot your password
+
+Choose **Forgot password?** on the sign-in page. You receive a link that works once within one hour. A new password ends all sessions. Without a mail server ask the operator. The operator runs `node dist/cf.mjs reset` on the server.
+
+## Second step
+
+Under **Settings → Personal → Security** you add a code from an authenticator app to your password.
+
+- You receive eight spare codes for the day your phone is missing. Each works once. They are shown only once, so keep them outside the phone.
+- After several wrong codes the second step pauses for 15 minutes.
+- Without phone and spare codes the operator can reset the second step. You then sign in with your password alone.
+- The operator of a hosted installation needs the second step to open the admin area. On a private server it is a choice.
+
 ## Sessions
 
 You see where you are signed in, with browser, system and last use to the hour. You can end every other session on its own. The current one ends when you sign out. Crawl Foundry does not show IP addresses.

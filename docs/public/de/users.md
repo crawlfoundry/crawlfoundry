@@ -12,6 +12,8 @@ Der Betreiber der Installation verwaltet ihre Konten. Inhaber von Organisationen
 | Einladen                | Die Person bekommt per E-Mail einen Link zu einer Organisation.                                                                                                              |
 | Guthaben geben          | Der Betrag geht an eine Organisation, nie an eine Person. Höchstens 500 € je Buchung.                                                                                        |
 
+- **Zweite Anmeldung → Zurücksetzen** lässt eine Person wieder hinein, der Handy und Ersatzcodes fehlen. Das braucht einen Grund und beendet alle Sitzungen. Prüfe, ob wirklich diese Person fragt.
+- Neue Konten brauchen eine Einladung, bis du [die Registrierung erlaubst](installation.md#registrierung-erlauben).
 - Der Betreiber sieht Verwaltungsdaten: Organisationen, Rollen, letzte Anmeldung und Ausgaben. Passwörter, Schlüssel, IP-Adressen und verschickte Links sieht er nie.
 - Der Betreiber kann sein eigenes Konto weder sperren noch löschen. Ein Inhaber wird erst gelöscht, wenn die Inhaberschaft übertragen ist.
 - Passwortlinks und Einladungen brauchen einen [Mailserver](installation.md#e-mail-versand). Ohne ihn antwortet die Aktion mit `mail_unavailable`.

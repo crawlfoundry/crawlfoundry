@@ -29,15 +29,19 @@ export function welcomeTables(
       {
         singleton: boolean().primaryKey().default(true),
         active: boolean().notNull().default(false),
-        total: integer().notNull(),
+        // Null: no ceiling over the whole campaign.
+        total: integer(),
         daily: integer().notNull(),
         monthly: integer().notNull(),
+        freeAudit: boolean('free_audit').notNull().default(true),
+        addressDays: integer('address_days').notNull().default(0),
       },
       (t) => [
         check(
           'welcome_budget',
           sql`${t.singleton} and ${t.total}>0 and ${t.daily}>0 and ${t.monthly}>0`,
         ),
+        check('welcome_address_days', sql`${t.addressDays} between 0 and 3650`),
       ],
     )
     .enableRLS()

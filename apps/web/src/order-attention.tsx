@@ -6,7 +6,7 @@ import {
   type AttentionGroup,
   type OrderAttention,
 } from '@crawlfoundry/contracts/order-attention'
-import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
+import { crawlConsent, type WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import { Button, Dialog, Icon, Loading, Notice, type SymbolName } from '@crawlfoundry/ui'
 import { api, RequestError, workspaceApi } from './api.ts'
@@ -185,7 +185,7 @@ function useRestart(crawls: AttentionCrawl[]) {
           keys.current.set(id, key)
           await workspaceApi(data.identity.session, site).crawl(key, {
             ...request,
-            ...(site.crawlPriceVersion != null && { priceVersion: site.crawlPriceVersion }),
+            ...crawlConsent(site, request.pageLimit),
           })
         }
         await qc.invalidateQueries({ queryKey: ['orders'] })

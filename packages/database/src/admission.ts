@@ -122,6 +122,8 @@ const BudgetState = z.strictObject({
   ),
   // The active price of our own computing, null when crawls are free (compute_price.sql).
   compute: ComputeRates.nullable(),
+  // Page limit of the free first audit, null without one (welcome_live.sql).
+  freePages: z.int().positive().nullable(),
 })
 export async function lockResources(tx: Tx, s: Scope, clock: () => number) {
   // Waiting for the wallet or a shared limit can cross UTC midnight.

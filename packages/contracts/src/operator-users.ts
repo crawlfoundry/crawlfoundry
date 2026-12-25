@@ -89,12 +89,18 @@ export const OperatorUser = z.strictObject({
         'delete',
         'endSession',
         'changeEmail',
+        'approveSignup',
+        'giftAllow',
+        'giftDeny',
+        'resetFactor',
       ]),
       actor: z.string(),
       reason: z.string().nullable(),
     }),
   ),
   mail: z.boolean(),
+  // Signs in with a second step.
+  factor: z.boolean(),
   obstacles: z.strictObject({
     block: OperatorObstacle,
     delete: OperatorObstacle,
@@ -108,6 +114,8 @@ export const OperatorUserChange = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('unblock'), reason: OperatorReason }),
   z.strictObject({ action: z.literal('endSessions') }),
   z.strictObject({ action: z.literal('resetPassword') }),
+  // Somebody lost the device and the spare codes.
+  z.strictObject({ action: z.literal('resetFactor'), reason: OperatorReason }),
   // The address repeats which account is meant. Deleting cannot be undone.
   z.strictObject({
     action: z.literal('delete'),

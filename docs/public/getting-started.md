@@ -8,6 +8,8 @@ Install Crawl Foundry with the [installation guide](installation.md) or sign in 
 
 ## Run the first crawl
 
+A new account starts with the page **Your first website**. Enter the domain and choose **Start audit**. It reads up to 2,000 pages and names the highest price before that. For every further website:
+
 1. Choose **Add website** on the dashboard and enter the domain. Pick a client if the website belongs to one.
 2. Open **Site Audit** and choose **New crawl**. Check the page limit and choose **Start crawl**. Nothing runs before that.
 3. Watch the live view or leave the page. The crawl continues on the server. You can [stop it](site-audit.md#when-a-crawl-stops-early) at any time.

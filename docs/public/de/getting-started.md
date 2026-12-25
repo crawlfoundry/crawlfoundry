@@ -8,6 +8,8 @@ Installiere Crawl Foundry nach der [Installationsanleitung](installation.md) ode
 
 ## Den ersten Crawl starten
 
+Ein neues Konto beginnt mit der Seite **Deine erste Website**. Gib die Domain ein und wähle **Prüfung starten**. Die Prüfung liest bis zu 2.000 Seiten und nennt vorher den Höchstpreis. Für jede weitere Website:
+
 1. Wähle im Dashboard **Website hinzufügen** und gib die Domain ein. Wähle den Kunden, falls die Website zu einem gehört.
 2. Öffne **Site Audit** und wähle **Neuer Crawl**. Prüfe das Seitenlimit und wähle **Crawl starten**. Vorher läuft nichts.
 3. Verfolge die Live-Ansicht oder verlasse die Seite. Der Crawl läuft auf dem Server weiter. Du kannst ihn jederzeit [abbrechen](site-audit.md#wenn-ein-crawl-vorzeitig-endet).

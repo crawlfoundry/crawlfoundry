@@ -50,7 +50,7 @@ await test('the operator enters the admin area, sees the state and returns to th
       (await rail.locator('.nav-features').getByRole('link').allInnerTexts()).map(
         (text) => text.split('\n')[0],
       ),
-      ['Übersicht', 'Nutzer', 'Organisationen', 'Anbieter', 'Zahlungen', 'System'],
+      ['Übersicht', 'Nutzer', 'Organisationen', 'Registrierung', 'Anbieter', 'Zahlungen', 'System'],
     )
     await rail.getByRole('link', { name: 'Zurück zur App' }).click()
     await at(start)

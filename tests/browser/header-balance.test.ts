@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { AxeBuilder } from '@axe-core/playwright'
 import { build } from 'esbuild'
 import type { AccountState } from '@crawlfoundry/contracts/account'
+import type { OwnClosures } from '@crawlfoundry/contracts/closure'
 import type { HeaderBalance } from '@crawlfoundry/contracts/funds'
 import { verifyLayout } from './checks.ts'
 import { withComponent } from './component-page.ts'
@@ -60,6 +61,15 @@ await test('the header shows the balance, hides it on request and never invents 
     let reads = 0
     const saved: unknown[] = []
     const slow = Promise.withResolvers<void>()
+    // Nothing of this account waits in the trash.
+    const open: OwnClosures = {
+      session,
+      name: 'Rhea Kern',
+      accountClosed: false,
+      accountDueAt: null,
+      canPurge: false,
+      organizations: [],
+    }
     const account = (): AccountState => ({
       name: 'Rhea Kern',
       email: 'rhea@studio.example',
@@ -79,6 +89,7 @@ await test('the header shows the balance, hides it on request and never invents 
           contentType: 'text/html',
           body: '<!doctype html><html lang="de"><title>Konto</title><meta name="viewport" content="width=device-width"><body><div id="root"></div>',
         })
+      if (path === '/api/v1/account/closure') return route.fulfill({ json: open })
       if (path === '/hidden') return route.fulfill({ json: hidden })
       if (path === '/api/v1/account') {
         if (request.method() === 'GET') return route.fulfill({ json: account() })

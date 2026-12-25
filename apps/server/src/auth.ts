@@ -1,8 +1,10 @@
 import { betterAuth } from 'better-auth'
 import { hashPassword } from 'better-auth/crypto'
+import { twoFactor } from 'better-auth/plugins/two-factor'
 import { authConnection, StorageError } from '@crawlfoundry/database'
 import type { Database, Principal } from '@crawlfoundry/database'
 import { digest, Fault, oauth, policy, touchReader } from '@crawlfoundry/core'
+import { factorOptions, factorService, type Factor } from './factor.ts'
 
 export { hashPassword }
 export type Credentials = { email: string; password: string }
@@ -12,6 +14,9 @@ export type Sessions = {
   actor: (headers: Headers) => Promise<Principal>
   // Set-Cookie values from a sliding renewal during this request. Reading them clears them.
   renewed: (headers: Headers) => string[]
+  // The second step of signing in and its settings. login answers with a mark
+  // instead of a session while it is open (factorAsked).
+  factor?: Factor
   close: () => Promise<void>
 }
 
@@ -30,7 +35,7 @@ export async function sessions(
   cookiePrefix: 'cf' | 'cfdev' = 'cf',
 ): Promise<Sessions> {
   if (secret.length < 32) throw new Error('Missing local authentication secret')
-  const { db, duringLogin, live, open, close } = await authConnection(url, epoch, policy)
+  const { db, duringLogin, live, open, factorRequired, close } = await authConnection(url, epoch, policy)
   const auth = betterAuth({
     baseURL: origin,
     secret,
@@ -38,6 +43,7 @@ export async function sessions(
     emailAndPassword: { enabled: true, disableSignUp: true },
     trustedOrigins: [origin],
     telemetry: { enabled: false },
+    plugins: [twoFactor({ ...factorOptions, issuer: 'Crawl Foundry ' + new URL(origin).hostname })],
     logger: { disabled: true },
     session: {
       expiresIn: sessionIdleSeconds,
@@ -57,6 +63,22 @@ export async function sessions(
     },
   })
   const pending = new WeakMap<Headers, string[]>()
+  const strict = { disableCookieCache: true, disableRefresh: true }
+  const factor = factorService({
+    // Creates the session, so it waits for the schema like the first step.
+    code: (input) => auth.api.verifyTOTP({ ...input, asResponse: true }),
+    spare: (input) => auth.api.verifyBackupCode({ ...input, asResponse: true }),
+    enable: (input) => auth.api.enableTwoFactor({ ...input, asResponse: true }),
+    codes: (input) => auth.api.generateBackupCodes({ ...input, asResponse: true }),
+    disable: (input) => auth.api.disableTwoFactor({ ...input, asResponse: true }),
+    left: async (userId) => (await auth.api.viewBackupCodes({ body: { userId } })).backupCodes.length,
+    required: factorRequired,
+    async current(headers) {
+      const session = await auth.api.getSession({ headers, query: strict })
+      if (!session) throw new Fault('unauthorized')
+      return { id: session.user.id, enabled: session.user.twoFactorEnabled === true }
+    },
+  })
   return {
     login: (body, headers) =>
       duringLogin(async () => {
@@ -115,6 +137,7 @@ export async function sessions(
       pending.delete(headers)
       return cookies
     },
+    factor: { ...factor, finish: (code, headers) => duringLogin(() => factor.finish(code, headers)) },
     close,
   }
 }

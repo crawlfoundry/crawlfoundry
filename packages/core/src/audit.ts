@@ -246,7 +246,7 @@ function accepted(workspaceId: WorkspaceId, operationId: OperationId): Accepted 
   })
 }
 
-const renderingEnabled = () => process.env.CF_RENDER_ENABLED === '1'
+export const renderingEnabled = () => process.env.CF_RENDER_ENABLED === '1'
 
 function fingerprint(
   workspaceId: WorkspaceId,
@@ -323,7 +323,9 @@ async function admit(
     if (input.packageId) selected(await evidence.eligible(tx, current, input.packageId))
     if (state.priceVersion !== consent.priceVersion || state.price > consent.maximum)
       throw new Fault('conflict')
-    const rates = input.mode === 'http' ? state.compute : null
+    // The free first audit (welcome_live.sql). Only for a start that was shown as free.
+    const free = seen.priceVersion === null && input.pageLimit <= (state.freePages ?? 0)
+    const rates = input.mode === 'http' && !free ? state.compute : null
     if (seen.priceVersion === null && state.price > 0) throw new Fault('conflict')
     const compute = priceCrawl(
       rates,

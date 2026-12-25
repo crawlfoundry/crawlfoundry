@@ -152,8 +152,8 @@ export const adminPeopleMessages = {
   rsDoneText: ['Melde dich jetzt damit an.', 'Sign in with it now.'],
   rsGone: ['Dieser Link gilt nicht mehr', 'This link is no longer valid'],
   rsGoneText: [
-    'Er gilt eine Stunde und nur einmal. Bitte die Person, die diese Installation betreibt, um einen neuen.',
-    'It works once within one hour. Ask the person who runs this installation for a new one.',
+    'Er gilt eine Stunde und nur einmal. Auf der Anmeldeseite bekommst du über „Passwort vergessen?“ einen neuen.',
+    'It works once within one hour. Get a new one from “Forgot password?” on the sign-in page.',
   ],
   rsLeave: ['Zur Anmeldung', 'Go to sign-in'],
 } as const

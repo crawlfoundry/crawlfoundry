@@ -43,3 +43,23 @@ export const changedText = [
   '',
   'The email address of your Crawl Foundry account was changed. This address no longer belongs to it. If this was not you, contact the operator of this installation.',
 ].join('\r\n')
+export const codeText = (code: string) =>
+  [
+    `Dein Code für Crawl Foundry: ${code}`,
+    '',
+    'Gib ihn innerhalb von 15 Minuten dort ein, wo du dich gerade registrierst. Gib ihn an niemanden weiter. Hast du dich nicht registriert, ignoriere diese E-Mail. Ohne den Code entsteht kein Konto.',
+    '',
+    `Your Crawl Foundry code: ${code}`,
+    '',
+    'Enter it within 15 minutes where you are signing up. Do not share it with anyone. If you did not sign up, ignore this email. No account is created without the code.',
+  ].join('\r\n')
+export const knownText = (url: string) =>
+  [
+    'Jemand wollte sich mit dieser Adresse bei Crawl Foundry registrieren. Du hast hier schon ein Konto, deshalb wurde nichts geändert. Warst du das, melde dich einfach an:',
+    '',
+    url,
+    '',
+    'Hast du dein Passwort vergessen, kannst du dort ein neues anfordern.',
+    '',
+    'Someone tried to sign up for Crawl Foundry with this address. You already have an account, so nothing was changed. If it was you, just sign in with the link above. You can also request a new password there.',
+  ].join('\r\n')

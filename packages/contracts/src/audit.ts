@@ -509,6 +509,8 @@ export const WorkspaceOverview = Site.extend({
   // The price version a start refers to. Null: free.
   crawlPriceVersion: z.int().positive().nullable().optional(),
   lighthousePageLimit: LabPages.optional(),
+  // A first audit up to this size is free. The start then confirms priceVersion null.
+  freeAuditPages: z.int().positive().optional(),
   crawlRendering: z.literal(true).optional(),
   latest: AuditSummary.nullable(),
   operations: z.array(Operation),
@@ -533,6 +535,11 @@ export function crawlMaximum(
   return { priceVersion: rates.version, maximumCents, lighthouseUrls }
 }
 
+// The price a crawl start confirms: the version on screen, or null for the free first audit.
+export function crawlConsent(site: WorkspaceOverview, pageLimit: number) {
+  if (pageLimit <= (site.freeAuditPages ?? 0)) return { priceVersion: null }
+  return site.crawlPriceVersion != null ? { priceVersion: site.crawlPriceVersion } : {}
+}
 // Null is a free offer. Incomplete prices cannot authorize a paid run.
 export function crawlOffer(
   site: WorkspaceOverview,
@@ -546,6 +553,7 @@ export function crawlOffer(
     lighthouseCentsPer100Urls: lighthousePer100,
     lighthousePageLimit: sample,
   } = site
+  if (pageLimit <= (site.freeAuditPages ?? 0)) return null
   if (version === null && pagesPer1000 == null && renderedPer1000 == null && lighthousePer100 == null)
     return null
   if (

@@ -531,6 +531,10 @@ export const files = [
   'closure_rules.sql',
   'closure_commands.sql',
   'closure_index.sql',
+  'registration.sql',
+  'second_factor.sql',
+  'welcome_live.sql',
+  'signup_rules.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -1,220 +1,321 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Setup, type DemoProfile } from '@crawlfoundry/contracts/session'
-import { Badge, Brand, Button, Field, Loading, Notice, Panel, Select } from '@crawlfoundry/ui'
+import { FactorLogin } from '@crawlfoundry/contracts/factor'
+import { Badge, Button, Field, Loading, Notice, Select } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
-import { DomainField } from './domain-field.tsx'
-import { foundDomain } from './domain-input.ts'
 import type { Shell } from './context.ts'
+import { CodeField, EntryForm, EntryPage, Head, Password, Steps } from './entry.tsx'
+import { factorApi } from './factor-api.ts'
+import type { Label } from './messages.ts'
+import {
+  audience,
+  ForgotPage,
+  isEmail,
+  Problem,
+  SignupPage,
+  Submit,
+  type EntryPlace,
+  type EntryProps,
+} from './signup.tsx'
 
-export function Appearance({ t, dark, toggleLocale, toggleTheme, locale }: Shell) {
-  return (
-    <>
-      <Button
-        className="lang"
-        variant="ghost"
-        aria-label={t('language') + ' · ' + (locale === 'de' ? 'EN' : 'DE')}
-        title={t('language')}
-        onClick={toggleLocale}
-      >
-        {locale === 'de' ? 'EN' : 'DE'}
-      </Button>
-      <Button
-        variant="ghost"
-        icon={dark ? 'sun' : 'moon'}
-        aria-label={t(dark ? 'light' : 'dark')}
-        onClick={toggleTheme}
-      />
-    </>
-  )
-}
-export function Login({ shell, success }: { shell: Shell; success: () => void }) {
+// Every page without a session: set up, sign in, sign up, forgotten password.
+export function Login({
+  shell,
+  place,
+  go,
+  success,
+}: {
+  shell: Shell
+  place: EntryPlace
+  go: EntryProps['go']
+  success: EntryProps['success']
+}) {
   const { t } = shell
-  const { data, isLoading, isError, refetch } = useQuery({
+  const { data, isLoading, refetch } = useQuery({
     queryKey: ['capabilities'],
     queryFn: api.capabilities,
     retry: false,
   })
-  const [email, setEmail] = useState(''),
-    [password, setPassword] = useState('')
-  const [organization, setOrganization] = useState('')
-  const [domain, setDomain] = useState('')
-  const [source, setSource] = useState<'sample' | 'export'>('sample')
-  const [code, setCode] = useState('')
+  const [email, setEmail] = useState('')
+  const [again, setAgain] = useState(false)
+  if (!data)
+    return (
+      <EntryPage shell={shell} title={t('signIn')}>
+        {isLoading ? (
+          <Loading label={t('loading')} />
+        ) : (
+          <Notice
+            alert
+            title={t('unavailable')}
+            action={
+              <Button
+                disabled={again}
+                onClick={() => {
+                  setAgain(true)
+                  refetch()
+                    .catch(() => undefined)
+                    .finally(() => setAgain(false))
+                }}
+              >
+                {t('retry')}
+              </Button>
+            }
+          />
+        )}
+      </EntryPage>
+    )
+  const props = { shell, capabilities: data, email, setEmail, go, success }
+  if (data.demo) return <Demo {...props} />
+  if (data.setup) return <SetupPage {...props} refresh={() => refetch()} />
+  if (place === '/signup') return <SignupPage {...props} />
+  if (place === '/forgot') return <ForgotPage {...props} />
+  return <SignIn {...props} />
+}
+
+function Demo({ shell, success }: EntryProps) {
+  const { t } = shell
   const [profile, setProfile] = useState<DemoProfile>('owner')
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<unknown>()
+  const [error, setError] = useState<Label>()
   const submit = () => {
-    if (!data || busy) return
+    if (busy) return
     setBusy(true)
     setError(undefined)
-    const setup = Setup.safeParse({
-      code: code.trim(),
-      email: email.trim(),
-      password,
-      organization,
-      ...(source === 'export' ? { domain: foundDomain(domain) ?? '' } : {}),
-    })
-    if (data.setup && !setup.success) {
-      setError(new RequestError('invalid_request'))
-      setBusy(false)
-      return
-    }
-    const request =
-      data.setup && setup.success
-        ? api.setup(setup.data)
-        : data.demo
-          ? api.demo(profile)
-          : api.login(email, password)
-    request.then(success).catch((e: unknown) => {
-      setPassword('')
-      if (data.setup) {
-        setCode('')
-        refetch().catch(setError)
-      }
-      setBusy(false)
-      setError(e)
-    })
+    api
+      .demo(profile)
+      .then(() => success())
+      .catch((e: unknown) => {
+        setError(errorLabel(e))
+        setBusy(false)
+      })
   }
   return (
-    <div className="entry">
-      <div className="entry-controls">
-        <Appearance {...shell} />
-      </div>
-      <div className="entry-wrap">
-        <Brand />
-        <Panel className="login">
-          {isLoading ? (
-            <Loading label={t('loading')} />
-          ) : isError || !data ? (
-            <Notice
-              title={t('unavailable')}
-              action={
-                <Button
-                  onClick={() => {
-                    refetch().catch(setError)
-                  }}
-                >
-                  {t('retry')}
-                </Button>
-              }
-            />
-          ) : (
-            <form
-              onSubmit={(e) => {
-                e.preventDefault()
-                submit()
-              }}
-            >
-              {data.demo && (
-                <Badge tone="blue" icon="monitor">
-                  {t('demo')}
-                </Badge>
-              )}
-              <h1>{t(data.setup ? 'firstOwner' : 'heading')}</h1>
-              {data.setup && (
-                <>
-                  <p>{t('setupIntro')}</p>
-                  <Field
-                    type="password"
-                    autoComplete="one-time-code"
-                    value={code}
-                    label={t('setupCode')}
-                    change={setCode}
-                  />
-                  <Field
-                    type="text"
-                    name="organization"
-                    autoComplete="organization"
-                    value={organization}
-                    label={t('orgSetupName')}
-                    change={setOrganization}
-                  />
-                </>
-              )}
-              {data.demo ? (
-                <>
-                  <p>{t('demoIntro')}</p>
-                  <div className="stack compact">
-                    <strong>{t('chooseRole')}</strong>
-                    <Select
-                      label={t('chooseRole')}
-                      value={profile}
-                      change={setProfile}
-                      options={(['owner', 'editor', 'reader'] as const).map((value) => ({
-                        value,
-                        label: t(value),
-                      }))}
-                    />
-                  </div>
-                </>
-              ) : (
-                <>
-                  <Field
-                    type="email"
-                    name="email"
-                    label={t('email')}
-                    autoComplete="email"
-                    value={email}
-                    change={setEmail}
-                  />
-                  <Field
-                    type="password"
-                    name="password"
-                    label={t(data.setup ? 'newPassword' : 'password')}
-                    autoComplete={data.setup ? 'new-password' : 'current-password'}
-                    value={password}
-                    change={setPassword}
-                  />
-                </>
-              )}
-              {data.setup && (
-                <>
-                  <div className="field">
-                    {t('firstSite')}
-                    <Select
-                      label={t('firstSite')}
-                      value={source}
-                      change={setSource}
-                      options={[
-                        { value: 'export', label: t('ownSite') },
-                        { value: 'sample', label: t('useSample') },
-                      ]}
-                    />
-                  </div>
-                  {source === 'export' ? (
-                    <>
-                      <DomainField t={t} label={t('siteDomain')} value={domain} change={setDomain} />
-                      <p>{t('addInfo')}</p>
-                    </>
-                  ) : (
-                    <p>{t('setupExample')}</p>
-                  )}
-                </>
-              )}
-              {error !== undefined && (
-                <Notice
-                  title={t(
-                    data.setup && error instanceof RequestError && error.code === 'forbidden'
-                      ? 'setupInvalid'
-                      : errorLabel(error),
-                  )}
-                  alert
-                  tone="red"
-                />
-              )}
-              <Button
-                type="submit"
-                disabled={busy}
-                icon={busy ? 'loading' : undefined}
-                variant="primary"
-              >
-                {t(busy ? 'signingIn' : data.setup ? 'createOwner' : data.demo ? 'openDemo' : 'signIn')}
-              </Button>
-            </form>
-          )}
-        </Panel>
-      </div>
-    </div>
+    <EntryPage shell={shell} title={t('demo')}>
+      <EntryForm submit={submit}>
+        <Badge tone="blue" icon="monitor">
+          {t('demo')}
+        </Badge>
+        <Head title={t('heading')}>{t('demoIntro')}</Head>
+        <div className="stack compact">
+          <strong>{t('chooseRole')}</strong>
+          <Select
+            label={t('chooseRole')}
+            value={profile}
+            change={setProfile}
+            options={(['owner', 'editor', 'reader'] as const).map((value) => ({
+              value,
+              label: t(value),
+            }))}
+          />
+        </div>
+        <Problem t={t} error={error} />
+        <Submit busy={busy} ready>
+          {t(busy ? 'signingIn' : 'openDemo')}
+        </Submit>
+      </EntryForm>
+    </EntryPage>
+  )
+}
+
+// The account of the operator. The first website follows inside the app.
+function SetupPage({
+  shell,
+  capabilities,
+  email,
+  setEmail,
+  success,
+  refresh,
+}: EntryProps & { refresh: () => Promise<unknown> }) {
+  const { t } = shell
+  const [code, setCode] = useState('')
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<Label>()
+  const input = Setup.safeParse({ code: code.trim(), email: email.trim(), password })
+  const submit = () => {
+    if (busy || !input.success) return
+    setBusy(true)
+    setError(undefined)
+    api
+      .setup(input.data)
+      .then(() => success(true))
+      .catch((e: unknown) => {
+        setCode('')
+        setBusy(false)
+        setError(e instanceof RequestError && e.code === 'forbidden' ? 'setupInvalid' : errorLabel(e))
+        // Somebody else may have finished the setup meanwhile.
+        refresh().catch(() => undefined)
+      })
+  }
+  return (
+    <EntryPage shell={shell} title={t('firstOwner')} news={audience(capabilities)}>
+      <EntryForm submit={submit} focus>
+        <Steps t={t} at={1} of={2} />
+        <Head title={t('firstOwner')}>{t('suSetupText')}</Head>
+        <Field
+          type="password"
+          name="setup"
+          autoComplete="one-time-code"
+          value={code}
+          label={t('setupCode')}
+          change={setCode}
+        />
+        <Field
+          type="email"
+          name="email"
+          label={t('email')}
+          autoComplete="email"
+          value={email}
+          change={setEmail}
+        />
+        <Password t={t} value={password} change={setPassword} fresh />
+        <Problem t={t} error={error} />
+        <Submit busy={busy} ready={input.success}>
+          {t('suNext')}
+        </Submit>
+      </EntryForm>
+    </EntryPage>
+  )
+}
+
+function SignIn({ shell, capabilities, email, setEmail, go, success }: EntryProps) {
+  const { t } = shell
+  const [password, setPassword] = useState('')
+  const [second, setSecond] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<Label>()
+  const submit = () => {
+    if (busy) return
+    setBusy(true)
+    setError(undefined)
+    api
+      .login(email.trim(), password)
+      .then(({ factor }) => {
+        if (!factor) return success()
+        setSecond(true)
+        setBusy(false)
+      })
+      .catch((e: unknown) => {
+        setBusy(false)
+        setError(errorLabel(e))
+      })
+      .finally(() => setPassword(''))
+  }
+  if (second)
+    return (
+      <EntryPage shell={shell} title={t('sfTitle')} home={() => setSecond(false)}>
+        <SecondStep
+          t={t}
+          success={success}
+          restart={() => {
+            setSecond(false)
+            setError('sfGone')
+          }}
+        />
+      </EntryPage>
+    )
+  const open = (capabilities.signup ?? 'closed') !== 'closed'
+  return (
+    <EntryPage
+      shell={shell}
+      title={t('signIn')}
+      news={audience(capabilities)}
+      foot={
+        open && (
+          <>
+            {t('suNewHere')}
+            <Button variant="link" onClick={() => go('/signup')}>
+              {t(capabilities.signup === 'approval' ? 'suAskTitle' : 'suTitle')}
+            </Button>
+          </>
+        )
+      }
+    >
+      <EntryForm submit={submit}>
+        <Head title={t('signIn')} />
+        <Field
+          type="email"
+          name="email"
+          label={t('email')}
+          autoComplete="email"
+          value={email}
+          change={setEmail}
+        />
+        <Password t={t} value={password} change={setPassword}>
+          <Button variant="link" onClick={() => go('/forgot')}>
+            {t('suForgot')}
+          </Button>
+        </Password>
+        <Problem t={t} error={error} />
+        <Submit busy={busy} ready={isEmail(email) && !!password}>
+          {t(busy ? 'signingIn' : 'signIn')}
+        </Submit>
+      </EntryForm>
+    </EntryPage>
+  )
+}
+
+export function SecondStep({
+  t,
+  success,
+  restart,
+}: Pick<Shell, 't'> & { success: () => void; restart: () => void }) {
+  const [code, setCode] = useState('')
+  const [spare, setSpare] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<Label>()
+  const input = FactorLogin.safeParse({ code: code.trim().toLowerCase() })
+  const submit = () => {
+    if (busy || !input.success) return
+    setBusy(true)
+    setError(undefined)
+    factorApi
+      .finish(input.data.code)
+      .then(({ result }) => {
+        if (result === 'done') return success()
+        if (result === 'gone') return restart()
+        setCode('')
+        setBusy(false)
+        setError(result === 'locked' ? 'sfLocked' : 'suCodeWrong')
+      })
+      .catch((e: unknown) => {
+        setBusy(false)
+        setError(errorLabel(e))
+      })
+  }
+  return (
+    // A new field after the switch starts empty and takes the cursor.
+    <EntryForm key={String(spare)} submit={submit} focus>
+      <Head title={t('sfTitle')}>{t(spare ? 'sfSpareText' : 'sfText')}</Head>
+      {spare ? (
+        <Field
+          type="text"
+          name="code"
+          label={t('sfSpare')}
+          value={code}
+          change={setCode}
+          maxLength={20}
+          autoComplete="off"
+        />
+      ) : (
+        <CodeField label={t('suCode')} value={code} change={setCode} />
+      )}
+      <Problem t={t} error={error} />
+      <Submit busy={busy} ready={input.success}>
+        {t('signIn')}
+      </Submit>
+      <Button
+        variant="link"
+        disabled={busy}
+        onClick={() => {
+          setSpare(!spare)
+          setCode('')
+          setError(undefined)
+        }}
+      >
+        {t(spare ? 'sfUseApp' : 'sfUseSpare')}
+      </Button>
+    </EntryForm>
   )
 }

@@ -79,9 +79,11 @@ import { providerMessages } from './provider-messages.ts'
 import { refreshMessages } from './refresh-messages.ts'
 import { automationMessages } from './automation-messages.ts'
 import { addressMessages } from './address-messages.ts'
+import { signupMessages } from './signup-messages.ts'
 import { closureMessages } from './closure-messages.ts'
 export const messages = {
   ...refreshMessages,
+  ...signupMessages,
   ...automationMessages,
   ...operatorMessages,
   ...providerMessages,

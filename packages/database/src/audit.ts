@@ -210,6 +210,7 @@ const overviewQuery = sql`(WITH recent AS MATERIALIZED (
     CASE WHEN ${workspaces.origin} IS NULL THEN false ELSE app.http_ready(${siteId}) END AS "httpReady",
     app.module_settings(${siteId}) AS features,data.site_indicators(${siteId}) AS indicators,
     billing.compute_rates() AS rates, app.lab_pages(${siteId}) AS sample,
+    billing.free_audit_pages(${workspaces.organizationId}) AS free,
     NULLIF((SELECT ids FROM receipt),'{}'::uuid[]) AS "receivedAudits",
     -- Most new customers cannot see a single earlier audit. Skip the
     -- historical RLS scan unless a visible operation was published.
@@ -260,6 +261,7 @@ export async function overview(tx: Tx, s: Scope) {
     ...(row.pageLimit !== defaultPageLimit ? { pageLimit: row.pageLimit } : {}),
     // The active price of our own computing. Null: crawls are free here (compute_price.sql).
     ...crawlPrices(row.rates, row.sample),
+    ...(row.free ? { freeAuditPages: row.free } : {}),
     latest: row.latest,
     operations: row.operations,
     ...(row.counts ? { counts: row.counts } : {}),

@@ -26,6 +26,10 @@ const events = {
   delete: 'adEvDelete',
   endSession: 'adEvEndOne',
   changeEmail: 'adEvEmail',
+  approveSignup: 'adEvSignup',
+  giftAllow: 'adEvGift',
+  giftDeny: 'adEvNoGift',
+  resetFactor: 'adEvFactor',
 } as const satisfies Record<OperatorUser['events'][number]['action'], Label>
 
 export function AdminUser({ id }: { id: string }) {
@@ -101,6 +105,11 @@ function Person({ user, back }: { user: OperatorUser; back: () => void }) {
             <Row top={t('password')} sub={why('resetPassword') ?? t('adResetHint')}>
               {!user.obstacles.resetPassword && (
                 <Button onClick={() => setAction('resetPassword')}>{t('adResetSend')}</Button>
+              )}
+            </Row>
+            <Row top={t('sfTitle')} sub={t(user.factor ? 'adFactorOn' : 'adFactorOff')}>
+              {user.factor && !user.operator && (
+                <Button onClick={() => setAction('resetFactor')}>{t('adFactorReset')}</Button>
               )}
             </Row>
             <Row top={t('adDeleteRow')} sub={why('delete') ?? t('adDeleteHint')}>

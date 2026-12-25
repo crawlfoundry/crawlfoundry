@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { RouteObjects } from './route-access-objects.ts'
+import { signupRequests } from './route-access-signup.ts'
 
 // One valid request per route. `site` and `team` stand for the website and the
 // organization in the path. Other path parameters come from the prepared objects by their
@@ -105,6 +106,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
       state: 'x',
     }).toString()
   return {
+    ...signupRequests(x),
     // Organization
     'POST team/site-transfers': {
       body: { revision: x.revision, change: { action: 'issue', replace: null } },

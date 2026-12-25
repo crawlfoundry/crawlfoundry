@@ -8,7 +8,21 @@ export const Credentials = z.strictObject({
 export const DemoProfile = z.enum(['owner', 'editor', 'reader'])
 export type DemoProfile = z.infer<typeof DemoProfile>
 export const DemoInput = z.strictObject({ profile: DemoProfile })
-export const SessionState = z.strictObject({ authenticated: z.boolean() })
+export const SessionState = z.strictObject({
+  authenticated: z.boolean(),
+  // The password was right, the second step is still open (factor.ts).
+  factor: z.literal(true).optional(),
+})
+const LinkUrl = z
+  .url({ protocol: /^https$/ })
+  .max(508)
+  .regex(/^[^\s<>"]+$/)
+// What the operator links beside the registration.
+export const RegistrationLinks = z.strictObject({
+  terms: LinkUrl.nullable(),
+  privacy: LinkUrl.nullable(),
+})
+export type RegistrationLinks = z.infer<typeof RegistrationLinks>
 export const Capabilities = z.strictObject({
   // A demo instance: sign-in picks a demo role instead of a password.
   demo: z.boolean(),
@@ -20,7 +34,19 @@ export const Capabilities = z.strictObject({
   connect: z.literal(true).optional(),
   // This installation still buys through a former pairing. Absent everywhere else.
   formerConnect: z.literal(true).optional(),
+  // How a visitor gets an account. Missing on servers before self-service sign-up.
+  signup: z.enum(['closed', 'code', 'approval']).optional(),
+  // What a new account gets right now: the gift, a free first audit or neither.
+  welcome: z.enum(['none', 'gift', 'audit']).optional(),
+  // How a new person accepts an invitation: at once or with a mailed code.
+  invitation: z.enum(['direct', 'code']).optional(),
+  // This installation can mail a new password link.
+  mail: z.boolean().optional(),
+  // Which picture the entry pages show: the hosted service or an own server.
+  hosted: z.boolean().optional(),
+  links: RegistrationLinks.optional(),
 })
+export type Capabilities = z.infer<typeof Capabilities>
 export const Setup = z.strictObject({
   domain: WebsiteDomain.optional(),
   code: z.string().regex(/^[A-Za-z0-9_-]{32}$/),
@@ -29,12 +55,14 @@ export const Setup = z.strictObject({
     .max(254)
     .toLowerCase()
     .refine((mail) => mail.indexOf('@') <= 64),
+  // Without it only the account is created, the first website follows in the app.
   organization: z
     .string()
     .trim()
     .min(1)
     .max(120)
-    .regex(/^[^\p{Cc}]+$/u),
+    .regex(/^[^\p{Cc}]+$/u)
+    .optional(),
   password: z.string().min(12).max(128),
 })
 export type SetupInput = z.input<typeof Setup>
@@ -84,6 +112,10 @@ export const OperatorStatus = z.strictObject({
           'refund_declined',
           'refund_bank',
           'refund_checked',
+          'registration_opened',
+          'registration_closed',
+          'signup_declined',
+          'welcome_changed',
         ]),
         at: z.int().positive(),
       }),

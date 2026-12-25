@@ -12,7 +12,7 @@ cd crawlfoundry
 node deploy/start.mjs
 ```
 
-Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `http://127.0.0.1:3100`. Gib dort innerhalb von 15 Minuten den Einmalcode aus dem Terminal ein, benenne deine Organisation und lege das Inhaberkonto an. Halte den Code geheim. Einen neuen erzeugt `node dist/cf.mjs code`.
+Der Befehl prüft Docker, baut das Paket, richtet die Dienste ein und öffnet `http://127.0.0.1:3100`. Gib dort innerhalb von 15 Minuten den Einmalcode aus dem Terminal, deine E-Mail-Adresse und ein Passwort ein. Damit bist du Betreiber, und die nächste Seite legt deine erste Website an. Halte den Code geheim. Einen neuen erzeugt `node dist/cf.mjs code`.
 
 - Port 3100 ist belegt: `node deploy/start.mjs --port 3200`. Nach der Installation steht der Port fest.
 - Anderes Datenverzeichnis: Ergänze `--home DIR` hier und bei allen späteren Befehlen. Vorgabe ist `.local/crawlfoundry` im Quellordner. Der Wiederherstellungsschlüssel liegt daneben in `.local/recovery`.
@@ -131,6 +131,18 @@ Der Versand bleibt ausgeschaltet, bis das Betreiberkonto unter **Admin-Bereich �
 Für Resend trägst du `smtp.resend.com` ein, Port 465 mit `TLS` oder 587 mit `STARTTLS`, den Benutzernamen `resend`, einen API-Schlüssel als Passwort und einen Absender auf einer in Resend bestätigten Domain.
 
 **Problem melden** in der oberen Leiste schickt einen Fehler oder eine Hilfeanfrage an die E-Mail-Adresse des Betreiberkontos. Bis SMTP eingerichtet ist, öffnet sich die Meldung im E-Mail-Programm der Person. Sie enthält Beschreibung, Name und E-Mail der meldenden Person, Organisation, Workspace, Pfad der Seite, Version und die letzten drei Fehler mit Code und Referenz. Sitzungen, Schlüssel, Cookies und Eingaben sind nie dabei. Jede Person kann zehn Meldungen pro Stunde senden.
+
+## Registrierung erlauben
+
+Neue Personen brauchen zuerst eine Einladung. Unter **Admin-Bereich → Registrierung** kannst du erlauben, dass jeder ein Konto anlegt.
+
+- Mit [Mailserver](#e-mail-versand) bestätigt eine neue Person ihre Adresse mit einem Code aus sechs Ziffern. Er gilt 15 Minuten und fünf Versuche.
+- Ohne Mailserver gibst du jedes Konto frei. Die Adresse ist dann nicht nachgewiesen, frag die Person also vorher.
+- Eine kleine Aufgabe, die der Browser selbst löst, schützt das Formular. Ein fremder Dienst ist nicht beteiligt.
+- Nach mehreren Versuchen von einer Adresse oder für ein Konto pausieren Anmeldung und Registrierung eine Weile.
+- Unter **Rechtliche Seiten** trägst du die Links zu deinen Nutzungsbedingungen und deiner Datenschutzerklärung ein. Ohne sie zeigt das Formular keinen solchen Hinweis.
+
+Hinter einem eigenen Proxy scheinen alle Besucher von derselben Adresse zu kommen. Lass den Proxy im Header `X-Crawl-Address` die Adresse des Besuchers eintragen und setze `CF_PROXY_ADDRESS=1`. Er muss einen Header ersetzen, den der Besucher selbst mitschickt. Installationen mit den mitgelieferten Proxy-Dateien machen das schon.
 
 ## Google Search Console und Google Analytics
 

@@ -47,9 +47,9 @@ await test('type queries and import aliases respect ownership and static initial
   )
 })
 
-await test('web stylesheets must exist inside the web source tree', () => {
+await test('web stylesheets and images must exist inside the web source tree', () => {
   const file = resolve('apps/web/src/probe.ts')
-  for (const path of ['./missing.css', '../../../packages/ui/src/theme.css'])
+  for (const path of ['./missing.css', './missing.svg', '../../../packages/ui/src/theme.css'])
     assert.throws(() => inspectFile(file, `import '${path}'`), /Invalid stylesheet/)
 })
 

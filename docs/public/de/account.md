@@ -1,5 +1,18 @@
 # Dein Konto
 
+## Passwort vergessen
+
+Wähle auf der Anmeldeseite **Passwort vergessen?**. Du bekommst einen Link, der eine Stunde und nur einmal gilt. Ein neues Passwort beendet alle Sitzungen. Ohne Mailserver wendest du dich an den Betreiber. Er selbst führt auf dem Server `node dist/cf.mjs reset` aus.
+
+## Zweite Anmeldung
+
+Unter **Einstellungen → Persönlich → Sicherheit** ergänzt du dein Passwort um einen Code aus einer Authenticator-App.
+
+- Du bekommst acht Ersatzcodes für den Tag, an dem dein Handy fehlt. Jeder gilt nur einmal. Sie werden nur einmal gezeigt, bewahre sie also außerhalb des Handys auf.
+- Nach mehreren falschen Codes pausiert die zweite Anmeldung 15 Minuten.
+- Ohne Handy und Ersatzcodes kann der Betreiber die zweite Anmeldung zurücksetzen. Danach meldest du dich nur mit dem Passwort an.
+- Der Betreiber einer gehosteten Installation braucht die zweite Anmeldung für den Admin-Bereich. Auf einem eigenen Server ist sie freiwillig.
+
 ## Sitzungen
 
 Du siehst, wo du angemeldet bist, mit Browser, System und letzter Nutzung auf die Stunde genau. Jede andere Sitzung kannst du einzeln beenden. Die aktuelle endet mit der Abmeldung. IP-Adressen zeigt Crawl Foundry nicht.

@@ -84,6 +84,9 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### Organizations and accounts
 
+- Create an account with an email address, a password and a code from an email. Enter your first website and its audit starts on the same page. Reset a forgotten password yourself.
+- Protect your account with a code from an authenticator app and eight spare codes. [Second step](docs/public/account.md#second-step).
+- Operators decide whether everybody may sign up. Without a mail server they approve every account. [Let people sign up](docs/public/installation.md#let-people-sign-up).
 - Manage several clients and their websites in one organization. Give people access to single websites and [transfer a website](docs/public/site-transfer.md) to another organization.
 - Archive a website, a client or a whole organization and everything stays readable without new costs. Deleted items go to the trash and can be restored. Nothing is deleted for good for now. Delete your own account in your profile. [Archive and delete](docs/public/closing.md).
 - Set how much each member may spend per month, and limits per client and website. [Spending per member](docs/public/spending.md).
@@ -187,6 +190,9 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### Organisationen und Konten
 
+- Leg ein Konto mit E-Mail-Adresse, Passwort und einem Code aus einer E-Mail an. Gib deine erste Website ein, ihre Prüfung startet auf derselben Seite. Ein vergessenes Passwort setzt du selbst neu.
+- Schütze dein Konto mit einem Code aus einer Authenticator-App und acht Ersatzcodes. [Zweite Anmeldung](docs/public/de/account.md#zweite-anmeldung).
+- Betreiber entscheiden, ob sich jeder registrieren darf. Ohne Mailserver geben sie jedes Konto frei. [Registrierung erlauben](docs/public/de/installation.md#registrierung-erlauben).
 - Verwalte mehrere Kunden und ihre Websites in einer Organisation. Gib Personen Zugriff auf einzelne Websites und [übergib eine Website](docs/public/de/site-transfer.md) an eine andere Organisation.
 - Archiviere eine Website, einen Kunden oder eine ganze Organisation, dann bleibt alles lesbar und kostet nichts mehr. Gelöschtes kommt in den Papierkorb und lässt sich zurückholen. Endgültig gelöscht wird vorerst nichts. Dein eigenes Konto löschst du im Profil. [Archivieren und löschen](docs/public/de/closing.md).
 - Lege fest, wie viel jedes Mitglied im Monat ausgeben darf, dazu Limits je Kunde und Website. [Ausgaben je Mitglied](docs/public/de/spending.md).

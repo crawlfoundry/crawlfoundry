@@ -61,14 +61,19 @@ await test('an owner audits a local folder, verifies a corrected page and reopen
       fullPage: true,
       animations: 'disabled',
     })
+  // Setting up with a website that has no server. The form itself is in installation.test.ts.
+  const setup = await page.request.post(t.origin + '/api/v1/setup', {
+    headers: { origin: t.origin },
+    data: {
+      code,
+      email: 'owner@blumen.test',
+      password: secret(),
+      organization: 'Studio',
+      domain: 'blumen.test',
+    },
+  })
+  assert.equal(setup.status(), 200)
   await page.goto(t.origin)
-  await page.getByLabel('Einmalcode').fill(code)
-  await page.getByLabel('Dein Name oder deine Firma').fill('Studio')
-  await page.getByLabel('Erste Website').selectOption('export')
-  await page.getByLabel('Domain', { exact: true }).fill('blumen.test')
-  await page.locator('input[type=email]').fill('owner@blumen.test')
-  await page.getByLabel(/Passwort/).fill(secret())
-  await button('Inhaberkonto anlegen').click()
   await button('Website hinzufügen').waitFor()
   assert.equal(await page.getByText('garten.example', { exact: true }).count(), 0)
   await button('Website hinzufügen').click()

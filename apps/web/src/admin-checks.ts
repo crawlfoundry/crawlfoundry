@@ -9,7 +9,8 @@ import type {
 import type { z } from 'zod'
 import type { Label } from './messages.ts'
 
-export type AdminSection = 'providers' | 'connect' | 'payments' | 'system' | 'users' | 'organizations'
+export type AdminSection =
+  'providers' | 'connect' | 'payments' | 'system' | 'users' | 'organizations' | 'registration'
 export type CheckTone = 'teal' | 'amber' | 'red' | 'neutral'
 export type Check = { state: Label; tone: CheckTone }
 export type AdminProblem = {

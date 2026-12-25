@@ -32,6 +32,9 @@ export async function password(db: Client, id: string, hash: string, mode: 'rese
     ).rowCount !== 1
   )
     throw new Error('Missing local identity')
+  // Whoever runs commands on the server may also come back without the lost device.
+  await db.query('DELETE FROM auth."twoFactor" WHERE "userId"=$1', [id])
+  await db.query('UPDATE auth."user" SET "twoFactorEnabled"=false WHERE id=$1', [id])
   await db.query('DELETE FROM auth.session WHERE "userId"=$1', [id])
   await db.query('UPDATE app.access_grant SET revoked=true WHERE user_id=$1 AND NOT revoked', [id])
   await log(db, 'password_reset', id)

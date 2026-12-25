@@ -10,6 +10,8 @@ export async function withComponent(
 ) {
   const bundle = await build({
     stdin: { resolveDir: resolve('apps/web/src'), loader: 'tsx', contents },
+    // The pictures of the entry pages.
+    loader: { '.svg': 'dataurl' },
     jsx: 'automatic',
     bundle: true,
     write: false,

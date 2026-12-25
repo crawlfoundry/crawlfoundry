@@ -256,3 +256,32 @@
     flex: 1;
   }
 }
+.rg-choice {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 12px;
+  margin: 0;
+  padding: var(--pad);
+  border: 0;
+}
+.rg-link {
+  overflow-wrap: anywhere;
+}
+@media (max-width: 600px) {
+  .rg-page .ad-rows > li {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+  .rg-page .ad-rows .cell-label {
+    flex-basis: 60%;
+  }
+  /* Six entries still fit beside each other. */
+  .admin-shell .bottom {
+    padding-inline: 4px;
+  }
+  .admin-shell .bottom .btn {
+    flex: 1 1 auto;
+    padding-inline: 1px;
+    font-size: 10.5px;
+  }
+}

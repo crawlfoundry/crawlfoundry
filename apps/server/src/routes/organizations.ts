@@ -55,6 +55,8 @@ export function organizationRoutes(
   headerBalance: ReturnType<typeof headerBalanceService>,
   samplePayments?: Buffer,
   origin?: string,
+  // In a hosted installation a new person proves the mailbox first (routes/signup.ts).
+  invitationWay?: () => Promise<'direct' | 'code'>,
 ) {
   const org = organizationService(db, key, samplePayments, origin)
   function check(req: Request) {
@@ -354,6 +356,7 @@ export function organizationRoutes(
       validator('json', (raw) => input(InvitationSignup, raw)),
       async (c) => {
         if (await optional(c.req.raw)) throw new Fault('forbidden')
+        if ((await invitationWay?.()) === 'code') throw new Fault('forbidden')
         const body = c.req.valid('json')
         const { email, result } = await org.register(body, hashPassword)
         const cookies = await auth.login({ email, password: body.password }, c.req.raw.headers)

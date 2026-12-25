@@ -10,7 +10,7 @@ import { connectCloudApi } from './connect-api.ts'
 import { limitText, parseCents } from './connect-parts.tsx'
 import type { Shell } from './context.ts'
 import type { Feed } from './live.ts'
-import { Appearance } from './login.tsx'
+import { Appearance } from './appearance.tsx'
 import type { Label } from './messages.ts'
 import { installationUrl } from './connect-return.tsx'
 

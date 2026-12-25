@@ -17,7 +17,14 @@ import { bodyLimit } from 'hono/body-limit'
 import { exportBytes } from '@crawlfoundry/contracts/audit'
 import { connectAgentBytes } from '@crawlfoundry/contracts/connect'
 import type { Database } from '@crawlfoundry/database'
-import { addresses, admitMarketSeries, digest, Fault, needsSetup } from '@crawlfoundry/core'
+import {
+  addresses,
+  admitMarketSeries,
+  digest,
+  Fault,
+  needsSetup,
+  signupService,
+} from '@crawlfoundry/core'
 import { bearer, readerGuard, type Sessions } from './auth.ts'
 import { codeFor, problem, requestContext, respond } from './transport.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
@@ -31,6 +38,10 @@ import { auditPerformanceRoutes } from './routes/audit-performance.ts'
 import { auditRoutes } from './routes/audit.ts'
 import { sessionRoutes, type DemoLogin } from './routes/session.ts'
 import type { Services } from './services.ts'
+import { signupRoutes } from './routes/signup.ts'
+import { welcomeRoutes } from './routes/welcome.ts'
+import { visitorAddress } from './visitor.ts'
+import { humanCheck } from './human.ts'
 import { documentRoutes } from './routes/documents.ts'
 import { visibilityJobs } from './visibility.ts'
 import { marketReaderRoutes } from './routes/market-reader.ts'
@@ -134,6 +145,10 @@ export type ServerOptions = {
   // The way to the public model list of OpenRouter. Without it nothing is asked
   // and nothing is tested. `chat` replaces the paid calls, for tests only.
   models?: ModelOptions
+  // Our own proxy sits in front and names the visitor's address (CF_PROXY_ADDRESS=1).
+  proxyAddress?: boolean
+  // Recognizes an address that already had the welcome gift. Survives a restore.
+  welcomeKey?: Buffer
   // The operator's address for problem reports. Without it reporting is off.
   supportAddress?: string
   events?: { interval?: number; listen?: boolean }
@@ -404,6 +419,7 @@ export async function createApp(options: ServerOptions) {
   app.use('*', limitBody)
   if (connect) app.route('/', connectRoutes(services, connect))
   checkSimulations(options, allowed)
+  const signup = signupService(db, sourceKey, origin, options.proxyAddress)
   app.route(
     '/',
     organizationRoutes(
@@ -417,6 +433,7 @@ export async function createApp(options: ServerOptions) {
       }),
       options.simulatePayments ? randomBytes(32) : undefined,
       origin,
+      signup.invitationWay,
     ),
   )
   app.route('/', paymentRoutes(services, payments))
@@ -424,6 +441,7 @@ export async function createApp(options: ServerOptions) {
   app.route('/', sharedReportRoutes(services))
   app.route('/', publicReportRoutes(services, origin))
   app.route('/', addressRoutes(services))
+  app.route('/', welcomeRoutes(services, db, sourceKey, options))
   app.route('/', accountRoutes(services, Boolean(demo), origin))
   app.route('/', closureRoutes(services, sourceKey, Boolean(demo)))
   app.route('/', auditRoutes(services, hub.supplier))
@@ -562,7 +580,9 @@ export async function createApp(options: ServerOptions) {
       throw error
     }
   })
-  app.route('/', sessionRoutes(auth, demo, release, services, sellsConnect(db)))
+  const visitor = visitorAddress(options.proxyAddress === true)
+  app.route('/', sessionRoutes(auth, demo, release, services, { signup, visitor }, sellsConnect(db)))
+  app.route('/', signupRoutes(auth, services, { signup, visitor, ...humanCheck(sourceKey, signup) }))
   app.get('/api/v1/map-profile', async (c) => {
     await auth.actor(c.req.raw.headers)
     return respond(c, MapProfile, map, 200)

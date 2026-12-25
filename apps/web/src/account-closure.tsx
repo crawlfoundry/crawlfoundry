@@ -10,7 +10,9 @@ import { ClosureFrame, Facts, PurgeDialog, RestoreDialog, Typed, type Back } fro
 import { sameText } from './closure-rows.ts'
 import { useSessionPage, type Shell } from './context.ts'
 import type { Feed } from './live.ts'
-import { Appearance, Login } from './login.tsx'
+import { Appearance } from './appearance.tsx'
+import { Login } from './login.tsx'
+import type { EntryPlace, EntryProps } from './signup.tsx'
 import type { Label } from './messages.ts'
 import { orgApi } from './organization-api.ts'
 
@@ -339,7 +341,19 @@ function ClosingAccount({
 const entered = 'cf.entered'
 // The sign-in. The server refuses the dashboard to an account in its period exactly like
 // to nobody. So only after a sign-in in this tab the page asks whether that is the reason.
-export function SignIn({ shell, feed }: { shell: Shell; feed: Feed }) {
+export function SignIn({
+  shell,
+  feed,
+  place,
+  go,
+  entered: arrived,
+}: {
+  shell: Shell
+  feed: Feed
+  place: EntryPlace
+  go: EntryProps['go']
+  entered: EntryProps['success']
+}) {
   const [asks, ask] = useState(() => sessionStorage.getItem(entered) !== null)
   const { data, isLoading } = useQuery({
     queryKey: ['own-closures', 'sign-in'],
@@ -362,8 +376,11 @@ export function SignIn({ shell, feed }: { shell: Shell; feed: Feed }) {
   return (
     <Login
       shell={shell}
-      success={() => {
+      place={place}
+      go={go}
+      success={(first) => {
         sessionStorage.setItem(entered, '1')
+        arrived(first)
         feed.restart()
       }}
     />

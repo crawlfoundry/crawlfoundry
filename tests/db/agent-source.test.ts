@@ -108,6 +108,8 @@ await test('an installation on Connect keeps its own key and its own computers',
     await admin.query("UPDATE app.installation SET service_mode='connect-local'")
     await admin.query('UPDATE app.installation SET paused=false')
     await admin.query('COMMIT')
+    // Outside self-hosting the operator works only with the second step.
+    await admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [owner.subject])
     const { rows: bound } = await admin.query<{ epoch: string }>('SELECT epoch FROM app.installation')
     const common = { epoch: bound[0]!.epoch, policy, serviceMode: 'connect-local' as const }
     const local = await openDatabase({ ...common, url: t.urls.app, role: 'app' })

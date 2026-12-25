@@ -26,6 +26,13 @@ export function claim(db: Database, id: OperationId, now: number) {
   return db.process((tx) => claimIn(tx, id, now))
 }
 export async function cleanup(db: Database) {
+  // Open registrations after seven days, attempt counters after a day (registration.sql).
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT app.sweep_registration()`)
+  })
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT billing.sweep_welcome()`)
+  })
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT data.sweep()`)
   })

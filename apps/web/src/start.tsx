@@ -5,7 +5,7 @@ import { PublicAuditAction } from './public-audit.tsx'
 import { defaultPageLimit, PublicHttpsOrigin, unverifiedPageLimit } from '@crawlfoundry/contracts/fetch'
 import { auditSource } from './first-audit.tsx'
 import { recheckProblem, type ExportSelection } from './first-audit-files.ts'
-import type { Accepted, Operation } from '@crawlfoundry/contracts/audit'
+import { crawlConsent, type Accepted, type Operation } from '@crawlfoundry/contracts/audit'
 import type { ProofValue } from '@crawlfoundry/contracts/evidence'
 import type { PackageId } from '@crawlfoundry/contracts/access'
 import { Badge, Button, Dialog, Notice, Panel, SiteMark } from '@crawlfoundry/ui'
@@ -131,7 +131,7 @@ export function Start({
     recheck,
   )
   // Only a crawl of the live website is priced, imports and the local example are free.
-  const price = useCrawlPrice()
+  const price = useCrawlPrice('off', pageLimit)
   if (!site.canStart) return <Badge icon="shield">{t('readOnly')}</Badge>
   const source = auditSource(site)
   if (renderRequired)
@@ -161,7 +161,7 @@ export function Start({
               ? {
                   ...request,
                   mode: 'http',
-                  ...(site.crawlPriceVersion != null && { priceVersion: site.crawlPriceVersion }),
+                  ...crawlConsent(site, pageLimit),
                 }
               : { ...request, mode: 'sample' },
           ),

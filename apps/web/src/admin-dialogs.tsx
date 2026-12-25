@@ -176,6 +176,7 @@ const personTexts = {
   unblock: ['adUnblockTitle', 'adUnblockText', 'adUnblock'],
   endSessions: ['adEndTitle', 'adEndText', 'adEnd'],
   resetPassword: ['adResetTitle', 'adResetText', 'adResetSend'],
+  resetFactor: ['adFactorTitle', 'adFactorText', 'adFactorReset'],
   delete: ['adDeleteTitle', 'adDeleteText', 'adDelete'],
 } as const satisfies Record<PersonAction, readonly [Label, Label, Label]>
 
@@ -197,7 +198,7 @@ export function PersonDialog({
   // The state the question was asked about. A later change ends in a conflict.
   const [revision] = useState(user.revision)
   const [title, text, label] = personTexts[action]
-  const explained = action === 'block' || action === 'unblock' || action === 'delete'
+  const explained = action !== 'endSessions' && action !== 'resetPassword'
   const input = OperatorUserChange.safeParse({
     action,
     ...(explained ? { reason } : {}),

@@ -3,14 +3,19 @@ import { useQuery } from '@tanstack/react-query'
 import { useNavigate } from '@tanstack/react-router'
 import { pendingView } from './paths.ts'
 import { Brand, Button, Field, PageHeader, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import type { SignupStarted } from '@crawlfoundry/contracts/signup'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, type Shell } from './context.ts'
-import { Appearance } from './login.tsx'
+import { Appearance } from './appearance.tsx'
 import type { Feed } from './live.ts'
 import type { Label } from './messages.ts'
 import { invitationLink } from './invitation-link.ts'
 import { directoryApi } from './organization-api.ts'
 import { accessText } from './organization-activity.ts'
+import { EntryPage, Password } from './entry.tsx'
+import { SecondStep } from './login.tsx'
+import { CodeStep } from './signup.tsx'
+import { signupApi } from './signup-api.ts'
 
 export function InvitationPage({
   shell,
@@ -34,6 +39,15 @@ export function InvitationPage({
   const [returning, setReturning] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<Label>()
+  const [secret, setSecret] = useState('')
+  // A hosted installation asks a new person for a mailed code first.
+  const [started, setStarted] = useState<SignupStarted>()
+  const [factor, setFactor] = useState(false)
+  const capabilities = useQuery({
+    queryKey: ['capabilities'],
+    queryFn: api.capabilities,
+    retry: false,
+  })
   const query = useQuery({
     queryKey: ['invite', generation, version],
     queryFn: ({ signal }) => directoryApi.preview(token, signal, session),
@@ -46,38 +60,46 @@ export function InvitationPage({
   const back = () => {
     navigate({ to: '/', replace: true }).catch(feed.fail)
   }
-  async function submit(form: HTMLFormElement) {
+  // The organization address needs the session data, so the view waits in
+  // the address module until the next session has loaded (paths.ts).
+  async function enter(org?: string) {
+    if (
+      preview &&
+      invitationLink.getVersion() === version &&
+      invitationLink.read() === token &&
+      location.pathname === '/invite'
+    ) {
+      const { level, scope } = preview.permission
+      const to = level === 'customer' ? '/org/berichte' : scope === 'none' ? '/org/guthaben' : '/org'
+      pendingView.set(to, org ? { org } : {})
+      await navigate({ to: '/', replace: true })
+    }
+  }
+  async function submit() {
     if (!preview || busy) return
     setBusy(true)
     setError(undefined)
+    const password = secret
     try {
-      const value = new FormData(form).get('password')
-      const password = typeof value === 'string' ? value : ''
-      form.reset()
-      const { permission } = preview
+      if (mode === 'register' && capabilities.data?.invitation === 'code') {
+        setStarted(await signupApi.invited(token, name.trim(), password))
+        setBusy(false)
+        return
+      }
+      if (mode !== 'register') setSecret('')
       if (mode === 'switch' && session) await api.logout(session)
-      else if (mode === 'login') await api.login(preview.email, password)
-      else if (mode === 'register' || (mode === 'accept' && session)) {
+      else if (mode === 'login') {
+        if ((await api.login(preview.email, password)).factor) {
+          setFactor(true)
+          setBusy(false)
+          return
+        }
+      } else if (mode === 'register' || (mode === 'accept' && session)) {
         const result =
           mode === 'register'
             ? await directoryApi.register(token, name.trim(), password)
             : await directoryApi.accept(token, session!)
-        const to =
-          permission.level === 'customer'
-            ? '/org/berichte'
-            : permission.scope === 'none'
-              ? '/org/guthaben'
-              : '/org'
-        if (
-          invitationLink.getVersion() === version &&
-          invitationLink.read() === token &&
-          location.pathname === '/invite'
-        ) {
-          // The organization address needs the session data, so the view waits in
-          // the address module until the next session has loaded (paths.ts).
-          pendingView.set(to, { org: result.organizationId })
-          await navigate({ to: '/', replace: true })
-        }
+        await enter(result.organizationId)
       }
       feed.restart()
     } catch (e) {
@@ -93,8 +115,38 @@ export function InvitationPage({
   }
   const failure =
     query.error instanceof RequestError && ['network', 'unavailable', 'proxy'].includes(query.error.code)
+  if (started)
+    return (
+      <EntryPage shell={shell} title={t('suCodeTitle')} home={back}>
+        <CodeStep
+          shell={shell}
+          started={started}
+          password={secret}
+          done={() => {
+            enter()
+              .then(() => feed.restart())
+              .catch(feed.fail)
+          }}
+          again={() => setStarted(undefined)}
+          known={back}
+        />
+      </EntryPage>
+    )
+  if (factor)
+    return (
+      <EntryPage shell={shell} title={t('sfTitle')} home={back}>
+        <SecondStep
+          t={t}
+          success={feed.restart}
+          restart={() => {
+            setFactor(false)
+            setError('sfGone')
+          }}
+        />
+      </EntryPage>
+    )
   return (
-    <div className="entry">
+    <div className="entry entry-page">
       <div className="entry-controls">
         <Appearance {...shell} />
       </div>
@@ -124,7 +176,7 @@ export function InvitationPage({
               className="stack"
               onSubmit={(e) => {
                 e.preventDefault()
-                submit(e.currentTarget).catch(feed.fail)
+                submit().catch(feed.fail)
               }}
             >
               <PageHeader title={t('orgInvitationFor', { name: preview.organization })} />
@@ -174,13 +226,12 @@ export function InvitationPage({
                 />
               )}
               {(mode === 'login' || mode === 'register') && (
-                <Field
+                <Password
                   key={mode}
-                  type="password"
-                  name="password"
-                  label={t(mode === 'login' ? 'password' : 'orgInvitePassword')}
-                  autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-                  minLength={mode === 'register' ? 12 : 1}
+                  t={t}
+                  value={secret}
+                  change={setSecret}
+                  fresh={mode === 'register'}
                 />
               )}
               {error && <Notice alert title={t(error)} />}
@@ -190,7 +241,12 @@ export function InvitationPage({
                 <Button
                   type="submit"
                   variant="primary"
-                  disabled={busy || (mode === 'register' && !name.trim())}
+                  disabled={
+                    busy ||
+                    (mode === 'login' && !secret) ||
+                    (mode === 'register' &&
+                      (!name.trim() || secret.length < 12 || capabilities.isPending))
+                  }
                 >
                   {t(
                     mode === 'register'

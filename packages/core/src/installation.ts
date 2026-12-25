@@ -9,6 +9,8 @@ export async function setupOwner(
   hashPassword: (password: string) => Promise<string>,
 ) {
   const { code, email, password, organization, domain } = Setup.parse(body)
+  // A website needs the organization that owns it.
+  if (domain && !organization) throw new Fault('invalid_request')
   const ticket = digest(code)
   if (!(await installation.checkTicket(db, ticket))) throw new Fault('forbidden')
   if (

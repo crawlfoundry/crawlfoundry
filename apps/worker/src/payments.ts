@@ -1,5 +1,5 @@
 import { paymentProviders, runPayments, type PaymentProviders } from '@crawlfoundry/core/payments'
-import { payments, type Database } from '@crawlfoundry/database'
+import { payments, welcome, type Database } from '@crawlfoundry/database'
 import { logged } from './job.ts'
 
 // Looks for due payments. Without an account it only asks twice a minute, so an
@@ -16,6 +16,7 @@ export function paymentWorker(
   const halt = new AbortController()
   let timer: NodeJS.Timeout | undefined
   let checkedAt = 0
+  let giftsAt = 0
   let active: Promise<void> = Promise.resolve()
   async function step() {
     let busy = false
@@ -26,6 +27,11 @@ export function paymentWorker(
         await payments.scheduleChecks(db)
         await payments.sweep(db)
         checkedAt = Date.now()
+      }
+      // Also without an account, because the operator enters bank transfers.
+      if (Date.now() - giftsAt > 3_600_000) {
+        await welcome.catchUp(db)
+        giftsAt = Date.now()
       }
     } catch (error) {
       logged('payments.pass_failed')(error)

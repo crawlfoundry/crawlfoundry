@@ -4,7 +4,7 @@ import { appReturn } from './admin-return.ts'
 import type { AdminSection } from './admin-checks.ts'
 import { api } from './api.ts'
 import { useSessionPage } from './context.ts'
-import { Appearance } from './login.tsx'
+import { Appearance } from './appearance.tsx'
 import type { Label } from './messages.ts'
 
 type Entry = { section?: AdminSection; label: Label; icon: SymbolName }
@@ -12,6 +12,7 @@ const entries: Entry[] = [
   { label: 'overview', icon: 'dashboard' },
   { section: 'users', label: 'adUsers', icon: 'team' },
   { section: 'organizations', label: 'adOrganizations', icon: 'org' },
+  { section: 'registration', label: 'rgTitle', icon: 'user' },
   { section: 'providers', label: 'adProviders', icon: 'plug' },
   { section: 'payments', label: 'payAdmin', icon: 'wallet' },
   { section: 'system', label: 'adSystem', icon: 'monitor' },

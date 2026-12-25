@@ -54,6 +54,7 @@ export const pathTable = [
   // Former address of the admin area. It still opens and is rewritten to /admin.
   '/operator',
   '/operator/$section',
+  '/start',
   '/invite',
   '/reset',
   '/email',
@@ -259,6 +260,8 @@ function personalParts(
     }
     case '/organisation/neu':
       return ['new']
+    case '/start':
+      return ['start']
     case '/einladung':
       return ['invite']
     case '/passwort':
@@ -284,7 +287,8 @@ function personalParts(
         section === 'connect' ||
         section === 'payments' ||
         section === 'system' ||
-        section === 'organizations'
+        section === 'organizations' ||
+        section === 'registration'
         ? ['admin', section]
         : ['admin']
     }
@@ -635,6 +639,7 @@ function personalRoute(
     return '/dashboard'
   }
   if (first === 'new' && !second) return '/organisation/neu'
+  if (first === 'start' && !second) return '/start'
   if (first === 'invite' && !second) return '/einladung'
   if (first === 'reset' && !second) return '/passwort'
   if (first === 'email' && !second) return '/adresse'

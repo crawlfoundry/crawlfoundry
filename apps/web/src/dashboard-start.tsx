@@ -5,7 +5,8 @@ import { useAway } from './closure-api.ts'
 import { ArchiveLink } from './closure-archive.tsx'
 import { useSessionPage } from './context.ts'
 import { NewOrganizationDialog } from './new-organization.tsx'
-import { administered, SiteDialog } from './new-site.tsx'
+import { administered } from './new-site.tsx'
+import { FirstSiteDialog } from './onboarding.tsx'
 import { customerLabels } from './customers-data.ts'
 import { useOrganizationViews } from './organization-views.ts'
 
@@ -81,8 +82,8 @@ export function DashboardStart() {
         </Panel>
       )}
       {open &&
-        (managed.length ? (
-          <SiteDialog page={page} organizationId={page.search.org} close={close} />
+        (managed[0] ? (
+          <FirstSiteDialog org={managed[0]} close={close} />
         ) : (
           <NewOrganizationDialog close={close} />
         ))}

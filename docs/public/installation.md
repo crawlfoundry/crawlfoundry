@@ -12,7 +12,7 @@ cd crawlfoundry
 node deploy/start.mjs
 ```
 
-The command checks Docker, builds the package, installs the services and opens `http://127.0.0.1:3100`. Enter the one-time code from the terminal within 15 minutes, name your organization and create the owner account. Keep the code private. Run `node dist/cf.mjs code` for a replacement.
+The command checks Docker, builds the package, installs the services and opens `http://127.0.0.1:3100`. Enter the one-time code from the terminal within 15 minutes with your email address and a password. You are then the operator, and the next page adds your first website. Keep the code private. Run `node dist/cf.mjs code` for a replacement.
 
 - Port 3100 is taken: `node deploy/start.mjs --port 3200`. The port is fixed after installation.
 - Another data directory: add `--home DIR` here and to every later command. The default is `.local/crawlfoundry` in the checkout, with the recovery key next to it in `.local/recovery`.
@@ -131,6 +131,18 @@ Email delivery stays off until the operator account configures an SMTP server un
 To send through Resend, enter `smtp.resend.com`, port 465 with `TLS` or 587 with `STARTTLS`, the user name `resend`, an API key as password and a sender on a domain verified in Resend.
 
 **Report a problem** in the top bar sends a bug report or help request to the email address of the operator account. Until SMTP is configured it opens the report in the person's mail program. The report carries the description, the sender's name and email, organization, workspace, page path, version and the last three errors with code and reference. It never carries sessions, keys, cookies or inputs. Each person can send ten reports per hour.
+
+## Let people sign up
+
+New people need an invitation at first. Under **Admin area → Sign-up** you can let everybody create an account.
+
+- With a [mail server](#email-delivery) a new person confirms the address with a code of six digits. It works for 15 minutes and five attempts.
+- Without a mail server you approve every account. Nobody has proven the address then, so ask the person first.
+- The form is protected by a small task that the browser solves on its own. No service of others is involved.
+- After several attempts from one address, or for one account, sign-in and sign-up pause for a while.
+- Under **Legal pages** you enter the links to your terms and your privacy policy. Without them the form shows no such note.
+
+Behind a proxy of your own, every visitor seems to come from the same address. Let the proxy set the header `X-Crawl-Address` to the address of the visitor and set `CF_PROXY_ADDRESS=1`. It must replace a header that the visitor sent. Installations set up with the supplied proxy files do this already.
 
 ## Google Search Console and Google Analytics
 

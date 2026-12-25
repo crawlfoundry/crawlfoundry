@@ -41,7 +41,11 @@ export const users = (tx: Tx, search: OperatorUserSearch) =>
       ${search.sort ?? 'name'},${search.descending ?? false},${search.page}) AS value`,
   )
 export const user = (tx: Tx, id: string) =>
-  read(tx, OperatorUser.nullable(), sql`SELECT app.operator_user(${id}) AS value`)
+  read(
+    tx,
+    OperatorUser.nullable(),
+    sql`SELECT app.operator_user(${id})||jsonb_build_object('factor',app.operator_factor(${id})) AS value`,
+  )
 export const organizations = (tx: Tx, search: OperatorOrganizationSearch) =>
   read(
     tx,
@@ -51,7 +55,7 @@ export const organizations = (tx: Tx, search: OperatorOrganizationSearch) =>
   )
 
 const Contact = z.strictObject({ email: z.string(), name: z.string() })
-type Change = Exclude<OperatorUserChange, { action: 'delete' }>
+type Change = Exclude<OperatorUserChange, { action: 'delete' | 'resetFactor' }>
 export const change = (tx: Tx, id: string, revision: number, input: Change, ticket: string | null) =>
   read(
     tx,
@@ -64,6 +68,12 @@ export const remove = (tx: Tx, id: string, revision: number, reason: string, ema
     tx,
     z.union([z.strictObject({ deleted: z.literal(true) }), Failure]),
     sql`SELECT app.operator_delete(${id},${revision}::integer,${reason},${email}) AS value`,
+  )
+export const clearFactor = (tx: Tx, id: string, revision: number, reason: string) =>
+  read(
+    tx,
+    z.union([z.strictObject({ cleared: z.literal(true) }), Failure]),
+    sql`SELECT app.operator_clear_factor(${id},${revision}::integer,${reason}) AS value`,
   )
 export const invite = (tx: Tx, input: OperatorInvite, ticket: string) =>
   read(

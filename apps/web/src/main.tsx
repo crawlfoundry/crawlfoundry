@@ -46,6 +46,8 @@ import type { EmailConfirmationPage } from './email-confirmation.tsx'
 import type { ConnectRequestPage } from './connect-request.tsx'
 import type { InvitationPage } from './invitation.tsx'
 import type { PasswordResetPage } from './password-reset.tsx'
+import { SpareCodes } from './spare-codes.tsx'
+import { administered } from './new-site.tsx'
 import { SignIn } from './account-closure.tsx'
 import { ArchivedSite, ClosureToast } from './closure-card.tsx'
 import { useAppReturn } from './admin-return.ts'
@@ -106,6 +108,7 @@ const OrganizationHub = screenModule<{ organization: Organization }>(() =>
 )
 const AdminArea = screenModule(() => import('./admin.tsx').then((m) => m.AdminArea))
 const DashboardStart = screenModule(() => import('./dashboard-start.tsx').then((m) => m.DashboardStart))
+const FirstSite = screenModule(() => import('./onboarding.tsx').then((m) => m.FirstSitePage))
 const Invitation = screenModule<React.ComponentProps<typeof InvitationPage>>(() =>
   import('./invitation.tsx').then((m) => m.InvitationPage),
 )
@@ -133,6 +136,7 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/org/berichte': OrganizationHub,
   '/org/einstellungen': OrganizationHub,
   '/betreiber': AdminArea,
+  '/start': FirstSite,
   '/einladung': Invitation,
   '/passwort': PasswordReset,
   '/adresse': EmailConfirmation,
@@ -234,6 +238,9 @@ function useShell(data?: Dashboard): Shell {
   }
 }
 
+const AuditScreen = ({ t, automation }: { t: Shell['t']; automation: boolean | undefined }) =>
+  automation ? <AuditAutomationScreen t={t} /> : <AuditPage t={t} />
+
 function Screen({ path, ...rest }: { path: Route; t: Shell['t']; automation?: boolean }) {
   if (isHandledBefore(path)) return <Notice title={rest.t('notAvailable')} />
   return <SiteScreen path={path} {...rest} />
@@ -258,7 +265,7 @@ function SiteScreen({
     case '/uebersicht':
       return <Overview t={t} />
     case '/audit':
-      return automation ? <AuditAutomationScreen t={t} /> : <AuditPage t={t} />
+      return <AuditScreen t={t} automation={automation} />
     case '/action':
       return <ActionCenter t={t} />
     case '/lauf':
@@ -306,6 +313,7 @@ function SiteScreen({
 // Handled by the session, invitation or organization view before Screen.
 const handledBefore = [
   '/betreiber',
+  '/start',
   '/einladung',
   '/passwort',
   '/adresse',
@@ -480,13 +488,16 @@ function Personal({
   )
   const [filter, setFilter] = useState({ scope: '', value: '' })
   const creating = path === '/organisation/neu'
-  const standalone =
+  // These screens need no website.
+  const isStandalone = () =>
     (path === '/tools' && !!data.directory?.tools?.length) ||
     (creating && data.directory?.canCreate) ||
     (path === '/dashboard' && !data.sites.length) ||
     path === '/konto' ||
+    path === '/start' ||
     (path === '/betreiber' && data.directory?.operator) ||
     Boolean(organization)
+  const standalone = isStandalone()
   const filterScope = (target?: '/datenbank' | '/keywords', website = chosen) =>
     [
       target ?? path,
@@ -504,6 +515,7 @@ function Personal({
       (!chosen && !standalone) ||
       Boolean(isOrg && data.directory && !organization) ||
       (path === '/betreiber' && !data.directory?.operator) ||
+      (path === '/start' && !administered({ data }).length) ||
       (creating && !data.directory?.canCreate) ||
       Boolean(feature && !chosen?.modules?.includes(feature))
     )
@@ -613,6 +625,14 @@ function Personal({
         <Loading label={t('loading')} />
       </div>
     )
+  if (path === '/start' && !forbidden)
+    return (
+      <SessionContext.Provider value={common}>
+        <Suspense fallback={<Loading label={t('loading')} />}>
+          <FirstSite t={t} />
+        </Suspense>
+      </SessionContext.Provider>
+    )
   if (!chosen && standalone && !forbidden)
     return (
       <SessionContext.Provider value={common}>
@@ -693,6 +713,11 @@ function App() {
   const version = useSyncExternalStore(invitationLink.subscribe, invitationLink.getVersion)
   const resetVersion = useSyncExternalStore(resetLink.subscribe, resetLink.getVersion)
   const emailVersion = useSyncExternalStore(emailLink.subscribe, emailLink.getVersion)
+  // The pages for visitors end with the session.
+  const visitor = path === '/signup' || path === '/forgot'
+  useLayoutEffect(() => {
+    if (visitor && state.phase === 'ready') router.history.replace('/')
+  }, [visitor, state.phase])
   const oauthVersion = useSyncExternalStore(oauthConsentLink.subscribe, oauthConsentLink.getVersion)
   useLayoutEffect(() => {
     if (path !== '/invite') invitationLink.clear()
@@ -766,7 +791,17 @@ function App() {
         </div>
       )
     case 'login':
-      return <SignIn shell={shell} feed={feed} />
+      return (
+        <SignIn
+          shell={shell}
+          feed={feed}
+          place={visitor ? path : '/'}
+          go={(place) => router.history.push(place)}
+          entered={(first) => {
+            if (first || visitor) router.history.replace(first ? '/start' : '/')
+          }}
+        />
+      )
     case 'error': {
       const update = state.error instanceof RequestError && state.error.code === 'update'
       return (
@@ -787,13 +822,16 @@ function App() {
     }
     case 'ready':
       return (
-        <Personal
-          key={state.generation}
-          shell={shell}
-          data={state.data}
-          generation={state.generation}
-          connected={state.connected}
-        />
+        <>
+          <Personal
+            key={state.generation}
+            shell={shell}
+            data={state.data}
+            generation={state.generation}
+            connected={state.connected}
+          />
+          <SpareCodes t={t} />
+        </>
       )
   }
 }

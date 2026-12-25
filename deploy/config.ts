@@ -38,6 +38,9 @@ export const Instance = z.strictObject({
   epoch: z.uuid(),
   // Newer installations use start.yaml. The service definitions of older ones stay unchanged.
   fastStart: z.literal(true).optional(),
+  // The proxy definition of this installation names the visitor's address itself.
+  // Older ones would pass on whatever a visitor claims, so they stay without it.
+  proxyAddress: z.literal(true).optional(),
   agentKeyMode: z.literal('isolated').optional(),
   cloud: z.literal(true).optional(),
   disconnected: z.enum(['local', 'cloud']).optional(),
@@ -139,6 +142,7 @@ export function environment(config: z.infer<typeof Instance>) {
     }),
     CF_EPOCH: config.epoch,
     ...(mode !== 'selfhost' && { CF_SERVICE_MODE: mode }),
+    ...(config.proxyAddress && { CF_PROXY_ADDRESS: '1' }),
     ...(config.disconnected && { CF_CONNECT_DISABLED: '1' }),
     ...(config.connectTicket && { CF_CONNECT_TICKET: config.connectTicket }),
     ...(config.providers ? { CF_PROVIDER_SET: config.providers.id } : {}),
@@ -249,6 +253,7 @@ export function prepare(
     port,
     epoch: randomUUID(),
     fastStart: true,
+    proxyAddress: true,
     agentKeyMode,
     disconnected,
     cloud,

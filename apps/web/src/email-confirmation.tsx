@@ -4,7 +4,7 @@ import { Brand, Button, Notice, PageHeader, Panel } from '@crawlfoundry/ui'
 import { api, errorLabel, RequestError } from './api.ts'
 import type { Shell } from './context.ts'
 import type { Feed } from './live.ts'
-import { Appearance } from './login.tsx'
+import { Appearance } from './appearance.tsx'
 import type { Label } from './messages.ts'
 
 // The mailed link opens this page, with or without a session. Opening it changes

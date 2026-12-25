@@ -41,6 +41,10 @@ export async function briefSystem({ app, worker, admin, owner }: System, automat
   await admin.query('UPDATE app.installation SET operator_id=$1', [
     owner.kind === 'session' ? owner.subject : null,
   ])
+  // Outside self-hosting the operator works only with the second step.
+  await admin.query(
+    'UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=(SELECT operator_id FROM app.installation)',
+  )
   const key = randomBytes(32)
   const hub = providerHub(app, key)
   const service = providerSettingsService(app, key, hub, () => Promise.resolve('{}'))

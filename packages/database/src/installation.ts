@@ -19,7 +19,7 @@ export function provision(
   hash: string,
   email: string,
   passwordHash: string,
-  organization: string,
+  organization?: string,
   domain?: string,
 ) {
   return db.entry(async (tx) =>
@@ -28,7 +28,9 @@ export function provision(
       .parse(
         (
           await tx.execute(
-            sql`SELECT app.complete_setup_site(${hash},${email},${passwordHash},${organization},${domain ?? null}) AS ok`,
+            organization
+              ? sql`SELECT app.complete_setup_site(${hash},${email},${passwordHash},${organization},${domain ?? null}) AS ok`
+              : sql`SELECT app.complete_setup_account(${hash},${email},${passwordHash}) AS ok`,
           )
         ).rows[0]?.ok,
       ),

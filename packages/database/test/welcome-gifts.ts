@@ -24,6 +24,8 @@ const outcome = state
 
 // Test-only adapter. No activation through an app setting or runtime API.
 export function welcomeGifts(admin: Client, app: Database) {
+  // The app claims through start_welcome only. The tests need the inner step on its own.
+  let opened: Promise<unknown> | undefined
   return {
     async configure(total: number, daily: number, monthly: number, active: boolean) {
       await admin.query('SELECT billing.configure_welcome($1,$2,$3,$4)', [total, daily, monthly, active])
@@ -57,7 +59,10 @@ export function welcomeGifts(admin: Client, app: Database) {
         costCents,
       ])
     },
-    claim(actor: Principal, team: OrganizationId, challenge: string, confirmed: boolean) {
+    async claim(actor: Principal, team: OrganizationId, challenge: string, confirmed: boolean) {
+      await (opened ??= admin.query(
+        'GRANT EXECUTE ON FUNCTION billing.claim_welcome(uuid,uuid,boolean) TO cf_app',
+      ))
       return app.write(actor, async (tx) => {
         const { rows } = await tx.execute(
           sql`SELECT billing.claim_welcome(${team},${challenge},${confirmed}) AS result`,

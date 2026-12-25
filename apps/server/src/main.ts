@@ -1,5 +1,6 @@
 import { mountedCard } from '@crawlfoundry/core/cloud-metrics'
 import { serve } from '@hono/node-server'
+import { hkdfSync } from 'node:crypto'
 import { once } from 'node:events'
 import { resolve } from 'node:path'
 import { z } from 'zod'
@@ -73,6 +74,10 @@ async function start() {
     ...(process.env.CF_CONNECT_TICKET && { connectLink: { ticket: process.env.CF_CONNECT_TICKET } }),
     connectionKey: rootKey,
     models: { send: providerHttp(undefined, 30_000) },
+    // Without the epoch, so a restore keeps recognizing an address that had its gift.
+    welcomeKey: Buffer.from(hkdfSync('sha256', signing, '', 'crawl-foundry/welcome-address/v1', 32)),
+    // Our own proxy sets the header itself. Behind any other proxy it stays unset.
+    proxyAddress: process.env.CF_PROXY_ADDRESS === '1',
     ...(github && {
       github: { ...github, checks: !!mount, drive: true },
     }),

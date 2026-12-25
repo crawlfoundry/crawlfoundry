@@ -257,6 +257,10 @@ await test('payment sales', async (s) => {
         },
       }
       const { app, worker } = hosted
+      // Only with a second step the operator of a hosted installation gets in.
+      await t.admin.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [
+        x.other.subject,
+      ])
       x.use(app, worker)
       const team = x.foreignOrg
       const number = async (text: string) =>

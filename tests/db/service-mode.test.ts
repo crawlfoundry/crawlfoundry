@@ -131,6 +131,9 @@ await test('cloud rejects direct credentials before body parsing, through the hu
     })
     return { req, response: server.app.request(req) }
   }
+  // The operator of a hosted installation needs the second step before anything opens.
+  assert.equal((await server.app.request(new Request(url, { headers }))).status, 403)
+  await client.query('UPDATE auth."user" SET "twoFactorEnabled"=true WHERE id=$1', [owner.subject])
   const result = await server.app.request(new Request(url, { headers }))
   assert.equal(result.status, 200)
   assert.equal(ProviderSettings.parse(await result.json()).directMarket, false)

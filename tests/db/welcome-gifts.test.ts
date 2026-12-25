@@ -63,7 +63,8 @@ await test('verified email, manual review, attempt limit and permanent person bi
   const permissions = await t.admin
     .query(`SELECT FROM pg_proc p CROSS JOIN (VALUES ('cf_worker'),('cf_app')) roles(name)
     WHERE p.pronamespace='billing'::regnamespace AND p.proname LIKE '%welcome%'
-      AND NOT (roles.name='cf_app' AND p.proname='claim_welcome')
+      AND NOT (roles.name='cf_app' AND p.proname IN ('welcome_offer','start_welcome','welcome_state','operator_welcome','set_welcome','decide_welcome'))
+      AND NOT (roles.name='cf_worker' AND p.proname IN ('sweep_welcome','catch_up_welcome'))
       AND has_function_privilege(roles.name,p.oid,'execute')`)
   assert.equal(permissions.rowCount, 0)
   await assert.rejects(gifts.claim(await actor(t, reader), org, token, true), { code: 'forbidden' })
