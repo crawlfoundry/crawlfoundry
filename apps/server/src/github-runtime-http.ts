@@ -40,6 +40,21 @@ export async function boundedBytes(message: Request | Response, limit: number) {
   return Buffer.concat(chunks)
 }
 
+// The host asks for a sign-in before it shows a page. Vercel sends browsers to
+// its own login or, with a password, answers 401. A refusal like any other for
+// everybody who does not ask for the difference.
+export class SignIn extends Refused {}
+export class Moved extends Fault {}
+export function asksForSignIn(status: number, location: string | null | undefined) {
+  if (status === 401) return true
+  const target = status >= 300 && status < 400 && location ? URL.parse(location) : null
+  return target?.origin === 'https://vercel.com' && target.pathname === '/sso-api'
+}
+function noPage(status: number, location: string | undefined) {
+  if (asksForSignIn(status, location)) return new SignIn(status)
+  return status >= 300 && status < 400 ? new Moved('unavailable') : refusal(status)
+}
+
 export type Exchange = (request: Request, limit: number) => Promise<Response>
 
 // Resolve once per request. Never pass the hostname to another resolver, use a
@@ -113,7 +128,7 @@ export const pinnedHttps: Exchange = async (request, limit) => {
             encoding !== 'identity' ||
             reply.headers.refresh !== undefined
           ) {
-            reject(refusal(status))
+            reject(noPage(status, reply.headers.location))
             reply.destroy()
             return
           }
@@ -147,7 +162,7 @@ export const pinnedHttps: Exchange = async (request, limit) => {
       call.end(body)
     })
   } catch (error) {
-    throw error instanceof Refused ? error : new Fault('unavailable')
+    throw error instanceof Refused || error instanceof Moved ? error : new Fault('unavailable')
   }
 }
 

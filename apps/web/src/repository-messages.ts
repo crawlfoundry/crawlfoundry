@@ -101,8 +101,8 @@ export const repositoryMessages = {
   ],
   ghUnread: ['Die Vorschau lässt sich nicht lesen', 'The preview cannot be read'],
   ghUnreadHint: [
-    'Vielleicht liegt sie hinter einer Anmeldung. Ohne lesbare Vorschau wird nichts zusammengeführt.',
-    'It may be behind a sign-in. Nothing is merged without a readable preview.',
+    'Ist sie bei Vercel geschützt, trage den Schlüssel in den Einstellungen unter GitHub ein. Ohne lesbare Vorschau wird nichts zusammengeführt.',
+    'If Vercel protects it, enter the key in the settings under GitHub. Nothing is merged without a readable preview.',
   ],
   ghUnsure: ['GitHub hat noch nicht bestätigt', 'GitHub has not confirmed yet'],
   ghUnsureHint: [
@@ -366,6 +366,61 @@ export const repositoryMessages = {
   gkSitePull: ['{repo} aus {account}, nur Vorschläge', '{repo} from {account}, suggestions only'],
   gkSiteOff: ['Nur Anleitungen', 'Instructions only'],
 
+  // The key for a protected preview
+  gkGuarded: [
+    'Vorschau ist geschützt, deshalb geht noch nichts live',
+    'The preview is protected, so nothing goes live yet',
+  ],
+  gkKeyBad: [
+    'Vercel lehnt den gespeicherten Schlüssel ab, deshalb geht noch nichts live',
+    'Vercel refuses the saved key, so nothing goes live yet',
+  ],
+  gkKeyOk: ['Schlüssel der Vorschau geprüft: {time}', 'Preview key checked: {time}'],
+  gkKeyWaits: [
+    'Schlüssel gespeichert, wird an der nächsten Vorschau geprüft',
+    'Key saved, will be checked on the next preview',
+  ],
+  gkKeyEnter: ['Schlüssel eintragen', 'Enter key'],
+  gkKeyReplace: ['Schlüssel ersetzen', 'Replace key'],
+  gkKeyRemove: ['Schlüssel entfernen', 'Remove key'],
+  gkProjectChange: ['Projekt ändern', 'Change project'],
+  gkKeyTitle: ['Vorschau von {domain} freischalten', 'Unlock the preview of {domain}'],
+  gkKeyTitleNew: ['Schlüssel für {domain} ersetzen', 'Replace the key for {domain}'],
+  gkKeyWhy: [
+    'Crawl Foundry kann die Vorschau nicht prüfen. Deshalb geht noch nichts live.',
+    'Crawl Foundry cannot check the preview. That is why nothing goes live yet.',
+  ],
+  gkKeyNow: [
+    'Der neue Schlüssel gilt sofort nach dem Speichern.',
+    'The new key applies as soon as you save it.',
+  ],
+  gkKeyLabel: ['Schlüssel von Vercel', 'Key from Vercel'],
+  gkKeyLabelNew: ['Neuer Schlüssel von Vercel', 'New key from Vercel'],
+  gkKeyHidden: [
+    'Nach dem Speichern wird er nie wieder angezeigt, auch dir nicht.',
+    'After saving it is never shown again, not even to you.',
+  ],
+  gkKeySave: ['Speichern', 'Save'],
+  gkKeyChecking: ['Wird geprüft', 'Checking'],
+  gkKeyRefused: [
+    'Vercel hat diesen Schlüssel abgelehnt. Kopiere ihn bitte noch einmal aus dem richtigen Projekt.',
+    'Vercel refused this key. Please copy it again from the right project.',
+  ],
+  gkKeyRemoveTitle: ['Schlüssel für {domain} entfernen?', 'Remove the key for {domain}?'],
+  gkKeyRemoveText: [
+    'Ist die Vorschau weiter geschützt, warten Änderungen an {domain} danach bei GitHub, statt live zu gehen.',
+    'If the preview is still protected, changes to {domain} then wait on GitHub instead of going live.',
+  ],
+  gkKeyRemoveGo: ['Entfernen', 'Remove'],
+  // The way at Vercel. When Vercel moves things around, change only these texts,
+  // the order in vercelSteps and the address in vercelSettings below.
+  gkVercelWay: ['So findest du den Schlüssel bei Vercel', 'How to find the key at Vercel'],
+  gkVercelProject: ['Projekt von {domain} öffnen', 'Open the project of {domain}'],
+  gkVercelSettings: ['Settings', 'Settings'],
+  gkVercelProtection: ['Deployment Protection', 'Deployment Protection'],
+  gkVercelBypass: ['Protection Bypass for Automation', 'Protection Bypass for Automation'],
+  gkVercelOpen: ['Bei Vercel öffnen', 'Open at Vercel'],
+
   // Another account
   gkWho: ['Wer kann das Projekt freigeben?', 'Who can share the project?'],
   gkMe: ['Ich selbst', 'I can'],
@@ -459,3 +514,13 @@ export const repositoryMessages = {
     'Ask the person who sent it to you for a new link.',
   ],
 } as const satisfies Record<string, readonly [string, string]>
+
+export const vercelSteps = [
+  'gkVercelProject',
+  'gkVercelSettings',
+  'gkVercelProtection',
+  'gkVercelBypass',
+] as const satisfies readonly (keyof typeof repositoryMessages)[]
+// Vercel lets the person choose the team and the project and then opens the page.
+export const vercelSettings =
+  'https://vercel.com/d?to=%2F%5Bteam%5D%2F%5Bproject%5D%2Fsettings%2Fdeployment-protection&title=Deployment+Protection'

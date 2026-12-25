@@ -2,9 +2,18 @@ import { randomUUID } from 'node:crypto'
 import type { Instruction } from '@crawlfoundry/contracts/agents'
 import { localLink } from '@crawlfoundry/contracts/fetch'
 import { analyze } from '@crawlfoundry/core/worker'
+import { Refused } from '@crawlfoundry/core/github-forge'
 import type { RepositoryIntegration } from '@crawlfoundry/core/repository'
-import { boundedBytes, HttpsOrigin, type Exchange } from './github-runtime-http.ts'
+import {
+  asksForSignIn,
+  boundedBytes,
+  HttpsOrigin,
+  Moved,
+  SignIn,
+  type Exchange,
+} from './github-runtime-http.ts'
 import { fingerprint } from './github-runtime-site.ts'
+import type { PreviewState } from './github-store.ts'
 
 // Without the separately hosted relay the broker reads the pages itself. That
 // proves what visitors see, not which build served it. The merge therefore also
@@ -44,6 +53,47 @@ function expectations({ pages }: Instruction, hosts: string[]) {
 // transport follows no redirect, and no answer, log or error contains it.
 export type Bypass = { origin: string; secret: string }
 
+const visit = (origin: string, address: string, signal: AbortSignal, bypass?: Bypass) =>
+  new Request(origin + address, {
+    redirect: 'error',
+    signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
+    headers: {
+      accept: 'text/html',
+      'cache-control': 'no-cache',
+      'user-agent': 'Crawl-Foundry',
+      ...(bypass?.origin === origin && { 'x-vercel-protection-bypass': bypass.secret }),
+    },
+  })
+
+// Whether the preview asks for a sign-in, and whether the secret gets past it.
+// The secret is only shown to a host that asked. Null: nobody can tell.
+export async function lookAt(
+  origin: string,
+  send: Exchange,
+  signal: AbortSignal,
+  secret?: string,
+): Promise<PreviewState | null> {
+  if (!HttpsOrigin.safeParse(origin).success) return null
+  const ask = async (bypass?: Bypass) => {
+    try {
+      const reply = await send(visit(origin, '/', signal, bypass), 2_097_152)
+      await reply.body?.cancel()
+      if (asksForSignIn(reply.status, reply.headers.get('location'))) return 'sign-in'
+      return reply.status < 400 ? 'page' : reply.status < 500 ? 'refusal' : null
+    } catch (error) {
+      if (error instanceof SignIn) return 'sign-in'
+      // A website may lead from its start page to a language or another page.
+      return error instanceof Moved ? 'page' : error instanceof Refused ? 'refusal' : null
+    }
+  }
+  const plain = await ask()
+  // A deleted preview answers 404 without asking for anything.
+  if (plain !== 'sign-in') return plain === 'page' ? 'open' : null
+  if (!secret) return 'protected'
+  const known = await ask({ origin, secret })
+  return known && (known === 'sign-in' ? 'refused' : 'accepted')
+}
+
 // Undefined when the host does not serve every page as a plain HTML document.
 async function matches(
   origin: string,
@@ -57,17 +107,7 @@ async function matches(
   for (const { path, old, next, link } of expected) {
     signal.throwIfAborted()
     const limit = Math.min(2_097_152, remaining)
-    const request = new Request(origin + path + query, {
-      redirect: 'error',
-      signal: AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
-      headers: {
-        accept: 'text/html',
-        'cache-control': 'no-cache',
-        'user-agent': 'Crawl-Foundry',
-        ...(bypass?.origin === origin && { 'x-vercel-protection-bypass': bypass.secret }),
-      },
-    })
-    const response = await send(request, limit)
+    const response = await send(visit(origin, path + query, signal, bypass), limit)
     if (response.status !== 200 || !/^text\/html\b/i.test(response.headers.get('content-type') ?? ''))
       return undefined
     const body = await boundedBytes(response, limit)

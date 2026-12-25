@@ -90,7 +90,9 @@ await test('a protected preview opens only at the address Vercel reported', asyn
       ...extra,
     }
     const seen = await perform({ op: 'check', check }, on)
-    return { seen, sent: asked.filter((item) => item.secret).map((item) => item.host) }
+    // The service may look a second time to remember the answer, never at another host.
+    const sent = asked.filter((item) => item.secret).map((item) => item.host)
+    return { seen, sent: [...new Set(sent)] }
   }
 
   assert.deepEqual(await look(), { seen: null, sent: [] })

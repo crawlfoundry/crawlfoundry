@@ -3,7 +3,12 @@ import type { Socket } from 'node:net'
 import { z } from 'zod'
 import { PackageId } from '@crawlfoundry/contracts/access'
 import { Instruction, ProposalId } from '@crawlfoundry/contracts/agents'
-import { GithubAccount, PreviewSecret, RepositoryConnection } from '@crawlfoundry/contracts/repository'
+import {
+  GithubAccount,
+  PreviewSecret,
+  RepositoryConnection,
+  RepositoryPreviews,
+} from '@crawlfoundry/contracts/repository'
 import {
   RepositoryDraft,
   RepositoryFiles,
@@ -100,6 +105,7 @@ const Command = z.discriminatedUnion('op', [
   }),
   z.strictObject({ op: z.literal('unbind'), workspaceId: connection.shape.workspaceId }),
   z.strictObject({ op: z.literal('protect'), connection, secret: PreviewSecret.nullable() }),
+  z.strictObject({ op: z.literal('previews'), organizationId: connection.shape.organizationId }),
   z.strictObject({ op: z.literal('list'), connection }),
   z.strictObject({ op: z.literal('version'), connection }),
   z.strictObject({ op: z.literal('files'), connection, commit: sha, paths: RepositoryPaths }),
@@ -158,6 +164,7 @@ export const results = {
   known: z.array(connection.shape.installationId).max(5000),
   unbind: z.literal(true),
   protect: z.literal(true),
+  previews: RepositoryPreviews,
   list: RepositoryListing,
   version: sha,
   files: RepositoryFiles,

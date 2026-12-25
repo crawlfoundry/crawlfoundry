@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path'
 import { setImmediate } from 'node:timers/promises'
 import { z } from 'zod'
 import { digest, Fault } from '@crawlfoundry/core'
-import type { GithubAccount } from '@crawlfoundry/contracts/repository'
+import type { GithubAccount, RepositoryConnection } from '@crawlfoundry/contracts/repository'
 import {
   createGithubForge,
   createGithubState,
@@ -35,7 +35,7 @@ import {
   type Exchange,
 } from './github-runtime-http.ts'
 import { bindings, Relay, siteCheck } from './github-runtime-site.ts'
-import { directSiteCheck, type Bypass } from './github-site-direct.ts'
+import { directSiteCheck, lookAt, type Bypass } from './github-site-direct.ts'
 import { githubStore, storeDirectory, type GithubApp, type GithubStore } from './github-store.ts'
 
 const Configuration = Profile.extend({
@@ -88,6 +88,7 @@ type Remote = Exclude<
       | 'unbind'
       | 'release'
       | 'protect'
+      | 'previews'
   }
 >
 type Active = {
@@ -197,6 +198,55 @@ async function bypassFor(
   return origin ? { origin, secret } : undefined
 }
 
+// Looks at a preview and keeps what it finds: of one version, or the newest.
+// Never fails and never takes long, because the order it follows is already done.
+async function observe(
+  store: GithubStore,
+  connection: RepositoryConnection,
+  active: Active,
+  send: Exchange,
+  head?: string,
+) {
+  const soon = AbortSignal.timeout(30_000)
+  const brief = abortable(send, soon)
+  const secret = store.bypass(connection)
+  try {
+    const origin = await protectedPreview(options(active, brief), connection, head)
+    const found = origin && (await lookAt(origin, brief, soon, secret))
+    if (found) await store.note(connection, found, secret)
+  } catch {
+    // Nobody can tell. The next preview gives another chance.
+  }
+}
+
+// Another look only when the page answered differently than last time.
+function surprising(store: GithubStore, connection: RepositoryConnection, readable: boolean) {
+  const { state } = store.preview(connection)
+  return state === null || state === 'refused' || readable !== (state !== 'protected')
+}
+
+async function check(
+  store: GithubStore,
+  order: Extract<Command, { op: 'check' }>['check'],
+  active: () => Active,
+  send: Exchange,
+) {
+  const { connection, purpose, deployment } = order
+  const seen = await directSiteCheck(
+    (c) => store.lookup(c),
+    send,
+    await bypassFor(store, order, () => options(active(), send)),
+  )(order)
+  if (
+    purpose === 'preview' &&
+    deployment &&
+    connection.access === 'merge' &&
+    surprising(store, connection, seen !== null)
+  )
+    await observe(store, connection, active(), send, deployment.head)
+  return seen
+}
+
 // The operator registers the app in the browser, people connect their own
 // repositories. Nobody edits a file and no secret leaves this process.
 async function storeBroker(
@@ -269,6 +319,8 @@ async function storeBroker(
           if (c.access === 'read' || !store.shared(c)) throw new Fault('forbidden')
           await createGithubForge(options(active(), send)).readVersion(c)
           await store.bind(c)
+          // The settings can then ask for the secret before the first change waits.
+          if (c.access === 'merge') await observe(store, c, active(), send)
           return true
         }
         case 'bound':
@@ -292,13 +344,12 @@ async function storeBroker(
         case 'protect':
           store.lookup(command.connection)
           await store.protect(command.connection, command.secret)
+          if (command.secret) await observe(store, command.connection, active(), send)
           return true
+        case 'previews':
+          return store.previews(command.organizationId)
         case 'check':
-          return directSiteCheck(
-            (c) => store.lookup(c),
-            send,
-            await bypassFor(store, command.check, () => options(active(), send)),
-          )(command.check)
+          return check(store, command.check, active, send)
         case 'verify':
           throw new Fault('forbidden')
         case 'version':
@@ -375,7 +426,8 @@ export async function githubBroker(
           command.op === 'bound' ||
           command.op === 'known' ||
           command.op === 'unbind' ||
-          command.op === 'protect'
+          command.op === 'protect' ||
+          command.op === 'previews'
         )
           throw new Fault('forbidden')
         lookup(command.connection)

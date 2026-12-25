@@ -28,6 +28,8 @@ export type GithubRuntime = Readonly<{
   reader: Pick<GithubForge, 'readFiles' | 'listFiles'>
 }>
 
+// Answers that grow with the accounts of a person or the websites of an organization.
+const grows = ['choices', 'previews']
 function caller(path: string) {
   let profile: string | null = null
   async function call<T extends RequestCommand>(
@@ -42,8 +44,7 @@ function caller(path: string) {
       // The first question of all carries no profile.
       wire.send({ profile: command.op === 'hello' ? null : profile, command })
       while (true) {
-        // The only answer that grows with the accounts of a person.
-        const reply = Reply.parse(await wire.receive(command.op === 'choices' ? 8_388_608 : undefined))
+        const reply = Reply.parse(await wire.receive(grows.includes(command.op) ? 8_388_608 : undefined))
         if ('error' in reply) throw new Fault(reply.error)
         if ('result' in reply)
           return results[command.op].parse(reply.result) as z.output<(typeof results)[T['op']]>
@@ -225,6 +226,7 @@ export function githubStoreClient(context: Context, path: string): GithubRuntime
       async protect(connection, secret) {
         await ready({ op: 'protect', connection, secret })
       },
+      previews: (organizationId) => ready({ op: 'previews', organizationId }),
       forge: { ...forge(ready), verifyInstallation: proofs.verifyInstallation },
     },
   }

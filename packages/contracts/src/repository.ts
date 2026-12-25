@@ -49,9 +49,23 @@ export const RepositorySettings = z.strictObject({
   connection: RepositoryConnection.nullable(),
 })
 
+// What the last look at a preview found. accepted: protected, and the stored
+// secret opens it. Null until the host has built a preview.
+export const RepositoryPreview = z.strictObject({
+  state: z.enum(['open', 'protected', 'accepted', 'refused']).nullable(),
+  saved: z.boolean(),
+  checkedAt: z.int().positive().nullable(),
+})
+export type RepositoryPreview = z.infer<typeof RepositoryPreview>
+export const RepositoryPreviews = z
+  .array(RepositoryPreview.extend({ workspaceId: WorkspaceId, repositoryId: id }))
+  .max(5000)
+export type RepositoryPreviews = z.infer<typeof RepositoryPreviews>
 // ready: people can connect. setup: the operator registers the app once.
 // off: the GitHub service does not run.
 export const RepositoryView = RepositorySettings.extend({
+  // Only for a connection that goes live, where an unreadable preview stops it.
+  preview: RepositoryPreview.optional(),
   service: z.enum(['ready', 'setup', 'off']),
   canSetUp: z.boolean(),
   // The service does not have this connection, for example after a restore. Kept
@@ -107,6 +121,7 @@ export const GithubAccounts = z.strictObject({
           repositoryId: id,
           repo: z.string(),
           access: binding.shape.access,
+          preview: RepositoryPreview.optional(),
           // Approvals that end when the website loses this project.
           open: z.int().nonnegative(),
         }),

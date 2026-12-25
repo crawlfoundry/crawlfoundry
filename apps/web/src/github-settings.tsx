@@ -3,6 +3,7 @@ import { ActionMenu, Button, EmptyState, GhostList, Icon, Notice, Panel } from '
 import type { Organization } from '@crawlfoundry/contracts/organization'
 import type { GithubAccounts } from '@crawlfoundry/contracts/repository'
 import { AgentProblem } from './agents-dialogs.tsx'
+import { when } from './agents-labels.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { useCommand } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
@@ -15,6 +16,7 @@ import {
   type Account,
   type Place,
 } from './repository-api.ts'
+import { PreviewKey, RemoveKey, type ConnectedSite } from './repository-key.tsx'
 import { Add, Frame, NewLink, RepositoryDialog, SetUp, useOutage } from './repository-dialogs.tsx'
 
 const problems = {
@@ -113,6 +115,99 @@ type Open =
   | { kind: 'remove'; account: Account }
   | { kind: 'site'; place: Place }
   | { kind: 'link'; place: Place }
+  | { kind: 'key' | 'unkey'; place: Place; site: ConnectedSite }
+
+// One website with its project and, once it goes live, the key of its preview.
+function SiteRow({
+  place,
+  row,
+  waiting,
+  ready,
+  open,
+}: {
+  place: Place
+  row: { account: Account; site: ConnectedSite } | undefined
+  waiting: boolean
+  ready: boolean
+  open: (next: Open) => void
+}) {
+  const { t, locale } = useSessionPage()
+  const name = useName()
+  const { domain } = place
+  const site = row?.site
+  const { state, saved = false, checkedAt } = site?.preview ?? {}
+  const shut = state === 'refused' ? 'gkKeyBad' : state === 'protected' ? 'gkGuarded' : null
+  const change = () => open({ kind: 'site', place })
+  const lost = ready && row?.account.state === 'lost'
+  const step = !row ? 'ghCardConnect' : lost ? 'gkReconnect' : ready ? 'ghChange' : 'ghCardView'
+  return (
+    <li>
+      <span className="cell-label">
+        <strong>{domain}</strong>
+        <span className="sub">
+          {lost
+            ? t('ghLost')
+            : row
+              ? t(row.site.access === 'merge' ? 'gkSiteMerge' : 'gkSitePull', {
+                  repo: row.site.repo,
+                  account: name(row.account),
+                })
+              : t(waiting ? 'gkWaiting' : 'gkSiteOff')}
+        </span>
+        {shut && (
+          <span className="gh-info" data-tone="warn">
+            {t(shut)}
+          </span>
+        )}
+        {saved && !shut && (
+          <span className="sub">
+            {state === 'accepted' && checkedAt
+              ? t('gkKeyOk', { time: when(t, locale, checkedAt) })
+              : t('gkKeyWaits')}
+          </span>
+        )}
+      </span>
+      {shut && site && (
+        <span className="gk-fix">
+          <Button icon="shield" disabled={!ready} onClick={() => open({ kind: 'key', place, site })}>
+            {t(saved ? 'gkKeyReplace' : 'gkKeyEnter')}
+          </Button>
+        </span>
+      )}
+      {site && (saved || shut) ? (
+        <ActionMenu
+          label={t('gkActions', { name: domain })}
+          items={[
+            { id: 'project', label: t('gkProjectChange'), icon: 'edit', act: change },
+            ...(saved && ready
+              ? [
+                  {
+                    id: 'replace',
+                    label: t('gkKeyReplace'),
+                    icon: 'shield' as const,
+                    act: () => open({ kind: 'key', place, site }),
+                  },
+                  {
+                    id: 'remove',
+                    label: t('gkKeyRemove'),
+                    icon: 'trash' as const,
+                    danger: true,
+                    act: () => open({ kind: 'unkey', place, site }),
+                  },
+                ]
+              : []),
+          ]}
+        />
+      ) : (
+        (ready || row) && (
+          <Button variant="link" aria-label={t(step) + ' · ' + domain} onClick={change}>
+            {t(step)}
+          </Button>
+        )
+      )}
+    </li>
+  )
+}
 
 function Accounts({
   team,
@@ -153,6 +248,10 @@ function Accounts({
       <Remove team={team} account={open.account} close={close} />
     ) : open?.kind === 'site' ? (
       <SiteProject place={open.place} team={team} close={close} />
+    ) : open?.kind === 'key' ? (
+      <PreviewKey place={open.place} site={open.site} close={close} />
+    ) : open?.kind === 'unkey' ? (
+      <RemoveKey place={open.place} site={open.site} close={close} />
     ) : open ? (
       <NewLink place={open.place} close={close} />
     ) : null
@@ -331,44 +430,16 @@ function Accounts({
       </Panel>
       <Panel title={t('gkSites')}>
         <ul className="gk-rows">
-          {places.map((place) => {
-            const row = connected.get(place.workspaceId)
-            const lost = ready && row?.account.state === 'lost'
-            const step = !row
-              ? 'ghCardConnect'
-              : lost
-                ? 'gkReconnect'
-                : ready
-                  ? 'ghChange'
-                  : 'ghCardView'
-            const waiting = view.links.some((link) => link.workspaceId === place.workspaceId)
-            return (
-              <li key={place.workspaceId}>
-                <span className="cell-label">
-                  <strong>{place.domain}</strong>
-                  <span className="sub">
-                    {lost
-                      ? t('ghLost')
-                      : row
-                        ? t(row.site.access === 'merge' ? 'gkSiteMerge' : 'gkSitePull', {
-                            repo: row.site.repo,
-                            account: name(row.account),
-                          })
-                        : t(waiting ? 'gkWaiting' : 'gkSiteOff')}
-                  </span>
-                </span>
-                {(ready || row) && (
-                  <Button
-                    variant="link"
-                    aria-label={t(step) + ' · ' + place.domain}
-                    onClick={() => show({ kind: 'site', place })}
-                  >
-                    {t(step)}
-                  </Button>
-                )}
-              </li>
-            )
-          })}
+          {places.map((place) => (
+            <SiteRow
+              key={place.workspaceId}
+              place={place}
+              row={connected.get(place.workspaceId)}
+              waiting={view.links.some((link) => link.workspaceId === place.workspaceId)}
+              ready={ready}
+              open={show}
+            />
+          ))}
         </ul>
       </Panel>
       {dialog}

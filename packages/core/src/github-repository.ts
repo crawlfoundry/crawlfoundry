@@ -211,28 +211,43 @@ export async function vercelPreview(api: Api, head: string) {
   return found?.vercel ? new URL(found.url).origin : null
 }
 
+// The newest preview of any version, to try a secret before there is a change.
+export async function latestVercelPreview(api: Api) {
+  const list = await deployments(api, '?per_page=100')
+  const previews = list.filter((item) => !live(item) && item.creator?.id === vercel)
+  for (const item of previews.slice(0, 3)) {
+    const found = await served(api, item)
+    if (found?.vercel) return new URL(found.url).origin
+  }
+  return null
+}
+
+const Deployment = z.object({
+  id,
+  sha,
+  environment: z.string(),
+  production_environment: z.boolean(),
+  creator: Author,
+})
+type Deployment = z.output<typeof Deployment>
+
+async function deployments(api: Api, query: string) {
+  return checked(z.array(Deployment).max(100), await api('/deployments' + query))
+}
+
+// Hosts name their environments differently ("Preview – shop"). GitHub's own
+// flag decides which one serves the public website. Vercel reports its
+// production without the flag and names it "Production".
+const live = (item: Deployment) =>
+  item.production_environment || /^production(?: |$)/i.test(item.environment)
+
 async function reported(api: Api, head: string, production: boolean) {
-  // Hosts name their environments differently ("Preview – shop"). GitHub's own
-  // flag decides which one serves the public website.
-  const list = checked(
-    z
-      .array(
-        z.object({
-          id,
-          sha,
-          environment: z.string(),
-          production_environment: z.boolean(),
-          creator: Author,
-        }),
-      )
-      .max(20),
-    await api('/deployments?sha=' + head + '&per_page=20'),
-  )
-  // Vercel reports its production without the flag and names it "Production".
-  const live = (item: (typeof list)[number]) =>
-    item.production_environment || /^production(?: |$)/i.test(item.environment)
+  const list = await deployments(api, '?sha=' + head + '&per_page=20')
   const latest = list.find((item) => live(item) === production)
-  if (!latest || latest.sha !== head) return null
+  return latest?.sha === head ? served(api, latest) : null
+}
+
+async function served(api: Api, latest: Deployment) {
   const [status] = checked(
     z
       .array(

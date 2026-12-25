@@ -1,5 +1,5 @@
 import { createHmac, randomUUID, timingSafeEqual, type KeyObject } from 'node:crypto'
-import { PackageId, type WorkspaceId } from '@crawlfoundry/contracts/access'
+import { PackageId, type OrganizationId, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   RepositoryAction,
   RepositoryChange,
@@ -7,6 +7,7 @@ import {
   RepositoryResult,
   RepositoryPublications,
   type PublicationReason,
+  type RepositoryPreviews,
 } from '@crawlfoundry/contracts/repository'
 import type { RepositoryDraft } from '@crawlfoundry/contracts/repository-source'
 import type { Database, Principal } from '@crawlfoundry/database'
@@ -65,6 +66,8 @@ export type RepositoryIntegration = Readonly<{
   release?(workspaceId: WorkspaceId): Promise<void>
   // Keeps or removes the secret for protected previews, outside the database.
   protect?(connection: RepositoryConnection, secret: string | null): Promise<void>
+  // What the service last saw of the previews. Contacts nobody.
+  previews?(organizationId: OrganizationId): Promise<RepositoryPreviews>
 }>
 
 type Session = {

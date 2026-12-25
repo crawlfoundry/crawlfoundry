@@ -19,6 +19,7 @@ import {
   checks,
   deployment,
   gitCommit,
+  latestVercelPreview,
   listFiles,
   patchDigest,
   readFiles,
@@ -398,13 +399,14 @@ async function apply(
 }
 
 // Only for the broker, before it shows a bypass secret to a protected preview.
+// Without a commit the newest preview.
 export async function protectedPreview(
   options: GithubOptions,
   connection: GithubConnection,
-  commit: string,
+  commit?: string,
 ) {
-  const c = checked(Connection, connection)
-  return vercelPreview(await session(options, c, 'deployment'), checked(sha, commit))
+  const api = await session(options, checked(Connection, connection), 'deployment')
+  return commit === undefined ? latestVercelPreview(api) : vercelPreview(api, checked(sha, commit))
 }
 
 export function createGithubForge(options: GithubOptions): GithubForge {

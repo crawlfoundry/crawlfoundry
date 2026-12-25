@@ -48,7 +48,7 @@ A task with a finished change shows every affected page before and after and lis
 | State                     | Meaning                                                                                                   |
 | ------------------------- | --------------------------------------------------------------------------------------------------------- |
 | Checks or preview running | The approval stays valid. Crawl Foundry checks again every 30 seconds to ten minutes.                     |
-| Preview not readable      | A preview behind a login counts as unreadable and is never merged.                                        |
+| Preview not readable      | A preview behind a login without a working key counts as unreadable and is never merged.                  |
 | Merged                    | The change is in the project. Crawl Foundry looks for it on the live website.                             |
 | Live                      | The change was found on the live website.                                                                 |
 | Merged, not live          | Nothing was found after 15 minutes. The task names the known cause, such as a cache or a missing release. |
@@ -60,7 +60,7 @@ Merging or closing the pull request on GitHub is followed too. If a connection b
 
 All calls belong to a signed-in session with the headers `X-Crawl-Session` and `X-Crawl-Access` and start with `/api/v1/workspaces/{workspace}`. `GET /repository` shows the connection and its revision. `service` is `ready`, `setup` or `off`, and `lost` marks a connection whose keys are missing. `GET /api/v1/organizations/{organization}/github` lists the accounts and the shared projects. `POST /repository` with `action` `choose`, `installationId`, `repositoryId`, `access` and `revision` connects one of them. `POST /repository` with `action` `disconnect` and `revision` ends it. `POST /tasks/{task}/repository` accepts these actions.
 
-If previews on Vercel are protected, keep the protection. Create a secret in the project under **Protection Bypass for Automation** and send it with `POST /repository`, `action` `protect`, `revision` and `secret`. `secret: null` removes it. Only the GitHub service stores it, no answer returns it, and it is sent only to the preview address that Vercel itself reported to GitHub. The level `pull_request` does not need it.
+If previews on Vercel are protected, keep the protection. Create a secret in the project under **Protection Bypass for Automation**. In the settings of the organization, **GitHub** asks for it next to the website as soon as a preview is protected, and offers to replace or remove it later. Through the API, send it with `POST /repository`, `action` `protect`, `revision` and `secret`. `secret: null` removes it. Only the GitHub service stores it, no answer returns it, and it is sent only to the preview address that Vercel itself reported to GitHub. The level `pull_request` does not need it. Both `GET` calls above show in `preview` what the service last saw: `state` is `open`, `protected`, `accepted` or `refused`, or `null` without a readable preview, and `saved` says whether a secret is stored.
 
 | `action`    | Effect                                                                                                                                                    |
 | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |

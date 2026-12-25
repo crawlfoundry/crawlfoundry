@@ -7,7 +7,9 @@ import { z } from 'zod'
 import {
   GithubProject,
   RepositoryConnection,
+  RepositoryPreview,
   type GithubAccount,
+  type RepositoryPreviews,
 } from '@crawlfoundry/contracts/repository'
 import { Fault } from '@crawlfoundry/core'
 
@@ -47,10 +49,19 @@ const State = z.strictObject({
     .optional(),
 })
 type State = z.output<typeof State>
-const name = 'github.json'
+// What the last look at each preview found, for the settings page. Kept apart:
+// it holds no secret, and losing it only means looking again.
+const Seen = Bound.pick({ workspaceId: true, repositoryId: true }).extend({
+  state: RepositoryPreview.shape.state.unwrap(),
+  checkedAt: z.int().positive(),
+})
+const Previews = z.strictObject({ epoch: z.uuid(), rows: z.array(Seen).max(5000) })
+type Site = Pick<Bound, 'workspaceId' | 'repositoryId'>
+export type PreviewState = z.output<typeof Seen>['state']
+const files = { state: 'github.json', previews: 'previews.json' }
 const maxBytes = 33_554_432
 
-async function load(directory: string): Promise<State | null> {
+async function load<T>(directory: string, name: string, schema: z.ZodType<T>): Promise<T | null> {
   const file = await open(
     join(directory, name),
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -68,16 +79,36 @@ async function load(directory: string): Promise<State | null> {
       (process.platform !== 'win32' && (stat.mode & 0o077) !== 0)
     )
       throw new Fault('unavailable')
-    return State.parse(JSON.parse(await file.readFile('utf8')))
+    return schema.parse(JSON.parse(await file.readFile('utf8')))
   } finally {
     await file.close()
+  }
+}
+
+async function save(directory: string, name: string, value: unknown) {
+  const text = JSON.stringify(value)
+  // Larger than the next start could read.
+  if (Buffer.byteLength(text) > maxBytes) throw new Fault('unavailable')
+  const temporary = join(directory, name + '.' + randomUUID())
+  try {
+    const file = await open(temporary, 'wx', 0o600)
+    try {
+      await file.writeFile(text)
+      await file.sync()
+    } finally {
+      await file.close()
+    }
+    await rename(temporary, join(directory, name))
+  } finally {
+    await rm(temporary, { force: true })
   }
 }
 
 export async function githubStore(directory: string, context: { origin: string; epoch: string }) {
   const { origin, epoch } = context
   if (!(await lstat(directory)).isDirectory()) throw new Fault('unavailable')
-  const stored = await load(directory)
+  const stored = await load(directory, files.state, State)
+  const noted = await load(directory, files.previews, Previews).catch(() => null)
   // The app belongs to one address. A restored installation keeps it, but every
   // website has to be connected again.
   let state: State = {
@@ -92,30 +123,51 @@ export async function githubStore(directory: string, context: { origin: string; 
       stored.epoch === epoch &&
       stored.shares && { shares: stored.shares }),
   }
+  let seen = noted?.epoch === epoch ? noted.rows : []
   let queue: Promise<unknown> = Promise.resolve()
-  function update(change: (current: State) => State) {
-    const next = queue.then(async () => {
-      const value = State.parse(change(state))
-      const text = JSON.stringify(value)
-      // Larger than the next start could read.
-      if (Buffer.byteLength(text) > maxBytes) throw new Fault('unavailable')
-      const temporary = join(directory, name + '.' + randomUUID())
-      try {
-        const file = await open(temporary, 'wx', 0o600)
-        try {
-          await file.writeFile(text)
-          await file.sync()
-        } finally {
-          await file.close()
-        }
-        await rename(temporary, join(directory, name))
-      } finally {
-        await rm(temporary, { force: true })
-      }
-      state = value
-    })
+  function enqueue(write: () => Promise<void>) {
+    const next = queue.then(write)
     queue = next.catch(() => undefined)
     return next
+  }
+  const secretOf = ({ workspaceId, repositoryId }: Site) =>
+    state.bypasses?.find((row) => row.workspaceId === workspaceId && row.repositoryId === repositoryId)
+      ?.secret
+  const of =
+    ({ workspaceId }: Pick<RepositoryConnection, 'workspaceId'>) =>
+    (row: { workspaceId: string }) =>
+      row.workspaceId === workspaceId
+  const remember = (change: (rows: typeof seen) => typeof seen) =>
+    enqueue(async () => {
+      const rows = change(seen)
+      if (rows === seen) return
+      seen = rows
+      // Only a note. Failing to keep it must not undo what a person just saved.
+      await save(directory, files.previews, Previews.parse({ epoch, rows })).catch(() => undefined)
+    })
+  // Forgets what was seen of websites without a project.
+  const prune = () =>
+    remember((rows) => {
+      const bound = rows.filter((row) =>
+        state.bindings.some(
+          (item) => item.workspaceId === row.workspaceId && item.repositoryId === row.repositoryId,
+        ),
+      )
+      return bound.length === rows.length ? rows : bound
+    })
+  function preview(site: Site): RepositoryPreview {
+    const row = seen.find(
+      (item) => item.workspaceId === site.workspaceId && item.repositoryId === site.repositoryId,
+    )
+    const saved = secretOf(site) !== undefined
+    return { state: row?.state ?? null, saved, checkedAt: row?.checkedAt ?? null }
+  }
+  function update(change: (current: State) => State) {
+    return enqueue(async () => {
+      const value = State.parse(change(state))
+      await save(directory, files.state, value)
+      state = value
+    })
   }
   // One account serves one organization.
   function foreign(current: State, organizationId: string, installationId: number) {
@@ -167,17 +219,45 @@ export async function githubStore(directory: string, context: { origin: string; 
       const newest = state.bindings.filter((row) => row.workspaceId === asked.workspaceId).at(-1)
       return asked.access === 'merge' && isDeepStrictEqual(newest, asked)
     },
-    bypass: ({ workspaceId, repositoryId }: RepositoryConnection) =>
-      state.bypasses?.find((row) => row.workspaceId === workspaceId && row.repositoryId === repositoryId)
-        ?.secret,
-    protect: ({ workspaceId, repositoryId }: RepositoryConnection, secret: string | null) =>
-      update((current) => ({
+    bypass: secretOf,
+    preview,
+    // Of every website of an organization that goes live after an approval.
+    previews(organizationId: string): RepositoryPreviews {
+      const newest = new Map(state.bindings.map((row) => [row.workspaceId, row]))
+      return [...newest.values()]
+        .filter((row) => row.organizationId === organizationId && row.access === 'merge')
+        .map((row) => {
+          const { workspaceId, repositoryId } = row
+          return { workspaceId, repositoryId, ...preview(row) }
+        })
+    },
+    // The secret of that look. Somebody may have saved another one meanwhile.
+    note: (connection: RepositoryConnection, found: PreviewState, secret: string | undefined) =>
+      remember((rows) => {
+        if (secretOf(connection) !== secret) return rows
+        const { workspaceId, repositoryId } = connection
+        const row = { workspaceId, repositoryId, state: found, checkedAt: Date.now() }
+        return [...rows.filter((item) => !of(connection)(item)), row]
+      }),
+    async protect(connection: RepositoryConnection, secret: string | null) {
+      const { workspaceId, repositoryId } = connection
+      await update((current) => ({
         ...current,
         bypasses: [
           ...(current.bypasses ?? []).filter((row) => row.workspaceId !== workspaceId),
           ...(secret ? [{ workspaceId, repositoryId, secret }] : []),
         ],
-      })),
+      }))
+      // What was found with the previous secret says nothing about the new one.
+      // Without any, the host still asks.
+      await remember((rows) =>
+        rows.flatMap((row) => {
+          if (!of(connection)(row)) return [row]
+          if (secret) return []
+          return [{ ...row, state: row.state === 'open' ? row.state : ('protected' as const) }]
+        }),
+      )
+    },
     // Replaces what this person confirmed in these accounts. The rest stays.
     share: (organizationId: string, person: string, accounts: GithubAccount[]) =>
       update((current) => {
@@ -204,8 +284,8 @@ export async function githubStore(directory: string, context: { origin: string; 
       ),
     belongs: (organizationId: string, installationId: number) =>
       !foreign(state, organizationId, installationId),
-    forget: (installationId: number) =>
-      update((current) => {
+    async forget(installationId: number) {
+      await update((current) => {
         const gone = current.bindings.filter((row) => row.installationId === installationId)
         const bindings = current.bindings.filter((row) => row.installationId !== installationId)
         const ended = (row: { workspaceId: string; repositoryId: number }) =>
@@ -216,7 +296,9 @@ export async function githubStore(directory: string, context: { origin: string; 
           shares: (current.shares ?? []).filter((row) => row.installationId !== installationId),
           ...(current.bypasses && { bypasses: current.bypasses.filter((row) => !ended(row)) }),
         }
-      }),
+      })
+      await prune()
+    },
     // The database decides which connection counts. The previous one stays valid
     // here, so a failed save cannot cut off a working website.
     bind: (connection: RepositoryConnection) =>
@@ -227,19 +309,32 @@ export async function githubStore(directory: string, context: { origin: string; 
         if (foreign(current, bound.organizationId, bound.installationId) || !known(current, connection))
           throw new Fault('forbidden')
         const others = current.bindings.filter((row) => row.workspaceId !== bound.workspaceId)
-        const previous = current.bindings
-          .filter((row) => row.workspaceId === bound.workspaceId && !isDeepStrictEqual(row, bound))
-          .slice(-1)
-        return { ...current, bindings: [...others, ...previous, bound] }
+        const mine = current.bindings.filter((row) => row.workspaceId === bound.workspaceId)
+        const previous = mine.filter((row) => !isDeepStrictEqual(row, bound)).slice(-1)
+        const usable = [...previous, bound].map((row) => row.repositoryId)
+        const moved = mine.some((row) => row.organizationId !== bound.organizationId)
+        // A secret ends with the last connection to its project and never follows
+        // a website into another organization.
+        const bypasses = current.bypasses?.filter(
+          (row) =>
+            row.workspaceId !== bound.workspaceId || (!moved && usable.includes(row.repositoryId)),
+        )
+        return {
+          ...current,
+          bindings: [...others, ...previous, bound],
+          ...(bypasses && { bypasses }),
+        }
       }),
-    unbind: (workspaceId: string) =>
-      update((current) => ({
+    async unbind(workspaceId: string) {
+      await update((current) => ({
         ...current,
         bindings: current.bindings.filter((row) => row.workspaceId !== workspaceId),
         ...(current.bypasses && {
           bypasses: current.bypasses.filter((row) => row.workspaceId !== workspaceId),
         }),
-      })),
+      }))
+      await prune()
+    },
   }
 }
 export type GithubStore = Awaited<ReturnType<typeof githubStore>>

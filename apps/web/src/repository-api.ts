@@ -160,7 +160,7 @@ export type LiveAccess = Exclude<RepositoryConnection['access'], 'read'>
 
 export function useRepositoryCommands(place?: Place, from?: 'settings') {
   const cache = useQueryClient()
-  const { send, own, post, site } = useRepositoryRoute(place)
+  const { send, base, own, post, site } = useRepositoryRoute(place)
   const refresh = () => cache.invalidateQueries({ queryKey: ['feature'] })
   // Never waits for the refresh: it changes the open dialog, which first has to close.
   const change = async (body: unknown) => {
@@ -179,6 +179,17 @@ export function useRepositoryCommands(place?: Place, from?: 'settings') {
         },
       ),
     disconnect: (revision: number) => change({ action: 'disconnect', revision }),
+    // Opens the protected preview of exactly the project on the screen. Null removes
+    // the key. The answer says what the service saw with it.
+    protect: async (repositoryId: number, secret: string | null) => {
+      const look = async () => own(await read(send(base + '/repository'), RepositoryView))
+      const { revision, connection } = await look()
+      if (connection?.repositoryId !== repositoryId) throw new RequestError('conflict')
+      own(await read(post('/repository', { action: 'protect', revision, secret }), RepositorySettings))
+      const { preview } = await look().catch(() => ({ preview: undefined }))
+      refresh().catch(() => undefined)
+      return preview?.state ?? null
+    },
     check: () => read(post('/repository/check', {}), RepositoryProbe),
     // `add`: choose more projects at GitHub first.
     authorize: async (add = false) => {

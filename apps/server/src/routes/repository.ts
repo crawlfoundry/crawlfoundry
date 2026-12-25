@@ -59,6 +59,14 @@ export function repositoryRoutes(
     const service = connect ? await connect.service() : integration ? 'ready' : 'off'
     return { service, canSetUp: service !== 'ready' && (await isOperator(db, principal)) } as const
   }
+  // What the service last saw, by website and project. Without it the page only
+  // says nothing about previews.
+  async function previews(organizationId: OrganizationId) {
+    const rows = await integration?.previews?.(organizationId).catch(() => [])
+    return new Map(
+      rows?.map(({ workspaceId, repositoryId, ...row }) => [workspaceId + ' ' + repositoryId, row]),
+    )
+  }
   const organization = new Hono().get('/api/v1/organizations/:organizationId/github', async (c) => {
     const principal = await session(c.req.raw)
     const id = input(OrganizationId, c.req.param('organizationId'))
@@ -67,11 +75,15 @@ export function repositoryRoutes(
     const ready = view.accounts.filter((row) => row.state === 'ready')
     const ids = ready.map((row) => row.installationId)
     const lost = (await connect?.missing(id, ids)) ?? []
-    const accounts = view.accounts.map((row) =>
-      row.state === 'ready' && lost.includes(row.installationId)
-        ? { ...row, state: 'lost' as const }
-        : row,
-    )
+    const seen = await previews(id)
+    const accounts = view.accounts.map((row) => ({
+      ...row,
+      ...(row.state === 'ready' && lost.includes(row.installationId) && { state: 'lost' as const }),
+      sites: row.sites.map((site) => {
+        const preview = site.access === 'merge' && seen.get(site.workspaceId + ' ' + site.repositoryId)
+        return preview ? { ...site, preview } : site
+      }),
+    }))
     return respond(c, GithubAccounts, { ...view, accounts, ...service }, 200)
   })
   return (
@@ -86,7 +98,16 @@ export function repositoryRoutes(
         const { connection } = settings
         // The database outlives the keys of the GitHub service, for example in a restore.
         const lost = connection && (await connect?.lost(connection))
-        return respond(c, RepositoryView, { ...settings, ...service, ...(lost && { lost: true }) }, 200)
+        const seen =
+          connection?.access === 'merge' ? await previews(connection.organizationId) : undefined
+        const preview = seen?.get(connection?.workspaceId + ' ' + connection?.repositoryId)
+        const view = {
+          ...settings,
+          ...service,
+          ...(lost && { lost: true as const }),
+          ...(preview && { preview }),
+        }
+        return respond(c, RepositoryView, view, 200)
       })
       .post(
         '/repository',
