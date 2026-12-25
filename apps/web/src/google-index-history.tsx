@@ -62,13 +62,16 @@ export function inspectionSource(state: SourceState | undefined) {
 }
 export function useHistory(source: Connection | undefined) {
   const { client } = usePage()
+  // After a change the previous connection stands in until the current one is read. The server
+  // refuses an ID that was replaced or removed, and a refusal clears the whole page.
+  const outdated = useSource('googleSearch').isPlaceholderData
   return useSiteQuery(
     ['google-inspections', source?.id],
     (signal) => {
       if (!source) throw new RequestError('forbidden')
       return client.inspectionHistory({ source: source.id }, signal)
     },
-    !!source,
+    !!source && !outdated,
   )
 }
 function Facts({ row }: { row: SavedInspection }) {

@@ -255,8 +255,9 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
   const canRun = runsTool(tool, site.canStart, manages)
   const first = schedules[0]
   // Reports are scheduled from the report itself, which names the report.
-  // A website has one backlink check. A second one would buy the same list.
-  const canCreate = canEdit && tool !== 'reports' && !(tool === 'links' && items.length > 0)
+  // A website has one backlink check and one index watch. A second one would only repeat it.
+  const canCreate =
+    canEdit && tool !== 'reports' && !((tool === 'links' || tool === 'index') && items.length > 0)
 
   async function runOnRow(id: string, fn: () => Promise<string | null>, done?: string) {
     setRowNote(null)

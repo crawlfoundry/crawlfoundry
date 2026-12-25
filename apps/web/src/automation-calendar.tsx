@@ -28,7 +28,7 @@ import {
   toolLabel,
   toolTone,
 } from './automation-helpers.tsx'
-import { toolRoute } from './automation-job-backref.tsx'
+import { toolRoute, toolView } from './automation-job-backref.tsx'
 import { AutomationModal } from './automation-modal.tsx'
 import { displayDate, usePage } from './context.ts'
 import type { Locale, Translate } from './messages.ts'
@@ -329,7 +329,7 @@ export function AutomationPlannedView({
   function openTool(row: UnifiedScheduleRow) {
     const target = data.sites.find((s) => s.workspaceId === row.workspaceId)
     if (target) {
-      openSite(target, toolRoute(row.toolKind), { ansicht: 'automation' })
+      openSite(target, toolRoute(row.toolKind), toolView(row.toolKind))
     }
   }
 

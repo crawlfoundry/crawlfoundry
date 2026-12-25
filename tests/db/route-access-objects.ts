@@ -10,6 +10,7 @@ import { agentModels, agents } from '@crawlfoundry/database'
 import * as repository from '@crawlfoundry/database/repository'
 import { samples } from '@crawlfoundry/worker/sample'
 import { agent, day, fixed, site, task } from './action-agent-fixture.ts'
+import { watchPages } from './index-fixture.ts'
 import { googleFixture } from '../analytics-fixture.ts'
 import type { Session } from './route-access-fixture.ts'
 import type { TestSystem } from '../setup.ts'
@@ -518,6 +519,10 @@ export async function routeObjects(
       searchSourceId,
       googleId,
     ])
+    const watch = await watchPages(t, a, searchSourceId, ['/'])
+    const indexPage = await row<{ id: string }>('SELECT id FROM data.index_page WHERE monitor=$1', [
+      watch,
+    ])
     const readerKey = await post('site/settings/readers', {
       requestId: randomUUID(),
       client: 'reader',
@@ -892,6 +897,7 @@ export async function routeObjects(
       sourceId: text(source.id),
       sourceKey: await binding(text(source.id)),
       searchSourceId,
+      indexPageId: Number(indexPage.id),
       userId: people.reader.subject,
       userRevision: Number(
         (

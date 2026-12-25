@@ -98,7 +98,7 @@ export async function estimateScopeCost(
   getMarket?: MarketLookup,
   getVisibility?: VisibilityLookup,
 ): Promise<EstimateOutcome> {
-  if (toolKind === 'audit' || toolKind === 'reports') {
+  if (toolKind === 'audit' || toolKind === 'reports' || toolKind === 'index') {
     return {
       estimatedRunCents: 0,
       itemCount: 0,
@@ -163,7 +163,7 @@ export async function estimateScopeCost(
   }
 
   const nominal: Record<
-    Exclude<AutomationToolKind, 'audit' | 'tracking' | 'reports' | 'links' | 'visibility'>,
+    Exclude<AutomationToolKind, 'audit' | 'tracking' | 'reports' | 'links' | 'visibility' | 'index'>,
     number
   > = {
     competitors: 250,
@@ -356,7 +356,7 @@ function claimSummary(claim: automation.ClaimResult) {
     claim.decision === 'admit_report'
   return {
     runId: claim.runId,
-    status: started ? 'started' : claim.decision,
+    status: started ? 'started' : claim.decision === 'admit_index' ? 'completed' : claim.decision,
     ...(claim.decision === 'admit_audit' || claim.decision === 'admit_site_crawl'
       ? { operationId: claim.operationId }
       : {}),
@@ -384,6 +384,7 @@ const reasonTexts: Record<string, string> = {
   no_answers:
     'Kein Anbieter hat eine Antwort geliefert. Berechnet wurde nichts, was nicht geliefert wurde.',
   removed: 'Der Lauf wurde entfernt.',
+  index_off: 'Der Google-Index dieser Website wird nicht überwacht.',
   run_cap_exceeded:
     'Der erwartete Preis liegt über dem Höchstbetrag je Lauf. Passe den Zeitplan an, dann läuft er weiter.',
   month_cap_exceeded: 'Der Höchstbetrag für diesen Monat reicht für keinen vollständigen Lauf mehr.',
@@ -730,6 +731,9 @@ async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
         `Automatisierter Lauf beendet (${facts.costCents ?? 0} Cent).` +
           (facts.toolKind === 'links' && facts.summary?.complete !== true
             ? ' Die Liste der verweisenden Domains ist nur ein Auszug. Verluste lassen sich damit nicht sicher erkennen.'
+            : '') +
+          (facts.toolKind === 'index' && !facts.index
+            ? ' Seit dem letzten Lauf wurde keine Seite geprüft.'
             : ''),
         facts.summary,
       )

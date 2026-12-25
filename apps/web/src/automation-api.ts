@@ -81,10 +81,11 @@ export function managesSite(
 }
 // Edit may plan what costs nothing. The server checks the same in jobs.guard_automation_schedule.
 export const plansTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
-  tool === 'audit' || tool === 'reports' ? canStart : manages
-// "Run now" buys data or sends a report to its recipients. Only an audit is free of both.
+  tool === 'audit' || tool === 'reports' || tool === 'index' ? canStart : manages
+// "Run now" buys data or sends a report to its recipients. Only an audit and
+// the index watch are free of both.
 export const runsTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
-  tool === 'audit' ? canStart : manages
+  tool === 'audit' || tool === 'index' ? canStart : manages
 // Edit may stop a paid schedule, but not change, start or delete it. AI visibility stays with manage.
 export const pausesTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
   tool === 'visibility' ? manages : canStart

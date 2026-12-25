@@ -54,7 +54,7 @@ await test('pages may be compressed, use another charset, XHTML or no declared t
   )
 })
 
-await test('sitemaps are read as gzip, reduced to their loc entries and marked when cut', async () => {
+await test('sitemaps are read as gzip, reduced to their loc entries with dates and marked when cut', async () => {
   assert.equal(sitemapBytes, 52_428_800)
   const xml =
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' +
@@ -67,7 +67,7 @@ await test('sitemaps are read as gzip, reduced to their loc entries and marked w
     read.body,
     '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9"><url><loc>' +
       origin +
-      '/a</loc></url></urlset>',
+      '/a</loc><lastmod>2026-01-01</lastmod></url></urlset>',
   )
   const many =
     '<urlset>' +

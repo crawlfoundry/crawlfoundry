@@ -72,6 +72,7 @@ function defaultScope(toolKind: AutomationToolKind, domain?: string): ScheduleSc
   }
   // Its own dialog opens on the page for AI answers and chooses the providers there.
   if (toolKind === 'visibility') return { kind: 'visibility', prompts: 'tracked', providers: [] }
+  if (toolKind === 'index') return { kind: 'index' }
   return { kind: toolKind, ...(domain ? { domain } : {}) }
 }
 
@@ -89,8 +90,8 @@ function timeOptions(current: string): string[] {
 }
 
 function defaultNotifications(existing: Props['existing'], tool: AutomationToolKind) {
-  // A backlink check exists to report losses, not to tell that it ran.
-  const isLinks = tool === 'links'
+  // These checks exist to report losses, not to tell that they ran.
+  const reportsLosses = tool === 'links' || tool === 'index'
   const initRule = (ev: NotificationEvent, fallbackOn: boolean) => {
     const r = existing?.rules.find((x) => x.event === ev)
     return r ? r.enabled : fallbackOn
@@ -99,12 +100,12 @@ function defaultNotifications(existing: Props['existing'], tool: AutomationToolK
   const enabled = existing?.rules.find((x) => x.enabled)
   const channels = enabled?.channels ?? ['in_app']
   return {
-    evFinished: initRule('finished', !isLinks),
+    evFinished: initRule('finished', !reportsLosses),
     evFailed: initRule('failed', true),
-    evThreshold: initRule('threshold_reached', isLinks),
+    evThreshold: initRule('threshold_reached', reportsLosses),
     evBudgetLow: initRule('budget_low', tool !== 'audit'),
     threshMetric: threshold?.metric,
-    threshValue: threshold?.value ?? (isLinks ? 1 : 5),
+    threshValue: threshold?.value ?? (reportsLosses ? 1 : 5),
     chInApp: channels.includes('in_app'),
     chEmail: channels.includes('email'),
     bundling: enabled?.bundling ?? 'immediate',
@@ -198,6 +199,8 @@ export function AutomationModal({
   const effectiveTool = existing?.toolKind ?? (choices && !plans(tool) ? 'audit' : tool)
   // Report editions are composed from stored data. They cost nothing and need no ceilings.
   const isReport = effectiveTool === 'reports'
+  const isIndex = effectiveTool === 'index'
+  const hasBudget = !isReport && !isIndex
   const scheduledReport =
     existing?.scope.kind === 'reports' && 'reportId' in existing.scope
       ? existing.scope.reportId
@@ -319,7 +322,7 @@ export function AutomationModal({
       { ev: 'finished', on: evFinished },
       { ev: 'failed', on: evFailed },
       { ev: 'threshold_reached', on: evThreshold && !!threshMetric },
-      { ev: 'budget_low', on: evBudgetLow && !isReport },
+      { ev: 'budget_low', on: evBudgetLow && hasBudget },
     ]
     return entries.map(({ ev, on }) => ({
       event: ev,
@@ -388,7 +391,7 @@ export function AutomationModal({
     evFinished,
     evFailed,
     ...(threshMetric ? [evThreshold] : []),
-    ...(isReport ? [] : [evBudgetLow]),
+    ...(hasBudget ? [evBudgetLow] : []),
   ]
   const activeRules = ruleStates.filter(Boolean).length
   const ruleRow = (label: string, on: boolean, change: (v: boolean) => void, extra?: ReactNode) => (
@@ -441,10 +444,11 @@ export function AutomationModal({
             )}
           {threshMetric && evThreshold && (
             <small className="sub">
-              {t(metricHints[threshMetric])} {t('autoThresholdCompares')}
+              {t(metricHints[threshMetric])}
+              {isIndex ? '' : ` ${t('autoThresholdCompares')}`}
             </small>
           )}
-          {!isReport && ruleRow(t('autoEventBudgetLow'), evBudgetLow, setEvBudgetLow)}
+          {hasBudget && ruleRow(t('autoEventBudgetLow'), evBudgetLow, setEvBudgetLow)}
         </div>
         <div className="auto-field-block">
           <span className="sub">{t('autoChannels')}</span>
@@ -647,7 +651,9 @@ export function AutomationModal({
                   ? 'chart'
                   : effectiveTool === 'links'
                     ? 'link'
-                    : 'trend'
+                    : isIndex
+                      ? 'search'
+                      : 'trend'
             }
           />
           {t('autoSectionScope')}
@@ -680,6 +686,12 @@ export function AutomationModal({
           <div className="auto-form-row">
             <span>{t('autoReportEdition')}</span>
             <span>{t(frequency === 'monthly' ? 'autoReportMonthly' : 'autoReportWeekly')}</span>
+          </div>
+        )}
+        {isIndex && (
+          <div className="auto-form-row">
+            <span>{t('autoIndexScope')}</span>
+            <span>{t('autoIndexScopeAll')}</span>
           </div>
         )}
         {effectiveTool === 'links' && (

@@ -38,6 +38,7 @@ import {
 import type { GoogleReport, SearchResult } from '@crawlfoundry/contracts/monitoring'
 import {
   google,
+  indexMonitor,
   settings,
   sources,
   type Database,
@@ -437,6 +438,11 @@ export function googleAccounts(
     })
     return list(actor, site, input.provider)
   }
+  // Search Console with the login of the manager behind a ticket, without a session.
+  async function background(ticket: BackgroundTicket, guard: () => Promise<boolean>) {
+    const token = await dailyAccess(ticket, ticket.google?.id ?? '', guard)
+    return searchConsole(token, network(guard))
+  }
   async function accessSite(actor: Principal, site: WorkspaceId, source: string) {
     const before = await moduleCommand('googleSearch', db, actor, site, async (tx, s) => {
       const binding = await google.source(tx, s, 'gsc', source)
@@ -487,8 +493,14 @@ export function googleAccounts(
       if (paths.includes(url)) return { ok: false, issue: 'invalid' }
       paths.push(url)
     }
+    // Google counts these requests against the same property as the watch of the index.
+    const reserved = await moduleCommand('googleSearch', db, actor, site, (tx, s) =>
+      indexMonitor.reserve(tx, s, input.source, before.stamp, paths.length),
+    )
+    if (reserved === 'gone') throw new Fault('forbidden')
     let result: InspectionResult
     try {
+      if (reserved === 'quota') throw new ProviderError('quota')
       const items = await (
         await client()
       ).inspect(before.target, before.domain, {
@@ -675,6 +687,8 @@ export function googleAccounts(
     finish,
     authorize,
     dailyAccess,
+    background,
+    access: accessSite,
     forget,
     change,
     inspect,

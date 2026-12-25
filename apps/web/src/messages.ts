@@ -38,6 +38,7 @@ import { contentMessages } from './content-messages.ts'
 import { domainsMessages } from './domains-messages.ts'
 import { competitorsMessages } from './competitors-messages.ts'
 import { googleIndexMessages } from './google-index-messages.ts'
+import { indexMonitorMessages } from './index-monitor-messages.ts'
 import { googleMessages } from './google-messages.ts'
 import { keywordOrderMessages } from './keyword-orders-messages.ts'
 import { keywordLibraryMessages } from './keyword-library-messages.ts'
@@ -117,6 +118,7 @@ export const messages = {
   ...keywordDiscoveryMessages,
   ...googleMessages,
   ...googleIndexMessages,
+  ...indexMonitorMessages,
   ...domainsMessages,
   ...competitorsMessages,
   ...contentMessages,

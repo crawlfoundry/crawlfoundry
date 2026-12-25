@@ -6,7 +6,7 @@ import { alertText, evaluateAlert, lowBudget, measurable } from '@crawlfoundry/c
 
 type Facts = Parameters<typeof evaluateAlert>[0]
 type Metric = NotificationThreshold['metric']
-const none: Facts = { audit: null, rankings: null, links: null }
+const none: Facts = { audit: null, rankings: null, links: null, index: null }
 const audit = (
   before: { rules: Record<string, number>; errors?: number; version?: number } | null,
   now: { rules: Record<string, number>; errors?: number; version?: number },
@@ -35,6 +35,7 @@ await test('every limit a member can choose has a measure and a text', () => {
       at: 1,
       lost: [{ domain: 'zeitung.example', rank: 620, links: 4, nofollow: 0, spam: 2 }],
     },
+    index: { since: 1, until: 2, checked: 40, dropped: 1, pages: [{ path: '/preise/', reason: 2 }] },
   }
   for (const metric of AutomationToolKind.options.flatMap((tool) => thresholdMetrics[tool] ?? [])) {
     const alert = check(facts, metric, 1)
@@ -42,6 +43,24 @@ await test('every limit a member can choose has a measure and a text', () => {
     assert.notEqual(alertText(alert), 'Ein Schwellenwert wurde überschritten.')
     assert.equal(check(none, metric, 1), null, 'nothing measured, nothing reported')
   }
+})
+
+await test('index_dropped reports confirmed losses from the limit on', () => {
+  const index = (dropped: number): Facts => ({
+    ...none,
+    index: {
+      since: 1,
+      until: 2,
+      checked: 40,
+      dropped,
+      pages: dropped ? [{ path: '/preise/', reason: 2 }] : [],
+    },
+  })
+  assert.equal(check(index(0), 'index_dropped', 0), null, 'no loss never alerts')
+  assert.equal(check(index(2), 'index_dropped', 3), null)
+  const alert = check(index(5), 'index_dropped', 5)
+  assert.partialDeepStrictEqual(alert, { at: 1, count: 5 })
+  assert.equal(alertText(alert!), '5 Seiten sind nicht mehr im Google-Index: /preise/ und 4 weitere.')
 })
 
 await test('errors_min counts errors and warnings both rule sets know, on crossing only', () => {

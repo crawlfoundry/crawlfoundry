@@ -4,7 +4,9 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { accountRoutes } from './routes/account.ts'
 import { googleRoutes } from './routes/google.ts'
-import { websiteSources, googleAccounts, googleFinder } from '@crawlfoundry/core'
+import { indexMonitorRoutes } from './routes/index-monitor.ts'
+import { indexSchedule } from './index-schedule.ts'
+import { websiteSources, googleAccounts, googleFinder, indexMonitors } from '@crawlfoundry/core'
 import { logged } from '@crawlfoundry/core/log'
 import { adapters, type ProviderOptions } from '@crawlfoundry/core/providers'
 import { collector } from './collector.ts'
@@ -510,6 +512,8 @@ export async function createApp(options: ServerOptions) {
   app.route('/', measurementReaderRoutes(services))
   app.route('/', sourceRoutes(services, sources))
   app.route('/', googleRoutes(services, google, googleFinder(db, google, sources)))
+  const watch = indexMonitors(db, google, options.providers)
+  app.route('/', indexMonitorRoutes(services, watch))
   app.route('/', mailRoutes(services, mailKey(sourceKey)))
   app.route('/', operatorUserRoutes(services, origin))
   app.route('/', supportRoutes(services, origin, supportRecipient(options.supportAddress), release))
@@ -617,6 +621,7 @@ export async function createApp(options: ServerOptions) {
             })
         }, 5000)
       : undefined
+  const indexLanes = indexSchedule(watch, options, halt.signal, logged('schedule.index_failed'))
   // Settings saved in another process apply here within seconds.
   let reloading: Promise<unknown> | undefined
   const providerTimer = setInterval(() => {
@@ -671,6 +676,7 @@ export async function createApp(options: ServerOptions) {
         driver.close(),
         models.close(),
         running,
+        indexLanes.close(),
         auditSlot,
         settling,
         visibility.close(),

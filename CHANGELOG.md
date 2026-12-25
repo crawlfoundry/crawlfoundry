@@ -51,6 +51,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 ### Visitors, Google Search and reports
 
 - Use the built-in visitor tracking or connect Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics. Connect Search Console with your Google account.
+- Monitor up to 50,000 pages of a website in the Google index, free through your Search Console. You see which pages are indexed, why others are not, and which dropped out or were added. Google allows 2,000 checks per property and day, so a full round over 50,000 pages takes about a month. An alert tells you when pages drop out of the index.
 - Compare periods from 7 days to 16 months. Every page uses the same steps. [Periods](docs/public/periods.md).
 - Create client reports with your own branding, send them by email once or regularly, or share a link that can expire and carry a password.
 - Export keywords, rankings and backlinks as PDF, Excel or CSV. [Export data](docs/public/market-export.md).
@@ -146,6 +147,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 ### Besucher, Google-Suche und Berichte
 
 - Nutze die eingebaute Besuchermessung oder verbinde Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics. Die Search Console verbindest du mit deinem Google-Konto.
+- Überwache bis zu 50.000 Seiten einer Website im Google-Index, kostenlos über deine Search Console. Du siehst, welche Seiten im Index sind, warum andere fehlen und welche herausgefallen oder neu dabei sind. Google erlaubt 2.000 Prüfungen je Property und Tag, ein voller Durchgang über 50.000 Seiten dauert deshalb etwa einen Monat. Ein Hinweis meldet sich, wenn Seiten aus dem Index fallen.
 - Vergleiche Zeiträume von 7 Tagen bis 16 Monaten. Jede Seite nutzt dieselben Stufen. [Zeiträume](docs/public/de/periods.md).
 - Erstelle Kundenberichte mit eigenem Branding, verschicke sie einmalig oder regelmäßig per E-Mail oder teile einen Link, der ablaufen und ein Passwort tragen kann.
 - Exportiere Keywords, Rankings und Backlinks als PDF, Excel oder CSV. [Daten exportieren](docs/public/de/market-export.md).

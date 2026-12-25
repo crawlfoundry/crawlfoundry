@@ -24,6 +24,7 @@ await test('a schedule only offers limits its tool measures, also after a change
   assert.equal(fittingMetric('tracking', 'errors_min'), 'rank_drop')
   assert.equal(fittingMetric('audit', 'rank_drop'), 'errors_min')
   assert.equal(fittingMetric('tracking', 'visibility_drop'), 'visibility_drop')
+  assert.equal(fittingMetric('index', 'links_lost'), 'index_dropped')
   assert.equal(fittingMetric('reports', 'rank_drop'), undefined)
   for (const metric of AutomationToolKind.options.flatMap(alertMetrics))
     assert.notEqual(de(metricHints[metric]), en(metricHints[metric]))
@@ -42,6 +43,17 @@ await test('a saved limit names its metric, or that it never fits', () => {
 })
 
 await test('a notification tells the change in both languages', () => {
+  assert.deepEqual(
+    text('threshold_reached', {
+      metric: 'index_dropped',
+      count: 4,
+      pages: [{ path: '/preise/', reason: 2 }],
+    }),
+    [
+      '4 Seiten sind nicht mehr im Google-Index: /preise/ und 3 weitere.',
+      '4 pages are no longer in the Google index: /preise/ and 3 more.',
+    ],
+  )
   assert.deepEqual(text('threshold_reached', { metric: 'errors_min', before: 4, now: 1200 }), [
     'Fehler und Warnungen: vorher 4, jetzt 1.200.',
     'Errors and warnings: 4 before, 1,200 now.',

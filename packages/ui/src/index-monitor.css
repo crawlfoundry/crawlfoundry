@@ -1,0 +1,450 @@
+/* Google index of a whole website. Every status and change is a filter. */
+.ix {
+  font-variant-numeric: tabular-nums;
+}
+.ix-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space);
+}
+.ix-side {
+  display: grid;
+  grid-template-rows: auto 1fr;
+  gap: var(--space);
+  min-width: 0;
+}
+.ix-top .panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.ix-top .panel-title {
+  min-height: 67px;
+}
+.ix-card {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px var(--pad);
+}
+.ix-card p {
+  margin: 0;
+}
+.ix-total {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.ix-total strong {
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1.1;
+  letter-spacing: -0.02em;
+}
+.ix [data-state='indexed'],
+.ix-mark[data-state='indexed'] {
+  --ix: var(--viz-good);
+}
+[data-state='crawled'] {
+  --ix: #d27f21;
+}
+[data-state='discovered'] {
+  --ix: #f0b45c;
+}
+[data-state='canonical'] {
+  --ix: #7b7992;
+}
+[data-state='noindex'] {
+  --ix: #a5a3b8;
+}
+[data-state='redirect'] {
+  --ix: #c6c5d3;
+}
+[data-state='unknown'] {
+  --ix: #389dd3;
+}
+[data-state='missing'] {
+  --ix: #dc4971;
+}
+[data-state='robots'] {
+  --ix: #a83255;
+}
+[data-state='fetch'] {
+  --ix: #f08aa3;
+}
+[data-state='soft404'] {
+  --ix: #e06f55;
+}
+[data-state='other'] {
+  --ix: #8f949e;
+}
+.ix-bar {
+  display: flex;
+  gap: 2px;
+  height: 26px;
+  margin: -6px 0;
+}
+.ix-bar button {
+  display: grid;
+  align-items: center;
+  flex-basis: 0;
+  min-width: 7px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.ix-bar i {
+  height: 14px;
+  background: var(--ix);
+  transition:
+    height 0.12s,
+    opacity 0.12s;
+}
+.ix-bar button:first-child i {
+  border-radius: 7px 0 0 7px;
+}
+.ix-bar button:last-child i {
+  border-radius: 0 7px 7px 0;
+}
+.ix-bar button:hover i {
+  height: 20px;
+}
+.ix-bar [data-off='true'] i {
+  opacity: 0.28;
+}
+.ix-key {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: var(--ix);
+}
+.ix-legend {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ix-legend li + li {
+  border-top: 1px solid var(--line);
+}
+.ix-legend button {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 36px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.ix-legend button span {
+  flex: 1;
+}
+.ix-legend small {
+  min-width: 68px;
+  text-align: right;
+}
+.ix-legend small,
+.ix-tiles small {
+  color: var(--sub);
+  font-size: 0.8125rem;
+  font-weight: 400;
+}
+.ix-legend svg,
+.ix-tiles svg {
+  flex: none;
+  width: 14px;
+  height: 14px;
+  color: var(--sub);
+}
+.ix-legend button:not(:disabled):hover,
+.ix-tiles button:not(:disabled):hover {
+  background: var(--hover);
+}
+.ix-legend button:not(:disabled):hover svg,
+.ix-tiles button:not(:disabled):hover svg,
+.ix-legend [aria-pressed='true'] svg,
+.ix-tiles [aria-pressed='true'] svg {
+  color: var(--primary);
+}
+.ix-legend button[aria-pressed='true'],
+.ix-tiles button[aria-pressed='true'] {
+  background: var(--teal-bg);
+  font-weight: 600;
+}
+.ix-legend button:disabled,
+.ix-tiles button:disabled {
+  color: var(--sub);
+  cursor: default;
+}
+.ix-legend button:disabled .ix-key {
+  opacity: 0.6;
+}
+.ix-legend button:disabled svg,
+.ix-tiles button:disabled svg {
+  visibility: hidden;
+}
+.ix-tiles {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+.ix-tiles button {
+  position: relative;
+  display: grid;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  cursor: pointer;
+}
+.ix-tiles button[aria-pressed='true'] {
+  border-color: var(--teal);
+}
+.ix-tiles b {
+  font-size: 1.375rem;
+  font-weight: 600;
+  line-height: 1.2;
+}
+.ix-tiles span {
+  color: var(--sub);
+  font-size: 0.8125rem;
+}
+.ix-tiles button:not(:disabled, [aria-pressed='true'])[data-move='dropped'] b {
+  color: var(--viz-bad-text);
+}
+.ix-tiles button:not(:disabled, [aria-pressed='true'])[data-move='gained'] b {
+  color: var(--viz-good-text);
+}
+.ix-tiles svg {
+  position: absolute;
+  top: 12px;
+  right: 10px;
+}
+.ix-chart {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.ix-days {
+  display: flex;
+  flex: 1;
+  gap: 3px;
+  min-height: 96px;
+}
+.ix-days > span {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  background: linear-gradient(var(--line), var(--line)) center / 100% 1px no-repeat;
+}
+.ix-days i {
+  position: absolute;
+  inset-inline: 0;
+}
+.ix-days .up {
+  bottom: 50%;
+  border-radius: 2px 2px 0 0;
+  background: var(--viz-good);
+}
+.ix-days .down {
+  top: 50%;
+  border-radius: 0 0 2px 2px;
+  background: var(--viz-bad);
+}
+.ix-axis,
+.ix-line {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 12px;
+}
+.ix-progress {
+  display: grid;
+  gap: 8px;
+}
+.ix-round {
+  display: block;
+  width: 100%;
+  height: 8px;
+  overflow: hidden;
+  border: 0;
+  border-radius: 4px;
+  background: var(--viz-unknown);
+  appearance: none;
+}
+.ix-round::-webkit-progress-bar {
+  background: var(--viz-unknown);
+}
+.ix-round::-webkit-progress-value {
+  background: var(--primary);
+}
+.ix-round::-moz-progress-bar {
+  background: var(--primary);
+}
+.ix-stopped {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 10px 12px;
+}
+.ix-stopped > svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--viz-warn-text);
+}
+.ix-stopped > div {
+  flex: 1 1 200px;
+}
+.ix-table .toolbar .field.search {
+  flex: 1 1 150px;
+  max-width: 260px;
+}
+.ix-table .toolbar .select {
+  flex: 0 1 auto;
+  min-width: 120px;
+  max-width: 180px;
+}
+.ix-table .toolbar .count {
+  color: var(--sub);
+  white-space: nowrap;
+}
+.ix-table .col-path {
+  width: 34%;
+}
+.ix-table .col-status {
+  width: 24%;
+}
+.ix-table .col-path .btn {
+  max-width: 100%;
+}
+.ix-table .col-path bdi {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  text-align: left;
+  white-space: normal;
+}
+.ix-status {
+  display: grid;
+  grid-template-columns: 8px minmax(0, 1fr);
+  align-items: baseline;
+  gap: 2px 8px;
+  text-align: left;
+}
+.ix-status > :not(.ix-mark) {
+  grid-column: 2;
+}
+.ix-mark {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--ix, var(--viz-unknown));
+}
+.ix-status [data-move='dropped'] {
+  color: var(--viz-bad-text);
+}
+.ix-status [data-move='gained'] {
+  color: var(--viz-good-text);
+}
+.ix-short {
+  display: none;
+}
+.ix-none {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  padding: 48px 20px;
+}
+.ix-detail .facts {
+  padding: 0;
+}
+.ix-detail p {
+  margin: 0;
+}
+.ix-past {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ix-past li {
+  display: flex;
+  gap: 14px;
+}
+.ix-past .sub {
+  flex: none;
+  min-width: 90px;
+}
+.ix-results {
+  display: grid;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ix-results li {
+  padding: 8px 0;
+  border-top: 1px solid var(--line);
+}
+.ix-results bdi {
+  overflow-wrap: anywhere;
+}
+@container (max-width: 62rem) {
+  .ix-top {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .ix-top .panel-title {
+    min-height: 0;
+  }
+}
+@container (max-width: 49.3rem) {
+  .ix-legend button {
+    min-height: 44px;
+  }
+  .ix-tiles {
+    gap: 6px;
+  }
+  .ix-tiles button {
+    padding: 10px 8px;
+  }
+  .ix-tiles svg {
+    display: none;
+  }
+  .ix-table .toolbar .field.search {
+    flex-basis: 100%;
+    max-width: none;
+  }
+  .ix-table .toolbar .select {
+    flex: 1 1 140px;
+    min-width: 0;
+    max-width: none;
+  }
+  .ix-table .toolbar .count {
+    flex: 1 1 calc(100% - 135px);
+    margin: 0;
+  }
+  .ix-table .col-path {
+    width: 55%;
+  }
+  .ix-table .col-status {
+    width: 45%;
+  }
+  .ix-short {
+    display: block;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ix-bar i {
+    transition: none;
+  }
+}

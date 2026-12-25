@@ -26,6 +26,7 @@ export const AutomationToolKind = z.enum([
   'links',
   'competitors',
   'reports',
+  'index',
 ])
 export type AutomationToolKind = z.infer<typeof AutomationToolKind>
 
@@ -141,10 +142,14 @@ export const VisibilityScopeConfig = z
   .refine((v) => (v.prompts === 'selected') === (v.promptIds !== undefined))
 export type VisibilityScopeConfig = z.infer<typeof VisibilityScopeConfig>
 
+// The Google index watch of the website. It evaluates stored checks and has nothing to choose.
+export const IndexScopeConfig = z.strictObject({ kind: z.literal('index') })
+
 export const ScheduleScope = z.discriminatedUnion('kind', [
   AuditScopeConfig,
   TrackingScopeConfig,
   VisibilityScopeConfig,
+  IndexScopeConfig,
   GenericToolScopeConfig,
 ])
 export type ScheduleScope = z.infer<typeof ScheduleScope>
@@ -165,6 +170,7 @@ export const NotificationThreshold = z.strictObject({
     'rank_drop',
     'visibility_drop',
     'links_lost',
+    'index_dropped',
     'budget_below_pct',
   ]),
   value: z.number().finite().min(0).max(1000000),
@@ -178,6 +184,7 @@ export const thresholdMetrics: Partial<Record<AutomationToolKind, readonly Measu
   audit: ['errors_min', 'score_drop'],
   tracking: ['rank_drop', 'visibility_drop'],
   links: ['links_lost'],
+  index: ['index_dropped'],
 }
 
 export const NotificationRuleInput = z.strictObject({

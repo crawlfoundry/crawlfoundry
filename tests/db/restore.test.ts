@@ -88,7 +88,9 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
           'billing.invoice_retention',
           'billing.limit_default',
           'cf_schema.change',
-          // An unused identity sequence, which always has its start value.
+          // Unused identity sequences, which always have their start value.
+          'data.index_monitor_id_seq',
+          'data.index_page_id_seq',
           'jobs.computer_call_seq_seq',
           // How many requests each supplier gets at the same time.
           'jobs.supplier_lane',

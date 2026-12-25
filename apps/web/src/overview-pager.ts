@@ -10,7 +10,7 @@ export function pagerText(t: Translate, locale: Locale): PagerText {
     perPage: t('mvPerPage'),
     previous: t('pagerPrevious'),
     next: t('pagerNext'),
-    page: (page) => t('mvPage', { page }),
+    page: (page) => t('mvPage', { page: n(page) }),
     format: n,
   }
 }

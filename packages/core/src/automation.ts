@@ -88,6 +88,7 @@ const moduleForTool = {
   visibility: 'visibility',
   reports: 'reports',
   audit: null,
+  index: 'googleSearch',
   market: null,
 } as const
 
@@ -162,7 +163,7 @@ function checkLimits(
   const run = input.capPerRunCents === undefined ? current?.capPerRunCents : input.capPerRunCents
   const month = input.capPerMonthCents === undefined ? current?.capPerMonthCents : input.capPerMonthCents
   if (run == null || month == null) {
-    if (tool !== 'audit' && tool !== 'reports') throw new Fault('invalid_request')
+    if (tool !== 'audit' && tool !== 'reports' && tool !== 'index') throw new Fault('invalid_request')
   } else if (run > month) throw new Fault('invalid_request')
 }
 
@@ -229,6 +230,12 @@ async function prepareSchedule(
       getVisibility,
     )
     return { ...timing, estimate, config, account }
+  }
+  if (tool === 'index') {
+    // Two schedules would report the same pages twice.
+    const others = await automation.listSchedules(tx, scope, timing.startMs, timing.endMs)
+    if (others.some((other) => other.id !== existing?.id && other.toolKind === 'index'))
+      throw new Fault('conflict')
   }
   const rates = tool === 'tracking' ? getRates?.(scope) : undefined
   const stored = existing?.estimatedRunCents ?? 0

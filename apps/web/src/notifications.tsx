@@ -8,7 +8,7 @@ import { accessNoticeApi } from './access-request-api.ts'
 import { useAccessNotices } from './access-request.ts'
 import { notificationText } from './automation-alert-text.ts'
 import { automationApi, siteAccess, useOrganizationNotifications } from './automation-api.ts'
-import { toolRoute } from './automation-job-backref.tsx'
+import { toolRoute, toolView } from './automation-job-backref.tsx'
 import { displayDate, useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
@@ -119,7 +119,12 @@ export function NotificationBell() {
     const site = data.sites.find((s) => s.workspaceId === item.workspaceId)
     // A crossed limit leads to the results of its tool, everything else to its schedules.
     const route = toolRoute(item.toolKind)
-    const view = item.event === 'threshold_reached' ? {} : { ansicht: 'automation' as const }
+    const view =
+      item.event !== 'threshold_reached'
+        ? toolView(item.toolKind)
+        : item.toolKind === 'index'
+          ? { ansicht: 'index' as const, ixMove: 'dropped' as const }
+          : {}
     return site
       ? {
           href: href(route, { site: site.workspaceId, ...view }),

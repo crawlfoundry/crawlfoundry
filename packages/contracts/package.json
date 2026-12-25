@@ -62,6 +62,7 @@
     "./connect-installation": "./src/connect-installation.ts",
     "./connect": "./src/connect.ts",
     "./google": "./src/google.ts",
+    "./index-monitor": "./src/index-monitor.ts",
     "./sources": "./src/sources.ts",
     "./monitoring": "./src/monitoring.ts",
     "./content-signals": "./src/content-signals.ts",

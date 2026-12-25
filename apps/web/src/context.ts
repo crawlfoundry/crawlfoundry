@@ -27,6 +27,7 @@ import {
   Relation,
   SerpType,
 } from '@crawlfoundry/contracts/rankings'
+import { IndexAge, IndexMove } from '@crawlfoundry/contracts/index-monitor'
 import { formerRange, ranges } from './period-range.ts'
 import type { WorkspaceOverview, Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Tone } from '@crawlfoundry/ui'
@@ -226,6 +227,17 @@ export const searchSchema = z.object({
   github: z.enum(['choose', 'ready', 'failed', 'taken']).optional().catch(undefined),
   entry: z.string().max(64).optional().catch('invalid'),
   term: z.string().optional().catch('invalid'),
+  // Google index of the website: the kind of change, the age of the check, text,
+  // sort column (minus: descending) and page size. The status uses status.
+  ixMove: IndexMove.optional().catch(undefined),
+  ixAge: IndexAge.optional().catch(undefined),
+  ixText: z.string().max(200).optional().catch(undefined),
+  ixSort: z
+    .string()
+    .regex(/^-?(clicks|path|checked|since)$/)
+    .optional()
+    .catch(undefined),
+  ixSize: z.enum(['25', '50', '100']).optional().catch(undefined),
   rivals: z.string().max(1280).optional().catch(undefined),
   origin: z.enum(['research', 'tracking', 'database']).optional().catch(undefined),
   action: z.enum(['plan', 'wirkung', 'laeufe', 'agenten', 'einrichtung']).optional().catch(undefined),

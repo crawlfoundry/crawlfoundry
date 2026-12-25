@@ -16,6 +16,10 @@ const routes = {
 } as const
 export const toolRoute = (tool: string | undefined) =>
   routes[tool as keyof typeof routes] ?? ('/audit' as const)
+// The index watch shows its one schedule beside its results.
+export const toolView = (tool: string | undefined) => ({
+  ansicht: tool === 'index' ? ('index' as const) : ('automation' as const),
+})
 
 export function JobScheduleBackrefButton({
   workspaceId,
@@ -39,7 +43,7 @@ export function JobScheduleBackrefButton({
       return
     }
     if (targetSite) {
-      openSite(targetSite, toolRoute(backref.toolKind), { ansicht: 'automation' })
+      openSite(targetSite, toolRoute(backref.toolKind), toolView(backref.toolKind))
     }
   }
 
@@ -139,7 +143,7 @@ export function JobScheduleCell({
     <Button
       variant="link"
       icon="clock"
-      onClick={() => openSite(site, toolRoute(link?.toolKind), { ansicht: 'automation' })}
+      onClick={() => openSite(site, toolRoute(link?.toolKind), toolView(link?.toolKind))}
     >
       {label}
     </Button>

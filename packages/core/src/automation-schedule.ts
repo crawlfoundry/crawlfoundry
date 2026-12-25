@@ -303,6 +303,7 @@ export function formatScopeSummary(scope: ScheduleScope, locale: 'de' | 'en' = '
     const providers = `${scope.providers.length} ${de ? 'Anbieter' : scope.providers.length === 1 ? 'provider' : 'providers'}`
     return `${questions} · ${providers}`
   }
+  if (scope.kind === 'index') return de ? 'Geprüfte Seiten' : 'Checked pages'
   return scope.label || scope.domain || scope.reportType || scope.kind
 }
 

@@ -28,7 +28,13 @@ export type Observation =
 // declared or child sitemap files that could not be read, with example paths.
 export type SitemapFiles = { files?: number | undefined; filePaths?: string[] | undefined }
 export type SitemapResult =
-  | ({ paths: ReadonlySet<string>; limited: boolean; ignored?: number | undefined } & SitemapFiles)
+  | ({
+      paths: ReadonlySet<string>
+      limited: boolean
+      ignored?: number | undefined
+      // The last change per path. Only the watch of the Google index uses it, a journal does not.
+      dates?: ReadonlyMap<string, number> | undefined
+    } & SitemapFiles)
   | { denied: true }
 export type StoredSitemap =
   ({ paths: string[]; limited: boolean; ignored?: number | undefined } & SitemapFiles) | { denied: true }

@@ -41,7 +41,7 @@ Verwende für die Nachprüfung dieselbe Auswahl.
 
 Eine Seite öffnen oder [den Zeitraum](periods.md) wechseln liest nur gespeicherte Daten. Fehlende Werte holst du mit **Verlauf abrufen**. **Tagesabruf** wiederholt den Abruf auf dem Server, ohne dass ein Browser offen ist. Er ist aus, bis du ihn einschaltest, und braucht nach einem Kontowechsel oder einer Wiederherstellung eine neue Bestätigung.
 
-**Google-Index** im **Site Audit** prüft bis zu drei öffentliche URLs auf einmal bei Google. Das Ergebnis bleibt nur erhalten, wenn du **Im Prüfverlauf dieser Website speichern** wählst.
+**Google-Index** im **Site Audit** überwacht bis zu 50.000 Seiten der Website. Ein Verwalter wählt dafür zuerst **Überwachung starten**. Das ist kostenlos und zeigt, welche Seiten im Index sind, warum andere fehlen und was sich verändert hat. Google erlaubt 2.000 Prüfungen je Property und Tag, ein voller Durchgang über 50.000 Seiten dauert deshalb etwa einen Monat. Neue Seiten kommen zuerst, Seiten mit Klicks werden jede Woche geprüft. Eine Seite gilt erst nach einer zweiten Prüfung an einem anderen Tag als herausgefallen. **Sofort prüfen** fragt Google nach bis zu 25 Seiten auf einmal. Ein Hinweis meldet herausgefallene Seiten.
 
 ## Keywords und Rankings untersuchen
 

@@ -1,8 +1,6 @@
 import { searchSnapshot } from './source-measurement.ts'
 import { Fragment, useRef, useState } from 'react'
 import { InspectionList, inspectionSource } from './google-index-history.tsx'
-import { useSource } from './overview-sources.ts'
-import { useInspectionDraft } from './search-audit-inspection.ts'
 import type { Inspection, InspectionResult, SitemapResult } from '@crawlfoundry/contracts/google'
 import type { Connection, SourceState } from '@crawlfoundry/contracts/sources'
 import type { Sitemap } from '@crawlfoundry/contracts/monitoring'
@@ -51,26 +49,13 @@ function Addresses({ label, items }: { label: string; items: string[] }) {
   )
 }
 
-function InspectionRow({ row }: { row: Inspection }) {
+export function InspectionFacts({ row }: { row: Inspection }) {
   const { t, locale } = usePage()
   const missing = t('giUnavailable')
   const description = (code: string | null) => t(inspectionLabel(code))
   const hint = inspectionHint(row)
-  const [open, show] = useState(false)
-  const tone =
-    row.verdict === 'PASS'
-      ? 'teal'
-      : row.verdict === 'FAIL'
-        ? 'red'
-        : row.verdict === 'PARTIAL' || row.verdict === 'NEUTRAL'
-          ? 'amber'
-          : 'neutral'
-  const facts = (
-    <div className="stack">
-      <div className="feature-row split">
-        <bdi className="url-path">{row.url}</bdi>
-        <Badge tone={tone}>{description(row.verdict)}</Badge>
-      </div>
+  return (
+    <>
       <dl className="facts">
         <dt>{t('giCrawled')}</dt>
         <dd>{row.crawledAt ? displayDate(row.crawledAt, locale) : missing}</dd>
@@ -123,6 +108,29 @@ function InspectionRow({ row }: { row: Inspection }) {
         <Addresses label={t('giReferring')} items={row.referring} />
       </dl>
       {hint && <div className="data-summary">{t(hint)}</div>}
+    </>
+  )
+}
+
+function InspectionRow({ row }: { row: Inspection }) {
+  const { t } = usePage()
+  const description = (code: string | null) => t(inspectionLabel(code))
+  const [open, show] = useState(false)
+  const tone =
+    row.verdict === 'PASS'
+      ? 'teal'
+      : row.verdict === 'FAIL'
+        ? 'red'
+        : row.verdict === 'PARTIAL' || row.verdict === 'NEUTRAL'
+          ? 'amber'
+          : 'neutral'
+  const facts = (
+    <div className="stack">
+      <div className="feature-row split">
+        <bdi className="url-path">{row.url}</bdi>
+        <Badge tone={tone}>{description(row.verdict)}</Badge>
+      </div>
+      <InspectionFacts row={row} />
     </div>
   )
   // The verdict stays on the page. The full reading opens in place.
@@ -307,6 +315,23 @@ const tones: Record<ReturnType<typeof sitemapStatus>, Tone> = {
   giWarnings: 'amber',
   giProcessed: 'neutral',
   giUnavailable: 'neutral',
+}
+
+// The sitemap report of the property, below the watch of the website.
+export function SitemapReport({ state }: { state: SourceState }) {
+  const { site } = usePage()
+  const { source } = state
+  if (source?.provider !== 'gsc' || state.workspaceId !== site.workspaceId) return null
+  const report = searchSnapshot(state, site.workspaceId)
+  return (
+    <Sitemaps
+      key={[source.id, source.fetchedAt, site.accessRevision].join('/')}
+      source={source}
+      permitted={!!inspectionSource(state)}
+      stored={report?.sitemaps}
+      compact={false}
+    />
+  )
 }
 
 function Sitemaps({
@@ -525,35 +550,5 @@ export function GoogleIndex({
       <Inspector source={permitted} initial={initial} compact={compact} />
       {maps}
     </div>
-  )
-}
-export function AuditGoogleIndex() {
-  const { t } = usePage()
-  const query = useSource('googleSearch')
-  const draft = useInspectionDraft()
-  return (
-    <>
-      {query.isError && (
-        <Notice
-          tone="amber"
-          icon="warning"
-          title={t('scFailed')}
-          action={
-            <Button
-              onClick={() => {
-                query.refetch().catch(() => undefined)
-              }}
-            >
-              {t('retry')}
-            </Button>
-          }
-        />
-      )}
-      {query.isPending && <Loading label={t('loading')} />}
-      {query.data && !inspectionSource(query.data) && (
-        <Notice tone="amber" icon="warning" title={t('giPickAccess')} />
-      )}
-      <GoogleIndex state={query.data} initial={draft.initial(inspectionSource(query.data))} />
-    </>
   )
 }

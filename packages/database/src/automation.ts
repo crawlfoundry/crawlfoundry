@@ -174,6 +174,14 @@ const ClaimResult = z.discriminatedUnion('decision', [
     organizationId: OrganizationId,
     scheduleName: z.string(),
   }),
+  // Evaluates stored index checks. The run is already completed and its messages follow.
+  z.strictObject({
+    decision: z.literal('admit_index'),
+    runId: AutomationRunId,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
   z.strictObject({
     decision: z.literal('completed'),
     runId: AutomationRunId,
@@ -640,6 +648,16 @@ const AuditFacts = z.strictObject({
   }).strip(),
 })
 // One finished run and the earlier run it may be compared with, read by the worker.
+// Pages that left the Google index since the previous run. Null when nothing was checked.
+const IndexFacts = z.strictObject({
+  since: z.int().nonnegative(),
+  until: z.int().nonnegative(),
+  checked: z.int().positive(),
+  dropped: z.int().nonnegative(),
+  // At most three, the ones with the most clicks first. The reason is the state of the page.
+  pages: z.array(z.strictObject({ path: z.string(), reason: z.int().min(2).max(12) })).max(3),
+})
+
 export const AlertFacts = z.strictObject({
   runId: AutomationRunId,
   scheduleId: ScheduleId,
@@ -682,6 +700,7 @@ export const AlertFacts = z.strictObject({
       ),
     })
     .nullable(),
+  index: IndexFacts.nullable(),
   budget: z
     .union([
       z.strictObject({

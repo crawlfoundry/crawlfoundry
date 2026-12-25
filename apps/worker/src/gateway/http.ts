@@ -149,10 +149,11 @@ export function decodeText(bytes: Buffer, type: string, html: boolean) {
   }
 }
 // Only the <loc> entries of a sitemap cross the bridge: the root element with its
-// namespace and each url or sitemap entry with its direct loc elements. Images,
-// alternates and dates are dropped, so a 50 MiB file fits the page bound. A cut
-// list carries cf-cut="1". A DOCTYPE is refused (no entities).
-export function compactSitemap(text: string) {
+// namespace and each url or sitemap entry with its direct loc elements. Images and
+// alternates are dropped, so a 50 MiB file fits the page bound. Each url keeps the
+// date of its last change unless the dates would cut the list. A cut list carries
+// cf-cut="1". A DOCTYPE is refused (no entities).
+export function compactSitemap(text: string, dates = true): string {
   if (/<!DOCTYPE/i.test(text)) throw new Refused('unsupported')
   const root = /<(urlset|sitemapindex)\b([^>]*)>/.exec(text)
   if (!root) throw new Refused('unsupported')
@@ -166,8 +167,14 @@ export function compactSitemap(text: string) {
   pattern.lastIndex = root.index + root[0].length
   for (let match = pattern.exec(text); match; match = pattern.exec(text)) {
     const locs = (match[1] ?? '').match(/<loc>[\s\S]*?<\/loc>/g) ?? []
-    const item = '<' + entry + '>' + locs.join('') + '</' + entry + '>'
+    const date =
+      dates && name === 'urlset'
+        ? /<lastmod>\s*(\d{4}-\d{2}-\d{2}[\dT:.+Z-]{0,24})\s*<\/lastmod>/.exec(match[1] ?? '')?.[1]
+        : undefined
+    const changed = date ? '<lastmod>' + date + '</lastmod>' : ''
+    const item = '<' + entry + '>' + locs.join('') + changed + '</' + entry + '>'
     if (size + item.length > pageHtmlBytes - 512 || parts.length >= 50_000) {
+      if (dates && parts.length < 50_000) return compactSitemap(text, false)
       cut = true
       break
     }

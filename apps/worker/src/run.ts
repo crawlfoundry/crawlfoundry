@@ -23,6 +23,7 @@ import {
   type BrowserStatus,
 } from '@crawlfoundry/contracts/fetch'
 import { localFetch } from './fetch-client.ts'
+import { readIndexList } from './index-lists.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
 import { readCompanyPage } from '@crawlfoundry/core/company-brief'
 import {
@@ -612,6 +613,11 @@ export async function runWorker(
     while (await readCompanyPage(db, fetchPage, shutdown.signal));
   }
   const stopPages = Array.from({ length: 4 }, () => poll(readPages, 2000, onError))
+  // Sitemaps of websites with a watched Google index, each once a day.
+  const readLists = async () => {
+    while (await readIndexList(db, fetchPage, shutdown.signal));
+  }
+  const stopLists = Array.from({ length: 2 }, () => poll(readLists, 15000, onError))
   let verifying: Promise<void> | undefined
   const timer = setInterval(() => {
     if (publicProfile)
@@ -634,7 +640,7 @@ export async function runWorker(
       stopAutomation(),
       stopHeartbeat(),
       stopCleanup(),
-      ...stopPages.map((stop) => stop()),
+      ...[...stopPages, ...stopLists].map((stop) => stop()),
       pending,
       verifying,
     ])

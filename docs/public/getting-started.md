@@ -41,7 +41,7 @@ Use the same selection for a recheck.
 
 Opening a page or changing [the period](periods.md) only reads saved data. Choose **Fetch trend** for missing history. **Daily report** repeats the fetch on the server without an open browser. It is off until you enable it, and it needs a new confirmation after you change the account or restore a backup.
 
-**Google index** in **Site Audit** checks up to three public URLs at a time against Google. The result is only kept if you choose **Save to this website's inspection history**.
+**Google index** in **Site Audit** monitors up to 50,000 pages of the website. A manager chooses **Start monitoring** first. It is free and shows which pages are indexed, why others are not, and what changed. Google allows 2,000 checks per property and day, so a full round over 50,000 pages takes about a month. New pages come first and pages with clicks are checked every week. A page only counts as dropped after a second check on another day. **Check now** asks Google about up to 25 pages at once. An alert reports pages that dropped out.
 
 ## Research keywords and rankings
 

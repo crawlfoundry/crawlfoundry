@@ -10,7 +10,7 @@ import type { automation } from '@crawlfoundry/database'
 import { authorityOf, thresholds } from './backlinks-analysis.ts'
 import { clickRates } from './rankings-depth.ts'
 
-type Facts = Pick<automation.AlertFacts, 'audit' | 'rankings' | 'links'>
+type Facts = Pick<automation.AlertFacts, 'audit' | 'rankings' | 'links' | 'index'>
 type Budget = Pick<automation.AlertFacts, 'budget' | 'month' | 'low' | 'untracked'>
 type Metric = NotificationThreshold['metric']
 // Stored with the notification. The web app words it in the member's language.
@@ -25,6 +25,7 @@ export type AlertDetail = {
   count?: number
   keywords?: { phrase: string; before: number; now: number | null }[]
   domains?: { domain: string; authority: number }[]
+  pages?: { path: string; reason: number }[]
 }
 type Hit = Omit<AlertDetail, 'metric' | 'threshold'>
 
@@ -120,6 +121,11 @@ const measures: Partial<Record<Metric, (facts: Facts, limit: number) => Hit | nu
     if (!links || !lost.length || lost.length < limit) return null
     return { at: links.at, count: lost.length, domains: lost.slice(0, 3) }
   },
+  // Only losses a second check on another day confirmed. Without a check there are no facts.
+  index_dropped({ index }, limit) {
+    if (!index?.dropped || index.dropped < limit) return null
+    return { at: index.since, count: index.dropped, pages: index.pages }
+  },
 }
 
 export function evaluateAlert(facts: Facts, threshold: NotificationThreshold | null) {
@@ -128,7 +134,7 @@ export function evaluateAlert(facts: Facts, threshold: NotificationThreshold | n
 }
 
 // The German text of mails and of clients that do not read the detail.
-export function alertText({ metric, before, now, count, depth, keywords, domains }: AlertDetail) {
+export function alertText({ metric, before, now, count, depth, keywords, domains, pages }: AlertDetail) {
   const change = `vorher ${places(before ?? 0)}, jetzt ${places(now ?? 0)}`
   switch (metric) {
     case 'errors_min':
@@ -147,6 +153,11 @@ export function alertText({ metric, before, now, count, depth, keywords, domains
       const list = domains?.map((row) => `${row.domain} (Autorität ${row.authority})`).join(', ')
       const more = (count ?? 0) - (domains?.length ?? 0)
       return `${count === 1 ? 'Eine wichtige Domain verlinkt' : `${count} wichtige Domains verlinken`} nicht mehr: ${list}${more > 0 ? ` und ${more} weitere` : ''}.`
+    }
+    case 'index_dropped': {
+      const list = pages?.map(({ path }) => path).join(', ')
+      const more = (count ?? 0) - (pages?.length ?? 0)
+      return `${count === 1 ? 'Eine Seite ist' : `${count} Seiten sind`} nicht mehr im Google-Index: ${list}${more > 0 ? ` und ${more} weitere` : ''}.`
     }
     case 'budget_below_pct':
       return 'Ein Schwellenwert wurde überschritten.'

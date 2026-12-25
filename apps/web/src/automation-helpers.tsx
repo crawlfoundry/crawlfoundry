@@ -45,6 +45,8 @@ export function toolLabel(tool: AutomationToolKind, t: Translate): string {
       return t('autoToolCompetitors')
     case 'reports':
       return t('autoToolReports')
+    case 'index':
+      return t('autoToolIndex')
   }
 }
 
@@ -56,6 +58,7 @@ const toolIcons: Record<AutomationToolKind, SymbolName> = {
   links: 'link',
   competitors: 'team',
   reports: 'chart',
+  index: 'search',
 }
 const toolTones: Record<AutomationToolKind, string> = {
   audit: 'audit',
@@ -65,6 +68,7 @@ const toolTones: Record<AutomationToolKind, string> = {
   links: 'backlinks',
   competitors: 'neutral',
   reports: 'neutral',
+  index: 'audit',
 }
 export const toolIcon = (tool: AutomationToolKind) => toolIcons[tool]
 export const toolTone = (tool: AutomationToolKind) => toolTones[tool]
@@ -111,6 +115,7 @@ const reasons = {
   sale_closed: 'vsReasonSaleClosed',
   account_changed: 'vsReasonAccountChanged',
   no_answers: 'vsReasonNoAnswers',
+  index_off: 'autoReasonIndexOff',
 } as const
 export function runReason(reason: string, t: Translate): string {
   const key = reasons[reason as keyof typeof reasons]
@@ -189,6 +194,7 @@ export function formatScope(scope: ScheduleScope, locale: Locale): string {
   }
   if (scope.kind === 'links') return locale === 'de' ? 'Verweisende Domains' : 'Referring domains'
   if (scope.kind === 'reports') return locale === 'de' ? 'Berichtsausgabe' : 'Report edition'
+  if (scope.kind === 'index') return locale === 'de' ? 'Geprüfte Seiten' : 'Checked pages'
   return scope.label || scope.domain || scope.reportType || scope.kind
 }
 

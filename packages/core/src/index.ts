@@ -41,6 +41,7 @@ export {
 } from './sources.ts'
 export { googleAccounts, type GoogleAccounts } from './google.ts'
 export { googleFinder, type GoogleFinder } from './google-finder.ts'
+export { indexMonitors, type IndexMonitors } from './index-monitor.ts'
 export {
   connectAction,
   connectTestClient,

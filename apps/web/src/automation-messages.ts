@@ -73,6 +73,7 @@ export const automationMessages = {
     'Visibility lost in percentage points from',
   ],
   autoThresholdLinksLost: ['Verlorene wichtige Domains ab', 'Important domains lost from'],
+  autoThresholdIndexDropped: ['Herausgefallene Seiten ab', 'Pages dropped from'],
   autoThresholdValue: ['Wert', 'Value'],
   autoThresholdErrorsHint: [
     'Meldet, sobald die Zahl der Fehler und Warnungen diesen Wert erreicht. Reine Hinweise zählen nicht.',
@@ -93,6 +94,10 @@ export const automationMessages = {
   autoThresholdLinksHint: [
     'Meldet, wenn mindestens so viele Domains mit einer Autorität ab 30 nicht mehr auf deine Website verlinken. Domains nur mit Nofollow-Links oder mit hohem Spam-Wert zählen nicht. Verglichen werden nur vollständige Listen bis 1.000 Domains.',
     'Alerts when at least this many domains with an authority of 30 or more stop linking to your website. Domains with only nofollow links or a high spam score do not count. Only complete lists of up to 1,000 domains are compared.',
+  ],
+  autoThresholdIndexHint: [
+    'Meldet, wenn seit dem letzten Lauf mindestens so viele Seiten aus dem Google-Index gefallen sind. Eine Seite zählt erst nach einer zweiten Prüfung an einem anderen Tag.',
+    'Alerts when at least this many pages left the Google index since the last run. A page only counts after a second check on another day.',
   ],
   autoThresholdCompares: [
     'Verglichen wird mit dem letzten Lauf mit denselben Einstellungen. Der erste Lauf hat noch keinen Vergleich und meldet deshalb nichts.',
@@ -128,6 +133,10 @@ export const automationMessages = {
     '{count, plural, one {One important domain no longer links} other {# important domains no longer link}} to your website: {list}.',
   ],
   autoAlertLinksRow: ['{domain} (Autorität {authority})', '{domain} (authority {authority})'],
+  autoAlertIndex: [
+    '{count, plural, one {Eine Seite ist} other {# Seiten sind}} nicht mehr im Google-Index: {list}.',
+    '{count, plural, one {One page is} other {# pages are}} no longer in the Google index: {list}.',
+  ],
   autoAlertMore: ['{list} und {more} weitere', '{list} and {more} more'],
   autoAlertLowBalance: ['Das Guthaben ist fast aufgebraucht.', 'The balance is nearly used up.'],
   autoAlertLowCap: [
@@ -233,6 +242,7 @@ export const automationMessages = {
   autoToolLinks: ['Backlinks', 'Backlinks'],
   autoToolCompetitors: ['Wettbewerber', 'Competitors'],
   autoToolReports: ['Berichte', 'Reports'],
+  autoToolIndex: ['Google-Index', 'Google index'],
   autoKwWeek: ['KW {week}', 'W{week}'],
   autoRunsCount: ['{count} Läufe', '{count} runs'],
   autoNotificationsBell: ['Meldungen', 'Notifications'],
@@ -388,6 +398,12 @@ export const automationMessages = {
   autoReportEdition: ['Ausgabe', 'Edition'],
   autoReportWeekly: ['Letzte volle Woche, Montag bis Sonntag', 'Last full week, Monday to Sunday'],
   autoReportMonthly: ['Letzter voller Kalendermonat', 'Last full calendar month'],
+  autoIndexFree: [
+    'Der Hinweis wertet gespeicherte Prüfungen aus. Er kostet nichts und ruft nichts neu ab.',
+    'The alert evaluates stored checks. It costs nothing and fetches nothing new.',
+  ],
+  autoIndexScope: ['Ausgewertet werden', 'Evaluates'],
+  autoIndexScopeAll: ['Alle überwachten Seiten', 'All watched pages'],
   autoReportFree: [
     'Berichtsausgaben entstehen aus gespeicherten Daten. Sie kosten nichts und rufen nichts neu ab.',
     'Report editions are built from stored data. They cost nothing and fetch nothing new.',
@@ -409,6 +425,7 @@ export const automationMessages = {
     'This report already has an active schedule',
   ],
   autoReasonReportSkipped: ['Die Ausgabe wurde übersprungen', 'The edition was skipped'],
+  autoReasonIndexOff: ['Der Google-Index wird nicht überwacht', 'The Google index is not watched'],
   autoReasonEditionExists: [
     'Für diesen Termin gibt es schon eine Ausgabe',
     'An edition already exists for this date',
@@ -426,4 +443,4 @@ export const automationMessages = {
     'The organization needs at least as many runs as one website.',
   ],
   autoPolicySaved: ['Kontingent gespeichert', 'Quota saved'],
-} as const
+} satisfies Record<string, readonly [string, string]>

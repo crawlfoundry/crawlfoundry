@@ -23,6 +23,7 @@ export const metricLabels = {
   rank_drop: 'autoThresholdRankDrop',
   visibility_drop: 'autoThresholdVisibilityDrop',
   links_lost: 'autoThresholdLinksLost',
+  index_dropped: 'autoThresholdIndexDropped',
 } as const satisfies Record<MeasuredMetric, Label>
 export const metricHints = {
   errors_min: 'autoThresholdErrorsHint',
@@ -30,6 +31,7 @@ export const metricHints = {
   rank_drop: 'autoThresholdRankHint',
   visibility_drop: 'autoThresholdVisibilityHint',
   links_lost: 'autoThresholdLinksHint',
+  index_dropped: 'autoThresholdIndexHint',
 } as const satisfies Record<MeasuredMetric, Label>
 
 // The saved limit of a schedule in words. A limit its tool cannot measure is named as such.
@@ -55,6 +57,7 @@ const Alert = z.object({
     .array(z.object({ phrase: z.string(), before: z.number(), now: z.number().nullable() }))
     .optional(),
   domains: z.array(z.object({ domain: z.string(), authority: z.number() })).optional(),
+  pages: z.array(z.object({ path: z.string() })).optional(),
 })
 const Low = z.object({ low: z.array(z.enum(['balance', 'cap', 'quota'])).min(1) })
 const lowLabels = {
@@ -79,7 +82,7 @@ export function notificationText(
   if (low) return low.low.map((key) => t(lowLabels[key])).join(' ')
   const alert = event === 'threshold_reached' ? Alert.safeParse(detail).data : undefined
   if (!alert) return message
-  const { metric, before, now, depth, count, keywords, domains } = alert
+  const { metric, before, now, depth, count, keywords, domains, pages } = alert
   if (metric === 'rank_drop') {
     if (!keywords?.length || !count) return message
     const list = keywords.map((row) =>
@@ -94,6 +97,12 @@ export function notificationText(
     const list = domains.map((row) => t('autoAlertLinksRow', row)).join(', ')
     const more = count - domains.length
     return t('autoAlertLinks', { count, list: more > 0 ? t('autoAlertMore', { list, more }) : list })
+  }
+  if (metric === 'index_dropped') {
+    if (!pages?.length || !count) return message
+    const list = pages.map(({ path }) => path).join(', ')
+    const more = count - pages.length
+    return t('autoAlertIndex', { count, list: more > 0 ? t('autoAlertMore', { list, more }) : list })
   }
   if (metric === 'budget_below_pct' || before === undefined || now === undefined) return message
   const number = (value: number) => value.toLocaleString(locale, { maximumFractionDigits: 1 })

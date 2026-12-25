@@ -56,7 +56,8 @@ export function useScheduleCosts(
   const domain = data.sites.find((s) => s.workspaceId === workspaceId)?.domain
   const isQuotaTool = scope.kind === 'audit'
   const isReport = scope.kind === 'reports'
-  const isFree = isQuotaTool || isReport
+  const isIndex = scope.kind === 'index'
+  const isFree = isQuotaTool || isReport || isIndex
   const [capPerRunRaw, setCapPerRunRaw] = useState(initial.capPerRunRaw)
   const [capPerMonthRaw, setCapPerMonthRaw] = useState(initial.capPerMonthRaw)
   const capPerRunCents = isFree ? null : parseEurCents(capPerRunRaw, maximumCents)
@@ -129,7 +130,8 @@ export function useScheduleCosts(
   const issue = expired ? 'koExpired' : price && previewIssue(draft.input, price, domain)
   const preview = issue ? undefined : price
   // Recheck the deadline at the click even if a background tab delayed its timer.
-  const current = () => !!access && (isReport || (!!preview && !capProblem && Date.now() < deadline))
+  const current = () =>
+    !!access && (isReport || isIndex || (!!preview && !capProblem && Date.now() < deadline))
   const monthCap = capPerMonthCents ?? 0
   const submitLabel = excludeScheduleId
     ? t('autoSaveSchedule')
@@ -150,6 +152,7 @@ export function useScheduleCosts(
     retry,
     current,
     isReport,
+    isIndex,
     isLinks: scope.kind === 'links',
     isQuotaTool,
     capProblem,
@@ -422,6 +425,7 @@ export function ScheduleCosts({
   const { t, locale } = usePage()
   const { preview: shown, error, issue, retry, isQuotaTool, capProblem } = costs
   if (costs.isReport) return <Notice tone="teal" icon="wallet" title={t('autoReportFree')} />
+  if (costs.isIndex) return <Notice tone="teal" icon="wallet" title={t('autoIndexFree')} />
   if (isQuotaTool && !shown && !issue && error === undefined) return null
   return (
     <section className="auto-modal-cost" aria-label={t('autoSectionCostsQuota')}>

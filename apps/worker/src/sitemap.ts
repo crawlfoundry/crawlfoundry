@@ -28,6 +28,8 @@ function parse(text: string, origin: string, root: boolean, max: number, scope?:
   const index = document.name === 'sitemapindex'
   if (index ? !root : document.name !== 'urlset') return
   const paths = new Set<string>()
+  // When a page last changed, as the sitemap says.
+  const dates = new Map<string, number>()
   // Entries no request may check are counted, not treated as a cut sitemap.
   let ignored = 0
   let limited = document.attributes['cf-cut'] === '1'
@@ -62,8 +64,14 @@ function parse(text: string, origin: string, root: boolean, max: number, scope?:
       limited = true
       break
     }
+    if (index) continue
+    const changed = entry.children.find(
+      (c): c is XmlElement => c instanceof XmlElement && c.name === 'lastmod',
+    )
+    const at = changed ? Date.parse(changed.text.trim()) : NaN
+    if (at > 0) dates.set(path, at)
   }
-  return { paths, index, limited, ignored }
+  return { paths, dates, index, limited, ignored }
 }
 
 export function sitemapDiscovery(
@@ -78,6 +86,7 @@ export function sitemapDiscovery(
     // Index files and child sitemaps arrive at the polite pace of the host.
     const budget = AbortSignal.any([signal, AbortSignal.timeout(300_000)])
     const paths = new Set<string>()
+    const dates = new Map<string, number>()
     let limited = false
     let ignored = 0
     let children = 0
@@ -187,12 +196,15 @@ export function sitemapDiscovery(
             break
           }
           paths.add(next)
+          const changed = map.dates.get(next)
+          if (changed) dates.set(next, changed)
         }
     }
     return {
       paths,
       limited: limited || !paths.size,
       ignored,
+      dates,
       ...(files ? { files, filePaths } : {}),
     }
   }

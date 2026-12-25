@@ -24,7 +24,7 @@ import type {
   SearchResult,
   Sitemap,
 } from '@crawlfoundry/contracts/monitoring'
-import type { Destination } from '@crawlfoundry/contracts/sources'
+import type { Destination, SourceFailure } from '@crawlfoundry/contracts/sources'
 import {
   impactReading,
   pageExpressions,
@@ -32,9 +32,10 @@ import {
   type ImpactRequest,
   type SearchDays,
 } from '../impact-reading.ts'
-import { ProviderError } from '../sources.ts'
+import { ProviderError, problem } from '../sources.ts'
 import { result, asJson, ProviderResponse, type Transport } from './provider-http.ts'
 import { batch, dayName, dayMs, dashboardWindows, lastDay } from './periods.ts'
+import { inspected } from './search-console-inspection.ts'
 
 export const SEARCH_ROW_PAGE_LIMIT = 25_000
 export const SEARCH_ROW_MAX_ROWS = 50_000
@@ -100,73 +101,6 @@ const mapIndex = z.object({
     .optional(),
   error: z.never().optional(),
 })
-const verdict = z.object({
-  verdict: z.enum(['PASS', 'PARTIAL', 'FAIL', 'NEUTRAL']).optional().catch(undefined),
-})
-const inspected = z.object({
-  error: z.never().optional(),
-  inspectionResult: z.object({
-    indexStatusResult: verdict
-      .extend({
-        coverageState: z.string().optional(),
-        robotsTxtState: z.enum(['ALLOWED', 'DISALLOWED']).optional().catch(undefined),
-        indexingState: z
-          .enum([
-            'INDEXING_ALLOWED',
-            'BLOCKED_BY_META_TAG',
-            'BLOCKED_BY_HTTP_HEADER',
-            'BLOCKED_BY_ROBOTS_TXT',
-          ])
-          .optional()
-          .catch(undefined),
-        pageFetchState: z
-          .enum([
-            'SUCCESSFUL',
-            'SOFT_404',
-            'BLOCKED_ROBOTS_TXT',
-            'NOT_FOUND',
-            'ACCESS_DENIED',
-            'SERVER_ERROR',
-            'REDIRECT_ERROR',
-            'ACCESS_FORBIDDEN',
-            'BLOCKED_4XX',
-            'INTERNAL_CRAWL_ERROR',
-            'INVALID_URL',
-          ])
-          .optional()
-          .catch(undefined),
-        lastCrawlTime: z.string().optional(),
-        userCanonical: z.string().optional(),
-        googleCanonical: z.string().optional(),
-        referringUrls: z.array(z.string()).optional(),
-        sitemap: z.array(z.string()).optional(),
-      })
-      .optional(),
-    richResultsResult: verdict
-      .extend({
-        detectedItems: z
-          .array(
-            z.object({
-              richResultType: z.string(),
-              items: z
-                .array(
-                  z.object({
-                    name: z.string().optional(),
-                    issues: z
-                      .array(z.object({ severity: z.string(), issueMessage: z.string() }))
-                      .optional(),
-                  }),
-                )
-                .optional(),
-            }),
-          )
-          .optional()
-          .catch(undefined),
-      })
-      .optional(),
-    ampResult: verdict.optional(),
-  }),
-})
 const timestamp = z.union([z.iso.datetime({ offset: true }), z.iso.date()])
 function time(v?: string) {
   const ms = v && timestamp.safeParse(v).success ? Date.parse(v) : null
@@ -187,6 +121,13 @@ function page(raw: string | undefined, domain: string, target: string, secret: s
   const url = new URL(normalized)
   if (decodeURIComponent(url.pathname).includes(secret)) return null
   return url.href
+}
+// A domain grant can span other workspaces. Constrain even totals and query rows at Google.
+function siteFilter(target: string, domain: string) {
+  const expression = target.startsWith('sc-domain:')
+    ? '^https?://' + domain.replaceAll('.', '\\.') + '/'
+    : '^' + target.replaceAll('.', '\\.')
+  return { dimension: 'page', operator: 'includingRegex', expression }
 }
 function safeText(value: string | undefined, secret: string, length: number) {
   const text = shortText(length).safeParse(value).data
@@ -317,71 +258,142 @@ export function searchConsole(accessToken: string, send: Transport) {
     await ensure(target, domain)
     return readSitemaps(target, domain)
   }
+  async function inspectUrl(
+    target: string,
+    domain: string,
+    url: string,
+    language: Inspect['language'],
+  ): Promise<Inspection> {
+    const scoped = (raw?: string) => page(raw, domain, target, accessToken)
+    const body = asJson({
+      inspectionUrl: url,
+      siteUrl: target,
+      languageCode: language === 'de' ? 'de-DE' : 'en-US',
+    })
+    const { inspectionResult: r } = await result(
+      request,
+      { url: inspection, method: 'POST', ...body },
+      inspected,
+    )
+    const status = r.indexStatusResult ?? {}
+    const list = (items: string[] | undefined) =>
+      [...new Set((items ?? []).flatMap((value) => scoped(value) ?? []))].slice(0, 10)
+    const richIssues: NonNullable<Inspection['richIssues']> = []
+    for (const group of r.richResultsResult?.detectedItems ?? []) {
+      const category = safeText(group.richResultType, accessToken, 100)
+      if (!category) continue
+      for (const item of group.items ?? []) {
+        for (const issue of item.issues ?? []) {
+          const message = safeText(issue.issueMessage, accessToken, 300)
+          if (
+            richIssues.length < 30 &&
+            message &&
+            (issue.severity === 'ERROR' || issue.severity === 'WARNING')
+          ) {
+            richIssues.push({
+              category,
+              item: safeText(item.name, accessToken, 160),
+              severity: issue.severity,
+              message,
+            })
+          }
+        }
+      }
+    }
+    return Inspection.parse({
+      ...(richIssues.length ? { richIssues } : {}),
+      url,
+      verdict: status.verdict ?? null,
+      coverage: safeText(status.coverageState, accessToken, 300),
+      robots: status.robotsTxtState ?? null,
+      indexing: status.indexingState ?? null,
+      fetch: status.pageFetchState ?? null,
+      crawledAt: time(status.lastCrawlTime),
+      googleCanonical: scoped(status.googleCanonical),
+      userCanonical: scoped(status.userCanonical),
+      richResults: r.richResultsResult?.verdict ?? null,
+      amp: r.ampResult?.verdict ?? null,
+      referring: list(status.referringUrls),
+      sitemaps: list(status.sitemap),
+    })
+  }
   async function inspect(target: string, website: string, input: Inspect) {
     const domain = checkedDomain(website)
     const checked = Inspect.safeParse(input)
     if (!checked.success || !Property.safeParse(target).success) throw new ProviderError('invalid')
-    const scoped = (raw?: string) => page(raw, domain, target, accessToken)
     const urls = checked.data.paths.map((raw) => {
-      const url = scoped(raw)
+      const url = page(raw, domain, target, accessToken)
       if (!url) throw new ProviderError('mismatch')
       return url
     })
     if (new Set(urls).size !== urls.length) throw new ProviderError('invalid')
     await ensure(target, domain)
-    return batch(urls, 2, async (url) => {
-      const body = asJson({
-        inspectionUrl: url,
-        siteUrl: target,
-        languageCode: checked.data.language === 'de' ? 'de-DE' : 'en-US',
-      })
-      const { inspectionResult: r } = await result(
-        request,
-        { url: inspection, method: 'POST', ...body },
-        inspected,
-      )
-      const status = r.indexStatusResult ?? {}
-      const list = (items: string[] | undefined) =>
-        [...new Set((items ?? []).flatMap((value) => scoped(value) ?? []))].slice(0, 10)
-      const richIssues: NonNullable<Inspection['richIssues']> = []
-      for (const group of r.richResultsResult?.detectedItems ?? []) {
-        const category = safeText(group.richResultType, accessToken, 100)
-        if (!category) continue
-        for (const item of group.items ?? []) {
-          for (const issue of item.issues ?? []) {
-            const message = safeText(issue.issueMessage, accessToken, 300)
-            if (
-              richIssues.length < 30 &&
-              message &&
-              (issue.severity === 'ERROR' || issue.severity === 'WARNING')
-            ) {
-              richIssues.push({
-                category,
-                item: safeText(item.name, accessToken, 160),
-                severity: issue.severity,
-                message,
-              })
-            }
-          }
-        }
+    return batch(urls, 2, (url) => inspectUrl(target, domain, url, checked.data.language))
+  }
+  // The watch of the index: a failed address never costs the answers of the others. A used-up
+  // quota or a lost login ends the batch, the rest stays undefined.
+  async function inspectEach(target: string, website: string, urls: readonly string[]) {
+    const domain = checkedDomain(website)
+    await ensure(target, domain)
+    let stopped = false
+    const answers = Array.from<Inspection | SourceFailure>({ length: urls.length })
+    await batch([...urls.keys()], 3, async (i) => {
+      if (stopped) return
+      const url = page(urls[i], domain, target, accessToken)
+      try {
+        if (!url) throw new ProviderError('invalid')
+        answers[i] = await inspectUrl(target, domain, url, 'en')
+      } catch (error) {
+        const issue = problem(error)
+        stopped ||= issue === 'quota' || issue === 'access'
+        answers[i] = issue
       }
-      return Inspection.parse({
-        ...(richIssues.length ? { richIssues } : {}),
-        url,
-        verdict: status.verdict ?? null,
-        coverage: safeText(status.coverageState, accessToken, 300),
-        robots: status.robotsTxtState ?? null,
-        indexing: status.indexingState ?? null,
-        fetch: status.pageFetchState ?? null,
-        crawledAt: time(status.lastCrawlTime),
-        googleCanonical: scoped(status.googleCanonical),
-        userCanonical: scoped(status.userCanonical),
-        richResults: r.richResultsResult?.verdict ?? null,
-        amp: r.ampResult?.verdict ?? null,
-        referring: list(status.referringUrls),
-        sitemaps: list(status.sitemap),
-      })
     })
+    return answers
+  }
+  // Clicks and impressions per page of the last 28 final days, without queries. Google splits a
+  // page by protocol and by jump marks, here both belong to the page.
+  async function pageClicks(target: string, website: string, now: number) {
+    const domain = checkedDomain(website)
+    await ensure(target, domain)
+    const to = finalDay(now)
+    const pages = new Map<string, { clicks: number; impressions: number }>()
+    // An answer may hold 4 MiB, so 25,000 rows at once would not fit.
+    const rowLimit = 5000
+    let complete = false
+    for (let startRow = 0; startRow < SEARCH_ROW_MAX_ROWS && !complete; startRow += rowLimit) {
+      const { rows = [] } = await result(
+        request,
+        {
+          url: api + '/' + encodeURIComponent(target) + '/searchAnalytics/query',
+          method: 'POST',
+          ...asJson({
+            startDate: shiftDay(to, -27),
+            endDate: to,
+            type: 'web',
+            dataState: 'final',
+            rowLimit,
+            ...(startRow && { startRow }),
+            dimensions: ['page'],
+            dimensionFilterGroups: [{ filters: [siteFilter(target, domain)] }],
+          }),
+        },
+        Results,
+      )
+      for (const row of rows) {
+        const url = page(row.keys?.[0]?.split('#')[0], domain, target, accessToken)
+        if (!url) continue
+        const { clicks, impressions } = metrics(row)
+        const path = new URL(url).pathname
+        const known = pages.get(path)
+        pages.set(path, {
+          clicks: clicks + (known?.clicks ?? 0),
+          impressions: impressions + (known?.impressions ?? 0),
+        })
+      }
+      complete = rows.length < rowLimit
+    }
+    return { pages, complete }
   }
   type Match = { page?: string | undefined; query?: string | undefined }
   async function measurements(
@@ -393,11 +405,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     const domain = checkedDomain(website)
     await ensure(target, domain)
     const url = api + '/' + encodeURIComponent(target) + '/searchAnalytics/query'
-    // A domain grant can span other workspaces. Constrain even totals and query rows at Google.
-    const expression = target.startsWith('sc-domain:')
-      ? '^https?://' + domain.replaceAll('.', '\\.') + '/'
-      : '^' + target.replaceAll('.', '\\.')
-    const filters = [{ dimension: 'page', operator: 'includingRegex', expression }]
+    const filters = [siteFilter(target, domain)]
     if (match?.page) {
       if (page(match.page, domain, target, accessToken) !== match.page)
         throw new ProviderError('mismatch')
@@ -719,10 +727,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     const domain = checkedDomain(website)
     await ensure(target, domain)
     const url = api + '/' + encodeURIComponent(target) + '/searchAnalytics/query'
-    const expression = target.startsWith('sc-domain:')
-      ? '^https?://' + domain.replaceAll('.', '\\.') + '/'
-      : '^' + target.replaceAll('.', '\\.')
-    const filters = [{ dimension: 'page', operator: 'includingRegex', expression }]
+    const filters = [siteFilter(target, domain)]
     const limited = new Set<SearchRowDimension>()
     const unavailable = new Set<SearchRowDimension | 'previous'>()
 
@@ -945,5 +950,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     return { ...reading, terms }
   }
 
-  return { sites, report, impact, inspect, maps, history, owner, streamRows }
+  return {
+    ...{ sites, report, impact, inspect, inspectEach, pageClicks, maps, history, owner, streamRows },
+  }
 }

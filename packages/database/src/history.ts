@@ -514,6 +514,8 @@ export const files = [
   'domain_list_quality.sql',
   'market_targets.sql',
   'target_withheld.sql',
+  'index_monitor.sql',
+  'index_alerts.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -21,6 +21,7 @@ import { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { Dialog } from './dialog.tsx'
 export { ActionMenu, type MenuAction } from './action-menu.tsx'
+export { MoveChart, PickBar, PickList, PickTiles, RoundBar, type Pick } from './index-parts.tsx'
 
 export function Brand({ home, href }: { home?: () => void; href?: string }) {
   const contents = (

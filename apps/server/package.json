@@ -12,6 +12,7 @@
     "./access-requests": "./src/routes/access-requests.ts",
     "./account": "./src/routes/account.ts",
     "./google": "./src/routes/google.ts",
+    "./index-monitor": "./src/routes/index-monitor.ts",
     "./sources": "./src/routes/sources.ts",
     "./documents": "./src/routes/documents.ts",
     "./keywords": "./src/routes/keywords.ts",
