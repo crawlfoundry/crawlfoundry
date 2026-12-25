@@ -7,7 +7,14 @@ import { Client } from 'pg'
 import { accessibility, verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
-const organization = ['Allgemein', 'Module', 'Verbindungen', 'GitHub', 'Exporte']
+const organization = [
+  'Allgemein',
+  'Module',
+  'Verbindungen',
+  'GitHub',
+  'Exporte',
+  'Archiv und Papierkorb',
+]
 const website = [
   'Allgemein',
   'Crawler',
@@ -60,6 +67,7 @@ await test('all settings share one place, keep former addresses and follow the r
     ['Organisation Studio Nord', 'Verbindungen', root + '/connections', 'org-connections'],
     ['Organisation Studio Nord', 'GitHub', root + '/github', 'org-github'],
     ['Organisation Studio Nord', 'Exporte', root + '/exports', 'org-exports'],
+    ['Organisation Studio Nord', 'Archiv und Papierkorb', root + '/archive', 'org-archive'],
     ['Website garten.example', 'Allgemein', site1 + '/general', 'site-general'],
     ['Website garten.example', 'Crawler', site1 + '/crawler', 'site-crawler'],
     ['Website garten.example', 'Verbindungen', site1 + '/connections', 'site-connections'],
@@ -268,7 +276,8 @@ await test('all settings share one place, keep former addresses and follow the r
   await page.goto(site.origin + root + '/github')
   await ready('GitHub')
   await visible('GitHub ist auf dem Server ausgeschaltet')
-  assert.deepEqual(await entries('Organisation Studio Nord'), ['Verbindungen', 'GitHub'])
+  // The archive without the trash, which only administrators see.
+  assert.deepEqual(await entries('Organisation Studio Nord'), ['Verbindungen', 'GitHub', 'Archiv'])
   assert.equal(await page.getByRole('button', { name: 'Konto hinzufügen', exact: true }).count(), 0)
   clean()
 })

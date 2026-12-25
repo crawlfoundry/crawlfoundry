@@ -47,6 +47,7 @@
     "./mail": "./src/mail.ts",
     "./payments": "./src/payments/index.ts",
     "./operator-users": "./src/operator-users.ts",
+    "./closures": "./src/closures.ts",
     "./support": "./src/support.ts",
     "./provider-settings": "./src/provider-settings.ts",
     "./audit-image": "./src/audit-image.ts",

@@ -158,6 +158,28 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST team/timeline': { body: { category: 'all' } },
     'GET team/activity/:page': { at: { page: '1' } },
     'POST team/change': { body: { revision: x.revision, change: { action: 'rename', name: 'Neu' } } },
+    'POST team/closures/preview': { body: { kind: 'site', target: x.workspaceId } },
+    'POST team/closures/preview (organization)': {
+      body: { kind: 'organization', target: x.organizationId },
+    },
+    'POST team/closures': {
+      body: {
+        revision: x.revision,
+        change: { action: 'archive', kind: 'site', target: x.workspaceId },
+      },
+    },
+    'POST team/closures (delete)': {
+      body: {
+        revision: x.revision,
+        change: { action: 'delete', kind: 'site', target: x.workspaceId, confirm: 'falsch.example' },
+      },
+    },
+    'POST team/closures (organization)': {
+      body: {
+        revision: x.revision,
+        change: { action: 'archive', kind: 'organization', target: x.organizationId },
+      },
+    },
     'POST team/change (invite)': {
       body: {
         revision: x.revision,
@@ -221,6 +243,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'GET /api/v1/resolve': { query: '?org=' + x.orgSlug },
     'POST site/slug': { body: { slug: 'neuer-garten' } },
     'POST /api/v1/account': { body: { action: 'profile', name: 'Neuer Name' } },
+    'POST /api/v1/account/closure': { body: { action: 'restore' } },
     'POST /api/v1/email-change': { body: { token: ticket }, bare: true },
     'POST /api/v1/password-reset': {
       body: { token: ticket, password: 'Ein langes Kennwort 7' },
@@ -825,6 +848,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST /api/v1/operator/mail/test': { body: {} },
     'POST /api/v1/operator/mail/remove': { body: { version: 0, confirmed: true } },
     'POST /api/v1/operator/users/search': { body: { page: 1 } },
+    'POST /api/v1/operator/closures': { body: { id: absent, paidCents: 100, reason: 'Test' } },
     'POST /api/v1/operator/users/invite': {
       body: { organizationId: x.organizationId, email: 'gast@example.com', permission: reader },
     },

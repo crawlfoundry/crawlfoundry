@@ -5,17 +5,18 @@ import { canAdminister, type Organization, type OrgView } from '@crawlfoundry/co
 import { Button, Dialog, Notice, Select } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { ClientPick, isChosen, type ClientChoice } from './client-pick.tsx'
+import { ClosedHint } from './closure-card.tsx'
 import { DomainField } from './domain-field.tsx'
 import { bareDomain, foundDomain } from './domain-input.ts'
 import { revealAddedSite } from './first-audit.tsx'
 import { usePage, type Page } from './context.ts'
-import { addWebsite, openAssignment, type SiteOutcome } from './new-site-steps.ts'
+import { addWebsite, ClosedDomain, openAssignment, type SiteOutcome } from './new-site-steps.ts'
 import { orgApi } from './organization-api.ts'
 import { currentAddress } from './paths.ts'
 
-type SitePage = Pick<Page, 't' | 'data' | 'feed' | 'generation' | 'openSite'>
+type SitePage = Pick<Page, 't' | 'data' | 'feed' | 'generation' | 'openSite' | 'archived'>
 export const administered = ({ data }: Pick<Page, 'data'>) =>
-  (data.directory?.organizations ?? []).filter(canAdminister)
+  (data.directory?.organizations ?? []).filter((o) => canAdminister(o) && !o.archived)
 
 // `quiet` while an empty state on the same page carries the first step.
 export function NewSite({ quiet = false }: { quiet?: boolean }) {
@@ -64,6 +65,41 @@ function Payer({
       />
       <span className="sub">{t('clOwner')}</span>
     </div>
+  )
+}
+
+// The organization has this website already, active or in its archive.
+function Known({
+  page,
+  org,
+  domain,
+  open,
+  closed,
+  close,
+}: {
+  page: SitePage
+  org: Organization | undefined
+  domain: string
+  open: Page['site'] | undefined
+  closed: boolean
+  close: () => void
+}) {
+  const { t } = page
+  if (closed && !open) return <ClosedHint name={domain} place="archive" org={org} close={close} />
+  return (
+    <Notice
+      tone="teal"
+      icon="check"
+      title={t('alreadySite')}
+      description={t('siteIn', { domain, organization: org?.name ?? '' })}
+      action={
+        open && (
+          <Button variant="primary" onClick={() => page.openSite(open, '/audit')}>
+            {t('siteOpen')}
+          </Button>
+        )
+      }
+    />
   )
 }
 
@@ -123,8 +159,11 @@ export function SiteDialog({
   const domain = foundDomain(text)
   // With and without www is the same website.
   const same = (s: { domain: string }) => !!domain && bareDomain(s.domain) === bareDomain(domain)
-  const visible = data.sites.find((s) => s.organizationId === org?.organizationId && same(s))
-  const twin = busy ? undefined : (visible ?? view?.sites.find(same))
+  const own = (s: { organizationId: string }) => s.organizationId === org?.organizationId
+  const visible = data.sites.find((s) => own(s) && !s.archived && same(s))
+  // Adding it again would start empty. Restoring it brings all data back.
+  const archived = page.archived.find((s) => own(s) && same(s))
+  const twin = busy ? undefined : (visible ?? archived ?? view?.sites.find(same))
   // Without a client the website is the organization's own.
   const chosen = picked ?? (clients.length ? undefined : '')
   const ready = !!domain && !twin && !!view && isChosen(chosen)
@@ -176,6 +215,8 @@ export function SiteDialog({
   }
   function problem() {
     if (!failed) return null
+    if (failed.error instanceof ClosedDomain)
+      return <ClosedHint name={domain ?? ''} place="trash" org={org} close={close} />
     const { error, client: made } = failed
     return (
       <Notice
@@ -211,18 +252,13 @@ export function SiteDialog({
           }}
         >
           {twin && (
-            <Notice
-              tone="teal"
-              icon="check"
-              title={t('alreadySite')}
-              description={t('siteIn', { domain: twin.domain, organization: org?.name ?? '' })}
-              action={
-                visible && (
-                  <Button variant="primary" onClick={() => page.openSite(visible, '/audit')}>
-                    {t('siteOpen')}
-                  </Button>
-                )
-              }
+            <Known
+              page={page}
+              org={org}
+              domain={twin.domain}
+              open={visible}
+              closed={!!archived}
+              close={close}
             />
           )}
         </DomainField>

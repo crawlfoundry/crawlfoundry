@@ -1,5 +1,8 @@
 import { useState } from 'react'
 import { Button, EmptyState, GhostTable, Icon, PageHeader, Panel } from '@crawlfoundry/ui'
+import { ClosedOrganizations } from './account-closure.tsx'
+import { useAway } from './closure-api.ts'
+import { ArchiveLink } from './closure-archive.tsx'
 import { useSessionPage } from './context.ts'
 import { NewOrganizationDialog } from './new-organization.tsx'
 import { administered, SiteDialog } from './new-site.tsx'
@@ -13,6 +16,7 @@ export function DashboardStart() {
   const { t, data, go, href } = page
   const managed = administered(page)
   const { views } = useOrganizationViews()
+  const away = useAway()
   const [open, show] = useState(false)
   const canCreate = !!data.directory?.canCreate
   const start = managed.length > 0 || canCreate
@@ -33,8 +37,9 @@ export function DashboardStart() {
             rows={7}
           />
         }
-        title={t(managed.length ? 'dbStart' : 'noSites')}
-        note={t(managed.length ? 'dbStartNote' : 'noAccess')}
+        title={t(away.length ? 'arcNoActive' : managed.length ? 'dbStart' : 'noSites')}
+        note={away.length ? undefined : t(managed.length ? 'dbStartNote' : 'noAccess')}
+        fine={away.length > 0 ? <ArchiveLink items={away} /> : undefined}
         action={
           start || tools ? (
             <>
@@ -52,6 +57,7 @@ export function DashboardStart() {
           ) : undefined
         }
       />
+      <ClosedOrganizations />
       {clients.length > 0 && (
         <Panel title={t('dbClients')}>
           <ul className="feature-plain feature-list">

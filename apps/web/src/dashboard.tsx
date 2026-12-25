@@ -4,6 +4,7 @@ import { useOrders, OrderRows, OrderFilters } from './order-list.tsx'
 import { OrderAttentionPanel } from './order-attention.tsx'
 import { JobNavigation } from './job-list.tsx'
 import { NewSite } from './new-site.tsx'
+import { NoWebsite } from './closure-archive.tsx'
 import { RefreshReports } from './report-refresh.tsx'
 import { AutomationCreateButton, AutomationPlannedView } from './automation-calendar.tsx'
 import { useOrganizationSchedules } from './automation-api.ts'
@@ -327,6 +328,8 @@ export function DashboardPage({ organization = false }: { organization?: boolean
       <>
         {jobs && list.status ? (
           list.status
+        ) : total === 0 && filtered && websites ? (
+          <NoWebsite only={organization ? site.organizationId : search.org} term={text} clear={reset} />
         ) : total === 0 && filtered ? (
           <Notice
             title={t('noHits')}

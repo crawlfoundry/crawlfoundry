@@ -10,6 +10,8 @@ export type SiteSteps = {
   view: () => Promise<OrgView>
   change: (view: OrgView, command: OrganizationChange) => Promise<OrganizationResult>
 }
+// Nothing was added: this domain already lies in the archive or the trash.
+export class ClosedDomain extends Error {}
 export type SiteDraft = { domain: string; client: ClientChoice }
 type Client = OrgView['customers'][number]
 export type SiteOutcome =
@@ -45,7 +47,12 @@ async function complete(steps: SiteSteps, draft: SiteDraft) {
   }
   if (draft.client !== '' && !client) throw new Error('The client is missing')
   if (!site) {
-    await steps.change(view, { action: 'addSite', domain: draft.domain, confirmed: true })
+    const added = await steps.change(view, {
+      action: 'addSite',
+      domain: draft.domain,
+      confirmed: true,
+    })
+    if (added.closed) throw new ClosedDomain()
     view = await steps.view()
     site = madeSoFar(view, draft).site
   }
@@ -68,7 +75,7 @@ export async function addWebsite(steps: SiteSteps, draft: SiteDraft): Promise<Si
     const view = await steps.view().catch(() => undefined)
     if (!view) return { error }
     const { client, site } = madeSoFar(view, draft)
-    if (!site) return { error, view, ...(client ? { client } : {}) }
+    if (!site || error instanceof ClosedDomain) return { error, view, ...(client ? { client } : {}) }
     return client && site.customerId !== client.id ? { site, missing: client } : { site }
   }
 }

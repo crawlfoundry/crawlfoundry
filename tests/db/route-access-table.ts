@@ -25,6 +25,20 @@ const nobody = [] as const
 
 export const table: readonly Row[] = [
   {
+    // Archiving a website, for everybody who manages it.
+    who: managers,
+    routes: ['POST team/closures/preview', 'POST team/closures'],
+  },
+  {
+    who: owner,
+    routes: ['POST team/closures/preview (organization)', 'POST team/closures (organization)'],
+  },
+  {
+    // Also the only answer for an account in its period. Everybody else keeps nothing.
+    who: signedIn,
+    routes: ['GET /api/v1/account/closure', 'POST /api/v1/account/closure'],
+  },
+  {
     // Lesen: sees everything of the website and changes nothing. A read notice and a saved
     // ranking view belong to the person alone.
     who: readers,
@@ -35,6 +49,7 @@ export const table: readonly Row[] = [
       'POST site/report-delivery/activity',
       'GET site/report-delivery/plan/:id',
       'GET site/numbers',
+      'GET team/closures',
       'GET site/context',
       'GET site/audits/:auditId/findings',
       'GET site/audits/:auditId/urls',
@@ -383,6 +398,8 @@ export const table: readonly Row[] = [
     who: admins,
     routes: [
       'POST team/billing-report',
+      // The trash. Archiving below is open to whoever manages the target.
+      'POST team/closures (delete)',
       'POST team/timeline',
       'GET team/activity/:page',
       'POST team/change',
@@ -520,6 +537,8 @@ export const table: readonly Row[] = [
       'POST /api/v1/operator/users/invite',
       'GET /api/v1/operator/users/:userId',
       'POST /api/v1/operator/users/:userId/change',
+      'GET /api/v1/operator/closures',
+      'POST /api/v1/operator/closures',
       'POST /api/v1/operator/organizations/search',
       'POST /api/v1/operator/organizations/:organizationId/credit',
       'GET /api/v1/operator/providers',

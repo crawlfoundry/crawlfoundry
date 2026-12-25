@@ -33,4 +33,5 @@ Invite people to the organization under **Team**. They need no account beforehan
 
 - There is one owner. Only the owner appoints, changes and removes admins and can transfer the ownership. The owner can leave only after that.
 - Admins cannot remove each other. Everyone except the owner can leave on their own.
+- Whoever manages can archive their websites and clients. Only the owner and admins move them to the trash. [Archive and delete](closing.md).
 - Whoever is removed loses access at once. The account itself and other organizations stay.

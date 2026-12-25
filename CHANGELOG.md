@@ -85,6 +85,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 ### Organizations and accounts
 
 - Manage several clients and their websites in one organization. Give people access to single websites and [transfer a website](docs/public/site-transfer.md) to another organization.
+- Archive a website, a client or a whole organization and everything stays readable without new costs. Deleted items go to the trash and can be restored. Nothing is deleted for good for now. Delete your own account in your profile. [Archive and delete](docs/public/closing.md).
 - Set how much each member may spend per month, and limits per client and website. [Spending per member](docs/public/spending.md).
 - See your sessions one by one, end them and change your email address yourself. [Your account](docs/public/account.md).
 - Invite people with or without an account and choose what they may do on which websites. Only the owner decides about admins, so admins cannot remove each other. Admins do everything else, including adding websites and switching modules. People who may edit buy data within their own allowance. Sending reports and deleting for good need the right to manage. [Invite people](docs/public/account.md#invite-people).
@@ -187,6 +188,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 ### Organisationen und Konten
 
 - Verwalte mehrere Kunden und ihre Websites in einer Organisation. Gib Personen Zugriff auf einzelne Websites und [übergib eine Website](docs/public/de/site-transfer.md) an eine andere Organisation.
+- Archiviere eine Website, einen Kunden oder eine ganze Organisation, dann bleibt alles lesbar und kostet nichts mehr. Gelöschtes kommt in den Papierkorb und lässt sich zurückholen. Endgültig gelöscht wird vorerst nichts. Dein eigenes Konto löschst du im Profil. [Archivieren und löschen](docs/public/de/closing.md).
 - Lege fest, wie viel jedes Mitglied im Monat ausgeben darf, dazu Limits je Kunde und Website. [Ausgaben je Mitglied](docs/public/de/spending.md).
 - Lade Personen mit oder ohne Konto ein und bestimme, was sie auf welchen Websites dürfen. Über Admins entscheidet nur der Inhaber, deshalb können Admins sich nicht gegenseitig entfernen. Alles andere dürfen sie, auch Websites anlegen und Module schalten. Wer bearbeiten darf, kauft Daten im eigenen Ausgabelimit. Berichte versenden und endgültig löschen darf nur, wer verwalten darf. [Personen einladen](docs/public/de/account.md#personen-einladen).
 - Sieh deine Sitzungen einzeln, beende sie und ändere deine E-Mail-Adresse selbst. [Dein Konto](docs/public/de/account.md).

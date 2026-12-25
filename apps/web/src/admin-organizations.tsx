@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import type { OperatorOrganizations } from '@crawlfoundry/contracts/operator-users'
 import { Button, DataTable, Field, Loading, PageHeader, Pager, Panel, State } from '@crawlfoundry/ui'
+import { HeldDeletions } from './admin-closures.tsx'
 import { CreditDialog, type Team } from './admin-dialogs.tsx'
 import { Two } from './admin-parts.tsx'
 import { peoplePageSize, useOrganizations, useSearch } from './admin-people.ts'
@@ -21,6 +22,7 @@ export function AdminOrganizations() {
   return (
     <>
       <PageHeader title={t('adOrganizations')} />
+      <HeldDeletions />
       <Panel className="ad-list">
         <div className="toolbar">
           <Field label={t('adSearchOrgs')} value={search.text} change={search.setText} maxLength={120} />

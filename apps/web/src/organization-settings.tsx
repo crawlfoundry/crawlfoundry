@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import { canAdminister, type Organization } from '@crawlfoundry/contracts/organization'
 import { Button, Field, Notice } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
+import { ArchivePage } from './closure-archive.tsx'
+import { ArchivedNotice, CloseCard } from './closure-card.tsx'
 import { ConnectedPanel } from './connect-installations.tsx'
 import { useSessionPage, type Search } from './context.ts'
 import { WebsiteConnections } from './organization-connections.tsx'
@@ -123,10 +125,12 @@ function OrganizationConnections({ page }: { page: OrganizationPage }) {
   )
 }
 
-type OrganizationSection = 'general' | 'modules' | 'connections' | 'github' | 'exports' | 'connect'
+type OrganizationSection =
+  'general' | 'modules' | 'connections' | 'github' | 'exports' | 'connect' | 'archive'
 // People who invite but do not administer see the connections only.
 function organizationSection(o: Organization, s: Search['s'], sells: boolean): OrganizationSection {
   if (s === 'github') return s
+  if (s === 'archive') return s
   if (s === 'connections' || !canAdminister(o)) return 'connections'
   if (s === 'connect' && sells && o.role === 'owner') return s
   return s === 'modules' || (s === 'exports' && o.pdfStyle) ? s : 'general'
@@ -169,6 +173,17 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
   } = page
   const { sellsConnect } = useSessionPage()
   const section = organizationSection(o, search.s, sellsConnect)
+  if (section === 'archive') return <ArchivePage page={page} />
+  const target = { kind: 'organization', id: o.organizationId, name: o.name } as const
+  // Its name and address stay as they are until it is restored.
+  const member = data.directory?.organizations.find((x) => x.organizationId === o.organizationId)
+  if (member?.archived)
+    return (
+      <>
+        <ArchivedNotice org={o} />
+        <CloseCard org={o} target={target} archived />
+      </>
+    )
   if (section === 'connect') return <ConnectedPanel organization={o} />
   if (section === 'exports' && o.pdfStyle) return <ExportStyle page={page} current={o.pdfStyle} />
   if (section === 'github') return <GithubSettings page={page} />
@@ -183,8 +198,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
         kind="organization"
         slug={
           // The organization view carries no slug, the session directory does.
-          data.directory?.organizations.find((x) => x.organizationId === o.organizationId)?.slug ??
-          o.slug
+          member?.slug ?? o.slug
         }
         canManage
         save={(value) =>
@@ -192,6 +206,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
         }
       />
       {o.role === 'owner' && <TransferPanel org={o} dialogActive={ignore} />}
+      <CloseCard org={o} target={target} />
     </>
   )
 }

@@ -523,6 +523,14 @@ export const files = [
   'wallet_spending_sites.sql',
   'wallet_spending_month.sql',
   'daily_limit_sources.sql',
+  'closure.sql',
+  'closure_rules.sql',
+  'closure_commands.sql',
+  'closure_index.sql',
+  'closure.sql',
+  'closure_rules.sql',
+  'closure_commands.sql',
+  'closure_index.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

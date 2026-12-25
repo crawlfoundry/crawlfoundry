@@ -97,6 +97,7 @@ export { readActivityDays, readActivityOverview } from './activity.ts'
 export * as sharedReports from './shared-reports.ts'
 
 export * as organizations from './organizations.ts'
+export * as closures from './closures.ts'
 export * as siteTransfers from './site-transfer.ts'
 
 export * as keywordReconciliation from './keyword-reconciliation.ts'

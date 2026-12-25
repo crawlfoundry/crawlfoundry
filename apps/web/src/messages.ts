@@ -79,6 +79,7 @@ import { providerMessages } from './provider-messages.ts'
 import { refreshMessages } from './refresh-messages.ts'
 import { automationMessages } from './automation-messages.ts'
 import { addressMessages } from './address-messages.ts'
+import { closureMessages } from './closure-messages.ts'
 export const messages = {
   ...refreshMessages,
   ...automationMessages,
@@ -159,6 +160,7 @@ export const messages = {
   ...rankFeatureMessages,
   ...researchMessages,
   ...addressMessages,
+  ...closureMessages,
   dashboard: ['Dashboard', 'Dashboard'],
   jobs: ['Aufträge', 'Jobs'],
   allJobs: ['Alle Aufträge', 'All jobs'],

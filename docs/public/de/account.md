@@ -33,4 +33,5 @@ Personen lädst du unter **Team** in die Organisation ein. Ein Konto brauchen si
 
 - Es gibt genau einen Inhaber. Nur er ernennt, ändert und entfernt Admins und kann die Inhaberschaft übertragen. Erst danach kann er die Organisation verlassen.
 - Admins können sich nicht gegenseitig entfernen. Alle außer dem Inhaber können selbst gehen.
+- Wer verwaltet, archiviert seine Websites und Kunden. In den Papierkorb legen sie nur Inhaber und Admins. [Archivieren und löschen](closing.md).
 - Wer entfernt wird, verliert den Zugriff sofort. Das Konto und andere Organisationen bleiben bestehen.

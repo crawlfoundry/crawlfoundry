@@ -157,13 +157,14 @@ export async function dashboard(db: Database, actor: Principal) {
   const result = await db.read(actor, async (tx) => {
     const sites = []
     const snapshot = await sessionScope(tx)
-    const { directory, scopes, appearance, balanceHidden } = snapshot
+    const { directory, scopes, appearance, balanceHidden, archived } = snapshot
     for (const scope of scopes) {
       await bind(tx, scope, 'read')
       const view = await auditQueries.overview(tx, scope)
       sites.push({
         ...view,
         ...(view.crawlPriceVersion && renderingEnabled() && { crawlRendering: true }),
+        ...(archived?.has(scope.site) && { archived: true }),
       })
     }
     return Dashboard.parse({

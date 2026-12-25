@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AccountChange, type AccountState } from '@crawlfoundry/contracts/account'
 import { Button, Check, Dialog, Field, Icon, Loading, Notice, Panel } from '@crawlfoundry/ui'
+import { AccountClosureCard, ClosedOrganizations } from './account-closure.tsx'
 import { SessionList, sessionsKey } from './account-sessions.tsx'
 import { api, errorLabel, RequestError } from './api.ts'
 import { displayDate, useSessionPage } from './context.ts'
@@ -512,7 +513,11 @@ function PersonalSettings({
       {security ? (
         <Security state={state} changes={changes} reload={reload} checking={checking} />
       ) : (
-        <Profile state={state} changes={changes} />
+        <>
+          <Profile state={state} changes={changes} />
+          <ClosedOrganizations />
+          {state.passwordEnabled && <AccountClosureCard email={state.email} />}
+        </>
       )}
     </div>
   )

@@ -9,6 +9,7 @@ export type OrganizationPage<T extends OrgView = OrgView> = Pick<
   | 't'
   | 'locale'
   | 'data'
+  | 'archived'
   | 'feed'
   | 'generation'
   | 'go'

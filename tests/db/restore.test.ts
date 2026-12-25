@@ -82,6 +82,7 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
         [
           'app.autocomplete_pace',
           'app.automation_policy',
+          'app.erasure_rule',
           'app.installation',
           'billing.compute_price',
           // The one switch that pauses the deletion of old invoices, off at the start.

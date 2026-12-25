@@ -155,7 +155,9 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
   const requested =
     path === '/org' ? (customer ? '/org/berichte' : o.billing ? '/org/guthaben' : '/org/team') : path
   // The settings of the organization open in the shared settings, not as a tab.
-  const settings = path === '/org/einstellungen' && canInvite(o)
+  // Whoever works here also reads its archive there.
+  const settings =
+    path === '/org/einstellungen' && (canInvite(o) || (page.search.s === 'archive' && canWork(o)))
   // One client opens from the dashboard and belongs to no tab.
   const client = path === '/org/kunden' && canWork(o)
   const selected = settings || client ? path : tabs.find((item) => item.id === requested)?.id

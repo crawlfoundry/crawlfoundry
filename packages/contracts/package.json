@@ -50,6 +50,7 @@
     "./slugs": "./src/slugs.ts",
     "./addresses": "./src/addresses.ts",
     "./site-transfer": "./src/site-transfer.ts",
+    "./closure": "./src/closure.ts",
     "./visibility": "./src/visibility.ts",
     "./visibility-summary": "./src/visibility-summary.ts",
     "./visibility-citations": "./src/visibility-citations.ts",

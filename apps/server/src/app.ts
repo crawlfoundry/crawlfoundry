@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { accountRoutes } from './routes/account.ts'
+import { closureRoutes } from './routes/closures.ts'
 import { googleRoutes } from './routes/google.ts'
 import { indexMonitorRoutes } from './routes/index-monitor.ts'
 import { indexSchedule } from './index-schedule.ts'
@@ -51,6 +52,7 @@ import type { ComputerOptions } from '@crawlfoundry/core/computers'
 import { githubGrantRoutes } from './github-grant.ts'
 import { githubConnectRoutes } from './github-connect-routes.ts'
 import type { GithubRuntime } from './github-runtime.ts'
+import { departureDriver } from './closure-driver.ts'
 import { githubDriver } from './github-driver.ts'
 import { modelService, type ModelOptions } from './model-driver.ts'
 import { repositoryRoutes } from './routes/repository.ts'
@@ -423,6 +425,7 @@ export async function createApp(options: ServerOptions) {
   app.route('/', publicReportRoutes(services, origin))
   app.route('/', addressRoutes(services))
   app.route('/', accountRoutes(services, Boolean(demo), origin))
+  app.route('/', closureRoutes(services, sourceKey, Boolean(demo)))
   app.route('/', auditRoutes(services, hub.supplier))
   app.route('/', auditInsightsRoutes(services))
   app.route('/', auditStatsRoutes(services))
@@ -496,6 +499,7 @@ export async function createApp(options: ServerOptions) {
     if (github.connect) app.route('/', githubConnectRoutes(services, github.connect, origin))
     app.route('/', repositoryReadRoutes(services))
   }
+  const departures = departureDriver(db, github)
   const driver = githubDriver(db, github)
   app.route(
     '/',
@@ -674,6 +678,7 @@ export async function createApp(options: ServerOptions) {
         updates.close(),
         protocol.close(),
         driver.close(),
+        departures.close(),
         models.close(),
         running,
         indexLanes.close(),

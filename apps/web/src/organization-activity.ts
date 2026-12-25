@@ -21,7 +21,24 @@ import { euro } from './order-money.tsx'
 import { pdfStyleName } from './export-style.tsx'
 
 type Words = Pick<OrganizationPage, 't' | 'locale' | 'view'>
+// Every step into the archive and the trash and back. They name what was closed.
+const closing = {
+  archiveSite: 'arcEventArchiveSite',
+  archiveCustomer: 'arcEventArchiveClient',
+  archiveOrganization: 'arcEventArchiveOrg',
+  deleteSite: 'arcEventDeleteSite',
+  deleteCustomer: 'arcEventDeleteClient',
+  deleteOrganization: 'arcEventDeleteOrg',
+  restoreSite: 'arcEventRestoreSite',
+  restoreCustomer: 'arcEventRestoreClient',
+  restoreOrganization: 'arcEventRestoreOrg',
+  purgeSite: 'arcEventPurgeSite',
+  purgeCustomer: 'arcEventPurgeClient',
+  purgeOrganization: 'arcEventPurgeOrg',
+} as const
+const closes = (action: string): action is keyof typeof closing => action in closing
 const names = {
+  ...closing,
   dailyLimit: 'brLimitEvent',
   monthlyLimit: 'brMonthlyLimitEvent',
   created: 'orgEventCreated',
@@ -75,6 +92,18 @@ export const topics = {
   withdrawSite: 'sites',
   transferSite: 'sites',
   receiveSite: 'sites',
+  archiveSite: 'sites',
+  archiveCustomer: 'sites',
+  archiveOrganization: 'organization',
+  deleteSite: 'sites',
+  deleteCustomer: 'sites',
+  deleteOrganization: 'organization',
+  restoreSite: 'sites',
+  restoreCustomer: 'sites',
+  restoreOrganization: 'organization',
+  purgeSite: 'sites',
+  purgeCustomer: 'sites',
+  purgeOrganization: 'organization',
   invite: 'team',
   renew: 'team',
   revoke: 'team',
@@ -152,12 +181,16 @@ function access({ t, view }: Words, text: string) {
 
 export const changeName = (t: Translate, { action }: ActivityChange) => t(names[action])
 
-// Whom it concerns, before and after in one line. The website has its own column.
+// The website has its own column, so its domain is not repeated here.
+function changeTarget({ sites }: Words['view'], { target, workspaceId }: ActivityChange) {
+  return target === sites.find((s) => s.workspaceId === workspaceId)?.domain ? null : target
+}
+
+// Whom it concerns, before and after in one line.
 export function changeText(page: Words, change: ActivityChange) {
   const { t, locale, view } = page
   const { action, before, after } = change
-  const site = view.sites.find((s) => s.workspaceId === change.workspaceId)
-  const target = change.target === site?.domain ? null : change.target
+  const target = changeTarget(view, change)
   const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(', ')
   const arrow = (a: string, b: string) => a + ' → ' + b
   const name = (text: string | null) => text ?? '–'
@@ -173,6 +206,7 @@ export function changeText(page: Words, change: ActivityChange) {
     const name = text ? pdfStyleName(text) : undefined
     return name ? t(name) : (text ?? '–')
   }
+  if (closes(action)) return target ?? ''
   switch (action) {
     case 'dailyLimit':
     case 'monthlyLimit':

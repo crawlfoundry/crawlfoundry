@@ -46,7 +46,8 @@ import type { EmailConfirmationPage } from './email-confirmation.tsx'
 import type { ConnectRequestPage } from './connect-request.tsx'
 import type { InvitationPage } from './invitation.tsx'
 import type { PasswordResetPage } from './password-reset.tsx'
-import { Login } from './login.tsx'
+import { SignIn } from './account-closure.tsx'
+import { ArchivedSite, ClosureToast } from './closure-card.tsx'
 import { useAppReturn } from './admin-return.ts'
 import { Layout, AccountLayout } from './navigation.tsx'
 import { available, chosenLocale, language, loadAnyLanguage, loadLanguage, stored } from './language.ts'
@@ -360,9 +361,23 @@ function workspaceSelection(
   return { key, isOrg, direct, requested, active, chosen, org, organization }
 }
 
+// Every list and choice gets the active websites only. An archived one opens by its address.
+function useWebsites(session: Dashboard, place: { search: Search } | undefined) {
+  const opened = place?.search.site
+  const data = useMemo(
+    () => ({
+      ...session,
+      sites: session.sites.filter((s) => !s.archived || s.workspaceId === opened),
+    }),
+    [session, opened],
+  )
+  const archived = useMemo(() => session.sites.filter((s) => s.archived), [session])
+  return { data, archived }
+}
+
 function Personal({
   shell,
-  data,
+  data: session,
   generation,
   connected,
 }: {
@@ -390,15 +405,18 @@ function Personal({
     (listener) => pendingView.subscribe(listener),
     () => pendingView.read(),
   )
-  const book = useMemo(() => addressBook(data, addresses), [data, addresses])
+  const book = useMemo(() => addressBook(session, addresses), [session, addresses])
   const reading = useMemo(
     () => fromPath(location.pathname, new URLSearchParams(location.searchStr), book),
     [location.pathname, location.searchStr, book],
   )
   const place = useMemo(
-    () => reading.state && currentPlace(reading.state, data.directory?.organizations ?? [], data.sites),
-    [reading.state, data],
+    () =>
+      reading.state &&
+      currentPlace(reading.state, session.directory?.organizations ?? [], session.sites),
+    [reading.state, session],
   )
+  const { data, archived } = useWebsites(session, place)
   const candidate = place?.route
   const destination = personalDestination(data, candidate)
   const { path } = destination
@@ -557,6 +575,7 @@ function Personal({
   const common: SessionPage = {
     ...shell,
     data,
+    archived,
     path,
     search,
     go,
@@ -598,6 +617,7 @@ function Personal({
     return (
       <SessionContext.Provider value={common}>
         {path === '/betreiber' ? screen : <AccountLayout>{screen}</AccountLayout>}
+        <ClosureToast />
       </SessionContext.Provider>
     )
   if (!chosen || forbidden) return unavailable()
@@ -649,7 +669,15 @@ function Personal({
   }
   return (
     <PageContext.Provider value={value}>
-      {path === '/betreiber' ? screen : <Layout>{screen}</Layout>}
+      {path === '/betreiber' ? (
+        screen
+      ) : (
+        <Layout>
+          <ArchivedSite />
+          {screen}
+        </Layout>
+      )}
+      <ClosureToast />
     </PageContext.Provider>
   )
 }
@@ -738,7 +766,7 @@ function App() {
         </div>
       )
     case 'login':
-      return <Login shell={shell} success={feed.restart} />
+      return <SignIn shell={shell} feed={feed} />
     case 'error': {
       const update = state.error instanceof RequestError && state.error.code === 'update'
       return (

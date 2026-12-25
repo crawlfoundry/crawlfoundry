@@ -15,5 +15,6 @@ The operator of the installation manages its accounts. Owners of organizations m
 - The operator sees administrative data: organizations, roles, last sign-in and spending. Passwords, keys, IP addresses and mailed links are never shown.
 - The operator cannot block or delete their own account. An owner is deleted only after the ownership was transferred.
 - Password links and invitations need a [mail server](installation.md#email-delivery). Without one the action answers with `mail_unavailable`.
+- A deleted organization that still has purchased balance appears under **Organizations**. Refund the amount or approve the deletion with a reason.
 - Credit is available once billing is released for the installation.
 - Every action is recorded with person, time and reason. Credit and invitations also appear in the activity of the organization.

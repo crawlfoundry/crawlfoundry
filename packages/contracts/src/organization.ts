@@ -27,6 +27,8 @@ export const Organization = z.strictObject({
   solo: z.boolean(),
   slug: OrgSlug.optional(),
   pdfStyle: PdfStyle.optional(),
+  // Read only and out of every list (closure.ts).
+  archived: z.literal(true).optional(),
 })
 export type Organization = z.infer<typeof Organization>
 export const Directory = z.strictObject({
@@ -186,6 +188,8 @@ export const OrganizationResult = z.strictObject({
   workspaceId: WorkspaceId.optional(),
   customerId: z.uuid().toLowerCase().optional(),
   invitation: z.strictObject({ token: Token, expiresAt: Time }).optional(),
+  // Nothing was added: this website already lies in the archive or the trash.
+  closed: z.literal(true).optional(),
   mailed: z.strictObject({ expiresAt: Time }).optional(),
 })
 export type OrganizationResult = z.infer<typeof OrganizationResult>
@@ -231,6 +235,19 @@ export const activityKinds = [
   'withdrawSite',
   'transferSite',
   'receiveSite',
+  // Archive and trash. target: the domain or the name.
+  'archiveSite',
+  'deleteSite',
+  'restoreSite',
+  'purgeSite',
+  'archiveCustomer',
+  'deleteCustomer',
+  'restoreCustomer',
+  'purgeCustomer',
+  'archiveOrganization',
+  'deleteOrganization',
+  'restoreOrganization',
+  'purgeOrganization',
   'releaseReport',
   'withdrawReport',
   // A customer shared a project of a website, after: the GitHub account.

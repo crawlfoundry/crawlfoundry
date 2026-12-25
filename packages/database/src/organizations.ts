@@ -1,6 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import type { OrganizationId } from '@crawlfoundry/contracts/access'
+import { WorkspaceId, type OrganizationId } from '@crawlfoundry/contracts/access'
 import { Timeline, type TimelineRequest } from '@crawlfoundry/contracts/activity'
 import { Provider } from '@crawlfoundry/contracts/sources'
 import {
@@ -55,8 +55,11 @@ export const join = (tx: Tx, hash: string, signup?: { name: string; passwordHash
   )
 
 const Denied = z.strictObject({ error: z.enum(['not_found', 'conflict', 'limit_reached']) })
+// The domain already lies in the archive or the trash.
+const Closed = z.strictObject({ error: z.literal('closed'), workspaceId: WorkspaceId })
 const Result = z.union([
   Denied,
+  Closed,
   OrganizationResult.omit({ invitation: true }).extend({ expiresAt: z.int().positive().optional() }),
 ])
 const Secrets = z.strictObject({

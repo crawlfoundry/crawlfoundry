@@ -43,6 +43,7 @@ const settingsAliases = new Map([
   ['verbindungen', 'connections'],
   ['allgemein', 'general'],
   ['exporte', 'exports'],
+  ['archiv', 'archive'],
 ])
 export const searchSchema = z.object({
   marketDoc: z.uuid().optional().catch('invalid'),
@@ -167,6 +168,7 @@ export const searchSchema = z.object({
       'keywords',
       'suchergebnisse',
       'bestand',
+      'papierkorb',
     ])
     .optional()
     .catch(undefined),
@@ -184,6 +186,7 @@ export const searchSchema = z.object({
         'modules',
         'connections',
         'exports',
+        'archive',
         'github',
         'security',
         'providers',
@@ -572,7 +575,9 @@ export type Page = Shell & {
   client: ReturnType<typeof workspaceApi>
   filterText: string
   setFilterText: (text: string, target?: '/datenbank' | '/keywords', website?: WorkspaceOverview) => void
+  // Without archived websites, except an open one. They are read only.
   data: Dashboard
+  archived: WorkspaceOverview[]
   site: WorkspaceOverview
   path: Route
   search: Search

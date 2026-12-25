@@ -455,6 +455,11 @@ async function eraseBatch(db: Client, actor: string, cmd: { receipts: string[] }
   )) {
     await db.query('UPDATE app.workspace SET revision=revision+1 WHERE id=$1', [workspace])
   }
+  // Websites, customers, organizations and accounts deleted after the backup are closed
+  // at once. The worker erases them again.
+  const closed = await db.query<{ count: number }>('SELECT app.repeat_erasures($1::text[]) AS count', [
+    cmd.receipts,
+  ])
   await db.query(
     'INSERT INTO app.erasure(digest,erased_at) SELECT unnest($1::text[]),$2 ON CONFLICT DO NOTHING',
     [cmd.receipts, Date.now()],
@@ -465,6 +470,7 @@ async function eraseBatch(db: Client, actor: string, cmd: { receipts: string[] }
       terms.rows.length +
       sources.rows.length +
       records.rows.length +
-      answers.rows.length,
+      answers.rows.length +
+      (closed.rows[0]?.count ?? 0),
   }
 }

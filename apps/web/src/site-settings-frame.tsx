@@ -1,7 +1,13 @@
 import { useContext, useId, useState, type ReactNode } from 'react'
-import { canAdminister, canInvite, type Organization } from '@crawlfoundry/contracts/organization'
+import {
+  canAdminister,
+  canInvite,
+  canWork,
+  type Organization,
+} from '@crawlfoundry/contracts/organization'
 import type { Settings } from '@crawlfoundry/contracts/settings'
 import { Button, PageHeader, type SymbolName } from '@crawlfoundry/ui'
+import { placesLabel } from './closure-api.ts'
 import { PageContext, useSessionPage, type Page, type Route, type Search } from './context.ts'
 import type { Label } from './messages.ts'
 import { useSiteOptions } from './site-options.ts'
@@ -33,6 +39,7 @@ function organizationEntries(o: Organization, sells: boolean, site?: Page['site'
     items.push({ path, section: 'exports', label: 'orgExports', icon: 'download' })
   if (sells && o.role === 'owner')
     items.push({ path, section: 'connect', label: 'cnTitle', icon: 'link' })
+  if (canWork(o)) items.push({ path, section: 'archive', label: placesLabel(o), icon: 'folder' })
   return items
 }
 

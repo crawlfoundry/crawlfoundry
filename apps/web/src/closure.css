@@ -1,0 +1,218 @@
+.btn.closure-danger {
+  color: var(--viz-bad-text);
+}
+.btn.closure-danger.plain:hover:enabled {
+  background: var(--viz-bad-soft);
+}
+.btn.closure-danger.primary {
+  background: var(--viz-bad-text);
+  border-color: var(--viz-bad-text);
+  color: var(--surface);
+}
+.closure-dialog {
+  gap: 16px;
+}
+.closure-dialog p {
+  margin: 0;
+}
+.closure-dialog .notice {
+  padding: 14px 16px;
+  min-height: 0;
+  background: var(--inset);
+  border-radius: 10px;
+  align-items: center;
+}
+.closure-dialog .notice > .btn {
+  margin-left: auto;
+  flex: none;
+}
+.closure-dialog :is(.field, .field input, .select, select) {
+  width: 100%;
+  max-width: none;
+}
+.closure-list {
+  background: var(--inset);
+  border-radius: 10px;
+  padding: 14px 16px;
+  display: grid;
+  gap: 8px;
+}
+.closure-list h3 {
+  font-size: 13px;
+  font-weight: 600;
+  margin: 0;
+}
+.closure-list :is(dl, ul) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  font-size: 13.5px;
+}
+.closure-list dl div {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.closure-list dt {
+  color: var(--sub);
+}
+.closure-list dd {
+  margin: 0;
+  text-align: right;
+}
+.closure-list li {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.closure-list li svg {
+  width: 16px;
+  height: 16px;
+  color: var(--sub);
+  flex: none;
+}
+.closure-choices,
+.closure-typed {
+  display: grid;
+  gap: 10px;
+}
+.closure-typed .field > span:first-child {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+}
+.closure-more summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--sub);
+}
+.closure-more p {
+  font-size: 13px;
+  padding-top: 8px;
+}
+.closure-foot {
+  position: sticky;
+  bottom: 0;
+  margin: 0 calc(-1 * var(--pad)) calc(-1 * var(--pad));
+  padding: 12px var(--pad);
+  background: var(--surface);
+  border-top: 1px solid var(--line);
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+}
+.closure-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+.closure-row > .cell-label {
+  gap: 2px;
+  min-width: 0;
+}
+.closure-row > .btn,
+.closure-row > .closure-actions {
+  flex: none;
+}
+.closure-tools {
+  display: flex;
+}
+.closure-name {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.closure-name > svg {
+  width: 24px;
+  height: 20px;
+  color: var(--sub);
+  flex: none;
+}
+.closure-name .cell-label {
+  justify-items: start;
+  gap: 2px;
+}
+.closure-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 4px;
+}
+.closure-actions .btn {
+  flex: none;
+  white-space: nowrap;
+}
+.closure-actions .btn.plain {
+  min-height: 32px;
+  padding: 0 10px;
+  font-size: 13px;
+}
+.closure-table .col-act {
+  width: 170px;
+}
+.closure-due {
+  display: none;
+}
+.closure-read {
+  margin-bottom: 20px;
+}
+.closure-read .notice,
+.site-settings-main > .closure-read {
+  margin-bottom: 0;
+}
+.closure-toast {
+  position: fixed;
+  z-index: 60;
+  left: 50%;
+  bottom: 24px;
+  transform: translateX(-50%);
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: max-content;
+  max-width: min(760px, calc(100vw - 24px));
+  padding: 8px 8px 8px 16px;
+  font-size: 13.5px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 6px 26px #15243b2b;
+}
+.closure-toast-links {
+  display: flex;
+  gap: 16px;
+}
+.closure-toast .btn {
+  flex: none;
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .closure-due {
+    display: block;
+  }
+  .closure-table .col-act {
+    width: 146px;
+  }
+  .closure-toast {
+    bottom: calc(76px + env(safe-area-inset-bottom));
+    width: calc(100vw - 24px);
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 4px 12px;
+  }
+  .closure-toast-links {
+    grid-row: 2;
+    grid-column: 1 / -1;
+  }
+  .closure-dialog .notice {
+    flex-wrap: wrap;
+  }
+}

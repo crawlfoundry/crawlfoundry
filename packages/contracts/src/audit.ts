@@ -514,6 +514,8 @@ export const WorkspaceOverview = Site.extend({
   operations: z.array(Operation),
   counts: JobCounts.optional(),
   canAddSite: z.literal(true).optional(),
+  // Read only and out of every list (closure.ts).
+  archived: z.literal(true).optional(),
 })
 export type WorkspaceOverview = z.infer<typeof WorkspaceOverview>
 

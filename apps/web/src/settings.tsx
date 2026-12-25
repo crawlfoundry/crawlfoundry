@@ -4,6 +4,7 @@ import type { Settings as SettingsData } from '@crawlfoundry/contracts/settings'
 import { Button, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { AuditAlerts } from './audit-alerts.tsx'
 import { AgentConnections } from './agents-connections.tsx'
+import { CloseCard } from './closure-card.tsx'
 import { ConnectionPanel } from './connections.tsx'
 import { usePage, type Route, type Search } from './context.ts'
 import { OverviewAreasPanel } from './overview-hidden.tsx'
@@ -62,7 +63,8 @@ function SectionContent({
   const org = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   if (prefs.workspaceId === site.workspaceId) {
     const paused = prefs.canManage && !site.canStart
-    const pending = paused && (
+    // The notice above an archived website says what is closed.
+    const pending = paused && !site.archived && (
       <Notice
         title={t('stPaused')}
         action={
@@ -91,6 +93,14 @@ function SectionContent({
               canManage={!!org && canAdminister(org) && prefs.canManage && !paused}
               save={(value) => slugApi(data.identity.session).renameWorkspace(site, value)}
             />
+            {org && (
+              <CloseCard
+                org={org}
+                target={{ kind: 'site', id: site.workspaceId, name: site.domain }}
+                manages={prefs.canManage}
+                archived={!!site.archived}
+              />
+            )}
             <Selection />
           </>
         )

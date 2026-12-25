@@ -50,7 +50,7 @@ export async function organizationAccess(tx: Tx, actor: Principal, id: Organizat
   if (org.accessRevision !== actor.expectedAccess) throw new Fault('forbidden')
   return org
 }
-function moveSecrets(
+export function moveSecrets(
   key: Buffer,
   id: OrganizationId,
   site: WorkspaceId,
@@ -222,7 +222,11 @@ export function organizationService(
         },
         randomUUID(),
       )
-      if ('error' in result) throw new Fault(result.error)
+      if ('error' in result) {
+        if (result.error === 'closed')
+          return { organizationId: id, workspaceId: result.workspaceId, closed: true as const }
+        throw new Fault(result.error)
+      }
       const { expiresAt, ...data } = result
       if (result.organizationId !== id || Boolean(expiresAt) !== Boolean(ticket))
         throw new Fault('internal_error')
@@ -241,7 +245,7 @@ export function organizationService(
     if (actor.kind !== 'session') throw new Fault('forbidden')
     return db.write(actor, async (tx) => {
       const result = await records.create(tx, CreateOrganization.parse(command))
-      if ('error' in result) throw new Fault(result.error)
+      if ('error' in result) throw new Fault(result.error === 'closed' ? 'conflict' : result.error)
       return OrganizationResult.parse(result)
     })
   }

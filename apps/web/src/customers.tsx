@@ -10,6 +10,9 @@ import {
   Segments,
 } from '@crawlfoundry/ui'
 import { canWork } from '@crawlfoundry/contracts/organization'
+import { useAway } from './closure-api.ts'
+import { ArchiveLink } from './closure-archive.tsx'
+import { CloseCard } from './closure-card.tsx'
 import type { Search } from './context.ts'
 import { customerLabels, indicator, matches, siteRows, websites } from './customers-data.ts'
 import { useEditor } from './customers-dialog.tsx'
@@ -29,6 +32,7 @@ const searchable = 6
 export function ClientPage(page: OrganizationPage) {
   const { view, search, t, go, path } = page
   const { organization, customers } = view
+  const away = useAway(organization.organizationId)
   const [query, write] = useState('')
   const client = customers.find((c) => c.id === search.kunde)
   const all = websites(view, page.data.sites)
@@ -173,6 +177,7 @@ export function ClientPage(page: OrganizationPage) {
               </>
             ) : undefined
           }
+          fine={away.length > 0 ? <ArchiveLink items={away} /> : undefined}
         />
       )}
       {own.length > 0 && !shown.length && (
@@ -194,6 +199,7 @@ export function ClientPage(page: OrganizationPage) {
         </Panel>
       )}
       {shown.length > 0 && <OrganizationAudits page={page} only={shown.map((row) => row.id)} />}
+      <CloseCard org={organization} target={{ kind: 'customer', id: client.id, name: client.name }} />
       {editor.dialog}
     </div>
   )

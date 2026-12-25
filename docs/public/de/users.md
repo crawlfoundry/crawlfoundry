@@ -15,5 +15,6 @@ Der Betreiber der Installation verwaltet ihre Konten. Inhaber von Organisationen
 - Der Betreiber sieht Verwaltungsdaten: Organisationen, Rollen, letzte Anmeldung und Ausgaben. Passwörter, Schlüssel, IP-Adressen und verschickte Links sieht er nie.
 - Der Betreiber kann sein eigenes Konto weder sperren noch löschen. Ein Inhaber wird erst gelöscht, wenn die Inhaberschaft übertragen ist.
 - Passwortlinks und Einladungen brauchen einen [Mailserver](installation.md#e-mail-versand). Ohne ihn antwortet die Aktion mit `mail_unavailable`.
+- Hat eine gelöschte Organisation noch gekauftes Guthaben, erscheint sie unter **Organisationen**. Erstatte den Betrag oder gib die Löschung mit einem Grund frei.
 - Guthaben gibt es, sobald die Abrechnung für die Installation freigegeben ist.
 - Jede Aktion wird mit Person, Zeitpunkt und Grund festgehalten. Guthaben und Einladungen stehen auch in der Aktivität der Organisation.

@@ -47,6 +47,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { withLogContext } from '@crawlfoundry/core/log'
 import {
   auditPerformance,
+  closures,
   company,
   keywordQueue,
   queueName,
@@ -607,6 +608,13 @@ export async function runWorker(
   const stopKeywords = reconcileOrders && poll(reconcileOrders, 10000, onError)
   const stopAutomation = poll(automationTick, 5000, onError)
   const stopCleanup = poll(cleanup, 60000, onError)
+  // Websites, customers, organizations and accounts after their period in the trash.
+  const stopErasure = poll(
+    () => closures.eraseDue(db, { signal: shutdown.signal }),
+    60000,
+    logged('closure.erase_failed'),
+    'now',
+  )
   // Pages people named for the text about their company. A slow one holds up no other.
   const fetchPage = localFetch()
   const readPages = async () => {
@@ -640,6 +648,7 @@ export async function runWorker(
       stopAutomation(),
       stopHeartbeat(),
       stopCleanup(),
+      stopErasure(),
       ...[...stopPages, ...stopLists].map((stop) => stop()),
       pending,
       verifying,
