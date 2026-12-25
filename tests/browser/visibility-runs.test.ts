@@ -63,8 +63,8 @@ await test('operator-paid requests show the direct maximum once and in the share
   })
   assert.ok(ProviderResult.parse(await response.json()).ok)
   await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.a)
-  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Wer verkauft Rosen?')
   await click('Prompt hinzufügen')
+  await dialog.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Wer verkauft Rosen?')
   await dialog.getByLabel('Markenname').fill('Florist')
   await dialog.getByLabel('Für die Auswertung vormerken').check()
   await accept('Prompt speichern')
@@ -97,10 +97,10 @@ await test('from the explorer through explicit local consent to a dated answer, 
   await using p = await product(model.providers)
   const { site, page, dialog, click, visible, accept, screens } = p
   await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.a)
-  await page
-    .getByRole('searchbox', { name: 'Frage eingeben' })
-    .fill('Welches Werkzeug vergleicht Seiten?')
   await click('Prompt hinzufügen')
+  await dialog
+    .getByRole('textbox', { name: 'Prompt', exact: true })
+    .fill('Welches Werkzeug vergleicht Seiten?')
   await dialog.getByLabel('Markenname').fill('Foundry')
   await dialog.getByLabel('Für die Auswertung vormerken').check()
   const saved = page.waitForResponse((response) => response.url().endsWith('/documents/save'))

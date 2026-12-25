@@ -43,19 +43,27 @@ export function PromptResult({
   const cited = citedSites(answer)
   const rows = open ? table.others : table.others.slice(0, 11)
   const lead = table.lead && !table.lead.row.own ? table.lead : null
+  // Without another recognized brand nobody can be named first.
+  const alone = table.others.length ? null : table.lead
   return (
     <div className="tl-stack">
       <Card className="tp-lead">
         <p className="tl-lead">
           <Emphasis
             text={
-              table.lead
-                ? t('tpLead', {
-                    brand: table.lead.row.name,
-                    first: table.lead.first,
+              alone
+                ? t('tpNamed', {
+                    brand: alone.row.name,
+                    named: alone.row.named,
                     count: table.answered,
                   })
-                : t('tpNobody')
+                : table.lead
+                  ? t('tpLead', {
+                      brand: table.lead.row.name,
+                      first: table.lead.first,
+                      count: table.answered,
+                    })
+                  : t('tpNobody')
             }
           />{' '}
           {table.own && (lead || !table.lead) && (

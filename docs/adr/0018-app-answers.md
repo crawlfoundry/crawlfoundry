@@ -8,7 +8,7 @@ An AI answer through an interface arrives within one request. Answers from the C
 
 ## Decision
 
-- Only runs over many questions ask the apps. The market worker orders and fetches, the server never does. Single questions and the prompt explorer keep their immediate answers.
+- Only runs over many questions ask the apps. The market worker orders and fetches, the server never does. Single questions and the prompt explorer never ask them.
 - An order (`jobs.visibility_dispatch`) and its questions (`jobs.visibility_task`) are stored before the request. The ID of the answer is the tag at the supplier. An order is sent exactly once. Without a readable and matching receipt it is unclear and only searched for among the finished tasks.
 - The operator's budget gets one entry per order, rounded once, and not one per question. The wallet reserves for the run as before.
 - The product is `visibility_app`. A sale needs an agreement for exactly the account that sends. A schedule stores the hash of that account with the approval. Another account sends nothing until a member confirms again.

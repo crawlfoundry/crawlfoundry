@@ -73,21 +73,9 @@ export const visibilityMessages = {
     'Give each assistant a different name and check the inputs.',
   ],
   visCopy: ['Frage kopieren', 'Copy question'],
-  visQuestionIdeas: ['Fragevarianten', 'Question ideas'],
-  visTemplate: ['Formulierungsvorschläge ohne Messwerte', 'Suggested phrasing without measured data'],
-  visQuestionCompare: [
-    'Welche Alternativen gibt es zu {topic}?',
-    'What are some alternatives to {topic}?',
-  ],
-  visQuestionPrice: [
-    'Mit welchen Kosten sollte ich für {topic} rechnen?',
-    'How much should I budget for {topic}?',
-  ],
-  visQuestionAdvice: ['Worauf sollte ich bei {topic} achten?', 'What should I look for in {topic}?'],
 
   visAdd: ['Prompt hinzufügen', 'Add prompt'],
   visQuestion: ['Prompt', 'Prompt'],
-  visInput: ['Frage eingeben', 'Enter a question'],
   visBrand: ['Markenname', 'Brand name'],
   visPromptIntro: [
     'Fragen, bei denen KI-Assistenten deine Marke nennen sollen.',
@@ -136,7 +124,6 @@ export const visibilityMessages = {
   visSources: ['Weitere Quellen', 'Other sources'],
   visLinks: ['Zitierte URLs, eine je Zeile', 'Cited URLs, one per line'],
   visExtra: ['Weitere Quellen, eine URL je Zeile', 'Additional sources, one URL per line'],
-  visFollow: ['Anschlussfragen', 'Follow-up questions'],
   visFollowInput: ['Anschlussfragen, eine je Zeile', 'Follow-up questions, one per line'],
   visCost: ['Eigene Beobachtung · 0,00 €', 'Your own observation · €0.00'],
   visControl: [
@@ -221,14 +208,8 @@ export const visibilityMessages = {
   visChargedAmount: ['Abgerechnet', 'Charged'],
   visPendingAmount: ['Reserviert bis {amount}', 'Reserved up to {amount}'],
   visReconcile: ['Beleg prüfen', 'Check receipt'],
-  visPreviewCost: ['Preis prüfen', 'Check price'],
-  visAskAssistants: ['Assistenten abfragen', 'Ask assistants'],
   visExploreResults: ['Vergleich der Assistenten', 'Assistant comparison'],
-  visBrandsDetected: ['Genannte Marken', 'Detected brands'],
   visSaveToPrompt: ['Als Prompt ins Tracking speichern', 'Save prompt to tracking'],
-  visSavedToPrompt: ['Im Tracking gespeichert', 'Saved to tracking'],
-  visRecentExplorations: ['Letzte Explorer-Abfragen', 'Recent explorer queries'],
-  visExploreChooseSite: ['Website für Abfrage', 'Site for query'],
   visRunNow: ['Modell abfragen', 'Ask the model'],
   visRunSchedule: ['Abfragen planen', 'Schedule requests'],
   visRunOnce: ['Einmalige Modellabfrage', 'One-time model request'],
@@ -392,17 +373,4 @@ export const visibilityMessages = {
   visLease: ['e-bike leasing über arbeitgeber', 'e-bike leasing through an employer'],
   visLocal: ['Lokale Frage', 'Local question'],
   visTopic: ['Dein Thema', 'Your topic'],
-  visDatabase: ['aus deiner Keyword-Datenbank', 'from your keyword database'],
-  visRankings: ['aus deinen Rankings', 'from your rankings'],
-  visTop: ['Du rankst auf Position {rank, number}', 'You rank at position {rank, number}'],
-  visInputHint: [
-    'Frage eingeben, z. B. welches E-Bike für lange Touren',
-    'Enter a question, e.g. which e-bike is best for long rides',
-  ],
-  visMarketAndLanguage: ['Markt und Sprache', 'Market and language'],
-  visEmptyIdeas: [
-    'Hier erscheinen Vorschläge aus deinen gespeicherten Keywords.',
-    'Suggestions from your saved keywords will appear here.',
-  ],
-  visStoredMatches: ['In deinen Prompts', 'In your prompts'],
 } satisfies Record<string, readonly [string, string]>

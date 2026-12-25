@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
+import { Stored } from '@crawlfoundry/contracts/documents'
 import { ProviderResult } from '@crawlfoundry/contracts/provider-settings'
 import { VisibilityState } from '@crawlfoundry/contracts/visibility'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
@@ -29,7 +31,7 @@ await test('operator web search policy survives editing the limit and invalidate
       },
     },
   }
-  await using p = await product(providers, undefined, undefined, { open: false })
+  await using p = await product(providers)
   const { site, page, dialog } = p
   const pg = new Client({ connectionString: site.urls.migrate })
   await pg.connect()
@@ -58,27 +60,31 @@ await test('operator web search policy survives editing the limit and invalidate
     return result.settings.items[0]?.settings.webSearch
   }
   const owner = await featureClient(site, 'owner')
-  const question = {
-    text: 'Welche Möbel passen auf den Balkon?',
-    brand: 'Garten',
-    market: 'DE',
-    language: 'de',
-    providers: ['gemini'],
-  }
   const path = 'documents/visibility-runs'
+  const text = 'Welche Möbel passen auf den Balkon?'
+  const prompt = Stored.parse(
+    await ok(
+      await owner.call('documents/save', {
+        id: randomUUID(),
+        version: null,
+        title: 'Balkon',
+        maximumCents: 0,
+        body: { kind: 'prompt', text, brand: 'Garten', market: 'DE', language: 'de', tracked: true },
+      }),
+    ),
+  )
   const quote = async () => {
-    const state = VisibilityState.parse(
-      await ok(await owner.call(path, { action: 'explorer-quote', ...question })),
+    const target = { action: 'run', prompt: prompt.id, version: prompt.version, provider: 'gemini' }
+    const { quote: q } = VisibilityState.parse(
+      await ok(await owner.call(path, { action: 'quote', target })),
     )
-    const q = state.explorationQuote
     const line = q?.lines[0]
     assert.ok(q?.affordable && line)
     const buy = {
-      action: 'explorer-run',
-      ...question,
+      ...target,
       request: q.approval.request,
       approval: q.approval,
-      profiles: [line.profile],
+      profile: line.profile,
       maximumCents: q.totalMaximumCents,
       priceVersion: q.priceVersion,
       confirmed: true,
@@ -89,10 +95,10 @@ await test('operator web search policy survives editing the limit and invalidate
   const original = await quote()
   assert.equal(original.line.webSearch, true)
   assert.equal(await save(1, false), false)
-  const text = await quote()
-  assert.equal(text.line.webSearch, false)
-  assert.equal(text.line.unitFeeUsd, null)
-  assert.notEqual(text.line.profile, original.line.profile)
+  const plain = await quote()
+  assert.equal(plain.line.webSearch, false)
+  assert.equal(plain.line.unitFeeUsd, null)
+  assert.notEqual(plain.line.profile, original.line.profile)
   await expectProblem(await owner.call(path, original.buy), 409, 'conflict')
   assert.equal(sent.length, 0)
   await page.goto(origin + '/admin/providers')
@@ -105,13 +111,12 @@ await test('operator web search policy survives editing the limit and invalidate
   await p.accept('Speichern')
   await dialog.getByText('Gespeichert. Die Änderung gilt sofort.').waitFor()
   await page.keyboard.press('Escape')
-  await page.goto(origin + '/#/ki/explorer?site=' + site.fixture.a)
-  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill(question.text)
-  await page.getByLabel('Markenname').fill(question.brand)
-  await p.click('Preis prüfen')
+  await page.goto(origin + '/#/ki/prompts?site=' + site.fixture.a + '&entry=' + prompt.id)
+  await p.click('Modell abfragen')
   await dialog.getByText('Ohne Websuche', { exact: true }).waitFor()
   await dialog.getByRole('button', { name: /Verbindlich abfragen · max\./u }).click()
-  await page.getByText('Gartenmöbel für Balkone.', { exact: true }).first().waitFor()
+  await page.getByRole('main').getByRole('button', { name: model }).click()
+  await dialog.getByText('Gartenmöbel für Balkone.', { exact: true }).waitFor()
   assert.equal(sent.length, 1)
   assert.equal(Object.hasOwn(JSON.parse(sent[0]!.body ?? '{}') as object, 'tools'), false)
   assert.equal(await save(3, true), true)

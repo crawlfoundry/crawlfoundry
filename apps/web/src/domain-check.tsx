@@ -33,7 +33,14 @@ export type FillQuestion = (
   asked: Pick<Prompt, 'market' | 'language'> & { question: string; brand: string | null },
 ) => void
 
-type Below = (fill: FillQuestion) => ReactNode
+// Without a form to fill, nothing can be bought here right now.
+type Below = (fill: FillQuestion | null) => ReactNode
+
+// The same market in the language the checks know. Null lets the ending of the domain decide.
+const knownPlace = ({ market, language }: Pick<Prompt, 'market' | 'language'>) => {
+  const places = checkPlaces.filter((place) => place.market === market)
+  return places.find((place) => place.language === language) ?? places[0] ?? null
+}
 
 type Listed = NonNullable<ReturnType<typeof useCheckList>['data']>
 
@@ -42,12 +49,14 @@ function Start({
   area,
   payers,
   question,
+  place,
   below,
 }: {
   kind: CheckKind
   area: Area
   payers: Payers
   question: string
+  place?: Pick<Prompt, 'market' | 'language'> | undefined
   below?: Below | undefined
 }) {
   const { t } = useSessionPage()
@@ -57,6 +66,7 @@ function Start({
     ...emptyDraft,
     lead: question,
     brand: area.site?.domain ?? '',
+    place: place ? knownPlace(place) : null,
   })
   const [tried, setTried] = useState(false)
   const [page, turn] = useState(1)
@@ -87,22 +97,19 @@ function Start({
     terms: terms.data,
     tried,
   }
+  const blocked = terms.data.blocked !== null || !terms.data.mayBuy
+  const fill: FillQuestion = ({ question: lead, brand, market, language }) =>
+    form.change({ lead, ...(brand && { brand }), place: knownPlace({ market, language }) })
   return (
     <>
       <StartView
-        {...{ form, area, payers, page, turn, setTried }}
+        {...{ form, area, payers, page, turn, setTried, blocked }}
         list={list.data}
         reload={() => {
           terms.refetch().catch(() => undefined)
         }}
       />
-      {below?.(({ question: lead, brand, market, language }) =>
-        form.change({
-          lead,
-          ...(brand && { brand }),
-          place: checkPlaces.find((p) => p.market === market && p.language === language) ?? null,
-        }),
-      )}
+      {below?.(blocked ? null : fill)}
     </>
   )
 }
@@ -115,6 +122,7 @@ function StartView({
   page,
   turn,
   setTried,
+  blocked,
   reload,
 }: {
   form: Form
@@ -124,6 +132,7 @@ function StartView({
   page: number
   turn: (page: number) => void
   setTried: (on: boolean) => void
+  blocked: boolean
   reload: () => void
 }) {
   const { t } = useSessionPage()
@@ -131,7 +140,6 @@ function StartView({
   const { team } = payers
   const backdrop = useBackdrop(kind)
   const { start, dialog } = usePurchase(form, team, area, setTried)
-  const blocked = terms.blocked !== null || !terms.mayBuy
   const lead = (
     <Lead form={form} submit={start} label={kind === 'prompt' ? 'ckAsk' : 'ckCheck'} primary />
   )
@@ -224,11 +232,14 @@ export function DomainCheck({
   kind,
   tied = false,
   question = '',
+  place,
   below,
 }: {
   kind: CheckKind
   tied?: boolean
   question?: string
+  // The market the form starts with instead of the one the domain suggests.
+  place?: Pick<Prompt, 'market' | 'language'>
   below?: Below
 }) {
   const { t, data, search, site } = useSessionPage()
@@ -247,7 +258,7 @@ export function DomainCheck({
     <Start
       key={[kind, team.organizationId, team.accessRevision, question].join('/')}
       payers={{ teams, team, open: !named, choose }}
-      {...{ kind, area, question, below }}
+      {...{ kind, area, question, place, below }}
     />
   )
 }

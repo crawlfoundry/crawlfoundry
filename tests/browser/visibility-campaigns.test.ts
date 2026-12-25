@@ -8,10 +8,14 @@ import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
 await test('draft questions stay in the explorer and only saved prompts enter tracking', async () => {
-  await using p = await product(undefined, undefined, undefined, { open: false })
+  await using p = await product(undefined, undefined, undefined, {
+    open: false,
+    marketPurchases: { manual: true },
+  })
   const { site, page, click, visible, dialog, accept, screens } = p
   const visit = async (path: string) => page.goto(site.origin + '/#/' + path + '?site=' + site.fixture.a)
   const sample = 'fahrradladen in bad tölz'
+  const question = page.getByRole('textbox', { name: 'Frage', exact: true })
   const empty = async () => {
     await visible('Noch keine Prompts')
     assert.equal(await page.getByText(sample).count(), 0)
@@ -21,16 +25,14 @@ await test('draft questions stay in the explorer and only saved prompts enter tr
   await empty()
   await screens('ai-template')
   await visit('ki/explorer')
-  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill(sample)
-  assert.equal(await page.getByRole('searchbox', { name: 'Frage eingeben' }).inputValue(), sample)
-  await page.getByRole('combobox', { name: 'Markt und Sprache' }).selectOption('AT-en')
-  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Where can I buy roses?')
+  await question.fill(sample)
+  assert.equal(await question.inputValue(), sample)
+  await visit('ki/prompts')
+  await empty()
   await click('Prompt hinzufügen')
-  assert.equal(await dialog.getByRole('combobox', { name: 'Suchmarkt', exact: true }).inputValue(), 'AT')
-  assert.equal(
-    await dialog.getByRole('combobox', { name: 'Suchsprache', exact: true }).inputValue(),
-    'en',
-  )
+  await dialog.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Where can I buy roses?')
+  await dialog.getByRole('combobox', { name: 'Suchmarkt', exact: true }).selectOption('AT')
+  await dialog.getByRole('combobox', { name: 'Suchsprache', exact: true }).selectOption('en')
   await dialog.getByLabel('Markenname').fill('Flower')
   await accept('Prompt speichern')
   await visible('Noch keine Antwort erfasst')
@@ -85,11 +87,10 @@ await test('draft questions stay in the explorer and only saved prompts enter tr
   await visit('ki/explorer')
   const suggestion = 'Which providers offer floral design?'
   await page.getByRole('button', { name: suggestion }).click()
-  assert.equal(await page.getByRole('combobox', { name: 'Markt und Sprache' }).inputValue(), 'AT-en')
-  assert.equal(await page.getByRole('searchbox', { name: 'Frage eingeben' }).inputValue(), suggestion)
-  assert.equal(await page.locator('.vx-saved').getByText(sample).count(), 0)
-  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Where can I buy roses?')
-  await visible('In deinen Prompts')
+  // The checks ask in one language per market. The market of the keyword stays.
+  assert.equal(await page.getByRole('combobox', { name: 'Markt und Sprache' }).inputValue(), 'AT|de')
+  assert.equal(await question.inputValue(), suggestion)
+  assert.equal(await page.getByText(sample).count(), 0)
   await page.goto(site.origin + '/#/ki/prompts?site=' + site.fixture.b)
   await empty()
   assert.equal(await page.getByText('Where can I buy roses?').count(), 0)

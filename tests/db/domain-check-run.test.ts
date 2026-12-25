@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { CheckRequest, LinkCheck } from '@crawlfoundry/contracts/domain-checks'
 import { organizations, type Database, type Principal } from '@crawlfoundry/database'
 import { checkRunner } from '../../packages/core/src/domain-check-runner.ts'
 import { domainCheckService } from '../../packages/core/src/domain-checks.ts'
@@ -218,4 +219,136 @@ await test('a lost answer is never asked again and never billed', async () => {
   ).rows
   assert.equal(wallet!.reserved, 0)
   assert.ok(found.cost!.spentCents < maximumCents)
+})
+
+// The organization pays what was delivered (docs/adr/0002-keyword-orders.md). What a refusal
+// cost at the supplier stays on the order and is borne by the operator.
+await test('a refusal is never billed and repeated only when it cost nothing', async (suite) => {
+  await using resources = new AsyncDisposableStack()
+  const t = resources.use(await setup({ price: 1 }))
+  const worker = await t.worker()
+  resources.defer(() => worker.close())
+  const { org } = t.fixture
+  const owner = await as(t.app, t.fixture.owner, org)
+  const wallet = async () =>
+    (
+      await t.admin.query<{ balance: number; reserved: number }>(
+        'SELECT balance,reserved FROM billing.wallet WHERE organization_id=$1',
+        [org],
+      )
+    ).rows[0]!
+  // `only` names the one path that is refused. Everything else is delivered.
+  type Refusal = { status: number; cost: number; only?: string }
+  const buy = async (request: CheckRequest, refusal?: Refusal) => {
+    const { account, paths } = supplier(org)
+    const { send } = account
+    const refusing: CheckAccount = {
+      ...account,
+      send: async (request) => {
+        const raw = await send!(request)
+        if (!refusal || request.method !== 'POST' || !request.url.includes(refusal.only ?? ''))
+          return raw
+        const { status, cost } = refusal
+        const answer = JSON.parse(raw) as { tasks: Record<string, unknown>[] }
+        const tasks = answer.tasks.map((task) => ({ ...task, status_code: status, cost, result: null }))
+        return JSON.stringify({ ...answer, cost, tasks })
+      },
+    }
+    const checks = domainCheckService(t.app, () => refusing)
+    const before = await wallet()
+    const offer = await checks.quote(owner, org, request)
+    assert.ok(offer.state === 'offer')
+    const { id, maximumCents, priceVersion } = offer.quote
+    assert.ok(maximumCents > 0)
+    const { number } = await checks.buy(owner, org, { id, maximumCents, priceVersion })
+    assert.ok(number)
+    assert.deepEqual(await wallet(), { ...before, reserved: before.reserved + maximumCents })
+
+    const entry = () => checks.entry(owner, org, { number, site: null })
+    await work(worker, refusing, async () => (await entry()).state !== 'running')
+    const { state, reason, cost, modules } = await entry()
+    const { rows } = await t.admin.query<{ state: string; charged: number; usd: number }>(
+      'SELECT state,charged_cents charged,supplier_usd::float8 usd FROM jobs.check_order WHERE id=$1',
+      [id],
+    )
+    const order = rows[0]
+    assert.ok(order && cost)
+    assert.equal(order.state, 'settled')
+    assert.equal(order.charged, cost.spentCents)
+    assert.deepEqual(await wallet(), { ...before, balance: before.balance - cost.spentCents })
+    // Another worker finds nothing left to do.
+    const sent = paths.length
+    await checkRunner(worker, () => refusing, new AbortController().signal)()
+    assert.equal(paths.length, sent)
+    return {
+      state,
+      reason,
+      paths,
+      charged: order.charged,
+      usd: order.usd,
+      parts: Object.keys(modules ?? {}),
+    }
+  }
+  const refused = async (request: CheckRequest, refusal: Refusal) => {
+    const { paths, ...found } = await buy(request, refusal)
+    return { ...found, sent: paths.length }
+  }
+  const failed = { state: 'failed', reason: 'rejected', charged: 0, parts: [] }
+  const free = { status: 50000, cost: 0 }
+  const paid = { status: 40501, cost: 0.004 }
+
+  const question = (text: string): CheckRequest => ({
+    check: {
+      kind: 'prompt',
+      domain: null,
+      brand: null,
+      question: text,
+      engines: ['chatgpt', 'gemini'],
+    },
+    place: { market: 'DE', language: 'de' },
+  })
+  await suite.test('a question ends after three free tries per system or one with a cost', async () => {
+    assert.deepEqual(await refused(question('Wer liefert Pflanzen?'), free), {
+      ...failed,
+      usd: 0,
+      sent: 6,
+    })
+    assert.deepEqual(await refused(question('Wer liefert Erde?'), paid), {
+      ...failed,
+      usd: 0.008,
+      sent: 2,
+    })
+  })
+
+  const links = (domain: string, ...modules: LinkCheck['modules']): CheckRequest => ({
+    check: { kind: 'links', domain, modules },
+  })
+  const totals = { module: 'linkTotals', rows: 1 } as const
+  await suite.test('backlinks follow the same rule on their own way to the supplier', async () => {
+    assert.deepEqual(await refused(links('gratis.example', totals), free), {
+      ...failed,
+      usd: 0,
+      sent: 3,
+    })
+    assert.deepEqual(await refused(links('teuer.example', totals), paid), {
+      ...failed,
+      usd: 0.004,
+      sent: 1,
+    })
+  })
+  await suite.test('a check with a refused part costs as much as the delivered part alone', async () => {
+    const alone = await buy(links('allein.example', totals))
+    assert.equal(alone.state, 'complete')
+    assert.ok(alone.charged > 0)
+    const both = await buy(links('teil.example', totals, { module: 'anchors', rows: 1000 }), {
+      ...paid,
+      cost: 0.05,
+      only: 'backlinks/anchors',
+    })
+    assert.equal(both.state, 'partial')
+    assert.deepEqual(both.parts, ['linkTotals'])
+    assert.equal(both.charged, alone.charged)
+    assert.ok(both.usd >= alone.usd + 0.05 - 1e-9)
+    assert.equal(both.paths.filter((path) => path.includes('anchors')).length, 1)
+  })
 })

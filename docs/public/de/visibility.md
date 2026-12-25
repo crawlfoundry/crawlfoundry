@@ -4,10 +4,13 @@ Die KI-Sichtbarkeit zeigt, ob KI-Modelle deine Marke nennen und deine Website zi
 
 ## Eine Frage stellen
 
-1. Öffne **Prompt Explorer** und trage Frage, Marke, Markt und Sprache ein. Wähle die Anbieter.
-2. **Preis prüfen** zeigt Schätzung, Höchstbetrag und Wechselkurs. Das Angebot gilt höchstens fünf Minuten und nur für diese Auswahl.
-3. Bestätige. Die Antworten erscheinen nebeneinander mit den Quellen, die sie zitieren.
-4. **Als Prompt ins Tracking speichern** behält Frage und Antworten ohne zweiten Kauf.
+1. Öffne **Prompt Explorer** und trage deine Frage ein. Website, Marke, Markt und Sprache sind vorbelegt und lassen sich ändern.
+2. Wähle die KI-Systeme. Claude kostet am meisten und ist nicht vorausgewählt.
+3. **Fragen** zeigt jeden Teil mit Höchstpreis und wer bezahlt. Vor deiner Bestätigung wird nichts gekauft. Dieselbe Frage öffnet 7 Tage lang kostenlos.
+4. Das Ergebnis zeigt, wer in welcher Reihenfolge genannt wird und auf welche Websites sich die Antworten stützen.
+5. **Ins KI-Tracking übernehmen** übernimmt die Frage mit Marke, Markt und Sprache. So kannst du sie wieder messen.
+
+Der Prompt Explorer nutzt dieselben [Prüfungen](tools.md) wie **Werkzeuge** und braucht den Zugang zu SEO-Daten. Selbst verbundene Modelle, ein lokales Modell und Daten, die eine eigene Installation über Crawl Foundry kauft, fragt er nicht ab. Lege die Frage dafür im **KI-Tracking** an und wähle **Modell abfragen**. Fragen aus dem bisherigen Explorer bleiben unter dem Formular lesbar.
 
 **Modell abfragen** wiederholt eine Frage im Tracking einmal. Eine Website umfasst bis zu 200 Fragen im Tracking. Antworten über die Schnittstelle eines Anbieters können von denen in seiner App abweichen.
 
@@ -97,7 +100,7 @@ In der [Rechnungsprüfung](invoice-check.md) gelten nur vom Anbieter gemeldete B
 
 ## API und lokales Modell
 
-`POST /api/v1/workspaces/{workspace}/documents/visibility-runs` mit `action` `quote` liefert einen Preis, `explorer-quote` einen für den Prompt Explorer. Sende das Angebot zum Bestätigen unverändert zurück. Wiederhole nach einer abgebrochenen Verbindung dieselbe Bestätigung.
+`POST /api/v1/workspaces/{workspace}/documents/visibility-runs` mit `action` `quote` liefert einen Preis, `explorer-quote` einen für eine einzelne Frage an mehrere verbundene Modelle. Sende das Angebot zum Bestätigen unverändert zurück. Wiederhole nach einer abgebrochenen Verbindung dieselbe Bestätigung.
 
 Betreiber können kostenlos ein Modell auf demselben Rechner verwenden. `CF_VISIBILITY_LOCAL` enthält das folgende JSON, der Server muss `POST http://127.0.0.1:PORT/v1/chat/completions` annehmen.
 

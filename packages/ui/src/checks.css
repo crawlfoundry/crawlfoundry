@@ -77,6 +77,9 @@
   width: 100%;
   color: var(--fg);
 }
+.dc-label .field input:not(:placeholder-shown) {
+  color: var(--fg);
+}
 .dc-tiles {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));

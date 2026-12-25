@@ -133,7 +133,7 @@ export function EmptyState({
             <button
               type="button"
               title={reference.copyLabel}
-              aria-label={reference.copyLabel + ': ' + reference.value}
+              aria-label={reference.text + ', ' + reference.copyLabel}
               onClick={() => {
                 // Copying is a convenience: the reference stays visible either way.
                 navigator.clipboard?.writeText(reference.value).catch(() => undefined)

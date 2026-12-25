@@ -165,6 +165,10 @@ export const toolsMessages = {
     '*{brand}* wird bei *{first} von {count}* KI-Systemen zuerst genannt.',
     '*{first} of {count}* AI systems name *{brand}* first.',
   ],
+  tpNamed: [
+    '*{brand}* wird von *{named} von {count}* KI-Systemen genannt.',
+    '*{named} of {count}* AI systems name *{brand}*.',
+  ],
   tpNobody: [
     'Die Antworten nennen keine Marke übereinstimmend.',
     'The answers do not agree on any brand.',
@@ -188,10 +192,12 @@ export const toolsMessages = {
   tpBack: ['Alle Fragen', 'All questions'],
   tpAsked: ['Gefragt am {date} für {region}.', 'Asked on {date} for {region}.'],
   tpPaid: ['Kosten {amount}.', 'Cost {amount}.'],
-  tpUnsettled: [
-    'Eine Google-Antwort ist noch nicht abgerechnet.',
-    'One Google answer has not been settled yet.',
+  tpUnsettled: ['Eine Antwort ist noch nicht abgerechnet.', 'One answer has not been settled yet.'],
+  tpInstead: [
+    'Du kannst die Frage trotzdem im KI-Tracking speichern und dort ein verbundenes KI-Modell fragen.',
+    'You can still save the question in AI tracking and ask a connected AI model there.',
   ],
+  tpOpenTracked: ['Im KI-Tracking öffnen', 'Open in AI tracking'],
   tpTrack: ['Ins KI-Tracking übernehmen', 'Add to AI tracking'],
   tpTracked: ['Im KI-Tracking', 'In AI tracking'],
   tpWho: ['Wer wird genannt?', 'Who is named?'],

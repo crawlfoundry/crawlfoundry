@@ -16,10 +16,10 @@ await test('an existing observation distinguishes citations, additional sources 
       .first()
       .click()
   await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.a)
-  await visible('In deinen Prompts')
-  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Welcher Händler hat Rosen?')
+  await visible('Prüfungen sind hier noch nicht möglich')
   await screens('ai-explorer')
   await click('Prompt hinzufügen')
+  await dialog.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Welcher Händler hat Rosen?')
   await dialog.getByLabel('Markenname').fill('Garten')
   await dialog.getByLabel('Für die Auswertung vormerken').check()
   const stored = page.waitForResponse((response) => response.url().endsWith('/documents/save'))
@@ -93,8 +93,8 @@ await test('an existing observation distinguishes citations, additional sources 
   await visible('Prüfungen sind hier noch nicht möglich')
   // Without a supplier a question still goes to the tracking of a website.
   await page.goto(site.origin + '/#/ki/explorer?site=' + site.fixture.b)
-  await page.getByRole('searchbox', { name: 'Frage eingeben' }).fill('Wer verkauft Gartenmöbel?')
   await click('Prompt hinzufügen')
+  await dialog.getByRole('textbox', { name: 'Prompt', exact: true }).fill('Wer verkauft Gartenmöbel?')
   let release!: () => void
   const hold = new Promise<void>((resolve) => {
     release = resolve

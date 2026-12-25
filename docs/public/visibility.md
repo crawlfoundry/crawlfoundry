@@ -4,10 +4,13 @@ AI visibility shows whether AI models mention your brand and cite your website. 
 
 ## Ask a question
 
-1. Open **Prompt explorer** and enter question, brand, market and language. Choose the providers.
-2. **Check price** shows estimate, maximum and exchange rate. The quote is valid for up to five minutes and only for this selection.
-3. Confirm. The answers appear side by side, with the sources they cite.
-4. **Save prompt to tracking** keeps question and answers without a second purchase.
+1. Open **Prompt explorer** and enter your question. Website, brand, market and language are filled in and can be changed.
+2. Choose the AI systems. Claude costs the most and is not chosen in advance.
+3. **Ask** shows every part with its maximum price and who pays. Nothing is bought before you confirm. The same question opens for free for 7 days.
+4. The result shows who is named, in which order and which websites the answers rely on.
+5. **Add to AI tracking** takes over the question with brand, market and language, so you can measure it again.
+
+The prompt explorer uses the same [checks](tools.md) as **Tools** and needs the access to SEO data. It does not ask models you connected yourself, a local model or data bought through Crawl Foundry with your own installation. For those, add the question under **AI tracking** and choose **Ask the model**. Questions from the previous explorer stay readable below the form.
 
 **Ask the model** repeats a tracked question once. A website holds up to 200 tracked questions. Answers through the interface of a provider can differ from those in its app.
 
@@ -97,7 +100,7 @@ Only amounts reported by the provider count as proven in the [invoice check](inv
 
 ## API and local model
 
-`POST /api/v1/workspaces/{workspace}/documents/visibility-runs` with `action` `quote` returns a price, `explorer-quote` one for the prompt explorer. Send the quote back unchanged to confirm it. After a broken connection, repeat the same confirmation.
+`POST /api/v1/workspaces/{workspace}/documents/visibility-runs` with `action` `quote` returns a price, `explorer-quote` one for a single question to several connected models. Send the quote back unchanged to confirm it. After a broken connection, repeat the same confirmation.
 
 Operators can use a model on the same machine free of charge. `CF_VISIBILITY_LOCAL` contains the following JSON, the server must accept `POST http://127.0.0.1:PORT/v1/chat/completions`.
 
