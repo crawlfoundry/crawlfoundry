@@ -8,6 +8,7 @@ import type { ProviderRequest, Transport } from '@crawlfoundry/core/providers'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { code, overview } from './keyword-discovery-fixture.ts'
+import { listedSpending } from './spending-fixture.ts'
 
 await test('the Cloud sells keyword research from the balance', async () => {
   await using resources = new AsyncDisposableStack()
@@ -68,12 +69,24 @@ await test('the Cloud sells keyword research from the balance', async () => {
       priceVersion: q.priceVersion,
       confirmed: true,
     })
+  const spending = async (id: string) => (await listedSpending(app, owner, org)).get(id)
   const task = async (id: string) =>
     (
       await cash.query<{ state: string; maximum: number; charged: number | null; held: number }>(
         `SELECT state,maximum_cents AS maximum,charged_cents AS charged,held_cents AS held
          FROM data.discovery_task WHERE id=$1`,
         [id],
+      )
+    ).rows[0]
+
+  // The counter of the monthly limit and the month of the spending report, which has to match it.
+  const month = async () =>
+    (
+      await cash.query<{ reserved: number; consumed: number; shown: number | null }>(
+        `SELECT c.reserved,c.consumed,(billing.spending_month($1,$2)->>'consumedCents')::int AS shown
+         FROM billing.counter c JOIN billing.budget b ON b.id=c.budget WHERE b.kind='organization'
+           AND b.subject=$1::text AND b.unit='cents' AND b.period='monthly'`,
+        [org, Date.now() + 1000],
       )
     ).rows[0]
 
@@ -94,6 +107,8 @@ await test('the Cloud sells keyword research from the balance', async () => {
   await confirm(first, key)
   await confirm(first, key)
   assert.deepEqual(await wallet(), { balance: 1000, reserved: first.maximumCents })
+  // The report names the website while the money is only reserved.
+  assert.deepEqual(await spending(first.id), ['discovery', a, 'running', null, first.maximumCents, null])
   await drain()
   await drain()
   assert.equal(posts.length, 1)
@@ -102,6 +117,8 @@ await test('the Cloud sells keyword research from the balance', async () => {
   assert.deepEqual([done?.state, done?.charged, done?.held], ['completed', 2, 0])
   assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
   assert.deepEqual(await cloud.spent(first.id), [{ kind: 'paid', cents: 2 }])
+  assert.deepEqual(await month(), { reserved: 0, consumed: 2, shown: 2 })
+  assert.deepEqual(await spending(first.id), ['discovery', a, 'delivered', 2, null, null])
   assert.equal((await cash.query('SELECT FROM app.provider_usage')).rowCount, 0)
 
   // The operator reconciles the supplier invoice with the balance of the customer.
@@ -144,11 +161,14 @@ await test('the Cloud sells keyword research from the balance', async () => {
   await drain()
   assert.equal(posts.length, 2)
   assert.deepEqual(await wallet(), { balance: 998, reserved: lost.maximumCents })
+  assert.deepEqual(await month(), { reserved: lost.maximumCents, consumed: 2, shown: 2 })
+  assert.deepEqual(await spending(lost.id), ['discovery', a, 'unclear', null, lost.maximumCents, null])
   await cash.query('UPDATE data.discovery_task SET held_until=1 WHERE id=$1', [lost.id])
   await runner.sweep()
   await drain()
   assert.equal(posts.length, 2)
   assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
+  assert.deepEqual(await spending(lost.id), ['discovery', a, 'unclear', 0, null, null])
   answer = 'reply'
 
   // A foreign member finds nothing and the other organization pays nothing.
@@ -164,4 +184,8 @@ await test('the Cloud sells keyword research from the balance', async () => {
   assert.equal((await task(waiting.id))?.charged, 0)
   assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
   assert.equal(await code(() => related('Kaffeebohnen')), 'unavailable')
+
+  // A removed research was still paid.
+  await discovery.remove(owner, a, 1)
+  assert.deepEqual(await month(), { reserved: 0, consumed: 2, shown: 2 })
 })

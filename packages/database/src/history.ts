@@ -518,6 +518,10 @@ export const files = [
   'index_alerts.sql',
   'market_domain_names.sql',
   'market_domain_names.sql',
+  'wallet_spending_sites.sql',
+  'wallet_spending_month.sql',
+  'wallet_spending_sites.sql',
+  'wallet_spending_month.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -258,6 +258,8 @@ export const jobLook = {
   companyBrief: ['odBrief', 'bot'],
   domainCheck: ['actvCheck', 'tools'],
   localVolume: ['actvVolume', 'place'],
+  discovery: ['actvDiscovery', 'search'],
+  area: ['actvArea', 'target'],
 } as const satisfies Record<ActivityJobKind, [Label, SymbolName]>
 // A check is named after its tool.
 const checkName = {

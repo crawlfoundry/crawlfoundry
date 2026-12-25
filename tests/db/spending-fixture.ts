@@ -2,6 +2,9 @@
 // which cannot show day bounds, a clock change or a month of history.
 import { randomUUID } from 'node:crypto'
 import type { Client } from 'pg'
+import type { OrganizationId } from '@crawlfoundry/contracts/access'
+import { SpendingJobsRequest } from '@crawlfoundry/contracts/spending-report'
+import { readSpendingJobs, type Database, type Principal } from '@crawlfoundry/database'
 
 type Place = { organization: string; workspace: string; customer: string; epoch: string; actor: string }
 type Origin = { client?: string; planned?: boolean; actor?: string }
@@ -32,6 +35,20 @@ export async function past<T>(db: Client, write: () => Promise<T>) {
     await db.query('ROLLBACK')
     throw error
   }
+}
+
+// Every job of the spending report by its ID: website, how it ended, what was charged and what is held.
+export async function listedSpending(db: Database, who: Principal, org: OrganizationId) {
+  const request = SpendingJobsRequest.parse({
+    ...{ zone: 'Europe/Berlin', asOf: Date.now(), sort: 'time', descending: true, page: 1, size: 500 },
+  })
+  const { rows } = await db.read(who, (tx) => readSpendingJobs(tx, org, request))
+  return new Map(
+    rows.map((row) => [
+      row.operationId as string,
+      [row.tool, row.workspaceId, row.result, row.cents, row.heldCents, row.usd],
+    ]),
+  )
 }
 
 export function history(db: Client, place: Place) {
@@ -289,5 +306,135 @@ export function history(db: Client, place: Place) {
     )
     return id
   }
-  return { book, audit, keywords, market, query, ownRun }
+  // With "maximum" the balance pays, else the supplier account of the installation. "held" is still
+  // reserved after the end, "cents" are what was charged.
+  type Research = {
+    start: number
+    end?: number
+    state: string
+    maximum?: number
+    cents?: number
+    held?: boolean
+    usd?: string
+  }
+  const pay = async (source: string, id: string, input: Research) => {
+    if (input.maximum)
+      await book(
+        source,
+        id,
+        input.start,
+        input.maximum,
+        input.held ? undefined : input.end,
+        input.cents ?? 0,
+      )
+  }
+  async function discovery(input: Research & { kind?: string }) {
+    const [id, run] = [randomUUID(), randomUUID()]
+    await db.query(
+      `INSERT INTO data.discovery_run(id,workspace_id,organization_id,number,seeds,market,language,groups,created_by,created_at,updated_at)
+       VALUES($1,$2,$3,$4,'["Kaffee"]','DE','de','{base}',$5,$6,$6)`,
+      [run, place.workspace, place.organization, ++number, place.actor, input.start],
+    )
+    const free = input.kind === 'collect'
+    await db.query(
+      `INSERT INTO data.discovery_task(id,workspace_id,organization_id,customer_id,run_id,kind,state,plan,maximum_cents,
+         charged_cents,held_cents,held_until,found,actor,idempotency,created_at,expires_at,accepted_at,finished_at,attempts,
+         cancelled_at,cancelled_by)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,0,$13,gen_random_uuid(),$14,$15,$14,$16,1,$17,$18)`,
+      [
+        id,
+        place.workspace,
+        place.organization,
+        place.customer,
+        run,
+        input.kind ?? 'metrics',
+        input.state,
+        { meter: 'dataforseo', channel: input.maximum ? 'cloud' : 'selfhost', epoch: place.epoch },
+        free ? 0 : (input.maximum ?? 30),
+        free || !input.end ? null : (input.cents ?? 0),
+        input.held ? (input.maximum ?? 0) : 0,
+        input.held ? input.start + 86400000 : null,
+        place.actor,
+        input.start,
+        free ? null : input.start + 300000,
+        input.end ?? null,
+        input.state === 'cancelled' ? input.end : null,
+        input.state === 'cancelled' ? place.actor : null,
+      ],
+    )
+    if (input.usd || input.maximum)
+      await db.query(
+        `INSERT INTO data.discovery_send(task_id,step,part,sender,state,maximum_eur,cost_eur,sent_at,answered_at,receipt)
+         VALUES($1,0,0,gen_random_uuid(),'answered',1,0.01,$2,$2,$3)`,
+        [id, input.start, { provider: 'dataforseo', hash: null, usd: input.usd ?? '0.0125' }],
+      )
+    await pay('discovery', id, input)
+    return { id, run }
+  }
+  // One run of a local check: a grid by a schedule or, as a single point, one Google Maps search.
+  async function area(input: Research & { point?: boolean }) {
+    const [id, schedule] = [randomUUID(), randomUUID()]
+    await db.query(
+      `INSERT INTO jobs.area_schedule(id,workspace_id,organization_id,customer_id,epoch,actor,access_stamp,modules_stamp,config,
+         points_count,units_per_run,cadence,maximum_runs,admitted,created_at,updated_at,state,channel,simulated)
+       VALUES($1,$2,$3,$4,$5,$6,'access','modules',$7,$9,$9,'daily',$10,1,1,1,'paused',$8,false)`,
+      [
+        schedule,
+        place.workspace,
+        place.organization,
+        place.customer,
+        place.epoch,
+        place.actor,
+        {
+          ...{
+            market: 'DE',
+            language: 'de',
+            engine: 'google',
+            keywords: ['garden'],
+            devices: ['mobile'],
+          },
+          ...(input.point
+            ? { surface: 'maps', grid: 'point', place: { code: 1, name: 'Berlin' }, depth: 20 }
+            : {
+                location: 'Berlin',
+                center: { lat: 52.5, lon: 13.4 },
+                radiusM: 2000,
+                grid: 'ring9',
+                depth: 10,
+              }),
+        },
+        input.maximum ? 'cloud' : 'selfhost',
+        input.point ? 1 : 9,
+        input.point ? 1 : 10,
+      ],
+    )
+    await db.query(
+      `INSERT INTO jobs.area_run(id,schedule_id,workspace_id,organization_id,customer_id,epoch,approval_hash,slot_at,accepted_at,
+         maximum_cents,cost_cents,usd,state,next_check,surface)
+       VALUES($1,$2,$3,$4,$5,$6,$7,$8,$8,$9,$10,0.06,$11,1,$12)`,
+      [
+        id,
+        schedule,
+        place.workspace,
+        place.organization,
+        place.customer,
+        place.epoch,
+        stamp('a'),
+        input.start,
+        input.maximum ?? 9,
+        input.end ? (input.cents ?? 0) : null,
+        input.state,
+        input.point ? 'maps' : 'organic',
+      ],
+    )
+    if (input.usd)
+      await db.query(
+        `INSERT INTO jobs.area_batch(run_id,first_unit,sent_at,tags,cost_usd,tickets,confirmed_usd)
+         VALUES($1,0,$2,'["one"]',0.06,$3,'[null]')`,
+        [id, input.start, JSON.stringify([{ taskId: randomUUID(), tag: 'one', costUsd: input.usd }])],
+      )
+    await pay('area', id, input)
+    return id
+  }
+  return { book, audit, keywords, market, query, ownRun, discovery, area }
 }

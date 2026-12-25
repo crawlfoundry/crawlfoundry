@@ -26,6 +26,7 @@ import {
   town,
   towns,
 } from './local-volume-fixture.ts'
+import { listedSpending } from './spending-fixture.ts'
 
 const code = (expected: string) => (error: unknown) => (error as { code?: string }).code === expected
 const held = async (t: TestSystem) =>
@@ -337,8 +338,13 @@ await test('a simulated supplier is paid from the balance and delivers', async (
   const quote = await quoteLocalVolume(t.app, owner, a, ask([fresh()]), config)
   assert.deepEqual([quote.offer?.payer, quote.offer?.pricing], ['wallet', null])
   const { id } = await buyLocalVolume(t.app, owner, a, consent(quote), config)
+  const { maximumCents } = quote.offer!
+  const spending = async () => (await listedSpending(t.app, owner, t.fixture.org)).get(id)
+  assert.deepEqual(await spending(), ['localVolume', a, 'running', null, maximumCents, null])
   await localVolumeProcessor(open.worker, new AbortController().signal, { config }).processOrder(id)
-  assert.equal((await row(t, id))?.state, 'complete')
+  const done = await row(t, id)
+  assert.equal(done?.state, 'complete')
+  assert.deepEqual(await spending(), ['localVolume', a, 'delivered', done.charged, null, null])
 })
 
 await test('ten calls a minute, also with refusals and two workers', async () => {

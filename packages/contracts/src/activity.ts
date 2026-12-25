@@ -108,8 +108,9 @@ const ActivityScope = z.strictObject({
 export const ActivityOverviewRequest = ActivityScope
 export type ActivityOverviewRequest = z.infer<typeof ActivityOverviewRequest>
 
-// Checks of any domain are purchases of the organization and not in the list of jobs.
-export const ActivityJobKind = z.enum([...OrderKind.options, 'domainCheck'])
+// Checks of any domain are purchases of the organization. They, keyword research and local
+// rankings are not in the list of jobs, each has a page of its own.
+export const ActivityJobKind = z.enum([...OrderKind.options, 'domainCheck', 'discovery', 'area'])
 export type ActivityJobKind = z.infer<typeof ActivityJobKind>
 
 const TaskEvent = z.enum(['created', 'applied', 'declined'])

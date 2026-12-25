@@ -6,6 +6,8 @@ In the Cloud, the balance pays for keyword figures, search results, rankings, ke
 
 Gifts are used before payments. If the provider does not answer, the amount stays reserved for up to 24 hours and then returns to your balance.
 
+The spending report lists every purchase under its website as soon as the amount is reserved. It counts as running until it is charged. Only charged amounts are part of the sums.
+
 | Permission               | Effect                                                               |
 | ------------------------ | -------------------------------------------------------------------- |
 | No spending              | The member uses everything that is free. Purchases are refused.      |

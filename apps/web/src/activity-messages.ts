@@ -98,6 +98,14 @@ export const activityMessages = {
     '{count, plural, =1 {Suchvolumen je Ort} other {# Abrufe Suchvolumen je Ort}}',
     '{count, plural, =1 {Search volume by place} other {# search volume requests by place}}',
   ],
+  actvDiscovery: [
+    '{count, plural, =1 {Keyword-Ideen} other {# Abrufe von Keyword-Ideen}}',
+    '{count, plural, =1 {Keyword ideas} other {# keyword idea requests}}',
+  ],
+  actvArea: [
+    '{count, plural, =1 {Lokale Rankings} other {# lokale Messungen}}',
+    '{count, plural, =1 {Local rankings} other {# local checks}}',
+  ],
   actvVolumeScope: [
     '{place}, {count, plural, =1 {ein Keyword} other {# Keywords}}',
     '{place}, {count, plural, =1 {one keyword} other {# keywords}}',

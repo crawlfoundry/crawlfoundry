@@ -6,6 +6,8 @@ In der Cloud bezahlt das Guthaben Keyword-Kennzahlen, Suchergebnisse, Rankings, 
 
 Geschenktes Guthaben wird vor bezahltem verbraucht. Antwortet der Anbieter nicht, bleibt der Betrag bis zu 24 Stunden reserviert und geht dann zurück in dein Guthaben.
 
+Der Ausgabenbericht führt jeden Kauf unter seiner Website auf, sobald der Betrag reserviert ist. Bis zur Abrechnung gilt er als laufend. In den Summen stehen nur berechnete Beträge.
+
 | Recht                     | Wirkung                                                                |
 | ------------------------- | ---------------------------------------------------------------------- |
 | Keine Ausgaben            | Alles Kostenlose geht. Käufe werden abgelehnt.                         |

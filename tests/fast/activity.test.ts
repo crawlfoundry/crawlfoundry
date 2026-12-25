@@ -7,6 +7,7 @@ import {
   changeText,
   checkParts,
   dayItems,
+  jobLook,
   jobName,
   nearDay,
   outcomeParts,
@@ -122,6 +123,17 @@ await test('jobs of one kind share a row, single ones another, at the end of the
   const rest = bundles[2]
   assert.deepEqual([rest?.from, rest?.to, rest?.sites, rest?.triggers], [3, 7, 1, 1])
   assert.deepEqual(rest?.states, { running: 1, completed: 1 })
+})
+
+await test('keyword research and local rankings have names of their own, one or several', () => {
+  const name = (kind: 'discovery' | 'area', count: number, language: 'de' | 'en') =>
+    translator(language)(jobLook[kind][0], { count })
+  assert.equal(jobName(t, 'discovery'), 'Keyword-Ideen')
+  assert.equal(jobName(t, 'area'), 'Lokale Rankings')
+  assert.equal(name('discovery', 3, 'de'), '3 Abrufe von Keyword-Ideen')
+  assert.equal(name('area', 2, 'de'), '2 lokale Messungen')
+  assert.equal(name('discovery', 3, 'en'), '3 keyword idea requests')
+  assert.equal(name('area', 1, 'en'), 'Local rankings')
 })
 
 await test('a check without a website counts for the organization and names tool, amount and end', () => {

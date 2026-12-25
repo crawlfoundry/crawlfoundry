@@ -291,6 +291,35 @@ await test('activity of a young, a busy and an unused organization', async () =>
   await area.locator('.activity-missing').getByRole('link', { name: 'Alle Aufträge' }).click()
   await page.waitForURL(/\/jobs\?.*service=serp/)
 
+  // Research and local rankings are not in that list. They open on their page of the website.
+  await page.unrouteAll()
+  const research = (kind: 'discovery' | 'area', minute: number): Entry => ({
+    is: 'job',
+    at: hoursOn(1, 9, minute),
+    kind,
+    status: kind === 'area' ? 'completed' : 'running',
+    trigger: kind === 'area' ? schedule : mira,
+    workspaceId: a,
+  })
+  const three = [research('area', 1), research('area', 2), research('discovery', 3)]
+  await answered(page, org, three, 1)
+  await page.goto(address)
+  await area.getByRole('button', { name: /2 lokale Messungen/ }).click()
+  await area.getByText('Noch 1 Auftrag an diesem Tag.').waitFor()
+  assert.equal(await area.locator('.activity-missing').getByRole('link').count(), 0)
+  const single = area.locator('.activity-row', { hasText: 'Keyword-Ideen' })
+  assert.match(await single.innerText(), /läuft/)
+  const target = async (name: string) =>
+    (await area.getByRole('link', { name, exact: true }).getAttribute('href')) ?? ''
+  assert.match(await target('Keyword-Ideen'), /\/w\/[^/]+\/keywords$/)
+  assert.match(await target('Lokale Rankings'), /\/w\/[^/]+\/local$/)
+  await page.screenshot({
+    path: '.agent-work/staging/browser/activity-research.png',
+    fullPage: true,
+  })
+  await area.getByRole('link', { name: 'Keyword-Ideen', exact: true }).click()
+  await page.waitForURL(/\/keywords/)
+
   await page.unrouteAll()
   await answered(page, org, [])
   await page.goto(address)

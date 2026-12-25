@@ -5,11 +5,12 @@ import {
   type ActivityChange,
   type ActivityDaysRequest,
   type ActivityJob,
+  type ActivityJobKind,
   type ActivityJobs,
   type ActivityTask,
   type Trigger,
 } from '@crawlfoundry/contracts/activity'
-import type { OrderCounts, OrderKind } from '@crawlfoundry/contracts/orders'
+import type { OrderCounts } from '@crawlfoundry/contracts/orders'
 
 // Answers the two activity requests like the server does, from a list of entries.
 type Common = { at: number; workspaceId: string | null; trigger: Trigger; words?: string }
@@ -17,7 +18,7 @@ export type Entry = Common &
   (
     | ({ is: 'change' } & Pick<ActivityChange, 'action' | 'target' | 'before' | 'after'>)
     | ({ is: 'task' } & Pick<ActivityTask, 'event' | 'subject'>)
-    | ({ is: 'job'; kind: OrderKind } & Pick<ActivityJob, 'status' | 'recheck' | 'model'>)
+    | ({ is: 'job'; kind: ActivityJobKind } & Pick<ActivityJob, 'status' | 'recheck' | 'model'>)
   )
 const groups = { change: 'changes', task: 'tasks', job: 'jobs' } as const
 const id = (n: number) => '00000000-0000-4000-8000-' + String(n + 1).padStart(12, '0')

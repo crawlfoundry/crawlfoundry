@@ -7,6 +7,7 @@ import { AreaScheduleCommand, type AreaConfig } from '@crawlfoundry/contracts/do
 import { revokeAgreement } from '../../packages/database/src/purchase-channel.ts'
 import { activate, hosted, morning, single } from './area-run-fixture.ts'
 import { businessSearch, mapsGrid } from './maps-run-fixture.ts'
+import { listedSpending, past } from './spending-fixture.ts'
 
 type Cloud = Awaited<ReturnType<typeof hosted>>
 const plan = (config: AreaConfig) => ({
@@ -110,6 +111,17 @@ await test('an agreement for organic checks sells no Google Maps rankings, its o
   assert.equal(t.supplier.posts, 2)
   assert.partialDeepStrictEqual(await t.run(found), [{ state: 'ready', cost: 1, documents: 0 }])
   assert.deepEqual(await t.wallet(), { balance: 998, reserved: 0 })
+
+  // Both purchases stand in the spending report of their website. It ends at the real time, so
+  // what happened on the simulated day moves there.
+  await past(t.cash, async () => {
+    const now = Date.now() - 1000
+    await t.cash.query('UPDATE jobs.area_run SET accepted_at=$1', [now])
+    await t.cash.query("UPDATE billing.ledger_event SET at=$1 WHERE source='area'", [now])
+  })
+  const spending = await listedSpending(t.app, t.owner, t.org)
+  for (const id of [run, await runOf(t, found)])
+    assert.deepEqual(spending.get(id), ['area', t.a, 'delivered', 1, null, null])
 
   // The lock knows the product from the run and nothing of a foreign or missing run.
   for (const id of [run, await runOf(t, found)])

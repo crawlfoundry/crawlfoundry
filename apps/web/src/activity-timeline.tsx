@@ -127,13 +127,46 @@ function CheckLink({
   )
 }
 
+// Keyword research and local rankings open on their page of the website.
+function PageLink({
+  scope: { page, sites },
+  workspaceId,
+  path,
+  children,
+}: {
+  scope: ActivityScope
+  workspaceId: string | null
+  path: '/keywords' | '/gebiet'
+  children: ReactNode
+}) {
+  const own = workspaceId === null ? undefined : sites.get(workspaceId)
+  if (!own) return <strong>{children}</strong>
+  return (
+    <Button
+      variant="link"
+      href={page.href(path, { site: own.workspaceId })}
+      onClick={() => page.openSite(own, path)}
+    >
+      {children}
+    </Button>
+  )
+}
+
 function JobTitle({ scope, job }: { scope: ActivityScope; job: JobRow }) {
   const { t } = scope.page
   const name = jobName(t, job.kind, job)
   const listed = OrderKind.safeParse(job.kind).data
   return (
     <>
-      {!listed || job.workspaceId === null ? (
+      {job.kind === 'discovery' || job.kind === 'area' ? (
+        <PageLink
+          scope={scope}
+          workspaceId={job.workspaceId}
+          path={job.kind === 'area' ? '/gebiet' : '/keywords'}
+        >
+          {name}
+        </PageLink>
+      ) : !listed || job.workspaceId === null ? (
         <CheckLink scope={scope} job={job}>
           {name}
         </CheckLink>
@@ -335,6 +368,7 @@ function Jobs({ scope, jobs }: { scope: ActivityScope; jobs: JobBundle }) {
       </li>
     )
   const missing = count - rows.length
+  const listed = OrderKind.safeParse(kind).data
   return (
     <li className={'jobs' + (open ? ' open' : '')}>
       <Button
@@ -368,8 +402,8 @@ function Jobs({ scope, jobs }: { scope: ActivityScope; jobs: JobBundle }) {
           {missing > 0 && kind && (
             <li className="activity-missing">
               {t('actvMissingJobs', { count: missing })}
-              {kind !== 'domainCheck' && (
-                <AllJobs scope={scope} kind={kind}>
+              {listed && (
+                <AllJobs scope={scope} kind={listed}>
                   {t('allJobs')}
                 </AllJobs>
               )}
