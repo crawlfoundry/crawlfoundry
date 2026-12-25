@@ -522,6 +522,7 @@ export const files = [
   'wallet_spending_month.sql',
   'wallet_spending_sites.sql',
   'wallet_spending_month.sql',
+  'daily_limit_sources.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

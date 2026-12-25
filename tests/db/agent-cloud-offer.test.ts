@@ -24,6 +24,7 @@ import { sharedPostgres } from '../../tools/shared-postgres.ts'
 import { cloudBank } from '../cloud-funding.ts'
 import { agent } from './action-agent-fixture.ts'
 import { checkAgentInvoice } from './agent-invoice-fixture.ts'
+import { dayLimit } from './daily-limit-fixture.ts'
 import { isolatedAgent } from './sandbox-access-fixture.ts'
 
 await test('one disclosed Cloud instruction binds the seller, buyer, task, receipt and reservation', async () => {
@@ -304,6 +305,9 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   assert.deepEqual(await run(held), { status: 'acceptance_unknown' })
   assert.deepEqual(await run(held), { status: 'skipped' })
   await funds(998, 50)
+  // A daily limit set now counts the charged run and the one without a receipt.
+  const limit = dayLimit({ app, db: admin, owner, org })
+  await limit.first({ reserved: 50, consumed: 2 })
   const fourth = await create()
   const stopped = await admit(fourth, await quote(fourth))
   await funds(998, 100)
@@ -360,6 +364,7 @@ await test('one disclosed Cloud instruction binds the seller, buyer, task, recei
   assert.deepEqual(await reconcile(), { status: 'reconciled', chargedCents: 0, operatorCents: 1 })
   assert.deepEqual(await reconcile(), { status: 'same', chargedCents: 0, operatorCents: 1 })
   await funds(998, 0)
+  await limit.ended(2)
   assert.equal(calls, 3)
   await checkAgentInvoice(urls.migrate, epoch, org, a, ['vendor-1', 'vendor-2', 'vendor-3'], 2)
 })

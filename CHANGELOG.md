@@ -78,6 +78,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Schedules have a maximum per run and per month and can end on a date. They report lost positions, lost visibility, a lower score and new errors.
 - Newly added balance counts in the price preview of AI visibility at once.
 - In the Cloud, keyword research and local rankings appear in the spending report under their website as soon as their price is reserved, and as running until they are charged. The activity lists them too. Sums stay the same. The course of the month beside the monthly limit no longer disappears after such a purchase, also on your own server. The limit always counted them. [Spending](docs/public/spending.md).
+- The first daily limit counts everything the organization already bought that day. Keyword research, local rankings, AI visibility, agents, domain checks and texts about the company were missing, so on that first day more could be bought than the limit allowed. Limits you have already set stay as they are. [Limits and client billing](docs/public/billing-report.md).
 - Orders wait during an outage or a restart and then continue.
 - When the server restarts, it first waits for keyword, domain and backlink data it has already ordered from the supplier and stores it.
 
@@ -179,6 +180,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Zeitpläne haben eine Obergrenze je Lauf und je Monat und können an einem Datum enden. Sie melden verlorene Plätze, verlorene Sichtbarkeit, eine gefallene Bewertung und neue Fehler.
 - Neu aufgeladenes Guthaben zählt in der Preisvorschau der KI-Sichtbarkeit sofort.
 - In der Cloud stehen Keyword-Recherche und lokale Rankings unter ihrer Website in den Ausgaben, sobald ihr Preis reserviert ist, und bis zur Abrechnung als laufend. Auch die Aktivität führt sie auf. Die Summen bleiben gleich. Der Monatsverlauf zum Monatslimit verschwindet nach einem solchen Kauf nicht mehr, auch auf deinem eigenen Server. Das Limit hat sie immer mitgezählt. [Ausgaben](docs/public/de/spending.md).
+- Das erste Tageslimit zählt alles mit, was die Organisation an diesem Tag schon gekauft hat. Keyword-Recherche, lokale Rankings, KI-Sichtbarkeit, Agenten, Domainprüfungen und Texte über die Firma fehlten bisher. An diesem ersten Tag ließ sich deshalb mehr kaufen, als das Limit erlaubt. Schon gesetzte Limits bleiben, wie sie sind. [Limits und Kundenabrechnung](docs/public/de/billing-report.md).
 - Aufträge warten bei einem Ausfall oder Neustart und laufen danach weiter.
 - Beim Neustart wartet der Server zuerst auf Keyword-, Domain- und Backlinkdaten, die er beim Anbieter schon bestellt hat, und speichert sie.
 

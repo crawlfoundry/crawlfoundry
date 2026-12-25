@@ -7,6 +7,7 @@ import { installationMeter, providerHub } from '@crawlfoundry/core/provider-sett
 import type { ProviderRequest, Transport } from '@crawlfoundry/core/providers'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { priceReply } from '../dataforseo-rates.ts'
+import { dayLimit } from './daily-limit-fixture.ts'
 import { code, overview } from './keyword-discovery-fixture.ts'
 import { listedSpending } from './spending-fixture.ts'
 
@@ -163,12 +164,16 @@ await test('the Cloud sells keyword research from the balance', async () => {
   assert.deepEqual(await wallet(), { balance: 998, reserved: lost.maximumCents })
   assert.deepEqual(await month(), { reserved: lost.maximumCents, consumed: 2, shown: 2 })
   assert.deepEqual(await spending(lost.id), ['discovery', a, 'unclear', null, lost.maximumCents, null])
+  // A daily limit set now counts both: what was charged today and what is still reserved.
+  const limit = dayLimit({ app, db: cash, owner, org })
+  await limit.first({ reserved: lost.maximumCents, consumed: 2 })
   await cash.query('UPDATE data.discovery_task SET held_until=1 WHERE id=$1', [lost.id])
   await runner.sweep()
   await drain()
   assert.equal(posts.length, 2)
   assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
   assert.deepEqual(await spending(lost.id), ['discovery', a, 'unclear', 0, null, null])
+  await limit.ended(2)
   answer = 'reply'
 
   // A foreign member finds nothing and the other organization pays nothing.
@@ -188,4 +193,5 @@ await test('the Cloud sells keyword research from the balance', async () => {
   // A removed research was still paid.
   await discovery.remove(owner, a, 1)
   assert.deepEqual(await month(), { reserved: 0, consumed: 2, shown: 2 })
+  await limit.ended(2)
 })
