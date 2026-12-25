@@ -1,4 +1,4 @@
-import type { LocalVolumeOrder } from '@crawlfoundry/contracts/local-volume'
+import { localVolumeSigns, type LocalVolumeOrder } from '@crawlfoundry/contracts/local-volume'
 import { untilStop, type Purchase } from '../purchase-stop.ts'
 import { dataAccount } from './dataforseo-client.ts'
 import { nativeConfig } from './dataforseo-config.ts'
@@ -134,18 +134,24 @@ const seed = (text: string) =>
   [...text].reduce((value, char) => (value * 31 + char.codePointAt(0)!) % 1_000_003, 7)
 export function simulateLocalVolume(): Transport {
   let count = 0
-  const reply = (at: string, data: object, cost: number, result: unknown[]) => {
+  const reply = (at: string, data: object, cost: number, result: unknown[] | null, status = 20000) => {
     const id = `0000${String(++count).padStart(4, '0')}-0000-4000-8000-${String(Date.now()).padStart(12, '0').slice(-12)}`
     const task = {
       id,
-      status_code: 20000,
+      status_code: status,
       path: ['v3', ...at.split('/')],
       data: { ...products[product].metadata, ...data },
       cost,
-      result_count: result.length,
+      result_count: result?.length ?? 0,
       result,
     }
-    return JSON.stringify({ status_code: 20000, cost, tasks_count: 1, tasks_error: 0, tasks: [task] })
+    return JSON.stringify({
+      status_code: 20000,
+      cost,
+      tasks_count: 1,
+      tasks_error: Number(!result),
+      tasks: [task],
+    })
   }
   const live = { priority_normal: [{ cost_type: 'per_request', cost: 0.09 }] }
   const account = {
@@ -160,6 +166,9 @@ export function simulateLocalVolume(): Transport {
     if (at !== path || !body) return Promise.reject(new Error('Unexpected simulation request'))
     const [sent] = JSON.parse(body) as ReturnType<typeof localVolumeBody>
     if (!sent) return Promise.reject(new Error('Unexpected simulation request'))
+    // As the real one: a single refused sign fails the whole task, free of charge.
+    if (sent.keywords.some((keyword) => localVolumeSigns.test(keyword)))
+      return Promise.resolve(reply(at, sent, 0, null, 40501))
     const now = new Date()
     const rows = sent.keywords.map((keyword) => {
       const value = seed(keyword + String(sent.location_code))

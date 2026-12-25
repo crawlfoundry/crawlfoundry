@@ -1,12 +1,15 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { normalize } from '@crawlfoundry/contracts/keywords'
-import { localVolumePhrase } from '@crawlfoundry/contracts/local-volume'
+import { localVolumePhrase, localVolumeSigns } from '@crawlfoundry/contracts/local-volume'
+import { apiRoot } from '../../packages/core/src/providers/dataforseo-products.ts'
+import { simulateLocalVolume } from '../../packages/core/src/providers/local-volume.ts'
 import {
   localVolumeBody,
   localVolumeReceipt,
   readLocalVolume,
 } from '../../packages/core/src/providers/local-volume-protocol.ts'
+import { asJson } from '../../packages/core/src/providers/provider-http.ts'
 
 const id = '7a7f0c0e-6f0b-4b7e-9d0c-5d1f5a1c2b3d'
 const supplier = '12241459-1535-0216-0000-3a2b1c0d9e8f'
@@ -54,17 +57,47 @@ await test('one task carries the place, the language and the order number', () =
     {
       location_code: 1004234,
       language_code: 'de',
-      keywords: ['zahnarzt münchen', 'c%2B%2B kurs', 'notdienst'],
+      keywords: ['zahnarzt münchen', 'c++ kurs', 'notdienst'],
       tag: id,
     },
   ])
+})
+
+// Google Ads answers a "%" with 40501 and prices nothing. Real answer of 25 December 2026.
+await test('no encoded sign leaves, and the played supplier refuses one like the real one', async () => {
+  const sent = localVolumeBody(request)
+  assert.ok(sent[0]?.keywords.every((keyword) => !localVolumeSigns.test(keyword)))
+  const ask = async (keywords: string[]) => {
+    const raw = await simulateLocalVolume()({
+      method: 'POST',
+      url: apiRoot + 'keywords_data/google_ads/search_volume/live',
+      ...asJson([{ ...sent[0], keywords }]),
+    })
+    return readLocalVolume(raw, request)
+  }
+  assert.equal((await ask(sent[0]?.keywords ?? [])).state, 'answered')
+  assert.deepEqual(await ask(['zahnarzt', 'c%2B%2B kurs']), { state: 'refused', reason: 'rejected' })
+})
+
+await test('a plus that comes back as a space still finds its keyword, unless another one has that name', () => {
+  const keysOf = (phrases: string[], names: string[]) => {
+    const asked = { ...request, phrases: phrases.map((phrase) => ({ key: normalize(phrase), phrase })) }
+    const found = readLocalVolume(answer(names.map((name) => line(name))), asked)
+    assert.ok(found.state === 'answered')
+    return found.rows.map((row) => row.key)
+  }
+  assert.deepEqual(keysOf(['C++ Kurs'], ['c++ kurs']), ['c++ kurs'])
+  assert.deepEqual(keysOf(['C++ Kurs'], ['c   kurs']), ['c++ kurs'])
+  assert.deepEqual(keysOf(['C++ Kurs', 'c kurs'], ['c++ kurs', 'c kurs']), ['c++ kurs', 'c kurs'])
+  // Two keywords could be meant. No value is better than a wrong one.
+  assert.deepEqual(keysOf(['C++ Kurs', 'C+ Kurs'], ['c kurs']), ['c kurs'])
 })
 
 await test('a figure, zero and no figure stay apart, a missing keyword has no row', () => {
   const found = read(
     answer([
       line('zahnarzt münchen'),
-      line('c%2B%2B kurs', { search_volume: 0, monthly_searches: null, cpc: null }),
+      line('c++ kurs', { search_volume: 0, monthly_searches: null, cpc: null }),
       line('fremd', { search_volume: null, competition_index: null, monthly_searches: null }),
     ]),
   )
@@ -137,7 +170,7 @@ await test('one unusable row never costs the other keywords', () => {
     answer([
       line('zahnarzt münchen'),
       line('notdienst', { ...empty, competition_index: null, cpc: null, monthly_searches: null }),
-      line('c%2B%2B kurs', { search_volume: 'many' }),
+      line('c++ kurs', { search_volume: 'many' }),
       line('zahnarzt\0', {}),
       // Half a pair breaks the storage of all the others.
       line('zahnarzt \ud83d', {}),
@@ -204,6 +237,7 @@ await test('keywords that would fail the whole order are kept out of it', () => 
     'bmw e46',
     'iphoneケース',
     'a'.repeat(80),
+    'c++ ' + 'a'.repeat(76),
     'eins zwei drei vier fünf sechs sieben acht neun zehn',
   ])
     assert.equal(localVolumePhrase(phrase), true, phrase)
@@ -216,8 +250,6 @@ await test('keywords that would fail the whole order are kept out of it', () => 
     '𝐳𝐚𝐡𝐧𝐚𝐫𝐳𝐭 münchen',
     '100% baumwolle',
     'a'.repeat(81),
-    // Sent as three characters each.
-    '+'.repeat(27),
     'eins zwei drei vier fünf sechs sieben acht neun zehn elf',
   ])
     assert.equal(localVolumePhrase(phrase), false, phrase)

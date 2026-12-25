@@ -53,7 +53,7 @@ export const LocalVolumeRow = z.strictObject({
 export type LocalVolumeRow = z.infer<typeof LocalVolumeRow>
 
 // One keyword the supplier refuses can fail the whole order. These stay out of it
-// and are named before the purchase. Counted as sent, where % and + take three characters.
+// and are named before the purchase.
 export const localVolumeSigns =
   /[,!@%^()={};~`<>?\\|*―\p{Cc}\p{Cf}\p{Cs}\p{Co}\p{Extended_Pictographic}]|[\u{10000}-\u{10ffff}]/u
 export const localVolumeLength = 80
@@ -61,7 +61,7 @@ export const localVolumeWords = 10
 const accepted = (text: string) =>
   text.length > 0 &&
   !localVolumeSigns.test(text) &&
-  text.replaceAll('+', '%2B').length <= localVolumeLength &&
+  text.length <= localVolumeLength &&
   text.split(/\s+/).length <= localVolumeWords
 // The phrase is sent as written. Normalizing hides a sign such as ™, so both forms count.
 export const localVolumePhrase = (phrase: string) =>

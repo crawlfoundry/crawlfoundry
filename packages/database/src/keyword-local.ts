@@ -30,7 +30,7 @@ function signs() {
 }
 const refusedSigns = signs()
 const refusedText = (text: SQL) => sql`(${text}='' OR ${text} ~ ${refusedSigns}
-  OR char_length(replace(${text},'+','%2B'))>${localVolumeLength}
+  OR char_length(${text})>${localVolumeLength}
   OR regexp_count(${text},'\\s+')>=${localVolumeWords})`
 // localVolumePhrase in SQL. phrase: as written, key: normalized, both without outer spaces.
 export const localRefused = (phrase: SQL, key: SQL) =>

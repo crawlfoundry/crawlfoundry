@@ -4,7 +4,7 @@ import { normalize, Phrase, Statistics } from '@crawlfoundry/contracts/keywords'
 import { LocalVolumeRow } from '@crawlfoundry/contracts/local-volume'
 import { units } from '../amount.ts'
 import { invoiceJson, taskId } from './dataforseo-protocol.ts'
-import { encodePhrase, hundredths } from './keyword-data-protocol.ts'
+import { hundredths } from './keyword-data-protocol.ts'
 
 // Google Ads search volume of one place: one live task per order.
 export type LocalVolumeRequest = {
@@ -14,11 +14,12 @@ export type LocalVolumeRequest = {
   language: string
   phrases: readonly { key: string; phrase: string }[]
 }
+// As written: Google Ads refuses every % and with it the whole task, so nothing is encoded here.
 export const localVolumeBody = (request: LocalVolumeRequest) => [
   {
     location_code: request.locationCode,
     language_code: request.language,
-    keywords: request.phrases.map((item) => encodePhrase(item.phrase)),
+    keywords: request.phrases.map((item) => item.phrase.normalize('NFC')),
     tag: request.id,
   },
 ]
@@ -144,15 +145,20 @@ function readRows(result: unknown, request: LocalVolumeRequest) {
     .max(2000)
     .safeParse(result ?? []).data
   if (!items) return null
-  // The supplier may return a keyword as it was sent or as it reads. A key does not always
-  // equal its own normalized form, so that one leads to it as well.
+  // A key does not always equal its own normalized form, so that one leads to it as well.
   const keys = new Map(
     request.phrases.flatMap(({ key, phrase }) => [
-      [normalize(encodePhrase(phrase)), key] as const,
       [normalize(phrase), key] as const,
       [normalize(key), key] as const,
     ]),
   )
+  // The supplier may return a plus as a space. That name counts only if it leads to one keyword.
+  const spaced = Map.groupBy(
+    request.phrases.filter(({ phrase }) => phrase.includes('+')),
+    ({ phrase }) => normalize(phrase.replaceAll('+', ' ')),
+  )
+  for (const [name, [only, ...more]] of spaced)
+    if (only && name && !more.length && !keys.has(name)) keys.set(name, only.key)
   const rows: LocalVolumeRow[] = []
   let usable = 0
   for (const item of items) {
