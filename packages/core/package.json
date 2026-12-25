@@ -46,6 +46,7 @@
     "./github-accounts": "./src/github-accounts.ts",
     "./mail": "./src/mail.ts",
     "./payments": "./src/payments/index.ts",
+    "./customer-invoices": "./src/customer-invoices.ts",
     "./operator-users": "./src/operator-users.ts",
     "./closures": "./src/closures.ts",
     "./support": "./src/support.ts",

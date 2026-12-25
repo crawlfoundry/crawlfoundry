@@ -66,7 +66,14 @@ const payments = PaymentView.parse({
   accounts: [
     { id: '40000000-0000-4000-8000-000000000001', provider: 'stripe', mode: 'live', seller: 'operator' },
   ],
-  ...{ quotes: [], privateBuyer: false, confirmed: false, availableCents: 5, debtCents: 0 },
+  ...{
+    quotes: [],
+    quoteBlock: null,
+    privateBuyer: false,
+    confirmed: false,
+    availableCents: 5,
+    debtCents: 0,
+  },
   ...{ items: [], total: 0 },
 })
 const place = {

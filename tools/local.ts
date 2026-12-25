@@ -443,6 +443,9 @@ async function start<T>(
       resources.defer(
         paymentWorker(worker, paymentKey(mailKey(key)), { ...options.payments, interval: 100 }),
       )
+      // Only a purchase leaves an invoice.
+      const { invoiceWorker } = await import('@crawlfoundry/worker/customer-invoices')
+      resources.defer(invoiceWorker(worker, 100))
     }
     // Saving the DataForSEO account for the first time, or removing it,
     // switches the supplier worker within 15 seconds.

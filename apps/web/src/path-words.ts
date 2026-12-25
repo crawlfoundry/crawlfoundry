@@ -22,6 +22,7 @@ export type OrgRoute =
   | '/org/aktivitaet'
   | '/org/team'
   | '/org/guthaben'
+  | '/org/rechnungen'
   | '/org/berichte'
   | '/org/einstellungen'
 export const orgAreas = {
@@ -31,6 +32,7 @@ export const orgAreas = {
   '/org/aktivitaet': 'activity',
   '/org/team': 'team',
   '/org/guthaben': 'funds',
+  '/org/rechnungen': 'invoices',
   '/org/berichte': 'reports',
   '/org/einstellungen': 'settings',
 } as const satisfies Record<OrgRoute, string>

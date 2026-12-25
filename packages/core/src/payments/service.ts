@@ -15,7 +15,14 @@ import {
   type PaymentTestOutcome,
   type StartedPayment,
 } from '@crawlfoundry/contracts/payments'
-import { addresses, payments, type Database, type Principal, type Tx } from '@crawlfoundry/database'
+import {
+  addresses,
+  customerInvoices,
+  payments,
+  type Database,
+  type Principal,
+  type Tx,
+} from '@crawlfoundry/database'
 import { appPaths, appUrl } from '../addresses.ts'
 import { Fault, ProviderError } from '../fault.ts'
 import { ProviderResponse } from '../providers/provider-http.ts'
@@ -220,6 +227,11 @@ export function paymentService(db: Database, { origin, key, providers }: Options
     const target = await account(ordered.accountId)
     return reached(target.provider.refunded(target.account, ordered.paymentId, ordered.requestIds))
   }
+  async function saveSeller(tx: Tx, input: Extract<PaymentCommand, { action: 'saveSeller' }>) {
+    const result = await customerInvoices.saveSeller(tx, input.version, input.details)
+    if (result === 'ok') await customerInvoices.pauseRetention(tx, input.retentionPaused)
+    return result
+  }
   async function command(actor: Principal, raw: PaymentCommand): Promise<PaymentAccountResult> {
     const input = PaymentCommand.parse(raw)
     if (input.action === 'refundByTransfer' && (await alreadyRefunded(actor, input.id)))
@@ -229,13 +241,15 @@ export function paymentService(db: Database, { origin, key, providers }: Options
       })
     return db.write(session(actor), async (tx) => {
       const result =
-        input.action === 'approveSales'
-          ? await payments.approveSales(tx, input.note).then(() => 'ok' as const)
-          : input.action === 'decideRefund'
-            ? await payments.decideRefund(tx, input)
-            : input.action === 'refundByTransfer'
-              ? await payments.refundByTransfer(tx, { ...input, hash: digest(input.reference) })
-              : await payments.changeAccount(tx, input.id, input.version, input.action)
+        input.action === 'saveSeller'
+          ? await saveSeller(tx, input)
+          : input.action === 'approveSales'
+            ? await payments.approveSales(tx, input.note).then(() => 'ok' as const)
+            : input.action === 'decideRefund'
+              ? await payments.decideRefund(tx, input)
+              : input.action === 'refundByTransfer'
+                ? await payments.refundByTransfer(tx, { ...input, hash: digest(input.reference) })
+                : await payments.changeAccount(tx, input.id, input.version, input.action)
       return { result, board: await board(tx) }
     })
   }

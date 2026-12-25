@@ -20,8 +20,8 @@ const Queued = z
 export type Queued = z.infer<typeof Queued>
 
 // The outbox row and its delivery commit together. A repeated key adds neither.
-async function schedule(tx: Tx, queue: PgBoss, raw: unknown) {
-  const value = Queued.parse(raw)
+export async function schedule(tx: Tx, queue: PgBoss, raw: unknown) {
+  const value = Queued.parse(raw ?? null)
   if (value && 'id' in value && value.created) {
     const job = await queue.send(mailQueue, MailJob.parse({ v: 1, id: value.id }), {
       id: value.id,
@@ -95,6 +95,13 @@ export const Claim = z.strictObject({
   html: z.string().nullable(),
   senderName: z.string().nullable().optional(),
   replyTo: z.string().nullable().optional(),
+  attachment: z
+    .strictObject({
+      name: z.string().regex(/^[A-Za-z0-9._-]{1,60}$/),
+      type: z.literal('application/pdf'),
+      content: z.string(),
+    })
+    .nullable(),
   settings: z.strictObject({
     host: z.string(),
     port: z.int(),

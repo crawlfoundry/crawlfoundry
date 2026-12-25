@@ -82,6 +82,7 @@ import { operatorUserRoutes } from './routes/operator-users.ts'
 import { supportRoutes } from './routes/support.ts'
 import { automationRoutes } from './routes/automation.ts'
 import { companyBriefs } from '@crawlfoundry/core/company-brief'
+import { invoiceService } from '@crawlfoundry/core/customer-invoices'
 import { mailKey } from '@crawlfoundry/core/mail'
 import {
   paymentKey,
@@ -91,6 +92,7 @@ import {
   type PolarSimulator,
 } from '@crawlfoundry/core/payments'
 import { paymentRoutes } from './routes/payments.ts'
+import { invoiceRoutes } from './routes/invoices.ts'
 import { paymentHooks } from './payment-hooks.ts'
 import { paymentDemo } from './payment-demo.ts'
 import { supportRecipient } from '@crawlfoundry/core/support'
@@ -340,7 +342,8 @@ export async function createApp(options: ServerOptions) {
     c.header('Referrer-Policy', 'no-referrer')
     c.header(
       'Content-Security-Policy',
-      "default-src 'self'; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'" +
+      // Only the page itself makes blob addresses. It shows a stored invoice in such a frame.
+      "default-src 'self'; frame-src 'self' blob:; base-uri 'none'; frame-ancestors 'none'; object-src 'none'; form-action 'self'" +
         // The prepared app is confirmed by posting its description to GitHub.
         (options.github?.connect ? ' https://github.com' : '') +
         "; img-src 'self' data:" +
@@ -437,6 +440,7 @@ export async function createApp(options: ServerOptions) {
     ),
   )
   app.route('/', paymentRoutes(services, payments))
+  app.route('/', invoiceRoutes(services, invoiceService(db)))
   app.route('/', accessRequestRoutes(services))
   app.route('/', sharedReportRoutes(services))
   app.route('/', publicReportRoutes(services, origin))

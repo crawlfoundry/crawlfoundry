@@ -431,6 +431,9 @@ export const table: readonly Row[] = [
       'POST team/payments/:id/check',
       'POST team/payments/:id/document',
       'POST team/payments/:id/refund',
+      'GET team/invoices/page/:page',
+      'POST team/invoices',
+      'GET team/invoices/:id/file',
     ],
   },
   {

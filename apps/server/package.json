@@ -39,6 +39,7 @@
     "./auth": "./src/auth.ts",
     "./mail": "./src/routes/mail.ts",
     "./payments": "./src/routes/payments.ts",
+    "./invoices": "./src/routes/invoices.ts",
     "./support": "./src/routes/support.ts",
     "./providers": "./src/routes/providers.ts",
     "./connect": "./src/routes/connect.ts",

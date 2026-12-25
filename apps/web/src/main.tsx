@@ -133,6 +133,7 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/org/aktivitaet': OrganizationHub,
   '/org/team': OrganizationHub,
   '/org/guthaben': OrganizationHub,
+  '/org/rechnungen': OrganizationHub,
   '/org/berichte': OrganizationHub,
   '/org/einstellungen': OrganizationHub,
   '/betreiber': AdminArea,
@@ -325,6 +326,7 @@ const handledBefore = [
   '/org/berichte',
   '/org/einstellungen',
   '/org/guthaben',
+  '/org/rechnungen',
   '/org/team',
 ] as const satisfies Route[]
 type HandledBefore = (typeof handledBefore)[number]

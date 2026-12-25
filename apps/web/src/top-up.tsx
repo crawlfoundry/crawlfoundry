@@ -14,6 +14,7 @@ import {
   Dialog,
   Field,
   Icon,
+  Loading,
   Notice,
   Pager,
   Panel,
@@ -24,11 +25,14 @@ import {
 } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { displayDate } from './context.ts'
+import { useInvoices } from './customer-invoice-api.ts'
+import { blockText, InvoiceDetailsForm } from './customer-invoice-details.tsx'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { euro, parseEurCents } from './order-money.tsx'
 import { pagerText } from './overview-pager.ts'
 import { paymentApi } from './payments-api.ts'
+import './customer-invoice.css'
 import './top-up.css'
 
 // Also inside a purchase of a website, which knows the organization but not its whole view.
@@ -123,12 +127,13 @@ const blocks: Record<PaymentBlock, Label> = {
 function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
   const { t, locale } = page
   const { api, query } = usePayments(page)
-  const { accounts, quotes, confirmed, privateBuyer, availableCents, debtCents } = payments
+  const { accounts, quotes, quoteBlock, confirmed, privateBuyer, availableCents, debtCents } = payments
   const [netCents, choose] = useState<StartPayment['netCents']>(2000)
   const [accountId, setAccount] = useState(accounts[0]?.id)
   const [business, setBusiness] = useState(false)
   const [busy, setBusy] = useState(false)
   const [warning, setWarning] = useState<Label>()
+  const [editing, setEditing] = useState(false)
   // Repeating the same order after a lost answer must not open a second purchase.
   const order = useRef({ key: '', requestId: '' })
   // The browser may bring this page back as it was left.
@@ -138,7 +143,31 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
     return () => window.removeEventListener('pageshow', shown)
   }, [])
   const account = accounts.find((a) => a.id === accountId) ?? accounts[0]
-  if (privateBuyer) return <Outcome icon="info" title={t('payPrivate')} text={t('payPrivateText')} />
+  const sold = accounts.some((a) => a.seller === 'operator')
+  const invoices = useInvoices(page, 1, privateBuyer || sold).query
+  const profile = invoices.data?.profile
+  const details = (close?: () => void) =>
+    profile === undefined ? (
+      <LoadedDetails page={page} query={invoices} />
+    ) : (
+      <InvoiceDetailsForm
+        {...page}
+        profile={profile}
+        submit="ciSaveContinue"
+        {...(close && { close })}
+        saved={() => {
+          setEditing(false)
+          return Promise.resolve(undefined)
+        }}
+      />
+    )
+  if (privateBuyer)
+    return (
+      <div className="stack">
+        <Notice icon="info" title={t('payPrivate')} description={t('payPrivateText')} />
+        {details()}
+      </div>
+    )
   if (!account) return <Outcome icon="info" title={t('payBlockUnavailable')} />
   const provider = sourceNames[account.provider]
   const own = account.seller === 'operator'
@@ -168,14 +197,11 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
     }
     setBusy(false)
   }
+  const merchant = accounts.find((a) => a.seller !== 'operator')
+  // Without details there is no price yet, so they are asked for right here.
+  const asking = own && (editing || quoteBlock?.blocked === 'profile')
   return (
-    <form
-      className="stack"
-      onSubmit={(event) => {
-        event.preventDefault()
-        pay().catch(page.feed.fail)
-      }}
-    >
+    <div className="stack">
       <fieldset className="pay-packages" disabled={busy}>
         <legend>{t('payHowMuch')}</legend>
         {packages.map((cents) => (
@@ -199,59 +225,114 @@ function Order({ payments, ...page }: TopUpPage & { payments: PaymentView }) {
           }))}
         />
       )}
-      <dl className="pay-sum">
-        <dt>{t('payBalance')}</dt>
-        <dd>{euros(netCents)}</dd>
-        {quote && (
-          <>
-            <dt>{t('payTax')}</dt>
-            <dd>{euros(quote.taxCents)}</dd>
-            <dt className="pay-total">{t('payTotal')}</dt>
-            <dd className="pay-total">{euros(quote.grossCents)}</dd>
-          </>
-        )}
-        {debtCents > 0 && (
-          <>
-            <dt>{t('payDebt')}</dt>
-            <dd>−{euros(debtCents)}</dd>
-          </>
-        )}
-        {account.mode === 'live' && (
-          <>
-            <dt>{t('payAfter')}</dt>
-            <dd>{euros(availableCents + Math.max(0, netCents - debtCents))}</dd>
-          </>
-        )}
-      </dl>
-      {!own && <p className="sub">{t('payTaxThere', { provider })}</p>}
-      {account.mode === 'test' && <p className="sub">{t('payTestNote')}</p>}
-      {own && !quote && <Notice icon="info" title={t('payBlockDetails')} />}
-      {!confirmed && (
-        <div className="pay-confirm">
-          <Check
-            label={t('payBusiness')}
-            note={t('payBusinessNote')}
-            checked={business}
-            change={setBusiness}
-          />
-        </div>
-      )}
-      {warning && <Notice alert title={t(warning)} />}
-      <div className="pay-go">
-        <Button
-          type="submit"
-          variant="primary"
-          icon="external"
-          disabled={busy || (own && !quote) || !(confirmed || business)}
+      {asking ? (
+        details(quoteBlock?.blocked === 'profile' ? undefined : () => setEditing(false))
+      ) : (
+        <form
+          className="stack"
+          onSubmit={(event) => {
+            event.preventDefault()
+            pay().catch(page.feed.fail)
+          }}
         >
-          {t('payContinue', { provider })}
+          <dl className="pay-sum">
+            <dt>{t('payBalance')}</dt>
+            <dd>{euros(netCents)}</dd>
+            {quote && (
+              <>
+                <dt>{t('payTax')}</dt>
+                <dd>{euros(quote.taxCents)}</dd>
+                <dt className="pay-total">{t('payTotal')}</dt>
+                <dd className="pay-total">{euros(quote.grossCents)}</dd>
+              </>
+            )}
+            {debtCents > 0 && (
+              <>
+                <dt>{t('payDebt')}</dt>
+                <dd>−{euros(debtCents)}</dd>
+              </>
+            )}
+            {account.mode === 'live' && (
+              <>
+                <dt>{t('payAfter')}</dt>
+                <dd>{euros(availableCents + Math.max(0, netCents - debtCents))}</dd>
+              </>
+            )}
+          </dl>
+          {!own && <p className="sub">{t('payTaxThere', { provider })}</p>}
+          {account.mode === 'test' && <p className="sub">{t('payTestNote')}</p>}
+          {own && profile && (
+            <p className="ci-billed sub">
+              <span>{t('ciBilledTo', { name: profile.name, city: profile.city })}</span>
+              <Button variant="link" disabled={busy} onClick={() => setEditing(true)}>
+                {t('ciChange')}
+              </Button>
+            </p>
+          )}
+          {own && !quote && (
+            <Notice
+              icon="info"
+              title={
+                quoteBlock
+                  ? blockText(quoteBlock, t, locale, merchant && sourceNames[merchant.provider])
+                  : t('payBlockUnavailable')
+              }
+            />
+          )}
+          {!confirmed && (
+            <div className="pay-confirm">
+              <Check
+                label={t('payBusiness')}
+                note={t('payBusinessNote')}
+                checked={business}
+                change={setBusiness}
+              />
+            </div>
+          )}
+          {warning && <Notice alert title={t(warning)} />}
+          <div className="pay-go">
+            <Button
+              type="submit"
+              variant="primary"
+              icon="external"
+              disabled={busy || (own && !quote) || !(confirmed || business)}
+            >
+              {t('payContinue', { provider })}
+            </Button>
+            <p className="sub">
+              {confirmed && t('payConfirmed') + ' '}
+              {t(own ? 'paySellerOwn' : 'paySeller', { provider })}
+            </p>
+          </div>
+        </form>
+      )}
+    </div>
+  )
+}
+
+function LoadedDetails({
+  page: { t },
+  query,
+}: {
+  page: TopUpPage
+  query: ReturnType<typeof useInvoices>['query']
+}) {
+  if (!query.isError) return <Loading label={t('loading')} />
+  return (
+    <Notice
+      alert
+      title={t(errorLabel(query.error))}
+      action={
+        <Button
+          icon="refresh"
+          onClick={() => {
+            query.refetch().catch(() => undefined)
+          }}
+        >
+          {t('retry')}
         </Button>
-        <p className="sub">
-          {confirmed && t('payConfirmed') + ' '}
-          {t(own ? 'paySellerOwn' : 'paySeller', { provider })}
-        </p>
-      </div>
-    </form>
+      }
+    />
   )
 }
 
@@ -398,6 +479,30 @@ function useDisputed(page: OrganizationPage, view?: PaymentView) {
   return shown ?? (search ? other.data : undefined)
 }
 
+// The provider that sold the balance keeps the invoice. The tab opens with the
+// click, otherwise the browser would block it. A returned label says why not.
+export async function openDocument(
+  api: ReturnType<typeof paymentApi>,
+  id: PurchaseItem['id'],
+): Promise<Label | undefined> {
+  const tab = window.open('', '_blank')
+  if (tab) tab.opener = null
+  let warning: Label
+  try {
+    const found = await api.document(id)
+    if (found.state === 'ready') {
+      if (tab) tab.location.replace(found.url)
+      else window.location.assign(found.url)
+      return undefined
+    }
+    warning = found.state === 'pending' ? 'payInvoicePending' : 'payInvoiceNone'
+  } catch (error) {
+    warning = errorLabel(error)
+  }
+  tab?.close()
+  return warning
+}
+
 export function Purchases(page: OrganizationPage) {
   const { t, locale } = page
   const [number, setNumber] = useState(1)
@@ -406,26 +511,9 @@ export function Purchases(page: OrganizationPage) {
   const { api, query } = usePayments(page, number)
   const view = query.data
   const held = useDisputed(page, view)
+  const team = { org: page.view.organization.organizationId }
   if (!view?.items.length) return null
   const euros = (cents: number) => euro(cents, locale)
-  // The tab opens with the click, otherwise the browser would block it.
-  async function invoice(item: PurchaseItem) {
-    setWarning(undefined)
-    const tab = window.open('', '_blank')
-    if (tab) tab.opener = null
-    try {
-      const found = await api.document(item.id)
-      if (found.state === 'ready') {
-        if (tab) tab.location.replace(found.url)
-        else window.location.assign(found.url)
-        return
-      }
-      setWarning(found.state === 'pending' ? 'payInvoicePending' : 'payInvoiceNone')
-    } catch (error) {
-      setWarning(errorLabel(error))
-    }
-    tab?.close()
-  }
   const actions = (item: PurchaseItem) => (
     <>
       {item.refundableCents > 0 && !item.pendingCents && (
@@ -433,17 +521,27 @@ export function Purchases(page: OrganizationPage) {
           {t('payRefund')}
         </Button>
       )}
-      {item.seller !== 'operator' && item.paidAt && (
-        <Button
-          variant="link"
-          icon="download"
-          onClick={() => {
-            invoice(item).catch(page.feed.fail)
-          }}
-        >
-          {t('payInvoice')}
-        </Button>
-      )}
+      {item.paidAt &&
+        (item.seller === 'operator' ? (
+          <Button
+            variant="link"
+            href={page.href('/org/rechnungen', team)}
+            onClick={() => page.go('/org/rechnungen', team)}
+          >
+            {t('payInvoice')}
+          </Button>
+        ) : (
+          <Button
+            variant="link"
+            icon="download"
+            onClick={() => {
+              setWarning(undefined)
+              openDocument(api, item.id).then(setWarning).catch(page.feed.fail)
+            }}
+          >
+            {t('payInvoice')}
+          </Button>
+        ))}
     </>
   )
   const columns: Column<PurchaseItem>[] = [

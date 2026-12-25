@@ -93,6 +93,7 @@ const samples: [Route, Search][] = [
   ['/org/aktivitaet', { org, filter: site }],
   ['/org/team', { org }],
   ['/org/guthaben', { org }],
+  ['/org/rechnungen', { org }],
   ['/org/berichte', { org }],
   ['/org/einstellungen', { org }],
   ['/org/einstellungen', { org, s: 'connections' }],

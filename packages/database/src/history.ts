@@ -517,16 +517,9 @@ export const files = [
   'index_monitor.sql',
   'index_alerts.sql',
   'market_domain_names.sql',
-  'market_domain_names.sql',
-  'wallet_spending_sites.sql',
-  'wallet_spending_month.sql',
   'wallet_spending_sites.sql',
   'wallet_spending_month.sql',
   'daily_limit_sources.sql',
-  'closure.sql',
-  'closure_rules.sql',
-  'closure_commands.sql',
-  'closure_index.sql',
   'closure.sql',
   'closure_rules.sql',
   'closure_commands.sql',
@@ -535,6 +528,7 @@ export const files = [
   'second_factor.sql',
   'welcome_live.sql',
   'signup_rules.sql',
+  'invoice_delivery.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

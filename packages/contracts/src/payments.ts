@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { Cents, OrganizationId, Revision } from './access.ts'
 import { CheckoutId } from './checkout.ts'
+import { InvoiceBlock, SellerDetails, SellerSettings } from './customer-invoice.ts'
 
 // Payment providers the operator can switch on, each with separate accounts for
 // trial purchases and real sales.
@@ -44,6 +45,8 @@ export const PaymentView = z.strictObject({
   ),
   // Totals of our own sales. A selling provider adds the tax on its page.
   quotes: z.array(z.strictObject({ netCents: PackageCents, taxCents: Cents, grossCents: Cents })),
+  // Why our own sales have no totals for this organization, with what is missing.
+  quoteBlock: InvoiceBlock.nullable(),
   // The stored invoice details belong to a private person.
   privateBuyer: z.boolean(),
   // This person has confirmed a business purchase before.
@@ -140,6 +143,8 @@ export const PaymentBoard = z.strictObject({
   // the installation has no public address a provider could reach.
   hookPrefix: z.url().nullable(),
   saleApproval: z.string().nullable(),
+  // Who writes the invoices of our own sales.
+  ...SellerSettings.shape,
   refunds: z.array(
     z.strictObject({
       id: CheckoutId,
@@ -216,6 +221,8 @@ export const PaymentAccountResult = z.strictObject({
     'conflict',
     'secret_required',
     'not_ready',
+    // Our own sales need complete seller details first.
+    'seller_missing',
     'in_use',
     'bank_used',
     // Whether the provider has refunded is open, or a person has to look first.
@@ -238,6 +245,13 @@ export const PaymentCommand = z.discriminatedUnion('action', [
   }),
   // NULL takes the note back and stops real sales at once.
   z.strictObject({ action: z.literal('approveSales'), note: Note.nullable() }),
+  // Every change is a new version. Issued invoices keep the one they were written with.
+  z.strictObject({
+    action: z.literal('saveSeller'),
+    version: z.int().nonnegative(),
+    details: SellerDetails,
+    retentionPaused: z.boolean(),
+  }),
   z.strictObject({
     action: z.literal('decideRefund'),
     id: CheckoutId,
@@ -260,7 +274,10 @@ export type PaymentCommand = z.infer<typeof PaymentCommand>
 export const TransferQuote = z.strictObject({ organizationId: OrganizationId, netCents: PackageCents })
 export const TransferPrice = z.union([
   z.strictObject({ grossCents: Cents }),
-  z.strictObject({ error: z.enum(['unavailable', 'business_only', 'details_missing', 'blocked']) }),
+  z.strictObject({
+    error: z.enum(['unavailable', 'seller_missing', 'business_only', 'details_missing', 'blocked']),
+    reason: InvoiceBlock.shape.blocked.optional(),
+  }),
 ])
 export type TransferPrice = z.infer<typeof TransferPrice>
 export const BankTransfer = z.strictObject({
@@ -280,6 +297,7 @@ export const TransferResult = z.strictObject({
     'conflict',
     'amount',
     'unavailable',
+    'seller_missing',
     'business_only',
     'details_missing',
     'blocked',

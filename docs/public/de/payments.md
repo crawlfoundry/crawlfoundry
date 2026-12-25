@@ -11,6 +11,16 @@ Organisationen können Guthaben selbst kaufen, sobald der Betreiber einen Zahlun
 
 Jede Zahlung steht unter **Aufladungen**. Verkauft Polar, liegt dort auch die Rechnung von Polar.
 
+## Rechnungsangaben und Rechnungen
+
+Verkauft der Betreiber das Guthaben, fragt die erste Aufladung im selben Fenster nach den Rechnungsangaben deiner Firma: Firmenname, Anschrift und Land, auf Wunsch auch USt-IdNr., eine E-Mail-Adresse für Rechnungen und eine Bestellnummer oder Kostenstelle. Fehlt etwas oder ist dein Land nicht möglich, nennt das Fenster den Grund. Der Gesamtpreis mit Steuer erscheint, sobald die Angaben vollständig sind.
+
+Der Reiter **Rechnungen** unter **Team und Guthaben** listet alle Rechnungen. Er erscheint, sobald diese Installation selbst Guthaben verkauft oder du eine Rechnung bekommen hast. Wähle eine Rechnung, um sie zu sehen, groß anzusehen oder als PDF herunterzuladen. Das PDF enthält die Rechnung auch als Daten (ZUGFeRD), damit Buchhaltungsprogramme sie lesen können.
+
+- Nach der Zahlung kommt die Rechnung als Anhang per E-Mail, an die Adresse aus den Rechnungsangaben oder sonst an die Person, die gekauft hat. Du kannst sie noch einmal senden.
+- Die Angaben änderst du im Reiter. Ist Name oder Anschrift auf einer Rechnung falsch, lässt du sie dabei neu ausstellen. Die Beträge bleiben gleich. Würde sich die Steuer ändern, brauchst du eine Erstattung und einen neuen Kauf.
+- Eine Erstattung oder Rückbuchung ergibt eine Korrektur, die die ursprüngliche Rechnung nennt.
+
 ## Erstattung
 
 Für unbenutztes gekauftes Guthaben fragst du in der Liste eine Erstattung an. Der Betrag ist gesperrt, bis der Betreiber entscheidet. Nach der Freigabe geht das Geld auf dem Weg zurück, auf dem du bezahlt hast.
@@ -44,6 +54,16 @@ Ohne `--production` schreibt der Befehl in die lokale Entwicklungsdatenbank. Fü
 
 Nimm einen geheimen Schlüssel. Ein Schlüssel für Test passt nur zu Test. Ein eingeschränkter Schlüssel muss Checkout-Sitzungen und Erstattungen schreiben und Zahlungen, Belastungen, Streitfälle, Salden und das eigene Konto lesen dürfen.
 
+### Verkäuferangaben
+
+Für eigene Verkäufe über Stripe oder Überweisung trägst du unter **Zahlungen** → **Verkäufer** ein, wer verkauft: Name mit Rechtsform, Anschrift, E-Mail für Rückfragen, Steuernummer oder USt-IdNr., Besteuerung, Steuersatz und das Kürzel vor der Rechnungsnummer. Bei der Besteuerung ist nichts vorausgewählt. Kläre sie mit deinem Steuerberater. Ohne diese Angaben lassen sich weder Stripe noch eine Überweisung nutzen, auch nicht für einen Test, und das Fenster sagt es dir.
+
+- Jede Änderung ist eine neue Fassung. Schon geschriebene Rechnungen behalten die Angaben, mit denen sie entstanden sind.
+- Nimmst du **Eigenen Verkauf erlauben** zurück, wird Stripe ausgeschaltet. Erlaubst du ihn wieder, bleibt Stripe aus, bis du es selbst einschaltest.
+- Ohne USt-IdNr. oder als Kleinunternehmer verkaufst du nur an Firmen in Deutschland. Firmen in anderen EU-Ländern brauchen eine bestätigte USt-IdNr. Außerhalb der EU verkauft nur Polar.
+- Richte den Mailserver ein, damit Kunden ihre Rechnungen per E-Mail bekommen. Ohne ihn finden sie sie nur in der App.
+- Rechnungen bleiben bis zum Ende des achten Jahres nach der Ausstellung und werden dann gelöscht. Läuft eine Betriebsprüfung, hältst du das Löschen im selben Fenster an.
+
 ### Meldungen des Anbieters
 
 Eine Meldeadresse ist nicht nötig. Zahlungen werden auch gebucht, wenn der Kunde zurückkommt, und einmal am Tag beim Anbieter abgeglichen. Ist die Installation unter einer öffentlichen https-Adresse erreichbar, zeigt das Fenster nach dem Speichern eine Adresse für Meldungen. Damit werden Zahlungen auch dann sofort gebucht, wenn der Kunde das Fenster schließt.
@@ -59,7 +79,7 @@ Ein Testkauf durchläuft alles, gibt aber kein nutzbares Guthaben. Der Echtbetri
 
 ### Überweisungen und Prüffälle
 
-- Eine geprüfte Überweisung buchst du mit **Überweisung buchen**. Dieselbe Bankreferenz bucht nie zweimal. Du musst dafür kein Mitglied der Organisation sein.
+- Eine geprüfte Überweisung buchst du mit **Überweisung buchen**. Dafür brauchst du deine Verkäuferangaben und die Rechnungsangaben der Organisation. Dieselbe Bankreferenz bucht nie zweimal. Du musst dafür kein Mitglied der Organisation sein.
 - Über Erstattungen entscheidest du unter **Zahlungen**. Jede Entscheidung steht mit Person, Zeitpunkt und Begründung in der Aktivität der Organisation.
 - Nimmt der Anbieter eine freigegebene Erstattung etwa eine Stunde lang nicht an, erscheint sie wieder zur Entscheidung. Der Betrag bleibt gesperrt. Lehnt Stripe eindeutig ab, erscheint sie sofort wieder. Eine erneute Freigabe sucht zuerst nach einer schon vorhandenen Erstattung. Bei eigenen Verkäufen über Stripe kannst du den Betrag auch selbst überweisen und mit der Bankreferenz buchen.
 - Antwortet Stripe nicht eindeutig, etwa nach einem Abbruch oder Serverfehler, kann die Erstattung schon unterwegs sein. Die Entscheidung ist dann gesperrt, und das Fenster nennt den Grund und den Zeitpunkt, ab dem du auch ohne Antwort entscheiden kannst. Die Anfrage läuft bis zu 23 Stunden mit demselben Schlüssel weiter. Danach liest die App nur noch und bucht eine gefundene Erstattung von allein. Findet sie zweimal keine, frühestens 24 Stunden nach dem letzten Auftrag und mit einer Stunde Abstand, bist du wieder dran. Vor einer neuen Freigabe oder einer eigenen Überweisung öffnest du die Zahlung bei Stripe und bestätigst, dass dort keine Erstattung steht. Person und Zeitpunkt werden festgehalten.

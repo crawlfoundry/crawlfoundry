@@ -67,6 +67,7 @@ export const pathTable = [
   '/o/$org/activity',
   '/o/$org/team',
   '/o/$org/funds',
+  '/o/$org/invoices',
   '/o/$org/reports',
   '/o/$org/settings',
   '/o/$org/settings/$section',

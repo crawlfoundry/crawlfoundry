@@ -763,6 +763,21 @@ export async function routeObjects(
        VALUES($1,$2,$3,$4,$1,'stripe','test','acct_access','EUR',1,'de-19',1000,190,1190,$5::bigint,$5::bigint+86400000,$6,'cs_access',$5)`,
       [topUp.id, org, owner.subject, t.epoch, at, topUp.account],
     )
+    // A written invoice for it. The seller is not active, so nothing else is for sale.
+    const { id: invoiceId } = await row(
+      `WITH seller AS (INSERT INTO billing.seller_profile(id,version,active,name,street,postal,city,country,email,
+           tax_number,taxation,rate,prefix,created_at,created_by)
+         VALUES(gen_random_uuid(),1,false,'Test Verkauf','Testweg 1','10115','Berlin','DE','rechnung@seller.example',
+           '12/345/67890','regular',19,'RE',$3::bigint,$4) RETURNING id),
+       document AS (INSERT INTO billing.invoice(id,organization_id,checkout_id,event_id,kind,mode,number,issued_at,
+           paid_at,seller_id,buyer,method,currency,tax_case,rate,net,tax,gross)
+         SELECT gen_random_uuid(),$2,$1,gen_random_uuid(),'invoice','test','TEST-2026-000001',$3,$3,id,'{}','online',
+           'EUR','domestic',19,1000,190,1190 FROM seller RETURNING id),
+       file AS (INSERT INTO billing.invoice_file(invoice_id,sha256,content,created_at)
+         SELECT id,encode(sha256('%PDF-'),'hex'),'%PDF-',$3 FROM document)
+       SELECT id FROM document`,
+      [topUp.id, org, at, owner.subject],
+    )
 
     // Checks of any domain: a finished and a running question of the website, a list of links.
     for (const [number, kind, site, state, module] of [
@@ -829,6 +844,7 @@ export async function routeObjects(
       urlId: text(issue.urlId),
       operationId: text(audit.operationId),
       purchaseId: topUp.id,
+      invoiceId: text(invoiceId),
       keywordId,
       listId: text(part(list.list).id),
       viewId: text(part(view.view).id),

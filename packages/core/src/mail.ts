@@ -97,6 +97,8 @@ export type SmtpMessage = {
   html?: string | null
   senderName?: string | null
   replyTo?: string | null
+  // The content is base64, as it travels.
+  attachment?: { name: string; type: string; content: string } | null
 }
 export type SmtpOptions = {
   // Tests and the local development stack resolve to a loopback relay.
@@ -135,14 +137,8 @@ function encodeWord(value: string) {
     ? value
     : '=?UTF-8?B?' + Buffer.from(value, 'utf8').toString('base64') + '?='
 }
-function base64(value: string) {
-  return (
-    Buffer.from(value, 'utf8')
-      .toString('base64')
-      .match(/.{1,76}/g)
-      ?.join('\r\n') ?? ''
-  )
-}
+const folded = (value: string) => value.match(/.{1,76}/g)?.join('\r\n') ?? ''
+const base64 = (value: string) => folded(Buffer.from(value, 'utf8').toString('base64'))
 export function composeMail(sender: string, m: SmtpMessage, now = Date.now()) {
   const domain = header(sender).split('@').pop() ?? 'localhost'
   const name = m.senderName?.replace(/["\\<>]/g, '').trim()
@@ -165,18 +161,27 @@ export function composeMail(sender: string, m: SmtpMessage, now = Date.now()) {
     '',
     base64(value),
   ]
-  if (!m.html) return [...head, ...part('text/plain', m.text)].join('\r\n')
-  const boundary = 'cf-' + randomBytes(12).toString('hex')
-  return [
-    ...head,
-    'Content-Type: multipart/alternative; boundary="' + boundary + '"',
+  const multipart = (kind: 'alternative' | 'mixed', ...parts: string[][]) => {
+    const boundary = 'cf-' + randomBytes(12).toString('hex')
+    return [
+      'Content-Type: multipart/' + kind + '; boundary="' + boundary + '"',
+      '',
+      ...parts.flatMap((lines) => ['--' + boundary, ...lines]),
+      '--' + boundary + '--',
+    ]
+  }
+  const plain = part('text/plain', m.text)
+  const body = m.html ? multipart('alternative', plain, part('text/html', m.html)) : plain
+  const { attachment: file } = m
+  if (!file) return [...head, ...body].join('\r\n')
+  const attached = [
+    'Content-Type: ' + header(file.type),
+    'Content-Disposition: attachment; filename="' + header(file.name).replace(/["\\]/g, '') + '"',
+    'Content-Transfer-Encoding: base64',
     '',
-    '--' + boundary,
-    ...part('text/plain', m.text),
-    '--' + boundary,
-    ...part('text/html', m.html),
-    '--' + boundary + '--',
-  ].join('\r\n')
+    folded(file.content.replace(/\s/g, '')),
+  ]
+  return [...head, ...multipart('mixed', body, attached)].join('\r\n')
 }
 
 type Reply = { code: number; text: string }
@@ -336,6 +341,7 @@ export async function deliverMail(
         html: job.html,
         senderName: job.senderName ?? null,
         replyTo: job.replyTo ?? null,
+        attachment: job.attachment,
       },
       options,
     )

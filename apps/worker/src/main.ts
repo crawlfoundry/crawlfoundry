@@ -29,6 +29,7 @@ import { mailWorker, mountedMailKey } from './mail.ts'
 import { limitWorker } from './limits.ts'
 import { paymentKey } from '@crawlfoundry/core/payments'
 import { paymentWorker } from './payments.ts'
+import { invoiceWorker } from './customer-invoices.ts'
 import { installationAgent, mountedAgentKey } from './agent/index.ts'
 import { computerSchedule } from './agent/schedule.ts'
 import { logError } from '@crawlfoundry/core/log'
@@ -98,9 +99,10 @@ async function startMail(db: WorkerDatabase) {
   await mailWorker(db, key)
   // The only service that may reach a payment provider. Without an account it rests.
   const stop = paymentWorker(db, paymentKey(key))
+  const stopInvoices = invoiceWorker(db)
   const stopWarnings = contractWarnings(db)
   return async () => {
-    await Promise.all([stop(), stopWarnings()])
+    await Promise.all([stop(), stopInvoices(), stopWarnings()])
     await db.close()
   }
 }

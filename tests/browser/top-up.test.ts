@@ -354,6 +354,132 @@ await test('a refund the provider refuses comes back to the operator, who return
   p.clean()
 })
 
+await test('our own sale asks for the seller and the buyer in place and leaves an invoice', async (t) => {
+  const sim = stripeSimulator()
+  await using p = await product(undefined, undefined, undefined, {
+    payments: { providers: sim.providers() },
+  })
+  const { page, site, dialog, click, accept, visible } = p
+  await sql(
+    site,
+    `UPDATE app.installation SET operator_id=(SELECT id FROM auth."user" WHERE email='owner@demo.example')`,
+  )
+  const fill = async (fields: Record<string, string>) => {
+    for (const [name, value] of Object.entries(fields))
+      await dialog.getByRole('textbox', { name, exact: true }).fill(value)
+  }
+  const invoices = site.origin + '/o/studio-nord/invoices'
+  const preview = page.locator('.ci-preview')
+
+  await t.test('Stripe stays off until the seller is entered', async () => {
+    await page.goto(site.origin + '/admin/payments')
+    await click('Einrichten: Stripe, Test')
+    await dialog.getByText(/fehlen noch die Verkäuferangaben/).waitFor()
+    await dialog.locator('input[name=payment-key]').fill(sim.key)
+    await accept('Speichern')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.getByText('Verkäuferangaben fehlen', { exact: true }).waitFor()
+    await p.screens('admin-seller-missing')
+    await click('Eintragen')
+    const save = dialog.getByRole('button', { name: 'Speichern', exact: true })
+    await fill({
+      'Name mit Rechtsform': 'Test Verkauf',
+      'Straße und Hausnummer': 'Testweg 1',
+      PLZ: '10115',
+      Ort: 'Berlin',
+      'E-Mail für Rückfragen': 'rechnung@seller.example',
+      Steuernummer: '12/345/67890',
+      'Kürzel vor der Rechnungsnummer': 're',
+    })
+    // The taxation is a decision of the operator and never assumed.
+    assert.ok(await save.isDisabled())
+    await dialog.getByRole('combobox', { name: 'Besteuerung' }).selectOption('regular')
+    await fill({ 'Steuersatz in Prozent': '19' })
+    await p.screens('admin-seller')
+    await save.click()
+    await dialog.waitFor({ state: 'hidden' })
+    await visible('Eigener Verkauf ist erlaubt')
+    await click('Bearbeiten: Stripe, Test')
+    await accept('Prüfen und einschalten')
+    await dialog.waitFor({ state: 'hidden' })
+    await visible('Eingeschaltet')
+  })
+
+  await t.test('the buyer enters the invoice details inside the purchase', async () => {
+    await page.goto(invoices)
+    await visible('Noch keine Rechnungen')
+    await p.screens('invoices-empty')
+    await click('Guthaben aufladen')
+    await dialog.getByRole('form', { name: 'Rechnungsangaben' }).waitFor()
+    assert.equal(await dialog.getByRole('button', { name: 'Weiter zu Stripe' }).count(), 0)
+    await fill({ 'Straße und Hausnummer': 'Allee 1', PLZ: '20095', Ort: 'Фирма' })
+    await accept('Speichern und weiter')
+    await dialog
+      .getByRole('alert')
+      .getByText(/Bitte prüfe „Ort“/)
+      .waitFor()
+    await p.screens('top-up-details')
+    await fill({ Ort: 'Hamburg' })
+    await accept('Speichern und weiter')
+    await dialog.getByText('Rechnung an Studio Nord, Hamburg', { exact: true }).waitFor()
+    await dialog.getByText(/^23,80\s*€$/).waitFor()
+    await p.screens('top-up-own')
+    // A country we cannot sell to is named, and corrected in the same place.
+    await accept('Ändern')
+    await dialog.getByRole('combobox', { name: 'Land' }).selectOption('AT')
+    await accept('Speichern und weiter')
+    await dialog.getByText('Zurzeit verkaufen wir nur an Firmen in Deutschland.').waitFor()
+    assert.ok(await dialog.getByRole('button', { name: 'Weiter zu Stripe' }).isDisabled())
+    await accept('Ändern')
+    await dialog.getByRole('combobox', { name: 'Land' }).selectOption('DE')
+    await accept('Speichern und weiter')
+    await dialog.getByText(/^23,80\s*€$/).waitFor()
+    await dialog.getByRole('button', { name: 'Schließen' }).click()
+  })
+
+  await t.test('the paid top-up is listed, shown, corrected and sent again', async () => {
+    const shop = await buyer(site, sim.pay)
+    await shop.buy(5000)
+    await page.goto(site.origin + '/o/studio-nord/funds')
+    await page
+      .getByRole('table', { name: 'Aufladungen' })
+      .getByRole('link', { name: 'Rechnung' })
+      .filter({ visible: true })
+      .click()
+    await page.waitForURL(invoices)
+    const paper = page.getByRole('listitem').getByRole('button', { name: /-000001/ })
+    await paper.waitFor()
+    const load = preview.getByRole('button', { name: /als PDF herunterladen$/ })
+    await load.and(page.locator(':enabled')).waitFor()
+    const [file] = await Promise.all([page.waitForEvent('download'), load.click()])
+    assert.match(file.suggestedFilename(), /^TEST-\d{4}-000001\.pdf$/)
+    await p.screens('invoices')
+
+    await preview.getByRole('button', { name: 'Noch einmal per E-Mail senden' }).click()
+    await dialog.getByText(/gerade erst gesendet/).waitFor()
+    await accept('Verstanden')
+    await click('Ändern')
+    await fill({ 'Straße und Hausnummer': 'Neue Allee 2' })
+    await dialog.getByRole('checkbox', { name: /^Rechnung TEST-.* neu ausstellen/ }).check()
+    await p.screens('invoice-details')
+    await accept('Speichern')
+    await dialog.waitFor({ state: 'hidden' })
+    await page.getByRole('button', { name: /000002.*Berichtigt/ }).waitFor()
+    await page.getByText('Neue Allee 2').waitFor()
+
+    await page.setViewportSize({ width: 375, height: 812 })
+    await paper.click()
+    await dialog.getByRole('button', { name: /als PDF herunterladen$/ }).waitFor()
+    await page.setViewportSize({ width: 1440, height: 940 })
+    await p.screens('invoice-large')
+    await dialog.getByRole('button', { name: 'Schließen' }).click()
+    await click('Sprache wechseln · EN')
+    await page.getByRole('heading', { name: 'Invoice details' }).waitFor()
+    await p.screens('invoices-en')
+  })
+  p.clean()
+})
+
 await test('the list of top-ups names a purchase without usable balance, an older dispute and a refund by bank transfer', async (t) => {
   const sample = samplePolar()
   await using p = await product(undefined, undefined, undefined, { payments: sample.payments })

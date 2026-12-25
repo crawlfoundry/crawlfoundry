@@ -11,6 +11,16 @@ Organizations can buy balance themselves once the operator has switched on a pay
 
 Every payment is listed under **Top-ups**. If Polar is the seller, you also find its invoice there.
 
+## Invoice details and invoices
+
+If the operator sells the balance, the first top-up asks for the invoice details of your company in the same window: company name, address and country, and if you like a VAT number, an email address for invoices and an order number or cost center. If something is missing or your country is not possible, the window names the reason. The total with tax appears once the details are complete.
+
+The **Invoices** tab under **Team and balance** lists all invoices. It appears once this installation sells balance itself or you have received an invoice. Select an invoice to see it, view it large or download it as a PDF. The PDF also contains the invoice as data (ZUGFeRD), so accounting software can read it.
+
+- The invoice is sent by email as an attachment after the payment, to the address from the invoice details or otherwise to the person who bought. You can send it again.
+- You change the details in the tab. If the name or address on an invoice is wrong, choose to issue the invoice again. The amounts stay the same. If the tax would change, you need a refund and a new purchase.
+- A refund or a charged-back payment adds a correction that names the original invoice.
+
 ## Refunds
 
 You can request a refund of unused purchased balance in the list. The amount is on hold until the operator decides. After approval the money returns the way you paid.
@@ -44,6 +54,16 @@ Without `--production` this writes to the local development database. With it th
 
 Use a secret key. A test key only fits test. A restricted key must be able to write checkout sessions and refunds, and to read payments, charges, disputes, balances and its own account.
 
+### Seller details
+
+For your own sales through Stripe or bank transfer, enter who sells under **Payments** → **Seller**: name with legal form, address, email for questions, tax number or VAT number, taxation, tax rate and the prefix of the invoice number. Nothing about the taxation is preselected. Clarify it with your tax adviser. Without these details neither Stripe nor a bank transfer can be used, not even for a test, and the window says so.
+
+- Every change is a new version. Invoices already written keep the details they were written with.
+- If you take back **Allow own sales**, Stripe is switched off. Turning it on again does not switch Stripe on by itself.
+- Without a VAT number, or as a small business, you only sell to companies in Germany. Companies in other EU countries need a confirmed VAT number. Outside the EU only Polar sells.
+- Set up the mail server so that customers receive their invoices by email. Without one they only find them in the app.
+- Invoices are kept until the end of the eighth year after they were issued and then deleted. If a tax audit is running, pause the deletion in the same window.
+
 ### Messages from the provider
 
 An address for messages is not required. Payments are also booked when the customer returns, and compared with the provider once a day. If the installation can be reached at a public https address, the window shows an address for messages after saving. Payments are then booked at once even if the customer closes the window.
@@ -59,7 +79,7 @@ A test purchase runs through everything, but adds no usable balance. Live can on
 
 ### Bank transfers and cases to check
 
-- Book a verified transfer with **Book a bank transfer**. The same bank reference never books twice. You do not have to be a member of the organization.
+- Book a verified transfer with **Book a bank transfer**. This needs your seller details and the invoice details of the organization. The same bank reference never books twice. You do not have to be a member of the organization.
 - Decide on refunds under **Payments**. Every decision is listed with person, time and reason in the activity of the organization.
 - If the provider does not accept an approved refund for about an hour, it returns to you for a decision. The amount stays on hold. If Stripe clearly refuses, it returns at once. Approving again first looks for a refund that already exists. For your own sales through Stripe you can also transfer the money yourself and book it with the bank reference.
 - If Stripe gives no clear answer, for example after a lost connection or a server error, the refund may already be on its way. You cannot decide then, and the window names the reason and the time from which you can decide without an answer. The request goes on with the same key for up to 23 hours. After that the app only reads and books a refund it finds on its own. If it finds none twice, at least 24 hours after the last order and an hour apart, it is your turn again. Before you approve again or transfer the money yourself, you open the payment at Stripe and confirm that it shows no refund. Person and time are recorded.

@@ -33,6 +33,12 @@ export const InvoiceDetails = z.strictObject({
 })
 export type InvoiceDetails = z.infer<typeof InvoiceDetails>
 
+// Why no invoice of ours can be written, and which details are missing for it.
+export const InvoiceBlock = z.strictObject({
+  blocked: z.enum(['seller', 'profile', 'business', 'outside', 'abroad', 'vat']),
+  missing: z.array(z.enum(['country', 'name', 'street', 'postal', 'city'])).optional(),
+})
+export type InvoiceBlock = z.infer<typeof InvoiceBlock>
 export const InvoiceQuote = z.union([
   z
     .strictObject({
@@ -44,10 +50,7 @@ export const InvoiceQuote = z.union([
       taxVersion: z.string().max(64),
     })
     .refine((q) => q.netCents + q.taxCents === q.grossCents),
-  z.strictObject({
-    blocked: z.enum(['seller', 'profile', 'business', 'outside', 'abroad', 'vat']),
-    missing: z.array(z.enum(['country', 'name', 'street', 'postal', 'city'])).optional(),
-  }),
+  InvoiceBlock,
 ])
 export type InvoiceQuote = z.infer<typeof InvoiceQuote>
 
@@ -104,6 +107,9 @@ export const InvoicePage = z.strictObject({
   items: z.array(z.union([Invoice, MerchantSale])).max(8),
 })
 export type InvoicePage = z.infer<typeof InvoicePage>
+// With the reason why the stored details allow no purchase yet.
+export const InvoiceView = InvoicePage.extend({ block: InvoiceBlock.nullable() })
+export type InvoiceView = z.infer<typeof InvoiceView>
 
 export const InvoiceCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('save'), version: z.int().nonnegative(), details: InvoiceDetails }),
@@ -111,6 +117,10 @@ export const InvoiceCommand = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('resend'), id: InvoiceId }),
 ])
 export type InvoiceCommand = z.infer<typeof InvoiceCommand>
+export const InvoiceAnswer = z.strictObject({
+  result: z.enum(['ok', 'conflict', 'not_found', 'unavailable']),
+})
+export type InvoiceAnswer = z.infer<typeof InvoiceAnswer>
 
 export const SellerDetails = z
   .strictObject({
@@ -137,3 +147,9 @@ export const SellerDetails = z
   .refine((s) => s.taxNumber !== null || s.vatId !== null, { path: ['taxNumber'] })
   .refine((s) => (s.taxation === 'small') === (s.rate === 0), { path: ['rate'] })
 export type SellerDetails = z.infer<typeof SellerDetails>
+export const SellerSettings = z.strictObject({
+  // NULL until the operator has entered the details once.
+  seller: z.strictObject({ version: Revision, ...SellerDetails.shape }).nullable(),
+  retentionPaused: z.boolean(),
+})
+export type SellerSettings = z.infer<typeof SellerSettings>

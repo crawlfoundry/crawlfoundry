@@ -1,7 +1,9 @@
 import { sql, type SQL } from 'drizzle-orm'
+import type { PgBoss } from 'pg-boss'
 import { z } from 'zod'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
-import type { Tx } from './index.ts'
+import type { Tx } from './connection.ts'
+import { schedule } from './mail.ts'
 import {
   Invoice,
   InvoicePage,
@@ -56,11 +58,17 @@ export async function file(tx: Tx, team: OrganizationId, id: InvoiceId) {
 
 export const saveSeller = async (tx: Tx, version: number, details: SellerDetails) =>
   saved.parse(await one(tx, sql`SELECT billing.save_seller(${version},${text(details)}) AS value`))
+export const pauseRetention = async (tx: Tx, paused: boolean) =>
+  void (await tx.execute(sql`SELECT billing.pause_invoice_retention(${paused})`))
 
 // Worker. The renderer checks the job itself, so this only passes it on.
 export const claim = (tx: Tx) => one(tx, sql`SELECT billing.claim_invoice() AS value`)
 export const store = async (tx: Tx, id: string, content: Buffer) =>
   z.boolean().parse(await one(tx, sql`SELECT billing.store_invoice_file(${id},${content}) AS value`))
+export const deliver = (tx: Tx, queue: PgBoss, id: string, subject: string, body: string) =>
+  one(tx, sql`SELECT billing.mail_invoice(${id},${subject},${body}) AS value`).then((queued) =>
+    schedule(tx, queue, queued),
+  )
 export const finish = async (tx: Tx, id: string) =>
   void (await tx.execute(sql`SELECT billing.finish_invoice(${id})`))
 export const purge = async (tx: Tx, size: number) =>

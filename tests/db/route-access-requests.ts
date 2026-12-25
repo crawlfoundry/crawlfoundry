@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { RouteObjects } from './route-access-objects.ts'
+import { indexRequests } from './route-access-index.ts'
 import { signupRequests } from './route-access-signup.ts'
 
 // One valid request per route. `site` and `team` stand for the website and the
@@ -107,6 +108,7 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     }).toString()
   return {
     ...signupRequests(x),
+    ...indexRequests(x),
     // Organization
     'POST team/site-transfers': {
       body: { revision: x.revision, change: { action: 'issue', replace: null } },
@@ -125,6 +127,9 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST team/activity/overview': { body: { zone: 'UTC', period: 30 } },
     'POST team/activity/days': { body: { zone: 'UTC', period: 30 } },
     'GET team/payments/page/:page': { at: { page: '1' } },
+    'GET team/invoices/page/:page': { at: { page: '1' } },
+    'POST team/invoices': { body: { action: 'resend', id: absent } },
+    'GET team/invoices/:id/file': { at: { id: x.invoiceId } },
     'POST team/payments': {
       body: {
         requestId: randomUUID(),
@@ -818,23 +823,6 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST site/google/history': { body: { source: x.searchSourceId } },
     'POST site/google/search-rows': { body: { dimension: 'query', span: 28 } },
     'POST site/google/search-rows/sync': { body: {} },
-    'POST site/google-index/state': { body: { source: x.searchSourceId } },
-    'POST site/google-index/pages': {
-      body: {
-        source: x.searchSourceId,
-        filter: {},
-        sort: 'clicks',
-        descending: true,
-        page: 1,
-        size: 25,
-      },
-    },
-    'POST site/google-index/page': { body: { source: x.searchSourceId, page: x.indexPageId } },
-    'POST site/google-index/rows': { body: { source: x.searchSourceId, filter: {}, after: 0 } },
-    'POST site/google-index/command': { body: { source: x.searchSourceId, action: 'pause' } },
-    'POST site/google-index/check': {
-      body: { source: x.searchSourceId, paths: ['https://garten.example/'] },
-    },
     'GET /api/v1/google/callback': { bare: true, query: '?state=x&code=y' },
     // Installation
     'POST /api/v1/operator/mail': {

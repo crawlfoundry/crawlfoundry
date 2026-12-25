@@ -19,6 +19,8 @@
     "./run": "./src/run.ts",
     "./mail": "./src/mail.ts",
     "./payments": "./src/payments.ts",
+    "./customer-invoices": "./src/customer-invoices.ts",
+    "./customer-invoice-pdf": "./src/customer-invoice-pdf.ts",
     "./discovery": "./src/discovery.ts",
     "./limits": "./src/limits.ts",
     "./agent": "./src/agent/index.ts"
@@ -28,8 +30,10 @@
     "@crawlfoundry/core": "workspace:*",
     "@crawlfoundry/database": "workspace:*",
     "@crawlfoundry/knowledge": "workspace:*",
+    "@fontsource/geist-sans": "5.3.1",
     "@redis/client": "6.4.0",
     "@rgrove/parse-xml": "5.2.0",
+    "pdfkit": "0.21.0",
     "zod": "4.6.7"
   }
 }

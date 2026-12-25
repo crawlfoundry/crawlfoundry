@@ -197,3 +197,16 @@ export function logFailure(
   else if (fields.status >= 500)
     logEvent('warn', kind === 'request' ? 'request_unavailable' : 'tool_unavailable', fields)
 }
+// A stored document, always for one person. The page itself decides where to show it.
+export function respondPdf(c: Context, name: string, bytes: Uint8Array) {
+  if (!/^[A-Za-z0-9-]{1,40}$/.test(name)) throw new Fault('internal_error')
+  const response: Response = c.body(new Uint8Array(bytes), 200, {
+    'Content-Type': 'application/pdf',
+    'Content-Length': String(bytes.byteLength),
+    'Content-Disposition': 'attachment; filename="' + name + '.pdf"',
+    'X-Content-Type-Options': 'nosniff',
+    'Content-Security-Policy': "default-src 'none'; sandbox",
+    'Cache-Control': 'private, no-store',
+  })
+  return response
+}

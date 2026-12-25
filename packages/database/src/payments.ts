@@ -93,7 +93,8 @@ export async function requestRefund(
 export async function board(tx: Tx) {
   const accounts = await value(tx, sql`billing.payment_accounts()`)
   const rest = z.record(z.string(), z.unknown()).parse(await value(tx, sql`billing.operator_payments()`))
-  return PaymentBoard.omit({ hookPrefix: true }).parse({ ...rest, accounts })
+  const seller = z.record(z.string(), z.unknown()).parse(await value(tx, sql`billing.seller_settings()`))
+  return PaymentBoard.omit({ hookPrefix: true }).parse({ ...rest, ...seller, accounts })
 }
 export type StoredAccount = {
   id: string
@@ -124,7 +125,7 @@ export async function changeAccount(
   note: string | null = null,
 ) {
   return z
-    .enum(['ok', 'conflict', 'not_found', 'not_ready', 'in_use'])
+    .enum(['ok', 'conflict', 'not_found', 'not_ready', 'seller_missing', 'in_use'])
     .parse(await value(tx, sql`billing.change_payment_account(${id},${version},${action},${note})`))
 }
 export async function recordTest(tx: Tx, id: string, version: number, outcome: PaymentTestOutcome) {
@@ -174,6 +175,7 @@ const Booked = z.union([
       'conflict',
       'amount',
       'unavailable',
+      'seller_missing',
       'business_only',
       'details_missing',
       'blocked',

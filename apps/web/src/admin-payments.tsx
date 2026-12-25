@@ -2,6 +2,7 @@ import './agent-computer.css'
 import { useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { OrganizationId } from '@crawlfoundry/contracts/access'
+import type { InvoiceBlock } from '@crawlfoundry/contracts/customer-invoice'
 import {
   packages,
   type BankTransfer,
@@ -30,6 +31,7 @@ import {
   type Column,
 } from '@crawlfoundry/ui'
 import { Form } from './admin-dialogs.tsx'
+import { Seller } from './admin-seller.tsx'
 import { Row, Two } from './admin-parts.tsx'
 import { useOrganizations, useSearch } from './admin-people.ts'
 import { errorLabel } from './api.ts'
@@ -49,6 +51,7 @@ type Open =
   | { kind: 'review'; review: Review }
   | { kind: 'approval' }
   | { kind: 'transfer' }
+  | { kind: 'seller' }
 type Source = Payment['provider']
 
 class Refusal extends Error {
@@ -63,6 +66,7 @@ const answers: Record<Exclude<PaymentAccountResult['result'], 'ok'>, Label> = {
   conflict: 'payChanged',
   secret_required: 'payKeyMissing',
   not_ready: 'payNotReady',
+  seller_missing: 'csNeeded',
   in_use: 'payInUse',
   bank_used: 'payBankTwice',
   unresolved: 'payRefundOpen',
@@ -78,9 +82,17 @@ const transfers: Record<Exclude<TransferResult['result'], 'ok'>, Label> = {
   not_found: 'payGone',
   amount: 'payBankAmount',
   unavailable: 'payBankUnavailable',
+  seller_missing: 'csMissing',
   business_only: 'payBankPrivate',
   details_missing: 'payBankDetails',
   blocked: 'payBankTax',
+}
+// The exact reason why this organization cannot be billed.
+const reasons: Partial<Record<InvoiceBlock['blocked'], Label>> = {
+  profile: 'csTransferProfile',
+  outside: 'csTransferOutside',
+  abroad: 'csTransferAbroad',
+  vat: 'csTransferVat',
 }
 const dashboards: Record<PaymentProviderKind, Record<PaymentMode, string>> = {
   polar: { live: 'https://polar.sh/dashboard', test: 'https://sandbox.polar.sh/dashboard' },
@@ -252,19 +264,24 @@ export function AdminPayments() {
     },
   ]
   const missing = live && !data.saleApproval
+  const { seller } = data
+  // Only an own sale needs the details. Polar sells itself.
+  const unnamed =
+    !seller?.active && data.accounts.some((a) => a.provider === 'stripe' && !a.retiredAt && a.current)
   return (
     <>
       <PageHeader
         title={t('payAdmin')}
         actions={
-          data.saleApproval && (
+          data.saleApproval &&
+          seller?.active && (
             <Button icon="plus" onClick={() => setOpen({ kind: 'transfer' })}>
               {t('payBankBook')}
             </Button>
           )
         }
       />
-      {(missing || data.refunds.length > 0 || data.reviews.length > 0) && (
+      {(missing || unnamed || data.refunds.length > 0 || data.reviews.length > 0) && (
         <Panel title={t('adTodo')} className="ad-list">
           <ul className="ad-rows ad-problems">
             {missing && (
@@ -273,6 +290,15 @@ export function AdminPayments() {
                 <Two top={t('payApprovalMissing')} sub={t('payApprovalMissingText')} />
                 <span className="ad-end">
                   <Button onClick={() => setOpen({ kind: 'approval' })}>{t('payEnter')}</Button>
+                </span>
+              </li>
+            )}
+            {unnamed && (
+              <li>
+                <Icon name="warning" />
+                <Two top={t('csMissing')} sub={t('csMissingText')} />
+                <span className="ad-end">
+                  <Button onClick={() => setOpen({ kind: 'seller' })}>{t('payEnter')}</Button>
                 </span>
               </li>
             )}
@@ -308,6 +334,20 @@ export function AdminPayments() {
           empty={null}
         />
       </Panel>
+      {!unnamed && (
+        <Panel title={t('csSeller')} className="ad-list">
+          <ul className="ad-rows">
+            <Row
+              top={seller?.name ?? t('csMissing')}
+              sub={t(seller ? (seller.active ? 'csOn' : 'csOff') : 'csMissingText')}
+            >
+              <Button onClick={() => setOpen({ kind: 'seller' })}>
+                {t(seller ? 'prvEdit' : 'payEnter')}
+              </Button>
+            </Row>
+          </ul>
+        </Panel>
+      )}
       {data.recent.length > 0 && (
         <Panel title={t('payRecent')} className="pay-list">
           <DataTable
@@ -330,6 +370,14 @@ export function AdminPayments() {
       )}
       {open?.kind === 'account' && <Account board={board} data={data} line={open.line} close={close} />}
       {open?.kind === 'approval' && <Approval board={board} stored={data.saleApproval} close={close} />}
+      {open?.kind === 'seller' && (
+        <Seller
+          settings={data}
+          close={close}
+          failure={refused}
+          save={(input) => board.run(board.api.command({ action: 'saveSeller', ...input }))}
+        />
+      )}
       {open?.kind === 'transfer' && <Transfer board={board} close={close} />}
       {open?.kind === 'refund' && open.refund.proof === 'waiting' && (
         <Dialog title={t('payDecideTitle')} close={close} closeLabel={t('close')}>
@@ -500,8 +548,18 @@ function Messages({
   )
 }
 
+// Our own sale needs a seller on the invoice, also for a test.
+function openPoints(
+  { seller, saleApproval }: PaymentBoard,
+  provider: PaymentProviderKind,
+  mode: PaymentMode,
+) {
+  const unnamed = provider === 'stripe' && !seller?.active
+  return { unnamed, blocked: unnamed || (mode === 'live' && !saleApproval) }
+}
 // What this access does for customers, now or once it is switched on.
-function effect(mode: PaymentMode, blocked: boolean, account?: PaymentAccount): Label {
+function effect(mode: PaymentMode, blocked: boolean, unnamed: boolean, account?: PaymentAccount): Label {
+  if (unnamed) return 'csNeeded'
   if (mode === 'test') return 'payTestOperator'
   if (blocked) return 'payNotReady'
   return account?.enabled ? 'payLiveOn' : 'payLiveNote'
@@ -543,7 +601,7 @@ function Account({
         <p className="sub">{t(stops[action][0], { provider: name })}</p>
       </Form>
     )
-  const blocked = mode === 'live' && !data.saleApproval
+  const { unnamed, blocked } = openPoints(data, provider, mode)
   const productId = product.trim().toLowerCase()
   const validProduct = !productId || /^[0-9a-f-]{36}$/.test(productId)
   const input: SavePaymentAccount = {
@@ -616,7 +674,7 @@ function Account({
           {...(account?.approval && { placeholder: account.approval })}
         />
       )}
-      <p className="sub">{t(effect(mode, blocked, account), { provider: name })}</p>
+      <p className="sub">{t(effect(mode, blocked, unnamed, account), { provider: name })}</p>
       {/* A refusal of this attempt already stands above the buttons. */}
       {account && !tried && <Outcome account={account} />}
       {account && (
@@ -871,7 +929,7 @@ function Transfer({ board: { api, transfer }, close }: { board: Board; close: ()
         {gross !== undefined && team
           ? t('payBankText', { name: team.name, amount: euro(gross, locale) })
           : price && 'error' in price
-            ? t(transfers[price.error])
+            ? t((price.reason && reasons[price.reason]) ?? transfers[price.error])
             : quote.isError
               ? t('payBankUnavailable')
               : null}

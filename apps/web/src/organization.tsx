@@ -11,6 +11,7 @@ import {
 import { Button, Dialog, Loading, Notice, PageHeader, PageTabs } from '@crawlfoundry/ui'
 import { PageContext, useSessionPage, type Route } from './context.ts'
 import { errorLabel } from './api.ts'
+import { useInvoices } from './customer-invoice-api.ts'
 import { ResultPanel } from './feature-state.tsx'
 import { orgApi } from './organization-api.ts'
 import type { OrganizationPage } from './organization-context.ts'
@@ -28,6 +29,9 @@ const ClientPage = screenModule<OrganizationPage>(() =>
 const OrganizationHistory = screenModule<OrganizationPage>(() =>
   import('./organization-history.tsx').then((m) => m.OrganizationHistory),
 )
+const CustomerInvoices = screenModule<OrganizationPage>(() =>
+  import('./customer-invoice.tsx').then((m) => m.CustomerInvoices),
+)
 const OrganizationFunds = screenModule<React.ComponentProps<typeof Funds>>(() =>
   import('./funds.tsx').then((m) => m.OrganizationFunds),
 )
@@ -42,6 +46,7 @@ const sections: Partial<Record<Route, { fetch: () => Promise<unknown> | undefine
   '/org/kunden': ClientPage,
   '/org/aktivitaet': OrganizationHistory,
   '/org/guthaben': OrganizationFunds,
+  '/org/rechnungen': CustomerInvoices,
   '/org/berichte': SharedReports,
   '/org/team': Team,
 }
@@ -141,6 +146,12 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
   const { data, t, generation, feed, go, path, href } = page
   const org = o.organizationId
   const customer = o.role === 'member' && o.level === 'customer'
+  // The tab exists once this installation sells itself or a purchase left a document.
+  const { data: invoices } = useInvoices(
+    { data, generation, view: { organization: o } },
+    1,
+    !customer,
+  ).query
   type OrgRoute = Extract<Route, '/org' | `/org/${string}`>
   const tabs: { id: OrgRoute; label: string }[] = []
   function add(id: OrgRoute, key: Label) {
@@ -150,6 +161,8 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
   else {
     add('/org/team', 'orgTeam')
     if (o.billing) add('/org/guthaben', 'orgFunds')
+    if (o.billing && (path === '/org/rechnungen' || invoices?.selling || invoices?.total))
+      add('/org/rechnungen', 'ciTitle')
     if (canAdminister(o)) add('/org/aktivitaet', 'orgActivity')
   }
   const requested =
@@ -170,6 +183,7 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
     '/org/aktivitaet': t('orgActivity'),
     '/org/team': t('tmTitle'),
     '/org/guthaben': t('orgFunds'),
+    '/org/rechnungen': t('ciTitle'),
     '/org/berichte': t('rpSharedTitle'),
     '/org/einstellungen': t('settings'),
   }
@@ -240,6 +254,8 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
               return <OrganizationHistory {...props} />
             case '/org/guthaben':
               return <Balance {...props} />
+            case '/org/rechnungen':
+              return <CustomerInvoices {...props} />
             case '/org/berichte':
               return <ClientReports {...props} />
             case '/org/einstellungen':

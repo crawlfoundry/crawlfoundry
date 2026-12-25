@@ -58,8 +58,8 @@ export const paymentMessages = {
     'Balance is only available to businesses for now',
   ],
   payPrivateText: [
-    'Deine Rechnungsangaben gehören zu einer Privatperson. Kaufst du für ein Unternehmen, ändere zuerst die Rechnungsangaben.',
-    'Your invoice details belong to a private person. If you are buying for a business, change the invoice details first.',
+    'Deine Rechnungsangaben gehören zu einer Privatperson. Kaufst du für ein Unternehmen, trage hier seine Angaben ein.',
+    'Your invoice details belong to a private person. If you are buying for a business, enter its details here.',
   ],
   payBlockUnavailable: [
     'Aufladen ist gerade nicht möglich. Es wurde nichts abgebucht.',

@@ -58,6 +58,16 @@ const fixture = {
     }))
   },
 }
+// The font reader of the invoices loads its table from a file beside its code. The variant for
+// browsers carries the same table inside, so the bundle needs no further file.
+const inlineTable = {
+  name: 'inline-table',
+  setup(ctx) {
+    ctx.onResolve({ filter: /^#binary-trie$/ }, ({ resolveDir }) => ({
+      path: join(resolveDir, 'binaryTrie.browser.js'),
+    }))
+  },
+}
 const components = {
   app: {
     main: 'apps/server/src/main.ts',
@@ -107,7 +117,7 @@ try {
             .join(','),
         ),
       },
-      plugins: previous ? [fixture, lean] : [lean],
+      plugins: previous ? [fixture, lean, inlineTable] : [lean, inlineTable],
       metafile: true,
       minifyWhitespace: true,
       legalComments: 'eof',
@@ -126,6 +136,29 @@ try {
     if (name === 'app' || name === 'worker') {
       for (const file of ['NOTICE', 'LICENSE-CONTENT'])
         await copyFile(join('packages/knowledge', file), join(dir, file))
+    }
+    if (name === 'worker') {
+      // Invoices are written with these files (apps/worker/src/customer-invoices.ts). pdfkit
+      // reads its color profile beside its own code.
+      const packages = 'apps/worker/node_modules'
+      await mkdir(join(dir, 'src/data'))
+      await mkdir(join(dir, 'src/invoice'))
+      await copyFile(
+        join(packages, 'pdfkit/js/data/sRGB_IEC61966_2_1.icc'),
+        join(dir, 'src/data/sRGB_IEC61966_2_1.icc'),
+      )
+      for (const weight of [400, 600]) {
+        const font = `geist-sans-latin-${weight}-normal.woff2`
+        await copyFile(
+          join(packages, '@fontsource/geist-sans/files', font),
+          join(dir, 'src/invoice', font),
+        )
+      }
+      await copyFile('packages/ui/src/brand.png', join(dir, 'src/invoice/brand.png'))
+      await copyFile(
+        join(packages, '@fontsource/geist-sans/LICENSE'),
+        join(dir, 'LICENSE-FONT-geist-sans'),
+      )
     }
     await copyFile('deploy/Dockerfile', join(dir, 'Dockerfile'))
     if (name === 'app') {

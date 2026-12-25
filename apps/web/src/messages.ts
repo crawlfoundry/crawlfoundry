@@ -52,6 +52,7 @@ import { accountMessages } from './account-messages.ts'
 import { attentionMessages } from './order-attention-messages.ts'
 import { teamMessages } from './team-messages.ts'
 import { customerMessages } from './customers-messages.ts'
+import { customerInvoiceMessages } from './customer-invoice-messages.ts'
 import { fundsMessages } from './funds-messages.ts'
 import { paymentMessages } from './payment-messages.ts'
 import { billingReportMessages } from './billing-report-messages.ts'
@@ -107,6 +108,7 @@ export const messages = {
   ...siteTransferMessages,
   ...teamMessages,
   ...customerMessages,
+  ...customerInvoiceMessages,
   ...fundsMessages,
   ...paymentMessages,
   ...billingReportMessages,

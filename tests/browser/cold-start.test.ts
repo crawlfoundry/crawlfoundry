@@ -51,6 +51,7 @@ const areas: [address: string, heading: string | RegExp][] = [
   [org + '/activity', 'Aktivität'],
   [org + '/team', 'Team'],
   [org + '/funds', /^(Guthaben und Ausgaben|Ausgaben|Verbrauch)$/],
+  [org + '/invoices', 'Rechnungen'],
   [org + '/reports', 'Berichte'],
   [org + '/settings', settings],
   [org + '/jobs', 'Alle Aufträge'],

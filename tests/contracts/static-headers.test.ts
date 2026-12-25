@@ -61,6 +61,8 @@ await test('the shell, bundled files and API answers keep their cache, compressi
       "default-src 'self'",
       "frame-ancestors 'none'",
       "object-src 'none'",
+      // The preview of an own invoice. No page of somebody else may be embedded.
+      "frame-src 'self' blob:;",
       "base-uri 'none'",
     ])
       assert.ok(csp.includes(directive), directive)
