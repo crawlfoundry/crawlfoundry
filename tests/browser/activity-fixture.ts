@@ -16,7 +16,7 @@ import type { OrderCounts } from '@crawlfoundry/contracts/orders'
 type Common = { at: number; workspaceId: string | null; trigger: Trigger; words?: string }
 export type Entry = Common &
   (
-    | ({ is: 'change' } & Pick<ActivityChange, 'action' | 'target' | 'before' | 'after'>)
+    | ({ is: 'change' } & Pick<ActivityChange, 'action' | 'target' | 'before' | 'after' | 'title'>)
     | ({ is: 'task' } & Pick<ActivityTask, 'event' | 'subject'>)
     | ({ is: 'job'; kind: ActivityJobKind } & Pick<ActivityJob, 'status' | 'recheck' | 'model'>)
   )
@@ -38,7 +38,7 @@ export const triggerKey = (trigger: Trigger) =>
   trigger.by === 'agent'
     ? 'agent:' + trigger.agentId
     : trigger.by === 'connection'
-      ? 'connection:' + trigger.client
+      ? 'connection:' + trigger.client.replaceAll(' ', '-')
       : trigger.by === 'person'
         ? 'person:' + (trigger.name ?? 'unknown').toLowerCase().replaceAll(' ', '-')
         : 'schedule'
@@ -58,8 +58,11 @@ export function activityAnswers(organizationId: string, list: Entry[], rowsPerDa
         (!by || triggerKey(row.trigger) === by) &&
         (!term || JSON.stringify(row).toLowerCase().includes(term.toLowerCase())),
     )
-  const dates = (period: number) =>
-    Array.from({ length: period }, (_, i) => day(hoursOn(period - 1 - i, 12)))
+  // The page only asks for a number of days.
+  const dates = (asked: ActivityDaysRequest['period']) => {
+    const period = Number(asked)
+    return Array.from({ length: period }, (_, i) => day(hoursOn(period - 1 - i, 12)))
+  }
   const jobs = (rows: Row[]) => rows.flatMap((row) => (row.is === 'job' ? [row] : []))
   return {
     overview: (request: ActivityDaysRequest) => {
@@ -113,6 +116,7 @@ export function activityAnswers(organizationId: string, list: Entry[], rowsPerDa
                     target: row.target,
                     before: row.before,
                     after: row.after,
+                    title: row.title,
                   },
                 ]
               : [],

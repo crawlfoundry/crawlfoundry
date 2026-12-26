@@ -27,6 +27,16 @@ export const companyProfileMessages = {
     'Bis zur Entscheidung gilt das bisherige Profil. Die Arbeit geht damit weiter.',
     'The current profile stays valid until then. Work continues with it.',
   ],
+  // Without the area Agents, when an agent connected from outside sent the proposal.
+  fpSent: ['Vorschlag für das Firmenprofil', 'Proposal for the company profile'],
+  fpSentHint: [
+    'Ein verbundener Agent hat ihn geschickt. Er gilt erst, wenn du ihn bestätigst.',
+    'A connected agent sent it. It applies once you confirm it.',
+  ],
+  fpSentOtherHint: [
+    'Ein verbundener Agent hat ihn geschickt. Bestätigen kann ihn, wer diese Website verwaltet.',
+    'A connected agent sent it. Someone who manages this website can confirm it.',
+  ],
   fpReads: ['Dein Stratege liest gerade deine Website', 'Your strategist is reading your website'],
   fpReadsHint: [
     'Danach schlägt er dir ein Firmenprofil vor.',
@@ -50,12 +60,12 @@ export const companyProfileMessages = {
 
   // Review
   fpAsk: [
-    'So versteht dein Stratege deine Firma. Stimmt das?',
-    'This is how your strategist understands your company. Is it right?',
+    'So verstehen deine Agenten deine Firma. Stimmt das?',
+    'This is how your agents understand your company. Is it right?',
   ],
   fpAskChange: [
-    'Dein Stratege hat etwas Neues gefunden. Soll das Profil so angepasst werden?',
-    'Your strategist found something new. Should the profile be changed like this?',
+    'Ein Agent hat etwas Neues gefunden. Soll das Profil so angepasst werden?',
+    'An agent found something new. Should the profile be changed like this?',
   ],
   fpBrand: ['Marke', 'Brand'],
   fpOffer: ['Angebot', 'Offering'],
@@ -75,8 +85,8 @@ export const companyProfileMessages = {
   fpOwn: ['Von dir angegeben', 'Provided by you'],
   fpOpen: ['Noch offen', 'Still open'],
   fpChanged: [
-    'Das Profil oder die Notizen wurden geändert, nachdem dein Stratege sie gelesen hat. Prüfe die Angaben besonders genau.',
-    'The profile or its notes changed after your strategist read them. Please check the details carefully.',
+    'Das Profil oder die Notizen wurden geändert, nachdem der Agent sie gelesen hat. Prüfe die Angaben besonders genau.',
+    'The profile or its notes changed after the agent read them. Please check the details carefully.',
   ],
   fpNoRight: [
     'Bestätigen kann, wer diese Website verwaltet.',
@@ -102,8 +112,8 @@ export const companyProfileMessages = {
     'Your strategist reads this in the next analysis. Until you confirm a proposal, it plans no new tasks.',
   ],
   fpRejectKeep: [
-    'Dein Stratege liest das beim nächsten Lauf. Das bestätigte Profil bleibt gültig.',
-    'Your strategist reads this on its next run. The confirmed profile stays valid.',
+    'Das bestätigte Profil bleibt gültig. Dein Grund fließt in den nächsten Vorschlag ein.',
+    'The confirmed profile stays valid. Your reason informs the next proposal.',
   ],
 
   // What happens next
@@ -111,6 +121,10 @@ export const companyProfileMessages = {
   fpDoneText: [
     'Ab jetzt arbeiten alle Agenten damit. Neue Aufgaben plant dein Stratege beim nächsten geplanten Lauf. Ändern kannst du das Profil jederzeit unter „Wissen“.',
     'All agents work with it from now on. Your strategist plans new tasks on its next scheduled run. You can change the profile any time under “Knowledge”.',
+  ],
+  fpDoneAlone: [
+    'Ab jetzt arbeiten alle Agenten damit. Ändern kannst du das Profil jederzeit unter „Wissen“.',
+    'All agents work with it from now on. You can change the profile any time under “Knowledge”.',
   ],
   fpRejected: ['Der Vorschlag ist abgelehnt', 'The proposal is rejected'],
   fpRejectedText: [

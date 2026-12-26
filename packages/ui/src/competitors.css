@@ -76,7 +76,7 @@
   flex: none;
   padding: 1px 6px;
   border-radius: 999px;
-  background: var(--viz-self);
+  background: var(--viz-info-text);
   color: var(--surface);
   font-size: 0.7rem;
   font-weight: 650;
@@ -357,6 +357,38 @@
 }
 .ca-line.own {
   stroke-width: 2.6;
+}
+.ca-blank {
+  fill: var(--viz-grid);
+  opacity: 0.55;
+}
+.ca-end {
+  fill: var(--fg);
+  font-size: 12px;
+}
+.ca-end.own {
+  font-weight: 650;
+}
+.ca-line.back {
+  opacity: 0.3;
+}
+.ca-limit line {
+  stroke: var(--viz-good);
+  stroke-dasharray: 4 4;
+  vector-effect: non-scaling-stroke;
+}
+.ca-limit text {
+  fill: var(--viz-good-text);
+  stroke: var(--surface);
+  stroke-width: 4;
+  paint-order: stroke;
+  font-size: 11px;
+}
+.ca-limit.bad line {
+  stroke: var(--viz-bad);
+}
+.ca-limit.bad text {
+  fill: var(--viz-bad-text);
 }
 .ca-cursor {
   stroke: var(--sub);

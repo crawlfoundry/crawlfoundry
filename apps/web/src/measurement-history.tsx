@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react'
 import type { Connection, PeriodSelection } from '@crawlfoundry/contracts/sources'
 import { Loading } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
@@ -10,10 +11,16 @@ export function MeasurementHistory({
   source,
   canRefresh,
   selection,
+  engine,
+  none = null,
 }: {
   source: Connection
   canRefresh: boolean
   selection: PeriodSelection
+  // One of two search engines side by side: the chart alone, its metric is chosen outside.
+  engine?: Parameters<typeof Trends>[0]['engine']
+  // What stands there without a stored course.
+  none?: ReactNode
 }) {
   const { site, t, search } = usePage()
   const span = selectedSpan(search.zeit) ?? 30
@@ -37,13 +44,13 @@ export function MeasurementHistory({
     { stale: !!indicator?.stale, to: source.snapshot?.current.period.to },
   )
   // Nothing stored and nothing on its way: no heading over an empty space.
-  if (!request || (!current?.series && !loading && !controls)) return null
+  if (!request || (!current?.series && !loading && !controls)) return none
   return (
     <>
-      <h3>{t('gpHeadline')}</h3>
+      {!engine && <h3>{t('gpHeadline')}</h3>}
       {controls}
       {current?.series ? (
-        <Trends key={current.fetchedAt} data={current.series} plain />
+        <Trends key={current.fetchedAt} data={current.series} plain engine={engine} tiles={!engine} />
       ) : (
         loading && <Loading label={t('gpMeasuring')} />
       )}

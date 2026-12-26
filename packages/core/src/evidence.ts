@@ -23,8 +23,19 @@ import {
   DataWorkPackage,
 } from '@crawlfoundry/contracts/evidence'
 import type { z } from 'zod'
-import { auditQueries, evidence, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  auditQueries,
+  evidence,
+  taskWork,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
 import { Fault, workspaceQuery, workspaceCommand } from './access.ts'
+import { findingWords } from './finding-words.ts'
+import { suggestionWords, taskSuggestions } from './suggestion-words.ts'
+import { partOf } from './person-or-grant.ts'
 
 export function selected(result: Awaited<ReturnType<typeof evidence.create>>) {
   switch (result) {
@@ -76,6 +87,12 @@ export function workTeam(db: Database, actor: Principal, workspace: WorkspaceId)
   if (actor.kind !== 'session') throw new Fault('forbidden')
   return workspaceQuery(db, actor, WorkspaceId.parse(workspace), WorkTeam, evidence.team)
 }
+export async function openSearchWork(tx: Tx, s: Scope, command: CreateSearchWork) {
+  const id = selected(await evidence.createSearch(tx, s, command))
+  const coverage = await evidence.searchCoverage(tx, s, command)
+  if (!coverage || !comparableClicks(coverage)) throw new Fault('conflict')
+  return id
+}
 export function createSearchWork(
   db: Database,
   actor: Principal,
@@ -84,9 +101,7 @@ export function createSearchWork(
 ) {
   const command = CreateSearchWork.parse(input)
   return workspaceCommand(db, actor, WorkspaceId.parse(workspace), async (tx, s) => {
-    const id = selected(await evidence.createSearch(tx, s, command))
-    const coverage = await evidence.searchCoverage(tx, s, command)
-    if (!coverage || !comparableClicks(coverage)) throw new Fault('conflict')
+    const id = await openSearchWork(tx, s, command)
     return SearchWorkPackage.parse((await evidence.actions(tx, s, id)).packages[0])
   })
 }
@@ -98,7 +113,7 @@ export function dataWorkList(db: Database, actor: Principal, workspace: Workspac
     evidence.dataWork(tx, s),
   )
 }
-export function createDataWork(
+export async function createDataWork(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
@@ -106,8 +121,18 @@ export function createDataWork(
 ) {
   CreateDataWork.parse(input)
   if (actor.kind !== 'session') throw new Fault('forbidden')
-  return workspaceCommand(db, actor, WorkspaceId.parse(workspace), async (tx, s) => {
+  const site = WorkspaceId.parse(workspace)
+  // Without the Action Center there is nobody to read the words.
+  const found = await partOf(actor, (as) => taskSuggestions(db, as, site))
+  const words: { ref: string; body: taskWork.TaskWords }[] = []
+  for (const item of Array.isArray(found) ? found : [])
+    words.push({
+      ref: item.ref,
+      body: await suggestionWords(db, actor, { rankings: actor, search: actor }, site, item),
+    })
+  return workspaceCommand(db, actor, site, async (tx, s) => {
     const created = await evidence.deriveData(tx, s)
+    for (const { ref, body } of words) await taskWork.describe(tx, s, { ref }, body)
     return DataWorkList.parse({ ...(await evidence.dataWork(tx, s)), created })
   })
 }
@@ -137,15 +162,18 @@ export function getPackage(db: Database, actor: Principal, target: PackageTarget
     async (tx, s) => (await evidence.list(tx, s, packageId)).packages[0],
   )
 }
-export function createPackage(
+export async function createPackage(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
   input: CreatePackage,
 ) {
   const command = CreatePackage.parse(input)
-  return workspaceCommand(db, actor, WorkspaceId.parse(workspace), async (tx, s) => {
+  const site = WorkspaceId.parse(workspace)
+  const words = await findingWords(db, actor, { audit: actor, search: actor }, site, command)
+  return workspaceCommand(db, actor, site, async (tx, s) => {
     const id = selected(await evidence.create(tx, s, command))
+    await taskWork.describe(tx, s, { task: id }, words)
     return WorkPackage.parse((await evidence.list(tx, s, id)).packages[0])
   })
 }

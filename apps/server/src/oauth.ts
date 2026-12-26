@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type Context } from 'hono'
 import { z } from 'zod'
 import {
   AuthorizationServerMetadata,
@@ -7,7 +7,8 @@ import {
   ProtectedResourceMetadata,
   type OAuthTokenAuthMethod,
 } from '@crawlfoundry/contracts/oauth'
-import { addresses, oauth } from '@crawlfoundry/core'
+import { addresses, Fault, oauth, visitorKey } from '@crawlfoundry/core'
+import { limiter } from '@crawlfoundry/core/connect-relay'
 import type { Services } from './services.ts'
 import { checked, codeFor } from './transport.ts'
 
@@ -92,11 +93,40 @@ function noStore(c: { header: (name: string, value: string) => void }) {
   c.header('Pragma', 'no-cache')
 }
 
-export function oauthEndpoints({ db }: Services, origin: string) {
+// Nobody is signed in where a program registers or opens the consent page, and both leave a row.
+// Without our own proxy everybody may share one address, so only the common limit counts there.
+export type Senders = { visitor: (c: Context) => string; named: boolean; key: Buffer }
+const seconds = 600
+function gate({ visitor, named, key }: Senders) {
+  const everybody = 2000
+  const one = limiter(named ? 60 : everybody, seconds * 1000)
+  const all = limiter(everybody, seconds * 1000)
+  return (c: Context) => {
+    if (one.count(visitorKey(key, visitor(c))) && all.count('')) return undefined
+    c.header('Retry-After', String(seconds))
+    return c.json(
+      checked(OAuthErrorResponse, {
+        error: 'too_many_requests',
+        error_description: 'Too many requests from this address',
+      }),
+      429,
+    )
+  }
+}
+
+export function oauthEndpoints({ db }: Services, origin: string, senders: Senders) {
+  const registering = gate(senders)
+  const authorizing = gate(senders)
   return new Hono()
     .get('/.well-known/oauth-protected-resource/mcp', (c) =>
       c.json(checked(ProtectedResourceMetadata, oauth.protectedResourceMetadata(origin)), 200),
     )
+    .get('/.well-known/oauth-protected-resource/mcp/:customer', (c) => {
+      const customer = oauth.customerOf(c.req.path)
+      if (!customer) throw new Fault('not_found')
+      const metadata = oauth.protectedResourceMetadata(origin, customer)
+      return c.json(checked(ProtectedResourceMetadata, metadata), 200)
+    })
     .get('/.well-known/oauth-protected-resource', (c) =>
       c.json(checked(ProtectedResourceMetadata, oauth.protectedResourceMetadata(origin)), 200),
     )
@@ -105,6 +135,8 @@ export function oauthEndpoints({ db }: Services, origin: string) {
     )
     .post('/oauth/register', async (c) => {
       noStore(c)
+      const full = registering(c)
+      if (full) return full
       let body: unknown
       try {
         body = await c.req.json<unknown>()
@@ -117,7 +149,7 @@ export function oauthEndpoints({ db }: Services, origin: string) {
           400,
         )
       }
-      const result = await oauth.registerClient(db, body, 'register')
+      const result = await oauth.registerClient(db, body)
       if (!result.ok) {
         return c.json(
           checked(OAuthErrorResponse, {
@@ -135,6 +167,8 @@ export function oauthEndpoints({ db }: Services, origin: string) {
     })
     .get('/oauth/authorize', async (c) => {
       noStore(c)
+      const full = authorizing(c)
+      if (full) return full
       const params = new URL(c.req.url).searchParams
       const result = await oauth.beginAuthorize(db, origin, params)
       if (!result.ok) {

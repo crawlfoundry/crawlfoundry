@@ -4,21 +4,25 @@ import { test } from 'node:test'
 import { PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import { Position } from '@crawlfoundry/contracts/keywords'
 import { GoogleReport } from '@crawlfoundry/contracts/monitoring'
-import { assessText, searchWorkIndex, sitePath, titleEvidence } from '../../apps/web/src/content-data.ts'
 import {
-  matchesFocus,
-  overlappingQueries,
-  searchRows,
-} from '../../apps/web/src/search-performance-data.ts'
-import {
+  assessText,
+  searchWorkIndex,
+  sitePath,
+  titleEvidence,
   contentKind,
   linkTargets,
   previousRank,
   recommendation,
   searchIndex,
+  searchDrop,
   searchReadings,
   structureChecks,
-} from '../../apps/web/src/content-signals.ts'
+} from '@crawlfoundry/contracts/content-signals'
+import {
+  matchesFocus,
+  overlappingQueries,
+  searchRows,
+} from '../../apps/web/src/search-performance-data.ts'
 
 const domain = 'garten.example'
 const origin = 'https://' + domain
@@ -181,8 +185,45 @@ await test('overlap only prompts a review with comparable drops for both this UR
     status: 404,
   }
   assert.equal(recommendation(missing, active).action, 'ctRedirect')
-  assert.equal(recommendation(missing, searchReadings(data, domain, true)(pagePath)).action, 'ctRefresh')
+  // Old search data proves no clicks. The page still does not open, so nothing is there to refresh.
+  assert.deepEqual(recommendation(missing, searchReadings(data, domain, true)(pagePath)), {
+    ...{ action: 'ctRedirect', reason: 'http_error' },
+  })
   assert.equal(recommendation({ ...missing, status: 410 }, active).action, 'ctRemove')
+})
+
+await test('advice names only what somebody can do about the content', () => {
+  const clicks = (now: number, before: number, position = 5, was = 5) => {
+    const data = report()
+    const [row] = data.groups.page ?? []
+    assert.ok(row?.previous)
+    Object.assign(row, { clicks: now, position })
+    Object.assign(row.previous, { clicks: before, position: was })
+    return searchReadings({ ...data, queryPages: [] }, domain, false)(pagePath)
+  }
+  const advice = (
+    reading: ReturnType<typeof clicks>,
+    issues: PageInsight['issues'] = [],
+    path?: string,
+  ) => recommendation({ ...page(path), issues }, reading)
+  const still = clicks(40, 40)
+  // Everyday swings are no work.
+  for (const reading of [clicks(40, 45), clicks(3, 5), clicks(40, 40, 5.4, 5)])
+    assert.equal(advice(reading).action, 'ctLeave')
+  assert.equal(advice(clicks(310, 980)).reason, 'ctCompareHint')
+  assert.equal(advice(clicks(40, 40, 6, 5)).reason, 'ctPositionDown')
+  assert.deepEqual(searchDrop(clicks(310, 980, 8.9, 3.1)), { clicks: true, position: true })
+  // The certificate and the speed of the server are no matter of the text.
+  assert.equal(advice(still, ['http_redirect_missing', 'response_slow']).action, 'ctLeave')
+  assert.equal(advice(still, ['http_redirect_missing', 'title_missing']).reason, 'title_missing')
+  for (const path of ['/impressum', '/de/datenschutzerklaerung/', '/privacy-policy', '/agb.html'])
+    assert.equal(advice(clicks(1, 90), ['description_missing'], path).action, 'ctLeave', path)
+  assert.equal(
+    advice(still, ['description_missing'], '/ratgeber/impressum-erstellen').action,
+    'ctRefresh',
+  )
+  const gone = { ...page('/impressum'), issues: ['http_error'] as PageInsight['issues'], status: 404 }
+  assert.equal(recommendation(gone, still).action, 'ctRedirect')
 })
 
 await test('clipped, nonadjacent or failed windows show observed rows without inventing a decline', () => {

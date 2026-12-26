@@ -1,0 +1,140 @@
+import { and, eq, sql } from 'drizzle-orm'
+import { z } from 'zod'
+import { UrlId, WorkspaceId, type AuditId } from '@crawlfoundry/contracts/access'
+import type { AgentArea } from '@crawlfoundry/contracts/agent/common'
+import { BriefId, ContentBriefBody } from '@crawlfoundry/contracts/agent/content'
+import { Observations, Rule, StructuredType, TechnicalFacts } from '@crawlfoundry/contracts/evidence'
+import { Market, Phrase } from '@crawlfoundry/contracts/keywords'
+import type { Tx } from './connection.ts'
+import type { Scope } from './access.ts'
+import { contentDecisions as d, workspaces as w } from './schema.ts'
+
+// Pages of the newest audit, decisions about them and briefings (content_work.sql).
+const count = z.int().nonnegative()
+const { titles, title, description, noindex, canonicals } = Observations.shape
+const Facts = z.object({
+  ...{ titles, title, description, noindex, canonicals },
+  content: z
+    .object({
+      words: count,
+      sentences: count,
+      paragraphs: count,
+      paragraphWords: count.optional(),
+      subheadings: count,
+    })
+    .optional(),
+  structured: z.object({ types: z.array(StructuredType) }).optional(),
+  technical: z.object({ canonical: TechnicalFacts.shape.canonical }).optional(),
+})
+const Page = z.object({
+  ordinal: count,
+  urlId: UrlId,
+  path: z.string(),
+  // Null for the main host of the website.
+  host: z.string().nullable(),
+  status: z.int().nullable(),
+  incoming: count,
+  outgoing: count,
+  issues: z.array(Rule),
+  facts: Facts.nullable(),
+})
+export type AuditedPage = z.infer<typeof Page>
+export async function pages(tx: Tx, s: Scope, audit: AuditId) {
+  const result = await tx.execute(sql`SELECT data.content_pages(${s.site},${audit}) AS value`)
+  return z.array(Page).parse(result.rows[0]?.value)
+}
+// Pairs [from, to] of ordinals around at most 50 pages.
+export async function links(tx: Tx, s: Scope, audit: AuditId, ordinals: number[]) {
+  const result = await tx.execute(
+    sql`SELECT data.content_links(${s.site},${audit},${sql.param(ordinals)}::int[]) AS value`,
+  )
+  return z.array(z.tuple([count, count])).parse(result.rows[0]?.value)
+}
+
+export function decisions(tx: Tx, s: Scope, kind: 'page' | 'link') {
+  return tx
+    .select()
+    .from(d)
+    .where(and(eq(d.workspaceId, s.site), eq(d.kind, kind)))
+}
+export type Decision = Awaited<ReturnType<typeof decisions>>[number]
+export async function decide(
+  tx: Tx,
+  s: Scope,
+  change: {
+    target: 'page' | 'link'
+    // Page IDs, or source and target of a link.
+    pairs: string[][]
+    decision: string
+    reason?: string | undefined
+    until?: string | undefined
+  },
+) {
+  const { target, pairs, decision, reason = null, until = null } = change
+  const result = await tx.execute(
+    sql`SELECT data.decide_content(${s.site},${target},${JSON.stringify(pairs)}::jsonb,${decision},${reason}::text,${until}::text) AS value`,
+  )
+  return z.enum(['saved', 'not_found', 'limit_reached']).parse(result.rows[0]?.value)
+}
+
+export async function saveBrief(tx: Tx, s: Scope, id: BriefId, body: ContentBriefBody) {
+  const result = await tx.execute(
+    sql`SELECT data.save_brief(${s.site},${id}::uuid,${body.keyword},${body.url}::text,${JSON.stringify(body)}::jsonb) AS value`,
+  )
+  return z.enum(['saved', 'conflict', 'limit_reached']).parse(result.rows[0]?.value)
+}
+const row = { briefId: BriefId, workspaceId: WorkspaceId, createdAt: count }
+const StoredBrief = z.strictObject({
+  ...row,
+  // Parts that stay in the app on this way out, with the reason (content_opening.sql).
+  withheld: z.partialRecord(
+    z.enum(['intent', 'volume', 'results', 'questions', 'facts', 'overlaps']),
+    z.enum(['no_right', 'not_shared']),
+  ),
+  body: ContentBriefBody,
+})
+export async function brief(tx: Tx, s: Scope, id: BriefId) {
+  const result = await tx.execute(sql`SELECT data.read_brief(${s.site},${id}) AS value`)
+  return StoredBrief.nullish().parse(result.rows[0]?.value) ?? undefined
+}
+const Briefs = z.strictObject({
+  total: count,
+  items: z.array(z.strictObject({ ...row, keyword: Phrase, url: z.string().nullable(), open: count })),
+})
+export async function briefs(
+  tx: Tx,
+  s: Scope,
+  { keyword = '', limit, offset }: { keyword?: string | undefined; limit: number; offset: number },
+) {
+  const result = await tx.execute(
+    sql`SELECT data.list_briefs(${s.site},nullif(${keyword},''),${limit}::integer,${offset}::integer) AS value`,
+  )
+  return Briefs.parse(result.rows[0]?.value)
+}
+
+// Market and language of the website, also for a connection.
+export async function place(tx: Tx, s: Scope) {
+  const [found] = await tx
+    .select({ market: w.market, language: w.language })
+    .from(w)
+    .where(eq(w.id, s.site))
+  return z.object({ market: Market.shape.market, language: Market.shape.language }).parse(found)
+}
+// Lets one transaction read a part of another area. A connection needs the right to read
+// that area too, and SQL checks it with every statement as for a call in that area.
+// Undefined without that right. A person in the app has modules instead.
+export async function inArea<T>(tx: Tx, s: Scope, area: AgentArea, read: (tx: Tx) => Promise<T>) {
+  const { rows } = await tx.execute(sql`SELECT app.channel()='app' AS person,
+    app.config('credential') AS own,app.grant_allows(${s.site},${area},'read') AS allowed`)
+  const { person, own, allowed } = z
+    .object({ person: z.boolean(), own: z.string(), allowed: z.boolean() })
+    .parse(rows[0])
+  if (person) return { value: await read(tx) }
+  if (!allowed) return undefined
+  const declare = (credential: string) =>
+    tx.execute(sql`SELECT set_config('cf.credential',${credential},true)`)
+  await declare(JSON.stringify({ ...(JSON.parse(own) as object), area, right: 'read' }))
+  const value = await read(tx)
+  await declare(own)
+  return { value }
+}

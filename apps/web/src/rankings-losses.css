@@ -1,0 +1,450 @@
+/* Losses in the rankings: the fallen keywords beside the open one. Every part has a fixed height,
+   so another keyword never moves a card, a column or the page. */
+
+.rl {
+  display: grid;
+  grid-template-columns: minmax(330px, 400px) minmax(0, 1fr);
+  gap: var(--gap);
+  align-items: stretch;
+}
+.rl > .panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 1310px;
+  padding: 0;
+  overflow: clip;
+}
+.rl > .rl-detail > .es-card,
+.rl-rows .es-card {
+  flex: 1;
+  min-height: 100%;
+}
+.rl-stale > * {
+  opacity: 0.45;
+  transition: opacity 0.15s 0.12s;
+}
+
+/* The list. */
+.rl-tools {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 8px;
+  padding: 10px var(--pad);
+}
+.rl-tools > * {
+  min-width: 0;
+  margin: 0;
+}
+.rl-tools select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.rl-rows {
+  flex: 1;
+  min-height: 1134px;
+}
+.rl-rows .empty-state {
+  min-height: 100%;
+}
+.rl-rows th,
+.rl-rows td {
+  padding-inline: 6px;
+}
+.rl-rows th {
+  white-space: nowrap;
+}
+.rl-rows td {
+  position: static;
+  height: 63px;
+  padding-block: 0;
+}
+.rl-rows tr {
+  position: relative;
+}
+.rl-rows tr:last-child td {
+  border-radius: 0;
+}
+.rl-rows .col-phrase {
+  width: auto;
+  padding-inline-start: var(--pad);
+}
+.rl-rows .col-history {
+  width: 72px;
+}
+.rl-rows .col-volume {
+  width: 80px;
+}
+.rl-rows .col-loss {
+  width: 90px;
+  padding-inline-end: var(--pad);
+}
+.rl-rows .rk-spark {
+  width: 60px;
+}
+.rl-rows tr.row-marked td:first-child {
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+.rl-keyword {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.rl-keyword .sub {
+  font-size: 0.84rem;
+}
+.btn.link.rl-phrase {
+  justify-content: start;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  color: var(--fg);
+  font-weight: 560;
+}
+/* The whole row opens the keyword. */
+.rl-phrase::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.rl-phrase:focus-visible {
+  outline: none;
+}
+.rl-phrase:focus-visible::after {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+/* Every page has the same number of rows. */
+.rl-list .pager-size {
+  display: none;
+}
+.rl-list .pager {
+  margin-top: auto;
+  padding: 6px var(--pad);
+  min-height: 48px;
+  border-top: 1px solid var(--line);
+}
+
+/* The open keyword. */
+.rl-detail .panel-title {
+  flex-wrap: nowrap;
+  justify-content: space-between;
+}
+.btn.rl-back {
+  display: none;
+}
+.rl-figures {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  gap: 24px;
+  height: 84px;
+  margin: 0;
+  padding: 14px var(--pad);
+}
+.rl-figures > div {
+  display: flex;
+  flex-direction: column-reverse;
+  justify-content: flex-end;
+  gap: 2px;
+  min-width: 0;
+}
+.rl-figures dt {
+  color: var(--sub);
+  font-size: 0.84rem;
+  white-space: nowrap;
+}
+.rl-figures dd {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  margin: 0;
+  min-width: 0;
+  font-weight: 560;
+  font-variant-numeric: tabular-nums;
+}
+.rl-figures dd svg {
+  width: 14px;
+  color: var(--sub);
+}
+.rl-main dd {
+  font-size: 1.5rem;
+  font-weight: 650;
+}
+.rl-main dd svg {
+  width: 18px;
+}
+.rl-main dd b {
+  color: var(--viz-bad-text);
+}
+.rl-figures .url-link {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* The assessment and what stands behind it. */
+.rl-assessment {
+  display: flex;
+  align-items: center;
+  height: 66px;
+  margin: 0;
+  padding-inline: var(--pad);
+  border-top: 1px solid var(--line);
+  color: var(--fg);
+  font-weight: 540;
+  line-height: 1.45;
+}
+.rl-reasons {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  height: 352px;
+  border-block: 1px solid var(--line);
+}
+.rl-reasons > section {
+  padding: 14px var(--pad);
+  overflow-y: auto;
+  scrollbar-width: thin;
+  /* A shade at the edge shows that there is more. It moves away with the end of the list. */
+  background:
+    linear-gradient(var(--surface) 45%, transparent) top / 100% 28px no-repeat local,
+    linear-gradient(transparent, var(--surface) 55%) bottom / 100% 28px no-repeat local,
+    linear-gradient(color-mix(in srgb, var(--fg) 12%, transparent), transparent) top / 100% 12px
+      no-repeat scroll,
+    linear-gradient(transparent, color-mix(in srgb, var(--fg) 12%, transparent)) bottom / 100% 12px
+      no-repeat scroll;
+}
+.rl-reasons > section:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: -2px;
+}
+.rl-reasons > section + section {
+  border-inline-start: 1px solid var(--line);
+}
+.rl-detail h3 {
+  margin: 0;
+  font-size: 0.92rem;
+}
+.rl-reasons ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.rl-reasons ul + h3,
+.rl-reasons p + h3 {
+  margin-top: 14px;
+}
+.rl-reasons li {
+  display: grid;
+  grid-template-columns: 18px minmax(0, 1fr) auto;
+  gap: 2px 10px;
+  padding-block: 10px;
+  font-size: 0.92rem;
+}
+.rl-reasons li + li {
+  border-top: 1px solid var(--line);
+}
+.rl-reasons li > svg {
+  width: 17px;
+  margin-top: 1px;
+  color: var(--sub);
+}
+.rl-reasons .rl-counters li > svg {
+  color: var(--viz-good-text);
+}
+.rl-reasons li strong {
+  font-weight: 560;
+}
+.rl-reasons li .sub {
+  grid-column: 2 / -1;
+  font-size: 0.86rem;
+}
+.rl-reasons del,
+.rl-reasons ins {
+  display: block;
+}
+.rl-reasons ins {
+  color: var(--fg);
+  text-decoration: none;
+}
+.rl-strength {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: start;
+  color: var(--sub);
+  font-size: 0.84rem;
+}
+.rl-strength > span {
+  display: inline-flex;
+  gap: 2px;
+}
+.rl-strength i {
+  width: 5px;
+  height: 12px;
+  border-radius: 1px;
+  background: var(--viz-unknown);
+}
+.rl-strength i.on {
+  background: var(--viz-neutral-text);
+}
+
+/* The pages ahead: what was compared, and below it the numbers. */
+.rl-ahead {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-content: center;
+  align-items: center;
+  gap: 8px 20px;
+  height: 112px;
+  padding: 0 var(--pad);
+}
+.rl-ahead p {
+  margin: 0;
+  font-size: 0.84rem;
+}
+.rl-ahead dl {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-row: 2;
+  grid-template-columns: repeat(3, auto) minmax(0, 1fr);
+  gap: 24px;
+  margin: 0;
+}
+.rl-ahead dl > div {
+  min-width: 0;
+}
+.rl-ahead dt {
+  color: var(--sub);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.rl-ahead dd {
+  margin: 0;
+  overflow: hidden;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.rl-ahead dd .sub {
+  margin-inline-start: 6px;
+  font-size: 0.84rem;
+}
+
+/* The next step. */
+.rl-next {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  height: 104px;
+  margin: 0 var(--pad) var(--pad);
+  padding: 12px 16px;
+  border-radius: var(--radius);
+  background: var(--teal-bg);
+}
+.rl-next h3 {
+  color: var(--teal);
+  font-size: 0.86rem;
+}
+.rl-next p {
+  margin: 1px 0 0;
+  color: var(--fg);
+  font-size: 0.92rem;
+}
+.rl-next p.sub {
+  color: var(--sub);
+  font-size: 0.84rem;
+}
+.rl-next p.rl-problem {
+  color: var(--viz-bad-text);
+}
+.rl-actions {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  gap: 8px;
+}
+.rl-stamp {
+  margin: 0;
+  font-size: 0.86rem;
+}
+
+/* One card at a time: the list, and the open keyword with a way back. */
+@media (max-width: 960px) {
+  .rl {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rl:not(.rl-open-one) > .rl-detail,
+  .rl.rl-open-one > .rl-list,
+  .rl:not(.rl-open-one) ~ .rl-stamp {
+    display: none;
+  }
+  .rl > .panel,
+  .rl-rows {
+    min-height: 0;
+  }
+  /* Nothing is open beside the list. */
+  .rl:not(.rl-open-one) .rl-rows tr.row-marked td {
+    background: none;
+    box-shadow: none;
+  }
+  .rl-detail .panel-title {
+    flex-wrap: wrap;
+  }
+  .btn.rl-back {
+    display: inline-flex;
+  }
+  .rl-detail .panel-title h2 {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .rl-figures {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+    height: auto;
+  }
+  .rl-rows .col-volume {
+    display: none;
+  }
+  .rl-assessment,
+  .rl-reasons,
+  .rl-ahead,
+  .rl-next {
+    height: auto;
+  }
+  .rl-assessment {
+    padding-block: 14px;
+  }
+  .rl-reasons {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .rl-reasons > section + section {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+  .rl-next {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .rl-ahead {
+    grid-template-columns: minmax(0, 1fr);
+    padding-block: 14px;
+  }
+  .rl-ahead dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+  .rl-topics {
+    grid-column: 1 / -1;
+  }
+  .rl-topics dd {
+    white-space: normal;
+  }
+}
+@media (max-width: 560px) {
+  .rl-tools {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

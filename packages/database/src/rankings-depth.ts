@@ -1,5 +1,6 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
+import { Result } from '@crawlfoundry/contracts/keywords'
 import { RankingSort, type GroupBy, type Relation } from '@crawlfoundry/contracts/rankings'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
@@ -122,7 +123,7 @@ const groupName = (by: GroupBy, level: number): { name: SQL; from: SQL; where: S
     return { name: sql`r.topic`, from: sql`sel r`, where: sql`r.observed_at IS NOT NULL` }
   return {
     name: sql`l`,
-    from: sql`sel r CROSS JOIN unnest(r.lists) l`,
+    from: sql`sel r CROSS JOIN unnest(${by === 'tag' ? sql`r.tags` : sql`r.lists`}) l`,
     where: sql`r.observed_at IS NOT NULL`,
   }
 }
@@ -549,17 +550,29 @@ export async function serpKeywords(
 }
 
 // Page 1 of the newest measurement of a keyword in the visible profiles.
-export async function serpPage(tx: Tx, s: Scope, id: string) {
-  const result = await tx.execute(sql`SELECT x.observed_at,x.items,
+export async function serpPage(tx: Tx, s: Scope, id: string, day?: number) {
+  const until = day === undefined ? sql`` : sql`AND p.day<=${day}`
+  const result =
+    await tx.execute(sql`SELECT x.observed_at,x.source,x.pos,x.depth,x.serp::text AS serp,page.items,r.value->'results' AS results,
       (SELECT coalesce(jsonb_agg(host),'[]') FROM data.competitor WHERE workspace_id=${s.site} AND state='confirmed') AS fixed
-    FROM data.keyword k LEFT JOIN LATERAL (SELECT p.observed_at,p.items FROM data.rank_serp_page p
-      WHERE p.workspace_id=${s.site} AND p.keyword_id=k.id ORDER BY p.observed_at DESC,p.profile DESC LIMIT 1) x ON true
+    FROM data.keyword k LEFT JOIN LATERAL (SELECT p.observed_at,p.profile,p.source,p."position" AS pos,p.depth,p.serp
+      FROM data.rank_point p WHERE p.workspace_id=${s.site} AND p.keyword_id=k.id ${until}
+      ORDER BY p.day DESC,p.observed_at DESC,p.profile DESC LIMIT 1) x ON true
+    LEFT JOIN data.rank_serp_page page ON page.workspace_id=${s.site} AND page.keyword_id=k.id AND page.profile=x.profile
+      AND page.observed_at=x.observed_at
+    LEFT JOIN data.keyword_reading r ON r.workspace_id=${s.site} AND r.keyword_id=k.id AND r.kind='serp'
+      AND r.observed_at=x.observed_at AND r.profile=x.profile
     WHERE k.workspace_id=${s.site} AND k.id=${id}`)
   if (!result.rows.length) return undefined
   return z
     .object({
       observed_at: int.nullable(),
+      source: z.enum(['file', 'manual', 'provider']).nullable(),
+      pos: int.nullable(),
+      depth: int.nullable(),
+      serp: bits,
       items: z.array(z.record(z.string(), z.unknown())).nullable(),
+      results: z.array(Result).nullable(),
       fixed: z.array(z.string()),
     })
     .parse(result.rows[0])

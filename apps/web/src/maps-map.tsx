@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge, Button, DataTable, Dialog, Placed } from '@crawlfoundry/ui'
 import { findBusiness, type MapsIdentity, type MapsMeasurement } from '@crawlfoundry/contracts/documents'
 import { AreaBasemap, positionOnMap } from './area-basemap.tsx'
@@ -171,6 +171,7 @@ export function MapsMap({
   name,
   previous,
   comparison,
+  measure,
 }: {
   delta: boolean
   current: MapsRecord
@@ -182,6 +183,8 @@ export function MapsMap({
   name: string
   previous: MapsRecord | undefined
   comparison: MapsComparison | null
+  // Measures the grid again, right below the map.
+  measure?: ReactNode
 }) {
   const { t, locale } = usePage()
   const map = useRef<HTMLDivElement>(null)
@@ -254,6 +257,7 @@ export function MapsMap({
         </div>
         <MapsTotals stats={stats} />
       </div>
+      {measure}
       {detail && (
         <Dialog
           title={t('arPoint', { n: point.index + 1 }) + ' · ' + body.phrase}

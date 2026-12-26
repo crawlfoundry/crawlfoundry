@@ -25,6 +25,7 @@ export type OrgRoute =
   | '/org/rechnungen'
   | '/org/berichte'
   | '/org/einstellungen'
+  | '/org/papierkorb'
 export const orgAreas = {
   '/org': '',
   '/organisation': '',
@@ -35,6 +36,7 @@ export const orgAreas = {
   '/org/rechnungen': 'invoices',
   '/org/berichte': 'reports',
   '/org/einstellungen': 'settings',
+  '/org/papierkorb': 'trash',
 } as const satisfies Record<OrgRoute, string>
 export type WorkspaceRoute = Exclude<Route, Personal | OrgRoute | '/lauf'>
 export const workspaceAreas = {
@@ -44,12 +46,14 @@ export const workspaceAreas = {
   '/keywords': 'keywords',
   '/datenbank': 'keywords/library',
   '/keyword': 'keywords/k',
+  '/ergebnisse': 'keywords/results',
   '/rankings': 'rankings',
   '/gebiet': 'local',
   '/backlinks': 'backlinks',
   '/wissen': 'knowledge',
   '/content': 'content',
   '/berichte': 'reports',
+  '/freigaben': 'approvals',
   '/domain': 'domain',
   '/domains': 'competitors',
   '/ki/prompts': 'ai/prompts',
@@ -57,6 +61,7 @@ export const workspaceAreas = {
   '/ki/checker': 'ai/checker',
   '/ki/tracking': 'ai/tracking',
   '/ki/zitate': 'ai/citations',
+  '/papierkorb': 'trash',
   '/einstellungen': 'settings',
 } as const satisfies Record<WorkspaceRoute, string>
 export const isOrgRoute = (route: Route): route is OrgRoute => route in orgAreas
@@ -74,6 +79,7 @@ function words<const T extends Record<string, string>>(table: T) {
 }
 export const overviewTabs = words({
   besucher: 'visitors',
+  ziele: 'goals',
   google: 'search',
   ki: 'ai',
   agenten: 'agents',
@@ -89,9 +95,10 @@ export const auditViews = words({
   vergleich: 'compare',
   history: 'history',
 })
-export const domainTabs: readonly string[] = ['opportunities', 'rankings', 'market', 'history']
+export const domainTabs: readonly string[] = ['opportunities', 'rankings', 'market', 'history', 'checks']
 export const actionViews = words({
   wirkung: 'impact',
+  meldungen: 'reports',
   laeufe: 'runs',
   agenten: 'agents',
   einrichtung: 'setup',
@@ -143,6 +150,22 @@ export const queryNames = words({
   kwOrder: 'purchase',
   kwPrompt: 'prompt',
   kwSize: 'rows',
+  trShow: 'only',
+  trSort: 'sequence',
+  trText: 'phrase',
+  trLayout: 'as',
+  dcList: 'collection',
+  dcText: 'target',
+  dcKind: 'targets',
+  dcAuthority: 'authority',
+  dcTraffic: 'visitors',
+  dcSpam: 'spam',
+  dcSort: 'ordering',
+  dcLayout: 'display',
+  lpBusiness: 'business',
+  lpAgainst: 'beside',
+  lpShow: 'reviews',
+  lpText: 'mentions',
   rkShow: 'show',
   rkSort: 'by',
   rkSize: 'size',
@@ -157,6 +180,10 @@ export const queryNames = words({
   rkGroup: 'group',
   rkGroupSort: 'gsort',
   rkCPage: 'cpage',
+  rkLoss: 'lost',
+  rkLossAt: 'at',
+  rkLossKind: 'decline',
+  rkLossSort: 'sorting',
   rkFeature: 'feature',
   rkChanged: 'changed',
   rkRelation: 'relation',
@@ -199,6 +226,23 @@ export const queryNames = words({
   ztText: 'address',
   ztSort: 'sorted',
   ztSize: 'lines',
+  glChannel: 'via',
+  glFrom: 'start',
+  glTo: 'end',
+  glShow: 'figure',
+  glUnit: 'unit',
+  kiTopic: 'about',
+  kiWithout: 'lacking',
+  kiMark: 'marked',
+  kiSort: 'arranged',
+  spView: 'speed',
+  spMetric: 'vital',
+  spBeside: 'against',
+  spText: 'pagepath',
+  spShow: 'pages',
+  spSort: 'speedsort',
+  spSize: 'amount',
+  cwShow: 'waiting',
   ixMove: 'change',
   ixAge: 'checked',
   ixText: 'contains',
@@ -211,4 +255,5 @@ export const queryNames = words({
   cpMetric: 'metric',
   cpScale: 'scale',
   cpGroup: 'grouping',
+  binWho: 'who',
 })

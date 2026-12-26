@@ -367,13 +367,15 @@
   color: var(--sub);
   font-size: 0.88rem;
 }
+/* Up to four in a row. A shorter last row shares the whole width, so no space stays empty. */
 .rp-document.rp-cards .rp-figures {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(170px, 100%), 1fr));
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--gap);
   margin-top: 18px;
 }
 .rp-cards .rp-figures > div {
+  flex: 1 1 max(min(170px, 100%), 22%);
   display: grid;
   grid-template-rows: auto 1fr;
   align-content: stretch;
@@ -381,6 +383,10 @@
   border: 1px solid var(--line);
   border-radius: var(--control);
   padding: 14px;
+}
+/* Three in a row where four would leave a single one behind. */
+.rp-cards .rp-figures:has(> :is(:nth-child(5), :nth-child(6), :nth-child(9)):last-child) > div {
+  flex-basis: max(min(170px, 100%), 30%);
 }
 .rp-cards .rp-figures dd {
   display: grid;

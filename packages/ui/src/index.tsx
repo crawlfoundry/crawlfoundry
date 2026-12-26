@@ -1,25 +1,9 @@
-import {
-  createContext,
-  Fragment,
-  useContext,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-  useId,
-} from 'react'
-import {
-  flexRender,
-  getCoreRowModel,
-  getSortedRowModel,
-  useReactTable,
-  type ColumnDef,
-  type SortingState,
-} from '@tanstack/react-table'
+import { createContext, useContext, useLayoutEffect, useRef, type ReactNode, useId } from 'react'
 import { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
+export { DataTable, Table, type Column } from './data-table.tsx'
 export { Dialog } from './dialog.tsx'
+export { Layers } from './layers.tsx'
 export { ActionMenu, type MenuAction } from './action-menu.tsx'
 export { MoveChart, PickBar, PickList, PickTiles, RoundBar, type Pick } from './index-parts.tsx'
 
@@ -107,6 +91,11 @@ const HeadPeriod = createContext<ReactNode>(null)
 export function PagePeriod({ period, children }: { period: ReactNode; children: ReactNode }) {
   return <HeadPeriod.Provider value={period}>{children}</HeadPeriod.Provider>
 }
+// A small tool of the whole area, right before its own actions.
+const HeadTool = createContext<ReactNode>(null)
+export function PageTool({ tool, children }: { tool: ReactNode; children: ReactNode }) {
+  return <HeadTool.Provider value={tool}>{children}</HeadTool.Provider>
+}
 const fits = ['full', 'compact', 'tight', 'wrap'] as const
 // Picks the first layout in which nothing in the head is cut or scrolls:
 // one row, then one row without the visible title, then the same with the short
@@ -151,6 +140,7 @@ export function PageHeader<T extends string>({
   const area = useContext(AreaTabs)
   const shown = tabs ?? (area as HeaderTabs<T> | undefined)
   const period = useContext(HeadPeriod)
+  const tool = useContext(HeadTool)
   const ref = useRef<HTMLDivElement>(null)
   const measure = useRef<HTMLSpanElement>(null)
   useLayoutEffect(() => {
@@ -185,10 +175,11 @@ export function PageHeader<T extends string>({
         {lead && <div className="page-lead">{lead}</div>}
         <h1 tabIndex={-1}>{title}</h1>
         {shown && <Tabs {...shown} />}
-        {(context || period || actions) && (
+        {(context || period || tool || actions) && (
           <div className="page-actions">
             {context}
             {period}
+            {tool}
             {actions}
           </div>
         )}
@@ -453,12 +444,15 @@ export function Field({
   autoComplete,
   maxLength,
   minLength,
+  inputMode,
   optional = false,
   disabled = false,
 }: {
   label: string
   placeholder?: string
   autoComplete?: string
+  // The keyboard of a phone for a number in a text field.
+  inputMode?: 'decimal' | 'numeric'
   optional?: boolean
   maxLength?: number
   minLength?: number
@@ -481,6 +475,7 @@ export function Field({
         disabled={disabled}
         name={name}
         autoComplete={autoComplete}
+        inputMode={inputMode}
         value={value}
         minLength={minLength}
         onChange={change && ((e) => change(e.currentTarget.value))}
@@ -492,163 +487,19 @@ export function Field({
   )
 }
 
-export type Column<T> = {
-  id: string
-  title: string
-  display: (row: T) => ReactNode
-  sort?: (row: T) => number | string
-  header?: ReactNode
-  sortLabel?: string
-  mobile?: boolean
-  numeric?: boolean
-}
-export function DataTable<T>({
-  caption,
-  rows,
-  columns,
-  identify,
-  empty,
-  detail,
-  serverSort,
-  marked,
-}: {
-  detail?: (row: T) => ReactNode
-  // A row that needs attention now, such as a running job.
-  marked?: (row: T) => boolean
-  serverSort?: {
-    column: string
-    descending: boolean
-    change: (column: string, descending: boolean) => void
-  }
-  caption: string
-  rows: T[]
-  columns: Column<T>[]
-  identify: (item: T) => string
-  empty: ReactNode
-}) {
-  const [sorting, setSorting] = useState<SortingState>([])
-  const definitions = useMemo<ColumnDef<T>[]>(
-    () =>
-      columns.map((col) => ({
-        id: col.id,
-        header: col.title,
-        accessorFn: col.sort ?? (() => ''),
-        enableSorting: Boolean(col.sort),
-      })),
-    [columns],
-  )
-  const table = useReactTable({
-    data: rows,
-    columns: definitions,
-    getRowId: identify,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    manualSorting: Boolean(serverSort),
-    // A second click on the same column flips the direction, never clears it.
-    enableSortingRemoval: false,
-    state: { sorting: serverSort ? [{ id: serverSort.column, desc: serverSort.descending }] : sorting },
-    onSortingChange: serverSort
-      ? (update) => {
-          const next =
-            typeof update === 'function'
-              ? update([{ id: serverSort.column, desc: serverSort.descending }])
-              : update
-          const first = next[0]
-          if (first) serverSort.change(first.id, first.desc)
-        }
-      : setSorting,
-  })
-  function styles(index: number) {
-    const column = columns[index]
-    // col-<id> lets an area drop its less important columns where room is short.
-    return [
-      column ? 'col-' + column.id : '',
-      column?.mobile ? '' : 'wide-cell',
-      column?.numeric ? 'number' : '',
-    ].join(' ')
-  }
-  if (!rows.length) return <>{empty}</>
-  return (
-    <Table caption={caption}>
-      <thead>
-        {table.getHeaderGroups().map((group) => (
-          <tr key={group.id}>
-            {group.headers.map((header, i) => {
-              const sorted = header.column.getIsSorted()
-              const label =
-                columns[i]?.header ?? flexRender(header.column.columnDef.header, header.getContext())
-              return (
-                <th
-                  scope="col"
-                  className={styles(i)}
-                  key={header.id}
-                  aria-sort={
-                    sorted === 'asc' ? 'ascending' : sorted === 'desc' ? 'descending' : undefined
-                  }
-                >
-                  {header.column.getCanSort() ? (
-                    <Button
-                      variant="ghost"
-                      title={columns[i]?.sortLabel}
-                      aria-label={columns[i]?.sortLabel}
-                      onClick={header.column.getToggleSortingHandler()}
-                    >
-                      {label}
-                      <Icon name={sorted === 'asc' ? 'up' : sorted === 'desc' ? 'down' : 'sort'} />
-                    </Button>
-                  ) : (
-                    label
-                  )}
-                </th>
-              )
-            })}
-          </tr>
-        ))}
-      </thead>
-      <tbody>
-        {table.getRowModel().rows.map((row) => {
-          const extra = detail?.(row.original)
-          return (
-            <Fragment key={row.id}>
-              <tr className={marked?.(row.original) ? 'row-marked' : undefined}>
-                {row.getVisibleCells().map((cell, i) => (
-                  <td key={cell.id} className={styles(i)}>
-                    {columns[i]?.display(row.original)}
-                  </td>
-                ))}
-              </tr>
-              {extra != null && extra !== false && (
-                <tr className="row-detail">
-                  <td colSpan={columns.length}>{extra}</td>
-                </tr>
-              )}
-            </Fragment>
-          )
-        })}
-      </tbody>
-    </Table>
-  )
-}
-
-export function Table({ caption, children }: { caption: string; children: ReactNode }) {
-  return (
-    <table>
-      <caption className="sr">{caption}</caption>
-      {children}
-    </table>
-  )
-}
-
 export function Check({
   label,
   checked,
   change,
   hiddenLabel = false,
   disabled = false,
+  mixed = false,
   note,
 }: {
   label: string
   checked: boolean
+  // Some of what this box stands for is chosen, not all of it.
+  mixed?: boolean
   change: (value: boolean) => void
   hiddenLabel?: boolean
   disabled?: boolean
@@ -657,6 +508,9 @@ export function Check({
   return (
     <label className="check-control">
       <input
+        ref={(box) => {
+          if (box) box.indeterminate = mixed && !checked
+        }}
         type="checkbox"
         checked={checked}
         disabled={disabled}
@@ -745,6 +599,7 @@ export function ChoiceCard({
   description,
   icon,
   checked,
+  disabled,
   change,
 }: {
   name: string
@@ -752,11 +607,12 @@ export function ChoiceCard({
   description: string
   icon?: SymbolName
   checked: boolean
+  disabled?: boolean
   change: () => void
 }) {
   return (
     <label className="choice-card">
-      <input type="radio" name={name} checked={checked} onChange={change} />
+      <input type="radio" name={name} checked={checked} disabled={disabled} onChange={change} />
       <span className="choice-card-text">
         <strong>
           {icon && <Icon name={icon} />}
@@ -891,11 +747,20 @@ export function Trend({
   )
 }
 
-export { TimeChart, type ChartEvents, type ChartSource, type SeriesPoint } from './monitor-report.tsx'
+export {
+  TimeChart,
+  type ChartEvents,
+  type ChartSection,
+  type ChartSource,
+  type SeriesPoint,
+} from './monitor-report.tsx'
 export { SuggestField, type Suggestion } from './suggest-field.tsx'
 export { PeriodPicker, type PeriodOption } from './period-picker.tsx'
+export { FlowChart, flowLayout, type FlowLink, type FlowSource, type FlowTarget } from './flow-chart.tsx'
 import { MoreTabs } from './more-tabs.tsx'
 export { Pager, type PagerText } from './pager.tsx'
+export { LaneChart, type ChartLane, type LaneBlock } from './lane-chart.tsx'
+export { CheckMenu, Popover } from './popover.tsx'
 export { usePageFit } from './page-fit.ts'
 export { UrlLink, urlPath } from './url-link.tsx'
 export {
@@ -921,6 +786,12 @@ export {
   type BrandVars,
 } from './report-parts.tsx'
 export { CheckTile } from './check-tile.tsx'
+export { ChoiceTable } from './choice-table.tsx'
+export { YearBars, YearHead, YearHeat, YearPlan, type YearBar } from './season-parts.tsx'
+export { ListField } from './list-field.tsx'
+export { TargetCloud, type CloudPoint } from './target-cloud.tsx'
+export { Steady } from './steady.tsx'
+export { RatingCourse, Stars, WordBars, type RatingPoint, type WordBar } from './rating-parts.tsx'
 export { Dot, Bar, Tap, ShareSplit, TwoSides } from './tool-parts.tsx'
 export { Spark, PlaceGrid, Course, StepBars } from './tool-charts.tsx'
 export {

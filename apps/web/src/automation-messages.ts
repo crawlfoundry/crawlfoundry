@@ -13,7 +13,10 @@ export const automationMessages = {
   autoResume: ['Fortsetzen', 'Resume'],
   autoRunNow: ['Jetzt ausführen', 'Run now'],
   autoDelete: ['Löschen', 'Delete'],
-  autoConfirmDelete: ['Diesen Zeitplan wirklich löschen?', 'Really delete this schedule?'],
+  autoConfirmDelete: [
+    'Zeitplan löschen? Du kannst ihn 30 Tage lang aus dem Papierkorb zurückholen, er bleibt dann pausiert.',
+    'Delete this schedule? You can restore it from the trash for 30 days, it then stays paused.',
+  ],
   autoStateActive: ['Aktiv', 'Active'],
   autoStatePaused: ['Pausiert', 'Paused'],
   autoStateEnded: ['Beendet', 'Ended'],
@@ -28,6 +31,7 @@ export const automationMessages = {
   autoSectionSchedule: ['Zeitplan & Rhythmus', 'Schedule & cadence'],
   autoSectionScope: ['Umfang', 'Scope'],
   autoSectionNotify: ['Benachrichtigungen', 'Notifications'],
+  autoSectionDelivery: ['Zustellung', 'Delivery'],
   autoSectionCostsQuota: ['Kosten & Tarif', 'Cost & allowance'],
   autoNameLabel: ['Name des Zeitplans', 'Schedule name'],
   autoNamePlaceholder: ['z. B. Mo–Fr DE-Rankings', 'e.g. Mon–Fri rankings'],
@@ -56,6 +60,16 @@ export const automationMessages = {
   autoMaxPages: ['Seitenlimit', 'Page limit'],
   autoTrackingDepth: ['Suchtiefe', 'Search depth'],
   autoTrackingTarget: ['Keyword-Auswahl', 'Keyword scope'],
+  autoMetricsScope: ['Alle mit bereits gekauften Kennzahlen', 'All with figures bought before'],
+  autoMetricsAge: ['Neu kaufen, wenn älter als', 'Buy again when older than'],
+  autoMonthsCount: [
+    '{count, plural, one {# Monat} other {# Monate}}',
+    '{count, plural, one {# month} other {# months}}',
+  ],
+  autoDaysCount: [
+    '{count, plural, one {# Tag} other {# Tage}}',
+    '{count, plural, one {# day} other {# days}}',
+  ],
   autoTrackingAll: ['Alle getrackten Keywords', 'All tracked keywords'],
   autoTrackingStarred: ['Priorisierte Keywords', 'Priority keywords'],
   autoTrackingTag: ['Liste oder Thema', 'List or topic'],
@@ -64,7 +78,6 @@ export const automationMessages = {
   autoEventFailed: ['Fehler oder Abbruch', 'Failure or abort'],
   autoEventThreshold: ['Schwellenwert erreicht', 'Threshold reached'],
   autoEventBudgetLow: ['Budget oder Kontingent niedrig', 'Budget or quota low'],
-  autoThresholdMetric: ['Kennzahl', 'Metric'],
   autoThresholdErrorsMin: ['Fehler und Warnungen ab', 'Errors and warnings from'],
   autoThresholdScoreDrop: ['Verlust an Punkten ab', 'Score points lost from'],
   autoThresholdRankDrop: ['Verlust an Plätzen ab', 'Ranking places lost from'],
@@ -74,7 +87,77 @@ export const automationMessages = {
   ],
   autoThresholdLinksLost: ['Verlorene wichtige Domains ab', 'Important domains lost from'],
   autoThresholdIndexDropped: ['Herausgefallene Seiten ab', 'Pages dropped from'],
+  autoThresholdTop10: ['Keywords aus den Top 10 gefallen ab', 'Keywords that left the top 10 from'],
+  autoThresholdTarget: ['Keywords mit falscher Seite ab', 'Keywords with the wrong page from'],
+  autoThresholdMentions: [
+    'Seltener in KI-Antworten genannt, Prozentpunkte ab',
+    'Named less often in AI answers, percentage points from',
+  ],
+  autoThresholdVoice: [
+    'Kleinerer Anteil an genannten Marken, Prozentpunkte ab',
+    'Smaller share of named brands, percentage points from',
+  ],
+  autoThresholdCitations: [
+    'Nicht mehr verlinkte eigene Seiten ab',
+    'Own pages no longer linked to from',
+  ],
+  autoThresholdClicks: ['Weniger Klicks bei Google, Prozent ab', 'Fewer clicks on Google, percent from'],
+  autoThresholdVisits: ['Weniger Besuche, Prozent ab', 'Fewer visits, percent from'],
+  autoThresholdStopped: ['Tage ohne neue Messwerte ab', 'Days without new measurements from'],
+  autoThresholdLocalFound: [
+    'Lokal seltener gefunden, Prozentpunkte ab',
+    'Found less often locally, percentage points from',
+  ],
+  autoThresholdLocalTop3: [
+    'Lokal seltener unter den ersten 3, Prozentpunkte ab',
+    'Less often in the local top 3, percentage points from',
+  ],
+  autoThresholdTasks: ['Aufgaben, die auf dich warten ab', 'Tasks waiting for you from'],
   autoThresholdValue: ['Wert', 'Value'],
+  autoThresholdTop10Hint: [
+    'Meldet, wenn mindestens so viele Keywords unter den ersten 10 standen und jetzt nicht mehr.',
+    'Alerts when at least this many keywords were in the top 10 and no longer are.',
+  ],
+  autoThresholdTargetHint: [
+    'Meldet, wenn für mindestens so viele Keywords eine andere Seite erscheint als die, die du gewählt hast.',
+    'Alerts when another page than the one you chose appears for at least this many keywords.',
+  ],
+  autoThresholdMentionsHint: [
+    'Meldet, wenn der Anteil der KI-Antworten, die deine Website nennen, um mindestens so viel fällt.',
+    'Alerts when the share of AI answers that name your website falls by at least this much.',
+  ],
+  autoThresholdVoiceHint: [
+    'Meldet, wenn dein Anteil an allen genannten Marken um mindestens so viel fällt.',
+    'Alerts when your share of all named brands falls by at least this much.',
+  ],
+  autoThresholdCitationsHint: [
+    'Meldet, wenn KI-Antworten mindestens so viele deiner Seiten nicht mehr verlinken.',
+    'Alerts when AI answers no longer link to at least this many of your pages.',
+  ],
+  autoThresholdClicksHint: [
+    'Vergleicht die letzten sieben vollständigen Tage mit den sieben Tagen davor. Meldet einen Rückgang einmal, bis er vorbei ist.',
+    'Compares the last seven complete days with the seven days before. A drop is reported once until it is over.',
+  ],
+  autoThresholdVisitsHint: [
+    'Vergleicht die letzten sieben vollständigen Tage mit den sieben Tagen davor. Meldet einen Rückgang einmal, bis er vorbei ist.',
+    'Compares the last seven complete days with the seven days before. A drop is reported once until it is over.',
+  ],
+  autoThresholdStoppedHint: [
+    'Meldet einmal, wenn von der Google Search Console oder den Besucherdaten so lange nichts Neues kommt.',
+    'Alerts once when nothing new arrives from Google Search Console or the visitor data for this long.',
+  ],
+  autoThresholdLocalFoundHint: [
+    'Meldet, wenn deine Website nach einer lokalen Messung an weniger Punkten des Rasters gefunden wird.',
+    'Alerts when your website is found at fewer points of the grid after a local measurement.',
+  ],
+  autoThresholdLocalTop3Hint: [
+    'Meldet, wenn deine Website nach einer lokalen Messung an weniger Punkten unter den ersten 3 steht.',
+    'Alerts when your website is in the top 3 at fewer points after a local measurement.',
+  ],
+  autoThresholdTasksHint: [
+    'Meldet neue Aufgaben im Action Center, die ein Ergebnis, eine Frage oder einen Fehler für dich haben.',
+    'Alerts about new tasks in the action center that have a result, a question or an error for you.',
+  ],
   autoThresholdErrorsHint: [
     'Meldet, sobald die Zahl der Fehler und Warnungen diesen Wert erreicht. Reine Hinweise zählen nicht.',
     'Alerts when the number of errors and warnings reaches this value. Notices do not count.',
@@ -137,6 +220,75 @@ export const automationMessages = {
     '{count, plural, one {Eine Seite ist} other {# Seiten sind}} nicht mehr im Google-Index: {list}.',
     '{count, plural, one {One page is} other {# pages are}} no longer in the Google index: {list}.',
   ],
+  autoAlertTop10: [
+    '{count, plural, one {Ein Keyword ist} other {# Keywords sind}} nicht mehr unter den ersten 10: {list}.',
+    '{count, plural, one {One keyword is} other {# keywords are}} no longer in the top 10: {list}.',
+  ],
+  autoAlertTarget: [
+    'Bei {count, plural, one {einem Keyword} other {# Keywords}} erscheint eine andere Seite als die gewählte: {list}.',
+    'For {count, plural, one {one keyword} other {# keywords}} another page than the chosen one appears: {list}.',
+  ],
+  autoAlertTargetRow: ['{phrase} ({page})', '{phrase} ({page})'],
+  autoAlertCitations: [
+    'KI-Antworten verlinken {count, plural, one {eine eigene Seite} other {# eigene Seiten}} nicht mehr: {list}.',
+    'AI answers no longer link to {count, plural, one {one of your pages} other {# of your pages}}: {list}.',
+  ],
+  autoAlertMentions: [
+    'In KI-Antworten genannt: vorher {before} %, jetzt {now} %.',
+    'Named in AI answers: {before}% before, {now}% now.',
+  ],
+  autoAlertVoice: [
+    'Anteil an allen genannten Marken: vorher {before} %, jetzt {now} %.',
+    'Share of all named brands: {before}% before, {now}% now.',
+  ],
+  autoAlertClicks: [
+    'Klicks aus der Google-Suche in sieben Tagen: vorher {before}, jetzt {now}.',
+    'Clicks from Google Search in seven days: {before} before, {now} now.',
+  ],
+  autoAlertVisits: [
+    'Besuche in sieben Tagen: vorher {before}, jetzt {now}.',
+    'Visits in seven days: {before} before, {now} now.',
+  ],
+  autoAlertLocalFound: [
+    'Punkte im Raster, an denen die Website gefunden wird: vorher {before} %, jetzt {now} %.',
+    'Points of the grid where the website is found: {before}% before, {now}% now.',
+  ],
+  autoAlertLocalTop3: [
+    'Punkte im Raster unter den ersten 3: vorher {before} %, jetzt {now} %.',
+    'Points of the grid in the top 3: {before}% before, {now}% now.',
+  ],
+  autoAlertSearchRead: [
+    'Die Daten der Google-Suche lassen sich seit {date} nicht mehr abrufen.',
+    'The data of Google Search cannot be read since {date}.',
+  ],
+  autoAlertSearchLate: [
+    'Die Daten der Google-Suche enthalten seit {date} keine neuen Tage.',
+    'The data of Google Search has had no new days since {date}.',
+  ],
+  autoAlertSearchSilent: [
+    'Die Daten der Google-Suche enthalten seit {date} nur noch leere Tage.',
+    'The data of Google Search has had only empty days since {date}.',
+  ],
+  autoAlertVisitsRead: [
+    'Die Besucherdaten lassen sich seit {date} nicht mehr abrufen.',
+    'The visitor data cannot be read since {date}.',
+  ],
+  autoAlertVisitsLate: [
+    'Die Besucherdaten enthalten seit {date} keine neuen Tage.',
+    'The visitor data has had no new days since {date}.',
+  ],
+  autoAlertVisitsSilent: [
+    'Seit {date} wurden keine Besuche mehr gemessen.',
+    'No visits have been measured since {date}.',
+  ],
+  autoAlertTasks: [
+    '{count, plural, one {Eine Aufgabe wartet} other {# Aufgaben warten}} auf dich: {list}.',
+    '{count, plural, one {One task is} other {# tasks are}} waiting for you: {list}.',
+  ],
+  autoAlertTaskResult: ['Nr. {number} (Ergebnis prüfen)', 'no. {number} (review the result)'],
+  autoAlertTaskQuestion: ['Nr. {number} (Frage beantworten)', 'no. {number} (answer a question)'],
+  autoAlertTaskFailed: ['Nr. {number} (Lauf gescheitert)', 'no. {number} (run failed)'],
+  autoAlertTaskNotLive: ['Nr. {number} (Änderung nicht live)', 'no. {number} (change not live)'],
   autoAlertMore: ['{list} und {more} weitere', '{list} and {more} more'],
   autoAlertLowBalance: ['Das Guthaben ist fast aufgebraucht.', 'The balance is nearly used up.'],
   autoAlertLowCap: [
@@ -159,6 +311,15 @@ export const automationMessages = {
   autoBundlingWeekly: ['Wöchentlich', 'Weekly'],
   autoCapPerRun: ['Max. pro Lauf (EUR)', 'Max per run (EUR)'],
   autoCapPerMonth: ['Max. pro Monat (EUR)', 'Max per month (EUR)'],
+  autoCapTotal: ['Max. insgesamt (EUR)', 'Max in total (EUR)'],
+  autoNoTotal: ['keine Gesamtgrenze', 'no total limit'],
+  autoTotalLeft: ['noch {left} übrig', '{left} left'],
+  autoTotalLeftOf: ['noch {left} von {total}', '{left} of {total} left'],
+  autoTotalRuns: [
+    '{count, plural, one {# Lauf} other {# Läufe}} bis {date}',
+    '{count, plural, one {# run} other {# runs}} until {date}',
+  ],
+  autoTotalAgain: ['zählt ab dem Speichern neu', 'counts anew from saving'],
   autoNoCap: ['Kein Limit', 'No limit'],
   autoPricePerRun: ['Preis pro Lauf', 'Price per run'],
   autoCeiling: ['Obergrenze', 'Ceiling'],
@@ -237,18 +398,20 @@ export const automationMessages = {
   autoOpenSchedule: ['Zeitplan öffnen', 'Open schedule'],
   autoToolAudit: ['Site Audit', 'Site Audit'],
   autoToolTracking: ['Rank-Tracking', 'Rank tracking'],
+  autoToolMetrics: ['Kennzahlen', 'Keyword metrics'],
   autoToolVisibility: ['KI-Sichtbarkeit', 'AI visibility'],
   autoToolMarket: ['Marktdaten', 'Market data'],
   autoToolLinks: ['Backlinks', 'Backlinks'],
   autoToolCompetitors: ['Wettbewerber', 'Competitors'],
   autoToolReports: ['Berichte', 'Reports'],
   autoToolIndex: ['Google-Index', 'Google index'],
+  autoToolWatch: ['Beobachtung', 'Watching'],
+  autoToolLocal: ['Lokale Rankings', 'Local rankings'],
   autoKwWeek: ['KW {week}', 'W{week}'],
   autoRunsCount: ['{count} Läufe', '{count} runs'],
   autoNotificationsBell: ['Meldungen', 'Notifications'],
   autoDetailsExpand: ['Details einblenden', 'Expand details'],
   autoSavedNotice: ['Zeitplan gespeichert.', 'Schedule saved.'],
-  autoDeletedNotice: ['Zeitplan gelöscht.', 'Schedule removed.'],
   autoStartedNotice: ['Lauf gestartet.', 'Run started.'],
   autoBulkFailed: [
     '{count, plural, one {# Zeitplan nicht geändert} other {# Zeitpläne nicht geändert}}',
@@ -317,6 +480,14 @@ export const automationMessages = {
     'Website wurde gerade gecrawlt, Termin übersprungen',
     'Website was being crawled, date skipped',
   ],
+  autoReasonAgentAccess: [
+    'Verbindung darf hier nicht mehr einkaufen, Zeitplan pausiert',
+    'Connection may no longer buy here, schedule paused',
+  ],
+  autoReasonAgentBudget: [
+    'Budget der Verbindung ist pausiert oder reicht je Lauf nicht mehr',
+    'Budget of the connection is paused or no longer covers a run',
+  ],
   autoReasonCreatorPermission: [
     'Ersteller darf nicht mehr crawlen, Zeitplan pausiert',
     'Creator can no longer crawl, schedule paused',
@@ -341,8 +512,12 @@ export const automationMessages = {
   autoReasonOther: ['Nicht gestartet', 'Not started'],
   autoActivateFree: ['Zeitplan aktivieren · {amount}', 'Activate schedule · {amount}'],
   autoActivatePaid: [
-    'Kostenpflichtig aktivieren · max. {amount} je Monat',
-    'Activate with charges · max. {amount} per month',
+    'Kostenpflichtig aktivieren · max. {amount} insgesamt',
+    'Activate with charges · max. {amount} in total',
+  ],
+  autoSavePaid: [
+    'Kostenpflichtig speichern · max. {amount} insgesamt',
+    'Save with charges · max. {amount} in total',
   ],
   autoRuntime: ['Laufzeit', 'Runs'],
   autoRulesActive: ['{count} von {total} aktiv', '{count} of {total} active'],
@@ -362,15 +537,30 @@ export const automationMessages = {
   autoPagesPerRun: ['Seiten je Lauf', 'Pages per run'],
   autoQuotaLeft: ['Danach frei in diesem Monat', 'Left this month afterwards'],
   autoCachedFree: ['{count} heute frei wiederverwendet', '{count} reused free today'],
-  autoMonthRuns: ['Je Monat · {count} Termine', 'Per month · {count} runs'],
-  autoStaysUnderCap: ['Bleibt unter dem Höchstbetrag', 'Stays below the maximum'],
-  autoCapsRequired: [
-    'Kostenpflichtige Zeitpläne brauchen einen Höchstbetrag je Lauf und je Monat.',
-    'Paid schedules need a maximum per run and per month.',
+  autoMonthRuns: [
+    'Diesen Monat · {count, plural, one {# Termin} other {# Termine}}',
+    'This month · {count, plural, one {# run} other {# runs}}',
   ],
+  autoStaysUnderCap: ['Bleibt unter dem Höchstbetrag', 'Stays below the maximum'],
   autoCapsOrder: [
-    'Der Höchstbetrag je Monat muss mindestens so hoch sein wie der Höchstbetrag je Lauf.',
-    'The monthly maximum must be at least as high as the maximum per run.',
+    'Die Höchstbeträge je Monat und insgesamt müssen mindestens so hoch sein wie der je Lauf.',
+    'The maximum per month and in total must be at least as high as the maximum per run.',
+  ],
+  autoCapsShort: [
+    'Der Höchstbetrag je Lauf liegt unter dem Preis eines Laufs. So würde kein Lauf starten.',
+    'The maximum per run is below the price of a run. No run would start.',
+  ],
+  autoNoKeywords: [
+    'Zu dieser Auswahl gibt es noch keine Keywords. Wähle andere oder füge welche hinzu.',
+    'This selection has no keywords yet. Choose others or add some.',
+  ],
+  autoNoMetrics: [
+    'Für keins deiner Keywords wurden bisher Kennzahlen gekauft. Hole sie zuerst in der Keyword-Liste, danach hält dieser Zeitplan sie aktuell.',
+    'No figures have been bought for your keywords yet. Get them in the keyword list first, then this schedule keeps them current.',
+  ],
+  autoNoMetricsPrice: [
+    'Für Kennzahlen fehlt ein gültiger Preis. Prüfe den Preis erneut.',
+    'Keyword metrics have no valid price. Check the price again.',
   ],
   autoInvalidCap: [
     'Gib einen Betrag bis {maximum} mit höchstens zwei Nachkommastellen ein.',
@@ -397,6 +587,11 @@ export const automationMessages = {
     'Der Hinweis wertet gespeicherte Prüfungen aus. Er kostet nichts und ruft nichts neu ab.',
     'The alert evaluates stored checks. It costs nothing and fetches nothing new.',
   ],
+  autoWatchFree: [
+    'Die Beobachtung wertet gespeicherte Messwerte aus. Sie kostet nichts und ruft nichts neu ab.',
+    'Watching evaluates stored measurements. It costs nothing and fetches nothing new.',
+  ],
+  autoWatchNoCost: ['Kostenlos', 'Free'],
   autoIndexScope: ['Ausgewertet werden', 'Evaluates'],
   autoIndexScopeAll: ['Alle überwachten Seiten', 'All watched pages'],
   autoReportFree: [

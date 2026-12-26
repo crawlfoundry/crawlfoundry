@@ -11,6 +11,7 @@ const organization = [
   'Allgemein',
   'Module',
   'Verbindungen',
+  'Verbundene Agenten',
   'GitHub',
   'Exporte',
   'Archiv und Papierkorb',
@@ -65,6 +66,7 @@ await test('all settings share one place, keep former addresses and follow the r
     ['Organisation Studio Nord', 'Allgemein', root, 'org-general'],
     ['Organisation Studio Nord', 'Module', root + '/modules', 'org-modules'],
     ['Organisation Studio Nord', 'Verbindungen', root + '/connections', 'org-connections'],
+    ['Organisation Studio Nord', 'Verbundene Agenten', root + '/agents', 'org-agents'],
     ['Organisation Studio Nord', 'GitHub', root + '/github', 'org-github'],
     ['Organisation Studio Nord', 'Exporte', root + '/exports', 'org-exports'],
     ['Organisation Studio Nord', 'Archiv und Papierkorb', root + '/archive', 'org-archive'],
@@ -246,7 +248,7 @@ await test('all settings share one place, keep former addresses and follow the r
         'Aktivieren',
         'Deaktivieren',
         'Konto hinzufügen',
-        'Leseschlüssel erstellen',
+        'Schlüssel erstellen',
       ])
         assert.equal(await page.getByRole('button', { name, exact: true }).count(), 0, profile + path)
     }

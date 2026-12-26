@@ -150,6 +150,10 @@ export const agentsMessages = {
   agRemove: ['Entfernen', 'Remove'],
   agRemoveOf: ['{agent} entfernen', 'Remove {agent}'],
   agRemoveTitle: ['{agent} entfernen?', 'Remove {agent}?'],
+  agRemoveKept: [
+    'Du kannst ihn 30 Tage lang aus dem Papierkorb zurückholen, er bleibt dann pausiert.',
+    'You can restore it from the trash for 30 days, it then stays paused.',
+  ],
   agRemoveText: [
     'Der Agent startet keine neuen Läufe mehr. Seine bisherigen Schritte und Kosten bleiben sichtbar.',
     'The agent starts no new runs. Its past steps and costs stay visible.',
@@ -166,6 +170,37 @@ export const agentsMessages = {
   agCanDo: ['Darf', 'Can do'],
   agHowOften: ['Wie oft', 'How often'],
   agNextStart: ['Nächster Start', 'Next start'],
+  asTitle: ['Zeitplan der Agenten', 'Schedule of the agents'],
+  asText: [
+    'Nach deiner Bestätigung starten die Agenten in diesem Rhythmus von allein. Ein schnellerer Rhythmus oder ein höheres Budget braucht eine neue Bestätigung.',
+    'After you confirm, the agents start by themselves at this pace. A faster pace or a higher budget needs a new confirmation.',
+  ],
+  asActive: [
+    'Die Agenten starten in diesem Rhythmus von allein.',
+    'The agents start by themselves at this pace.',
+  ],
+  asRun: ['je Lauf höchstens {price}', 'up to {price} per run'],
+  asMonth: ['Alle Agenten im Monat', 'All agents per month'],
+  asPaidBy: ['Bezahlt über', 'Paid through'],
+  asWallet: ['Dein Guthaben', 'Your balance'],
+  asConnect: ['Dein Guthaben bei Crawl Foundry Connect', 'Your Crawl Foundry Connect balance'],
+  asProvider: ['Deinen eigenen Vertrag mit dem KI-Anbieter', 'Your own contract with the AI provider'],
+  asOwnAccess: ['Deinen eigenen KI-Zugang', 'Your own AI access'],
+  asNoAgent: ['Dein Team hat noch keinen aktiven Agenten.', 'Your team has no active agent yet.'],
+  asNoPayer: [
+    'Bestätigen kann nur, wer die Läufe auch bezahlen darf.',
+    'Only somebody who may pay for the runs can confirm.',
+  ],
+  asSpending: [
+    'Dein eigenes Ausgabenlimit ist niedriger als das Budget der Agenten.',
+    'Your own spending limit is lower than the budget of the agents.',
+  ],
+  asChanged: [
+    'Am Team hat sich etwas geändert. Sieh dir den neuen Stand an.',
+    'Something about the team changed. Look at the current state.',
+  ],
+  asConfirm: ['Zeitplan bestätigen', 'Confirm schedule'],
+  asStop: ['Zeitplan ausschalten', 'Turn schedule off'],
   agLastRun: ['Zuletzt {time}', 'Last {time}'],
   agActions: ['Aktionen', 'Actions'],
   agFoot: [

@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { randomUUID } from 'node:crypto'
 import { Stored } from '@crawlfoundry/contracts/documents'
+import { agentConnections, changeModule, trashService } from '@crawlfoundry/core'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
@@ -158,10 +160,47 @@ await test('website knowledge preserves reviewed text, protects drafts and enfor
   assert.equal(await action('Löschen').count(), 0)
   await visit('owner', detail)
   await click('Löschen')
-  await dialog.getByText(/Sommerzeiten/).waitFor()
+  await dialog.getByText(/„Sommerzeiten“ in den Papierkorb legen\?/).waitFor()
+  await screens('knowledge-trash')
   await accept('Löschen')
   await action('Garten Nord').waitFor()
   assert.equal(await action('Sommerzeiten').count(), 0)
   assert.equal((await writer.call('documents/note/' + id)).status, 404)
+  const { a, org, customerA, owner } = site.fixture
+  const trash = await trashService(site.db).list(owner, a, { kinds: ['knowledge.document'] })
+  assert.deepEqual(
+    trash.items.map(({ item }) => item),
+    [id],
+  )
+
+  // Without the area Agents, the proposal of a connected agent waits on this page.
+  await changeModule(site.db, owner, a, {
+    ...{ feature: 'agents', level: 'organization', enabled: false, version: 0 },
+  })
+  const { token } = await agentConnections.createConnection(site.db, owner, org, site.origin, {
+    ...{ kind: 'api', label: 'Texte', customerId: customerA, sites: [a] },
+    ...{ rights: { knowledge: ['read', 'write'] }, lifetimeDays: null, requestId: randomUUID() },
+  })
+  const sent = await fetch(`${site.origin}/api/v1/sites/${a}/company-profile`, {
+    method: 'PATCH',
+    headers: { authorization: 'Bearer ' + token, 'content-type': 'application/json' },
+    body: JSON.stringify({
+      offer: 'Saatgut und Stauden',
+      sources: [
+        { source: 'site_pages', ref: 'https://garten.example/stauden', quote: 'Stauden für den Balkon' },
+      ],
+    }),
+  })
+  assert.equal(sent.status, 200, await sent.text())
+  await page.goto(root)
+  await visible('Vorschlag für das Firmenprofil')
+  await screens('knowledge-proposal')
+  await click('Firmenprofil prüfen')
+  await dialog.getByText('Bisher: Saatgut für kleine Flächen', { exact: true }).waitFor()
+  await accept('Bestätigen')
+  await visible('Das Firmenprofil ist bestätigt')
+  await accept('Fertig')
+  await click('Garten Nord')
+  await visible('Saatgut und Stauden')
   p.clean()
 })

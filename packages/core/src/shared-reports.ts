@@ -1,10 +1,9 @@
 import { deliverEdition } from './report-delivery.ts'
-import { z } from 'zod'
+import type { z } from 'zod'
 import { WorkspaceId, OrganizationId, Site } from '@crawlfoundry/contracts/access'
-import { SearchValue, searchSummary, type Window } from '@crawlfoundry/contracts/analytics'
-import { belongsTo, DocumentId, DocumentTitle, Report } from '@crawlfoundry/contracts/documents'
-import { AnalyticsDay, dailyReadings, trafficTotals } from '@crawlfoundry/contracts/monitoring'
-import { mentions } from '@crawlfoundry/contracts/visibility'
+import type { Window } from '@crawlfoundry/contracts/analytics'
+import { DocumentId, DocumentTitle, Report, ReportChapter } from '@crawlfoundry/contracts/documents'
+import { calendarDay, shiftDay, type Baseline } from '@crawlfoundry/contracts/monitoring'
 import {
   ReportPreview,
   ReportSchedule,
@@ -16,25 +15,32 @@ import {
   SharedReportsQuery,
   SharedReportIndex,
   ReportPartKey,
-  backlinksPart,
-  competitionPart,
+  composeReport,
+  measurementSource,
   missingPart,
-  rankingsPart,
-  reportPartTypes,
-  reportImpact,
-  reportWork,
+  partOn,
+  reportParts,
+  reportSections,
   templateParts,
-  visibilityPart,
-  vitalsPart,
-  workPart,
-  type ReportPart,
-  type TemplateSection,
+  type ReportLanguage,
+  type ReportSnapshot,
+  type ScheduleCadence,
 } from '@crawlfoundry/contracts/shared-reports'
-import { sharedReports, type Database, type Principal } from '@crawlfoundry/database'
-import { Fault, workspaceCommand } from './access.ts'
+import { ScheduleId } from '@crawlfoundry/contracts/automation'
+import {
+  automation,
+  reportReadings,
+  sharedReports,
+  type Database,
+  type Principal,
+  type Scope,
+  type Tx,
+} from '@crawlfoundry/database'
+import { Fault, workspaceCommand, workspaceQuery } from './access.ts'
+import { automationService } from './automation.ts'
+import { monthWindowMs } from './automation-schedule.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-
-const SearchDay = SearchValue.safeExtend({ date: z.iso.date() })
+import { assemble } from './report-readings.ts'
 
 function requireSession(actor: Principal) {
   if (actor.kind !== 'session' || !Site.shape.accessRevision.safeParse(actor.expectedAccess).success)
@@ -42,7 +48,6 @@ function requireSession(actor: Principal) {
 }
 
 export function state(db: Database, actor: Principal, id: WorkspaceId, report: DocumentId) {
-  requireSession(actor)
   return moduleQuery('reports', db, actor, WorkspaceId.parse(id), ReleaseState, (tx, s) =>
     sharedReports.state(tx, s, DocumentId.parse(report)),
   )
@@ -55,8 +60,8 @@ export function preview(db: Database, actor: Principal, id: WorkspaceId, report:
   )
 }
 
+// Only a person releases a report to the accounts of a client. SQL also lets a connection end it.
 export function change(db: Database, actor: Principal, id: WorkspaceId, command: ReleaseCommand) {
-  requireSession(actor)
   const request = ReleaseCommand.parse(command)
   // The SQL operation locks the organization before taking the module's membership and site locks.
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s) => {
@@ -101,7 +106,6 @@ export function detail(db: Database, actor: Principal, organization: Organizatio
 }
 
 export function schedule(db: Database, actor: Principal, id: WorkspaceId, report: DocumentId) {
-  requireSession(actor)
   return moduleQuery('reports', db, actor, WorkspaceId.parse(id), ReportSchedule, (tx, s) =>
     sharedReports.schedule(tx, s, DocumentId.parse(report)),
   )
@@ -114,88 +118,56 @@ export function changeSchedule(
   id: WorkspaceId,
   command: ScheduleCommand,
 ) {
-  requireSession(actor)
   const request = ScheduleCommand.parse(command)
-  return moduleCommand('reports', db, actor, WorkspaceId.parse(id), async (tx, s) => {
-    const result = await sharedReports.changeSchedule(tx, s, request)
-    if (result !== 'ok') throw new Fault(result)
-    const current = await sharedReports.schedule(tx, s, request.id)
-    if (!current) throw new Fault('conflict')
-    return ReportSchedule.parse(current)
-  })
+  return moduleCommand('reports', db, actor, WorkspaceId.parse(id), (tx, s) =>
+    storeSchedule(tx, s, request),
+  )
+}
+export async function storeSchedule(tx: Tx, s: Scope, request: ScheduleCommand) {
+  const result = await sharedReports.changeSchedule(tx, s, request)
+  if (result !== 'ok') throw new Fault(result)
+  const current = await sharedReports.schedule(tx, s, request.id)
+  if (!current) throw new Fault('conflict')
+  return ReportSchedule.parse(current)
 }
 
-type Edition = sharedReports.EditionInput
-type Language = Edition['language']
-type Section = Report['sections'][number]
-type Metric = NonNullable<Section['metrics']>[number]
-const dayMs = 86400000
-const iso = (time: number) => new Date(time).toISOString().slice(0, 10)
-const span = ({ from, to }: Window) => 1 + (Date.parse(to) - Date.parse(from)) / dayMs
+// The last full week or month before a moment, as app.report_period counts it.
+export function lastPeriod(cadence: ScheduleCadence, now: number): Window {
+  const today = calendarDay(now)
+  if (cadence === 'monthly') {
+    const to = shiftDay(today.slice(0, 8) + '01', -1)
+    return { from: to.slice(0, 8) + '01', to }
+  }
+  const to = shiftDay(today, -(new Date(now).getUTCDay() || 7))
+  return { from: shiftDay(to, -6), to }
+}
 
-// Document text is stored, not rendered, so an edition carries its own two languages.
-const words = {
-  de: {
-    monitoring: 'Besucher',
-    googleSearch: 'Google-Suche',
-    audit: 'Site Audit',
-    visits: 'Besuche',
-    views: 'Seitenaufrufe',
-    bounce: 'Absprungrate',
-    duration: 'Ø Besuchsdauer',
-    clicks: 'Klicks',
-    impressions: 'Impressionen',
-    ctr: 'Klickrate',
-    position: 'Ø Position',
-    pages: 'Geprüfte Seiten',
-    errors: 'Fehler',
-    warnings: 'Warnungen',
-    zero: 'Vorher 0',
-    points: (v: string) => v + ' Pkt.',
-    seconds: (v: string) => v + ' s',
-    prior: (period: string) => 'Vergleich mit ' + period,
-    coverage: (available: number, total: number) =>
-      `${available} von ${total} Tagen mit gespeicherten Tageswerten. Fehlende Tage bleiben offen.`,
-    trafficNext: 'Vergleiche die meistbesuchten Seiten mit den Einstiegsseiten im Besucherbericht.',
-    searchNext:
-      'Prüfe in der Google-Suche, welche Suchanfragen viele Impressionen und wenige Klicks erhalten.',
-    audit_: (pages: number, errors: number, warnings: number) =>
-      `${pages === 1 ? 'Eine Seite wurde' : pages + ' Seiten wurden'} geprüft. Der Site Audit ergab ${errors === 1 ? 'einen Fehler' : errors + ' Fehler'} und ${warnings === 1 ? 'eine Warnung' : warnings + ' Warnungen'}.`,
-    partial: 'Die Prüfung umfasst nicht alle Seiten der Website.',
-    issues:
-      'Prüfe die betroffenen URLs im Site Audit und kontrolliere die Änderungen mit einem weiteren Durchlauf.',
-    repeat: 'Wiederhole die Prüfung nach der nächsten Änderung an der Website.',
-  },
-  en: {
-    monitoring: 'Visitors',
-    googleSearch: 'Google Search',
-    audit: 'Site audit',
-    visits: 'Visits',
-    views: 'Page views',
-    bounce: 'Bounce rate',
-    duration: 'Avg. duration',
-    clicks: 'Clicks',
-    impressions: 'Impressions',
-    ctr: 'CTR',
-    position: 'Avg. position',
-    pages: 'Pages checked',
-    errors: 'Errors',
-    warnings: 'Warnings',
-    zero: 'Previously 0',
-    points: (v: string) => v + ' pp',
-    seconds: (v: string) => v + ' s',
-    prior: (period: string) => 'Compared with ' + period,
-    coverage: (available: number, total: number) =>
-      `${available} of ${total} days have stored daily readings. Missing days remain blank.`,
-    trafficNext: 'Compare the most viewed pages with the entry pages in the visitors report.',
-    searchNext: 'In Google Search, check which queries receive many impressions and few clicks.',
-    audit_: (pages: number, errors: number, warnings: number) =>
-      `The site audit checked ${pages === 1 ? 'one page' : pages + ' pages'} and found ${errors === 1 ? 'one error' : errors + ' errors'} and ${warnings === 1 ? 'one warning' : warnings + ' warnings'}.`,
-    partial: 'The audit does not cover every page of the website.',
-    issues: 'Review the affected URLs in the site audit and run another audit to check your changes.',
-    repeat: 'Repeat the audit after the next website change.',
-  },
-} as const
+// Makes the edition of the last full period now. One that exists or is being made is answered
+// instead of a second one, so nobody receives the same report twice.
+export async function issueNow(db: Database, actor: Principal, id: WorkspaceId, report: DocumentId) {
+  const workspace = WorkspaceId.parse(id)
+  const edition = async () => {
+    const { schedule: plan, editions } = await schedule(db, actor, workspace, report)
+    if (plan?.state !== 'active') throw new Fault('conflict')
+    const { from } = lastPeriod(plan.cadence, Date.now())
+    return editions.find((e) => e.period.from === from && (e.state === 'pending' || e.state === 'ready'))
+  }
+  const open = await edition()
+  if (open) return open
+  const automated = await workspaceQuery(db, actor, workspace, ScheduleId.nullable(), async (tx, s) => {
+    const { startMs, endMs } = monthWindowMs(Date.now())
+    const plans = await automation.listSchedules(tx, s, startMs, endMs)
+    return plans.find(({ scope }) => 'reportId' in scope && scope.reportId === report)?.id ?? null
+  })
+  if (!automated) throw new Fault('conflict')
+  await automationService(db).runNow(actor, workspace, automated)
+  const made = await edition()
+  if (!made) throw new Fault('conflict')
+  return made
+}
+
+type Edition = Omit<reportReadings.Edition, 'readings'>
+type Language = ReportLanguage
 
 export function editionLabel(period: Window, cadence: Edition['cadence'], language: Language) {
   const options = { timeZone: 'UTC', year: 'numeric' } as const
@@ -209,329 +181,97 @@ export function editionLabel(period: Window, cadence: Edition['cadence'], langua
   )
 }
 
-function previousPeriod(period: Window, cadence: Edition['cadence']): Window {
-  const to = iso(Date.parse(period.from) - dayMs)
-  if (cadence === 'monthly') return { from: to.slice(0, 8) + '01', to }
-  return { from: iso(Date.parse(period.from) - span(period) * dayMs), to }
+// A calendar month compares with the complete month before, a week with the seven days before.
+function baseline(period: Window, cadence: Edition['cadence']): Baseline {
+  if (cadence === 'weekly') return 'previous'
+  const to = shiftDay(period.from, -1)
+  return { from: to.slice(0, 8) + '01', to }
 }
 
-type Measures = Record<string, number | null>
-const trafficKeys = ['visits', 'views', 'bounce', 'duration'] as const
-const searchKeys = ['clicks', 'impressions', 'ctr', 'position'] as const
-
-function readings(entry: Edition['measurements'][number], period: Window) {
-  // A traffic adapter may end the stored period within its last day. That day is not complete.
-  const through = entry.measuredThrough
-  const cut =
-    entry.kind === 'traffic' && through && entry.currentTo
-      ? through >= Date.parse(entry.currentTo) && through < Date.parse(entry.currentTo) + dayMs - 1
-        ? entry.currentTo
-        : undefined
-      : undefined
-  const days =
-    entry.kind === 'traffic'
-      ? entry.days.flatMap((raw) => {
-          const day = AnalyticsDay.safeParse(raw).data
-          return day && day.date !== cut && (day.visits !== null || day.views !== null) ? [day] : []
-        })
-      : entry.days.flatMap((raw) => {
-          const day = SearchDay.safeParse(raw).data
-          return day ? [day] : []
-        })
-  // Identical copies from overlapping series count once. Conflicting copies stay unknown.
-  const unique = [...new Map(days.map((d) => [d.date + JSON.stringify(d), d])).values()]
-  const selected = dailyReadings<(typeof unique)[number]>(unique, period.from, span(period))
-  const available = selected.filter((d) => d !== undefined)
-  if (!available.length) return undefined
-  const values: Measures | undefined =
-    entry.kind === 'traffic'
-      ? trafficTotals(available as AnalyticsDay[])
-      : searchSummary(available as z.infer<typeof SearchDay>[])
-  return (
-    values && { values, complete: available.length === selected.length, available: available.length }
-  )
-}
-
-function format(key: string, value: number, language: Language) {
-  const w = words[language]
-  const number = (digits: number) => value.toLocaleString(language, { maximumFractionDigits: digits })
-  if (key === 'bounce' || key === 'ctr') return number(1) + (language === 'de' ? ' %' : '%')
-  if (key === 'duration') return w.seconds(number(0))
-  if (key === 'position') return number(1)
-  return number(0)
-}
-
-function difference(key: string, value: number, before: number, language: Language) {
-  const w = words[language]
-  const signed = (n: number, digits: number) =>
-    n.toLocaleString(language, { signDisplay: 'exceptZero', maximumFractionDigits: digits })
-  if (key === 'bounce' || key === 'ctr') return w.points(signed(value - before, 1))
-  if (key === 'position') return signed(value - before, 1)
-  if (before === 0) return w.zero
-  return signed((100 * (value - before)) / before, 1) + (language === 'de' ? ' %' : '%')
-}
-
-function measurement(input: Edition, entry: Edition['measurements'][number]): Section | undefined {
-  const w = words[input.language]
-  const current = readings(entry, input.period)
-  if (!current) return undefined
-  const prior = previousPeriod(input.period, input.cadence)
-  const earlier = current.complete ? readings(entry, prior) : undefined
-  const before = earlier?.complete ? earlier.values : undefined
-  const metrics: Metric[] = []
-  for (const key of entry.kind === 'traffic' ? trafficKeys : searchKeys) {
-    const value = current.values[key]
-    if (value == null) continue
-    const row: Metric = { label: w[key], value: format(key, value, input.language) }
-    const old = before?.[key]
-    if (old != null) {
-      row.previous = format(key, old, input.language)
-      row.change = difference(key, value, old, input.language)
-    }
-    metrics.push(row)
-  }
-  if (!metrics.length) return undefined
-  const total = span(input.period)
-  const text = [
-    metrics.some((m) => m.previous) && w.prior(editionLabel(prior, input.cadence, input.language)),
-    !current.complete && w.coverage(current.available, total),
-    entry.kind === 'traffic' ? w.trafficNext : w.searchNext,
+const { language: ReportLang, theme: Theme, depth: Depth, layout: Layout } = Report.shape
+// Compose one edition from stored readings with the same chapters as the create dialog. The
+// template decides selection, order and style. A chosen chapter without data keeps its place
+// with a note, a switched-off module drops it. Null: nothing of the choice has data.
+export function composeEdition(edition: Edition, { site, readings }: ReportSnapshot) {
+  const { cadence, period, template } = edition
+  // Only valid values of an old template carry over.
+  const language = ReportLang.catch(undefined).parse(template['language']) ?? 'de'
+  const theme = Theme.catch(undefined).parse(template['theme'])
+  const depth = Depth.catch(undefined).parse(template['depth'])
+  const layout = Layout.catch(undefined).parse(template['layout'])
+  const intro = Report.shape.intro.catch('').parse(template['intro'])
+  const compare = baseline(period, cadence)
+  const chapters = [
+    ...new Set(template.sections.flatMap((s) => ReportChapter.safeParse(s['chapter']).data ?? [])),
   ]
-    .filter(Boolean)
-    .join('\n\n')
-  const heading = w[entry.feature]
-  const date = [iso(entry.fetchedAt), input.period.to].sort()[0] ?? input.period.to
-  return {
-    part: reportPartTypes[entry.feature],
-    heading,
-    source: heading + ' · ' + editionLabel(input.period, input.cadence, input.language),
-    date,
-    text,
-    metrics,
-  }
-}
-
-function auditSection(input: Edition): Section | undefined {
-  const audit = input.audit
-  if (!audit) return undefined
-  const w = words[input.language]
-  const errors = audit.findingCount - audit.warningCount
-  const count = (value: number) => value.toLocaleString(input.language)
-  return {
-    part: 'audit',
-    heading: w.audit,
-    source: w.audit,
-    date: iso(audit.checkedAt),
-    text: [
-      w.audit_(audit.pagesChecked, errors, audit.warningCount),
-      audit.coverage === 'partial' && w.partial,
-      audit.nextAction === 'review_findings' ? w.issues : w.repeat,
-    ]
-      .filter(Boolean)
-      .join('\n\n'),
-    metrics: [
-      { label: w.pages, value: count(audit.pagesChecked) },
-      { label: w.errors, value: count(errors) },
-      { label: w.warnings, value: count(audit.warningCount) },
-    ],
-  }
-}
-
-type Parts = Omit<sharedReports.EditionParts, 'template'> & {
-  template: readonly TemplateSection[]
-}
-type Work = Parts['work'][number]
-
-function workState({ decision, before, after }: Work) {
-  if (before.state === 'expired' || after?.state === 'expired') return 'expired'
-  if (decision === null) return 'open'
-  if (decision === 'declined') return 'declined'
-  return !after || after.outcome === 'baseline' ? 'waiting' : after.outcome
-}
-
-// Stored aggregates per section. Undefined means the module is on but holds
-// no data for the period. Off modules are absent from the map.
-function storedParts(input: Edition, parts: Parts | null) {
-  const { language, period } = input
-  const context = {
-    language,
-    label: (window: Window) =>
-      window.from === window.to ? window.from : window.from + ' – ' + window.to,
-  }
-  const on = (...modules: string[]) => !parts || modules.every((m) => parts.modules.includes(m))
-  const feature = (name: 'monitoring' | 'googleSearch') => {
-    const entry = input.measurements.find((m) => m.feature === name)
-    return entry && measurement(input, entry)
-  }
-  const result = new Map<ReportPartKey, Section | ReportPart | undefined>([
-    ['audit', auditSection(input)],
-  ])
-  if (on('monitoring')) result.set('monitoring', feature('monitoring'))
-  if (on('googleSearch')) result.set('googleSearch', feature('googleSearch'))
-  if (!parts) return result
-  const includes = (date: string) => date >= period.from && date <= period.to
-  if (on('monitoring')) {
-    const v = parts.vitals
-    const heading = words[language].monitoring
-    result.set(
-      'vitals',
-      v
-        ? vitalsPart(
-            {
-              vitals: v.vitals,
-              period: v.period,
-              date: [iso(v.fetchedAt), period.to].sort()[0] ?? period.to,
-              source: heading + ' · ' + context.label(v.period),
-            },
-            context,
-          )
-        : undefined,
-    )
-  }
-  const tasks = parts.work.map((task) => ({
-    ...task,
-    workspaceId: input.delivery,
-    state: workState(task),
-  }))
-  result.set(
-    'work',
-    workPart(
-      reportWork(
-        { workspaceId: input.delivery, domain: input.domain, modules: parts.modules },
-        tasks,
-        includes,
-      ),
-      context,
-      reportImpact({ modules: parts.modules }, parts.impact, includes),
-    ),
-  )
-  const k = parts.keywords
-  if (on('keywords'))
-    result.set(
-      'keywords',
-      k && k.from !== null && k.to !== null
-        ? rankingsPart({ ...k, from: iso(k.from), to: iso(k.to) }, context)
-        : undefined,
-    )
-  const c = parts.competition
-  if (on('competition', 'keywords'))
-    result.set(
-      'competition',
-      c && c.from !== null && c.to !== null
-        ? competitionPart({ ...c, from: iso(c.from), to: iso(c.to) }, context)
-        : undefined,
-    )
-  const b = parts.backlinks
-  if (on('backlinks'))
-    result.set('backlinks', b ? backlinksPart({ ...b, from: period.from }, context) : undefined)
-  const ai = parts.visibility
-  if (on('visibility')) {
-    const answers = ai?.answers ?? []
-    // The same figures as in the app. Origins are never added up. Until every answer of a period is
-    // counted, the stored texts are read as before.
-    const counted = ai?.origins?.[0]
-    const times = answers.map((a) => a.observedAt)
-    result.set(
-      'visibility',
-      counted?.answers && !ai?.origins?.some((row) => row.waiting)
-        ? visibilityPart(
-            {
-              total: counted.answers,
-              mentions: counted.mentioned,
-              cited: counted.cited,
-              from: iso(counted.first),
-              to: iso(counted.last),
-              answers: { shown: counted.answers, total: counted.answers },
-              origin: counted.origin,
-            },
-            context,
-          )
-        : ai && answers.length
-          ? visibilityPart(
-              {
-                total: answers.length,
-                mentions: answers.filter((a) => mentions(a.response, a.brand)).length,
-                cited: answers.filter((a) =>
-                  a.citations.some((url) => {
-                    const host = URL.parse(url)?.hostname
-                    return !!host && belongsTo(host, ai.domain)
-                  }),
-                ).length,
-                from: iso(Math.min(...times)),
-                to: iso(Math.max(...times)),
-                answers: { shown: answers.length, total: ai.total },
-              },
-              context,
-            )
-          : undefined,
-    )
-  }
-  return result
-}
-
-// Compose one edition from stored aggregates. Nothing is fetched or purchased.
-// The template's standard sections decide selection and order. A selected
-// section without data keeps its place with a note. A switched-off module drops it.
-export function composeEdition(
-  input: Edition,
-  parts: Parts | null = null,
-  style: sharedReports.EditionStyle = {},
-) {
-  const stored = storedParts(input, parts)
-  const section = (value: Section | ReportPart | undefined) =>
-    value && ('section' in value ? value.section : value)
-  const chosen = parts ? templateParts(parts.template) : []
-  const sections = chosen.length
-    ? chosen.flatMap((key) =>
-        stored.has(key)
-          ? [section(stored.get(key)) ?? missingPart(key, input.period, input.language).section]
-          : [],
-      )
-    : ReportPartKey.options.flatMap((key) => {
-        const value = section(stored.get(key))
-        return value ? [value] : []
-      })
-  if (
-    !ReportPartKey.options.some(
-      (key) => section(stored.get(key)) && (!chosen.length || chosen.includes(key)),
-    )
-  )
-    return null
-  const label = editionLabel(input.period, input.cadence, input.language)
-  const title = Array.from(input.title)
+  const body = chapters.length
+    ? composeReport(
+        site,
+        readings,
+        {
+          settings: {
+            language,
+            theme: theme ?? 'seo',
+            depth: depth ?? 'full',
+            layout,
+            chapters,
+            compare,
+          },
+          intro,
+          notes: true,
+        },
+        edition.brand,
+      ).body
+    : figures()
+  if (!body) return null
+  const label = editionLabel(period, cadence, language)
+  const title = Array.from(edition.title)
     .slice(0, 197 - Array.from(label).length)
     .join('')
     .trim()
-  return {
-    title: DocumentTitle.parse(title + ' · ' + label),
-    body: Report.parse({
-      kind: 'report',
-      language: input.language,
-      ...(input.layout && { layout: input.layout }),
-      ...editionStyle(style),
-      period: input.period,
-      intro: input.intro,
-      sections,
-    }),
-  }
-}
+  return { title: DocumentTitle.parse(title + ' · ' + label), body }
 
-// Only valid template values carry over, so an old template still issues editions.
-function editionStyle(style: sharedReports.EditionStyle) {
-  const theme = Report.shape.theme.safeParse(style.theme)
-  const depth = Report.shape.depth.safeParse(style.depth)
-  const brand = Report.shape.brand.safeParse(style.brand)
-  return {
-    ...(theme.success && theme.data && { theme: theme.data }),
-    ...(depth.success && depth.data && { depth: depth.data }),
-    ...(brand.success && brand.data && { brand: brand.data }),
+  // Reports from before the chapters repeat their standard sections with key figures only.
+  function figures() {
+    const provider = measurementSource(readings.monitoring?.source?.provider, language)
+    const parts = reportParts(site, readings, language, provider, { period, measure: period, compare })
+    const wanted = templateParts(template.sections)
+    const order = wanted.length ? wanted : ReportPartKey.options
+    if (!parts.some((part) => order.includes(part.key))) return null
+    const sections = order.flatMap((key) => {
+      const own = parts.filter((part) => part.key === key)
+      if (own.length || !wanted.length || !partOn(key, site.modules)) return own
+      return [missingPart(key, period, language)]
+    })
+    return Report.parse({
+      kind: 'report',
+      language,
+      ...(layout && { layout }),
+      ...(theme && { theme }),
+      ...(depth && { depth }),
+      period,
+      intro,
+      sections: reportSections(sections, period, language),
+      ...(edition.brand && { brand: edition.brand }),
+    })
   }
 }
 
 export const issueEditions = (db: Database) => sharedReports.dispatchEditions(db)
 export const processEdition = (db: Database, delivery: string) =>
-  sharedReports.issueEdition(db, delivery, composeEdition, (tx) =>
-    deliverEdition(tx, db.queue, delivery),
+  sharedReports.issueEdition(
+    db,
+    delivery,
+    async (tx) => {
+      const input = await reportReadings.readEdition(tx, delivery)
+      if (!input) return undefined
+      const { readings, ...edition } = input
+      // An edition only shows link lists of its own period.
+      const links = readings.links && readings.links.date >= edition.period.from ? readings.links : null
+      const snapshot = await assemble(tx, { ...readings, links }, edition.period, Date.now())
+      return composeEdition(edition, snapshot)
+    },
+    (tx) => deliverEdition(tx, db.queue, delivery),
   )
 export const consumeEditions = (db: Database, signal: AbortSignal) =>
   sharedReports.consumeEditions(db, signal, (delivery) => processEdition(db, delivery))

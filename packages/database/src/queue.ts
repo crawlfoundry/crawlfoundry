@@ -12,6 +12,8 @@ export const marketQueue = 'market-data-v1'
 export const dailyQueue = 'daily-report-v1'
 export const editionQueue = 'report-edition-v1'
 export const mailQueue = 'mail-v1'
+// Prints one page as PDF. app.export_print is the durable state.
+export const printQueue = 'export-print-v1'
 export const automationQueue = 'automation-v1'
 // Wake-up of one keyword discovery task. The task row is the durable state.
 export const discoveryQueue = 'keyword-discovery-v1'
@@ -62,6 +64,15 @@ export const deliveryOptions = {
     expireInSeconds: 60,
     deleteAfterSeconds: 3600,
     retentionSeconds: 86400,
+  },
+  // Somebody waits for the file, so a page that could not be printed is asked for again.
+  [printQueue]: {
+    retryLimit: 0,
+    retryBackoff: false,
+    retryDelay: 0,
+    expireInSeconds: 60,
+    deleteAfterSeconds: 60,
+    retentionSeconds: 120,
   },
   // A retry sees the existing (schedule_id, slot_at) claim row and becomes a no-op.
   [automationQueue]: {

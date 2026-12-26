@@ -10,6 +10,12 @@ Local rankings shows where your website stands in Google at several points of an
 
 For a single measurement set **Max. checks** to 1 and leave **Start later** off. A price is valid for up to five minutes. If the rate or the account changes later, the schedule stops with **Rate unavailable**. Check the price again under **Locations & schedules** and confirm it. If a delivery is interrupted, the maximum stays reserved until the original receipt has been found. Nothing is ordered twice.
 
+## Measure again
+
+The bar below the map measures a stored grid again, outside its schedule. Choose keywords and device. Next to the button you see quantity, unit price, payer, available balance and until when the price is valid. **Measure for at most …** buys exactly that, there is no second question. The schedule stays as it is.
+
+While it runs, the bar shows the progress. You can leave the page. Points that are not measured are not charged. Only one measurement of a grid runs at a time.
+
 ## Read the map
 
 A marker such as `>5` means that your website did not appear up to position 5. A dashed marker stands for an incomplete or missing measurement, a dash for none at all. Select a point to see the original results in order.
@@ -29,6 +35,17 @@ The grid is placed around your business. Coordinates, market, device and maximum
 Select a point to see the listings there. **Comparison with other businesses** shows the businesses that ranked at the front in the same measurement. This costs nothing extra.
 
 **Last run** under **Locations & schedules** shows whether a measurement worked, why it did not and what it cost.
+
+## Compare profiles and answer reviews
+
+The **Profiles** tab shows your listing on Google Maps beside up to four other businesses: rating, photos, categories, opening hours and what is missing.
+
+- **Next steps** lists what to do first. Every step names its reason, such as the number of critical reviews without an answer.
+- **What customers write about** shows the words Google finds most often in the reviews. Select one to see the loaded reviews that contain it.
+- **Answer** opens a review with room for your answer to the customer. **Copy and open on Google** copies the text and opens the listing. Crawl Foundry publishes nothing there.
+- **Write a suggestion** drafts that answer in the language of the review, with the brand, the tone and the rules you confirmed under **Knowledge**. A text that promises a refund, a discount or an amount you did not confirm is discarded. The highest price and who pays stand beside the button. A balance is only charged for a usable text. With your own AI access the provider also charges an attempt without one. Your own text comes back with **Undo**. Always read the suggestion before you publish it.
+
+**Update** loads profiles and the newest reviews for one price with a maximum. Values from the last 7 days are free.
 
 ## Import a measurement
 

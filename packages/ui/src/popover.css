@@ -1,0 +1,54 @@
+.pop {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  width: max-content;
+  min-width: 232px;
+  max-width: min(400px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
+  color: var(--fg);
+  box-shadow: 0 8px 28px #0002;
+}
+.pop-list {
+  display: grid;
+  max-height: min(340px, 55vh);
+  overflow: auto;
+  padding: 6px;
+}
+.pop-list .check-control {
+  padding: 8px 10px;
+  border-radius: 6px;
+  overflow-wrap: anywhere;
+}
+.pop-list .check-control:hover {
+  background: var(--hover);
+}
+.pop-foot {
+  display: flex;
+  gap: 16px;
+  padding: 8px 16px;
+  border-top: 1px solid var(--line);
+}
+.btn.ghost.pop-field {
+  justify-content: space-between;
+  gap: 8px;
+  padding-inline: 12px 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--surface);
+  box-shadow: var(--shadow);
+  font-weight: 480;
+}
+.btn.ghost.pop-field > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.btn.ghost.pop-field > svg {
+  flex: none;
+}

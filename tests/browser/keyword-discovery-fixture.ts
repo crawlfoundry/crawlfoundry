@@ -113,6 +113,13 @@ export function discovery(workspaceId: string, release: string) {
   const saved: unknown[] = []
   const started: unknown[] = []
   const deleted: number[] = []
+  // Name, pin and note of run 7 and its hidden rows, which a person changes.
+  const hidden = new Set<string>()
+  const shelf: { name: string | null; pinned: boolean; note: string | null } = {
+    name: null,
+    pinned: false,
+    note: null,
+  }
   let polls = 0
   let created = false
   const run = () => {
@@ -122,11 +129,13 @@ export function discovery(workspaceId: string, release: string) {
       number: 7,
       workspaceId,
       seeds: [seed],
+      ...shelf,
       market: 'DE',
       language: 'de',
       groups: ['base', 'questions'],
       state: polls++ < 1 ? 'collecting' : 'ready',
       candidates: total,
+      hidden: hidden.size,
       measured,
       withVolume: rows.filter((r) => r.metrics?.volume != null).length,
       sources: [
@@ -151,7 +160,7 @@ export function discovery(workspaceId: string, release: string) {
     volume: (r) => !!r.metrics && r.metrics.volume >= 100,
   }
   function page(body: Record<string, unknown>) {
-    let list = rows
+    let list = rows.filter((r) => hidden.has(r.key) === (body.hidden === true))
     const include = (body.include as string[] | undefined) ?? []
     for (const term of include)
       list = list.filter((r) => r.phrase.toLowerCase().includes(term.toLowerCase()))
@@ -437,6 +446,9 @@ export function discovery(workspaceId: string, release: string) {
         id: crypto.randomUUID(),
         number: 30 - i,
         seeds: ['dienstrad ' + String(i + 1)],
+        name: null,
+        pinned: false,
+        note: null,
         state: i === 0 ? 'collecting' : 'ready',
         spentCents: 0,
         purchases: [],
@@ -460,7 +472,7 @@ export function discovery(workspaceId: string, release: string) {
       return json(run())
     }
     if (path === 'runs/7' && method === 'GET') return json(run())
-    if (path === 'runs/7/candidates') return json(page(body))
+    if (path === 'runs/7/candidates' && method === 'POST') return json(page(body))
     if (path === 'runs/7/topics') return json(topics)
     if (path === 'fanout-models') return json(limit.noModels ? { models: [] } : models)
     if (path === 'competitors')
@@ -532,9 +544,20 @@ export function discovery(workspaceId: string, release: string) {
     }
     if (path === 'runs/7/preview' || path === 'runs/7/quotes')
       return json(quote(body, path.endsWith('preview')))
+    if (path === 'runs/7' && method === 'PATCH') {
+      Object.assign(shelf, body)
+      return json(run())
+    }
+    if (path === 'runs/7/candidates' && method === 'PATCH') {
+      const keys = body.keys as string[]
+      for (const key of keys)
+        if (body.hidden) hidden.add(key)
+        else hidden.delete(key)
+      return json({ changed: keys.length, topic: null })
+    }
     if (path === 'runs/7' && method === 'DELETE') {
       deleted.push(7)
-      return json({ deleted: true })
+      return json({ deleted: true, trash: '77777777-7777-4777-8777-777777777777' })
     }
     if (path === 'runs/7/price')
       return json({
@@ -595,7 +618,7 @@ export function discovery(workspaceId: string, release: string) {
         createdAt: order.createdAt,
         acceptedAt: order.acceptedAt,
         finishedAt: order.finishedAt,
-        items: [{ id: 'keyword_overview', quantity: 1, unitPrice: '0.0045', currency: 'USD' }],
+        items: [{ id: 'keyword_overview', quantity: 1 }],
         found: order.found,
         currency: 'EUR',
         maximumCents: order.maximumCents,
@@ -670,5 +693,5 @@ export function discovery(workspaceId: string, release: string) {
       })
     return json({ type: 'about:blank', title: 'not_found', status: 404, code: 'not_found' }, 404)
   }
-  return { handle, posted, suggests, saved, started, orders, deleted, limit, flow }
+  return { handle, posted, suggests, saved, started, orders, deleted, shelf, limit, flow }
 }

@@ -3,12 +3,17 @@ import type { PageInsight } from '@crawlfoundry/contracts/audit-insights'
 import type { AuditDetails, Finding } from '@crawlfoundry/contracts/evidence'
 import { Badge, Button, Panel, Tabs } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
-import { assessPage, minimumWords } from './content-data.ts'
+import {
+  assessPage,
+  minimumWords,
+  contentKind,
+  recommendation,
+  structureChecks,
+} from '@crawlfoundry/contracts/content-signals'
 import { PageKnowledge } from './content-knowledge.tsx'
 import { InternalLinks } from './content-links.tsx'
 import { History } from './content-related.tsx'
 import { SearchPerformance } from './content-search.tsx'
-import { contentKind, recommendation, structureChecks } from './content-signals.ts'
 import { Sources, useSearchData, verifyRun } from './content-source.tsx'
 import { usePage } from './context.ts'
 import { LoadProblem, useExpired } from './evidence.tsx'

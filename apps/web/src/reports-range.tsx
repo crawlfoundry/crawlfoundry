@@ -1,10 +1,9 @@
-import { dashboardStart } from '@crawlfoundry/contracts/monitoring'
+import { calendarDay, dashboardStart, dayCoverage } from '@crawlfoundry/contracts/monitoring'
+import { awaitingTracking, periodLabel } from '@crawlfoundry/contracts/shared-reports'
 import type { SourceFeature } from '@crawlfoundry/contracts/sources'
 import { formatDay } from './analytics-labels.ts'
 import { usePage } from './context.ts'
 import { useSource } from './overview-sources.ts'
-import { awaitingTracking, periodLabel } from './reports-data.ts'
-import { dayCoverage, iso } from './reports-period.ts'
 import { previousAccount } from './source-measurement.ts'
 import { useSourceWindow } from './window-report.tsx'
 
@@ -19,7 +18,7 @@ export function useReportSource(feature: SourceFeature) {
   const report = window.report
   const end = (report ?? source?.snapshot)?.current.period.to
   const requested = end
-    ? { from: iso(dashboardStart(Date.parse(end), window.span)), to: end }
+    ? { from: calendarDay(dashboardStart(Date.parse(end), window.span)), to: end }
     : undefined
   const indicator = feature === 'googleSearch' ? site.indicators?.search : site.indicators?.traffic
   const stale = window.stale || (!!report && !window.saved && !!indicator?.stale)

@@ -14,7 +14,7 @@ import type { ProviderRequest } from '../../packages/core/src/providers/provider
 import { clockOf, noon, tomorrow } from '../area-clock.ts'
 import { priceReply } from '../dataforseo-rates.ts'
 import { value } from './connect-link-fixture.ts'
-import { garbled, linkedInstallation, straight } from './connect-linked-fixture.ts'
+import { garbled, linkedInstallation, monthlyBill, straight } from './connect-linked-fixture.ts'
 
 // Nine points on two devices: two batches in one order and two measurements.
 const pair = AreaGridConfig.parse({
@@ -361,6 +361,17 @@ await test('a local check through Connect whose request may not have arrived', a
     const done = await t.run(schedule)
     assert.deepEqual([done.state, done.documents, done.usd], ['ready', 5, '0.027'])
     assert.equal(t.supplier.posts, posts + 5)
+  })
+
+  await suite.test('each paid run is once in the bill of the month', async () => {
+    await t.upkeep()
+    const { lines, cents, orders } = await monthlyBill(t.own)
+    assert.ok(orders > 3)
+    assert.deepEqual(new Set(lines.map((l) => [l.service, l.basis].join())), new Set(['area,platform']))
+    assert.deepEqual(
+      [lines.reduce((sum, { count }) => sum + count, 0), cents],
+      [orders, 10000 - (await t.wallet()).balance],
+    )
   })
 
   // Last, because its run stays open and would take the passes of a later case.

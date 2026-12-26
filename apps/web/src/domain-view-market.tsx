@@ -1,12 +1,7 @@
 import type { Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import {
-  gapKeywords,
-  standing,
-  type CardStatus,
-  type FieldEntry,
-  type GapKeyword,
-} from './domain-view-data.ts'
+import { standing, type FieldEntry } from '@crawlfoundry/contracts/domain-field'
+import { gapKeywords, type CardStatus, type GapKeyword } from '@crawlfoundry/contracts/domain-view'
 import { Scatter, Strip } from './domain-view-charts.tsx'
 import { AllLink, Card, Fit, Missing, Num, Row, StateCard, useFit } from './domain-view-parts.tsx'
 import type { Shared } from './domain-view-model.ts'

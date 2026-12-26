@@ -6,7 +6,7 @@ import { RequestError } from './api.ts'
 import { useExpired, LoadProblem } from './evidence.tsx'
 import { useSiteQuery, ResultPanel } from './feature-state.tsx'
 import { useInsights, type Insight } from './audit-state.tsx'
-import { linkTargets } from './content-signals.ts'
+import { linkTargets } from '@crawlfoundry/contracts/content-signals'
 import { useObservedPages } from './content-source.tsx'
 import { usePage } from './context.ts'
 

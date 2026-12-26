@@ -4,7 +4,7 @@ import type { AnalyticsValues, Rankings, TrafficReport } from '@crawlfoundry/con
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { sameWebsite, type Destination, type Login } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
-import { aiDays, aiRowLimit, aiSources, aiVisits, optionalAiVisits } from './ai-visits.ts'
+import { aiDays, aiRowLimit, aiSources, aiVisits, optional } from './ai-visits.ts'
 import { breakdown, label, periodDays } from './external-analytics.ts'
 import {
   batch,
@@ -147,7 +147,7 @@ export function plausible(login: Extract<Login, { provider: 'plausible' }>, send
       sources: await read(period, 'visit:source'),
       pages: await read(period, 'visit:entry_page'),
     })
-    const ai = await optionalAiVisits(async () => {
+    const ai = await optional(async () => {
       const { current, previous } = periods
       const days = await read(current, 'time:day', windowLength(current))
       return aiVisits(

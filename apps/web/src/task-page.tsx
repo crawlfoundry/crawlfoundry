@@ -1,6 +1,14 @@
 import { useState } from 'react'
 import type { ActionPackage } from '@crawlfoundry/contracts/evidence'
-import type { ActorRef, TaskDetail, TaskStep } from '@crawlfoundry/contracts/agents'
+import {
+  ResultKind,
+  TaskLinkKind,
+  TaskPriority,
+  type ActorRef,
+  type TaskDetail,
+  type TaskStep,
+} from '@crawlfoundry/contracts/agents'
+import { deadline, requesterOf, startable, type AnyTask } from '@crawlfoundry/contracts/task-work'
 import {
   Button,
   Dialog,
@@ -17,54 +25,94 @@ import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { canApply } from './work-assignment.tsx'
 import { useWorkPackage } from './agent-plans-package.ts'
 import { nextStep } from './agent-plans.ts'
-import { deadline, requesterOf, startable, withAgentWork } from './action-data.ts'
+import { withAgentWork } from './action-data.ts'
 import { useExpired } from './evidence.tsx'
-import { useAgents, useTaskBoard, useTaskDetail } from './action-api.ts'
+import { useAgentCommands, useAgents, useTaskBoard, useTaskDetail } from './action-api.ts'
 import {
   agentName,
   chosenLabel,
   initials,
+  linkLabel,
+  priorityLabel,
   providerLabel,
   requesterName,
+  resultLabel,
   sourceName,
   when,
 } from './agents-labels.ts'
 import { WorkEvidence } from './packages.tsx'
+import { dataReading, useDataWork } from './create-work.tsx'
 import { RequesterLine, StateLine, taskTitle } from './task-card.tsx'
 import { LiveDialog, liveState } from './action-live.tsx'
 import { usePublications, type Publication } from './repository-api.ts'
-import { InstructionForm, TaskDialogs, type TaskDialog } from './task-dialogs.tsx'
+import { InstructionForm, ResultText, TaskDialogs, type TaskDialog } from './task-dialogs.tsx'
 import type { Label, Translate } from './messages.ts'
 
 type Info = TaskDetail | null | undefined
+// Tasks with a page of evidence below the summary. The others show it in one line.
+const evident = (task: AnyTask): task is ActionPackage => 'workspaceId' in task && task.kind !== 'data'
 
-function SummaryBody({ task, info }: { task: ActionPackage; info: Info }) {
-  const { t, site } = usePage()
+// What to do, in one line: the goal somebody planned, the reading or the next step.
+function useLead(task: AnyTask, info: Info) {
+  const { t, locale, site } = usePage()
+  if (!('workspaceId' in task)) return undefined
+  if (info?.summary?.goal) return info.summary.goal
+  if (task.kind === 'data') return dataReading(t, locale, task)
+  return t(
+    nextStep(
+      task,
+      site.operations.find((job) => job.packageId === task.packageId),
+    ),
+  )
+}
+function SummaryBody({ task, info }: { task: AnyTask; info: Info }) {
+  const { t, locale, site, search, openSite } = usePage()
   const expired = useExpired(deadline(task))
-  const { title, detail } = taskTitle(t, expired ? { ...task, state: 'expired' } : task)
+  const { title, detail } = taskTitle(
+    t,
+    expired && 'workspaceId' in task ? { ...task, state: 'expired' } : task,
+  )
+  const lead = useLead(task, info)
+  // Written down by a person or a connected agent, not summed up from evidence.
+  const free = !('workspaceId' in task)
+  // An agent planned it. Otherwise the words come from the evidence or from whoever wrote the task.
+  const planned = !free && /^(agent|proposer):/.test(info?.order?.writer ?? '')
   const summary = info?.summary
   const worker = info?.worker
-  const run = site.operations.find((job) => job.packageId === task.packageId)
+  const previous = info?.previous
   return (
     <div className="stack ac-summary">
       <div className="stack compact">
         <h2>{title}</h2>
-        {detail && <bdi className="url-path">{detail}</bdi>}
+        {detail && !free && <bdi className="url-path">{detail}</bdi>}
       </div>
-      {summary?.goal ? <p className="ac-lead">{summary.goal}</p> : <p>{t(nextStep(task, run))}</p>}
+      {lead && <p className={summary?.goal ? 'ac-lead' : undefined}>{lead}</p>}
       {summary?.rationale && (
         <p className="ac-why">
           <Icon name="target" />
           {summary.rationale}
         </p>
       )}
+      {previous && (
+        <div className="actions">
+          <Button
+            variant="link"
+            icon="clock"
+            onClick={() =>
+              openSite(site, '/action', { task: previous.packageId, action: search.action })
+            }
+          >
+            {t('acPrevious', { number: previous.number })}
+          </Button>
+        </div>
+      )}
       {summary && summary.affected.length > 0 && (
         <section className="stack compact">
-          <h3 className="sub">{t('acFound')}</h3>
+          <h3 className="sub">{t(free ? 'acPages' : 'acFound')}</h3>
           <div className="ac-found">
             {summary.affected.map((group) => (
               <div key={group.group} className="ac-found-group">
-                <strong>{group.group}</strong>
+                {!free && <strong>{group.group}</strong>}
                 <ul className="feature-plain">
                   {group.items.map((item) => (
                     <li key={item.target}>
@@ -84,12 +132,41 @@ function SummaryBody({ task, info }: { task: ActionPackage; info: Info }) {
           </div>
         </section>
       )}
+      {info && info.stated.length > 0 && (
+        <section className="stack compact">
+          <h3 className="sub">{t('acStated')}</h3>
+          <div className="ac-found-group">
+            <ul className="feature-plain">
+              {info.stated.map(({ label, value, url }, i) => (
+                <li key={i}>
+                  {url ? (
+                    <a className="ac-out" href={url} target="_blank" rel="noreferrer">
+                      {label}
+                    </a>
+                  ) : (
+                    <span>{label}</span>
+                  )}
+                  {value !== undefined && (
+                    <strong>
+                      {typeof value === 'number'
+                        ? value.toLocaleString(locale, { maximumFractionDigits: 2 })
+                        : value}
+                    </strong>
+                  )}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </section>
+      )}
       {summary && summary.acceptance.length > 0 && (
         <section className="stack compact">
           <h3 className="sub">
-            {t('acWillDo', {
-              agent: worker ? (worker.name ?? t(agentName[worker.type])) : t('agAgent'),
-            })}
+            {planned
+              ? t('acWillDo', {
+                  agent: worker ? (worker.name ?? t(agentName[worker.type])) : t('agAgent'),
+                })
+              : t('acDoneWhen')}
           </h3>
           <ol className="ac-plan-steps">
             {summary.acceptance.map((line) => (
@@ -98,7 +175,7 @@ function SummaryBody({ task, info }: { task: ActionPackage; info: Info }) {
           </ol>
         </section>
       )}
-      {summary && (
+      {summary && planned && (
         <p className="sub ac-note">
           <Icon name="bot" />
           {t('acSummaryBy')}
@@ -112,7 +189,7 @@ function SummaryBody({ task, info }: { task: ActionPackage; info: Info }) {
 }
 
 // Search tasks keep their own measurement card below the summary.
-function Summary({ task, info }: { task: ActionPackage; info: Info }) {
+function Summary({ task, info }: { task: AnyTask; info: Info }) {
   return (
     <Panel>
       <div className="feature-pad">
@@ -208,8 +285,60 @@ function Assign({ task }: { task: ActionPackage }) {
   )
 }
 
-function Who({ task, info }: { task: ActionPackage; info: Info }) {
+// The connected agent that works on the task or handed in its result.
+const connectedRun = ({ runs, proposal }: TaskDetail) =>
+  runs.find((run) => run.client && (run.state === 'claimed' || run.runId === proposal?.runId))
+
+// The order in which agents and people take tasks.
+function Priority({ info }: { info: TaskDetail }) {
+  const { t, site } = usePage()
+  const commands = useAgentCommands()
+  const command = useCommand('priority')
+  if (!site.canStart || info.lane === 'done') return null
+  return (
+    <div className="ac-person">
+      <span className="sub">{t('acPriority')}</span>
+      <Select
+        label={t('acPriority')}
+        value={info.priority}
+        disabled={command.pending}
+        change={(priority) => command.run(() => commands.change(info.packageId, { priority }))}
+        options={TaskPriority.options.map((value) => ({ value, label: t(priorityLabel[value]) }))}
+      />
+      {command.problem}
+    </div>
+  )
+}
+
+// What a program wrote is an order for other programs only after a person confirmed it.
+function Confirm({ info }: { info: TaskDetail }) {
+  const { t, site } = usePage()
+  const commands = useAgentCommands()
+  const command = useCommand('confirm')
+  if (!info.order?.proposed || !site.canStart || info.lane === 'done') return null
+  return (
+    <div className="stack compact">
+      <p className="sub">{t('acConfirmWhy')}</p>
+      <div className="actions">
+        <Button
+          variant="link"
+          icon="check"
+          disabled={command.pending}
+          onClick={() =>
+            command.run(() => commands.change(info.packageId, { confirm: info.briefVersion }))
+          }
+        >
+          {t('acConfirmTask')}
+        </Button>
+      </div>
+      {command.problem}
+    </div>
+  )
+}
+
+function Who({ task, info }: { task: AnyTask; info: Info }) {
   const { t } = usePage()
+  const connected = info && connectedRun(info)
   const requester = info?.requester ?? requesterOf(task)
   const worker = info?.worker
   const person = 'assignment' in task ? task.assignment?.name : undefined
@@ -219,6 +348,7 @@ function Who({ task, info }: { task: ActionPackage; info: Info }) {
         <div className="ac-person">
           <span className="sub">{t(requester.kind === 'source' ? 'acFoundBy' : 'acRequestedBy')}</span>
           <RequesterLine task={task} requester={requester} />
+          {info && <Confirm info={info} />}
         </div>
         <Icon name="down" />
         <div className="ac-person">
@@ -235,6 +365,18 @@ function Who({ task, info }: { task: ActionPackage; info: Info }) {
                 {worker.model} · {t(providerLabel[worker.provider])} · {t(chosenLabel[worker.chosenBy])}
               </span>
             </>
+          ) : connected ? (
+            <>
+              <span className="ac-by">
+                <span className="ac-mark connection" aria-hidden="true">
+                  <Icon name="plug" />
+                </span>
+                {connected.client}
+              </span>
+              <span className="sub">
+                {connected.model} · {t('acConnectedAgent')}
+              </span>
+            </>
           ) : (
             <span className="ac-by">
               <span className="ac-mark user" aria-hidden="true">
@@ -243,8 +385,9 @@ function Who({ task, info }: { task: ActionPackage; info: Info }) {
               {person ?? t(info === null ? 'acDoneByTeam' : 'acNotAssigned')}
             </span>
           )}
-          {!worker && <Assign task={task} />}
+          {!worker && evident(task) && <Assign task={task} />}
         </div>
+        {info && <Priority info={info} />}
       </div>
     </Panel>
   )
@@ -257,34 +400,27 @@ const stages = [
   'acStageChecked',
   'acStageLive',
 ] as const
-function stage(task: ActionPackage, info: Info): { at: number; note?: Label } {
-  if (task.state === 'fixed' || task.state === 'improved') return { at: 5 }
+function stage(task: AnyTask, info: Info): { at: number; note?: Label } {
+  if (task.state === 'fixed' || task.state === 'improved' || task.state === 'done') return { at: 5 }
+  // Reported as done by a connected agent and approved.
+  if (task.agentWork?.implemented && task.state === 'waiting') return { at: 3, note: 'acWaitingCrawl' }
   // Agent stages apply once an agent works on the task.
-  if (info?.worker) {
+  if (info && (info.worker || connectedRun(info))) {
     if (info.lane === 'done') return { at: 5 }
     if (info.lane === 'live') return { at: 4 }
     if (info.lane === 'working') return { at: 2 }
     if (info.lane === 'planned') return { at: 1 }
-    return info.proposal?.state === 'ready'
-      ? { at: 3, note: 'acWaitingPublish' }
-      : { at: 1, note: 'acWaitingStart' }
+    if (info.proposal?.state === 'ready') return { at: 3, note: 'acWaitingPublish' }
+    return openQuestion(info) ? { at: 2, note: 'acQuestionShort' } : { at: 1, note: 'acWaitingStart' }
   }
   if (task.state === 'waiting') return { at: 3, note: 'acWaitingCrawl' }
   if (task.state === 'still_present' || task.state === 'worse') return { at: 2, note: 'still_present' }
-  if (task.decision === 'applied') return { at: 3 }
+  if ('decision' in task && task.decision === 'applied') return { at: 3 }
   if ('assignment' in task && task.assignment?.approvedAt) return { at: 2, note: 'acYourTurn' }
   return { at: 1, note: 'acWaitingStart' }
 }
 
-function Status({
-  task,
-  info,
-  change,
-}: {
-  task: ActionPackage
-  info: Info
-  change: Publication | undefined
-}) {
+function Status({ task, info, change }: { task: AnyTask; info: Info; change: Publication | undefined }) {
   const { t } = usePage()
   const ended = task.state === 'declined' || (task.state === 'expired' && info?.lane !== 'live')
   const { at, note } = ended ? { at: -1 } : stage(task, info)
@@ -312,15 +448,51 @@ function Status({
   )
 }
 
-function Instructions({ task, info }: { task: ActionPackage; info: TaskDetail }) {
+// What belongs to the task: lists, reports and orders made for it.
+function Links({ info }: { info: TaskDetail }) {
+  const { t, site, openSite, go } = usePage()
+  const places: Record<TaskLinkKind, ((target: string) => void) | undefined> = {
+    list: () => openSite(site, '/datenbank'),
+    report: (entry) => openSite(site, '/berichte', { entry }),
+    order: () => go('/dashboard', { ansicht: 'jobs' }),
+    document: undefined,
+  }
+  if (!info.links.length) return null
+  return (
+    <Panel title={t('acLinks')} className="ac-links">
+      <ul className="feature-plain stack compact feature-pad">
+        {info.links.map((link) => {
+          const open = places[link.kind]
+          const title = link.kind === 'order' ? t('acLinkOrder') : link.title
+          return (
+            <li key={link.linkId} className="cell-label">
+              {open ? (
+                <Button variant="link" onClick={() => open(link.target)}>
+                  {title}
+                </Button>
+              ) : (
+                <strong>{title}</strong>
+              )}
+              <span className="sub">{t(linkLabel[link.kind])}</span>
+            </li>
+          )
+        })}
+      </ul>
+    </Panel>
+  )
+}
+
+function Instructions({ task, info }: { task: AnyTask; info: TaskDetail }) {
   const { t, site } = usePage()
+  const names = useNames(info)
   const list = info.summary?.userInstructions ?? []
   return (
     <Panel title={t('acYourInstructions')} className="ac-instructions">
       <div className="stack compact feature-pad">
-        {list.map((item) => (
-          <p key={item.at} className="ac-quote">
-            {item.text}
+        {list.map(({ text, by, at }) => (
+          <p key={at} className="ac-quote">
+            {text}
+            {!by.startsWith('user:') && <span className="sub"> · {actorName(t, by, '', names)}</span>}
           </p>
         ))}
         {site.canStart && task.state !== 'declined' && task.state !== 'expired' ? (
@@ -343,10 +515,18 @@ type Row = {
   result: string | null
   at: number
 }
+// The question somebody works on now. A person answers it once.
+function openQuestion(info: TaskDetail) {
+  const question = info.steps.findLast((step) => step.kind === 'asked')
+  const answered = info.steps.some((step) => question && step.replyTo === question.seq)
+  const waits = info.lane === 'review' && info.proposal?.state !== 'ready'
+  return waits && !answered ? question : undefined
+}
 function actorName(t: Translate, actor: ActorRef, me: string, names: Map<string, string>) {
   if (actor === 'system') return 'Crawl Foundry'
   const [kind, id = ''] = actor.split(/:(.*)/s)
   if (kind === 'agent') return names.get(id) ?? t('agAgent')
+  if (kind === 'proposer') return names.get(id) ?? t('acConnectedAgent')
   if (kind === 'source') return t(sourceName[id as keyof typeof sourceName] ?? 'acSourceAudit')
   return id === me ? t('acYou') : t('acTeamMember')
 }
@@ -362,17 +542,104 @@ const stepLook = {
   woken: ['play', 'info'],
   removed: ['close', 'quiet'],
   fallback: ['refresh', 'warn'],
+  claimed: ['plug', 'info'],
+  noted: ['edit', 'info'],
+  asked: ['help', 'warn'],
+  answered: ['check', 'info'],
+  submitted: ['check', 'good'],
+  withdrawn: ['left', 'quiet'],
+  linked: ['link', 'quiet'],
+  restored: ['refresh', 'quiet'],
 } as const satisfies Record<TaskStep['kind'], [SymbolName, Row['tone']]>
 
-function Steps({ task, info }: { task: ActionPackage; info: Info }) {
+// The words the server writes itself. People and agents write the others.
+const phrases: Partial<Record<string, Label>> = {
+  'Result approved': 'acStepApproved',
+  'Start approved': 'acStepStartApproved',
+  'Task confirmed': 'acStepConfirmed',
+  'Marked as done': 'acStepApplied',
+  'Opened again': 'acStepReopened',
+  'Opened from stored evidence': 'acStepOpened',
+  Stopped: 'acStepStopped',
+  Released: 'acStepReleased',
+  'Gave up': 'acStepReleased',
+  'Claim expired': 'acStepExpired',
+  'Permission revoked': 'acStepRevoked',
+}
+function stepText(t: Translate, step: TaskStep): Pick<Row, 'summary' | 'result'> {
+  const kind = ResultKind.safeParse(step.result).data
+  const result = kind ? t(resultLabel[kind]) : null
+  if (step.kind === 'claimed') return { summary: t('acStepClaimed'), result: null }
+  if (step.kind === 'submitted') return { summary: step.summary, result }
+  if (step.kind === 'withdrawn') return { summary: t('acStepWithdrawn'), result }
+  if (step.kind === 'restored') return { summary: t('acStepRestored'), result: null }
+  if (step.kind === 'linked') {
+    const link = TaskLinkKind.safeParse(step.result).data
+    const title = link === 'order' ? t('acLinkOrder') : step.summary
+    return { summary: t('acStepLinked', { title }), result: link ? t(linkLabel[link]) : null }
+  }
+  if (step.kind === 'checked' && step.actor === 'source:site_audit')
+    return {
+      summary: t('acStepChecked'),
+      result: t(step.result === 'fixed' ? 'fixed' : 'still_present'),
+    }
+  const phrase = phrases[step.summary]
+  return { summary: phrase ? t(phrase) : step.summary, result: step.result }
+}
+// Agents of the team and connected agents by the ID in their steps.
+function useNames(info: Info) {
+  const { t } = usePage()
+  const agents = useAgents().data?.view?.agents ?? []
+  return new Map<string, string>([
+    ...agents.map((agent) => [agent.agentId, agent.name ?? t(agentName[agent.type])] as const),
+    ...(info?.connections ?? []).map(({ id, name }) => [id, name] as const),
+  ])
+}
+
+const resultState = {
+  ready: ['acWaitingPublish', 'warn'],
+  approved: ['acResultApproved', 'good'],
+  superseded: ['acResultReplaced', 'quiet'],
+  withdrawn: ['acResultWithdrawn', 'quiet'],
+} as const satisfies Record<TaskDetail['results'][number]['state'], [Label, string]>
+// Everything handed in for the task with its decision. Only the latest carries its content.
+function Results({ info }: { info: TaskDetail }) {
   const { t, locale, data } = usePage()
-  const agents = useAgents()
-  const names = new Map(
-    (agents.data?.view?.agents ?? []).map((agent) => [
-      agent.agentId as string,
-      agent.name ?? t(agentName[agent.type]),
-    ]),
+  const names = useNames(info)
+  if (!info.results.length) return null
+  return (
+    <Panel title={t('acResults')} className="ac-results">
+      <ul className="feature-plain">
+        {info.results.map((result) => {
+          const [label, tone] = resultState[result.state]
+          const current =
+            info.proposal?.proposalId === result.proposalId ? info.proposal.instruction : undefined
+          return (
+            <li key={result.proposalId} className="stack compact">
+              <div className="feature-row split">
+                <strong>{t(resultLabel[result.source])}</strong>
+                <span className={'ac-state ' + tone}>{t(label)}</span>
+              </div>
+              <p className="ac-what">
+                {current ? <ResultText summary={result.summary} body={current} /> : result.summary}
+              </p>
+              <span className="sub">
+                {actorName(t, result.actor, data.identity.subject, names)} ·{' '}
+                {when(t, locale, result.createdAt)}
+              </span>
+            </li>
+          )
+        })}
+      </ul>
+    </Panel>
   )
+}
+
+function Steps({ task, info }: { task: AnyTask; info: Info }) {
+  const { t, locale, data, site } = usePage()
+  const names = useNames(info)
+  const question = info && site.canStart ? openQuestion(info) : undefined
+  const after = 'workspaceId' in task && task.after?.state === 'retained' ? task.after : undefined
   const source = requesterName(t, info?.requester ?? requesterOf(task))
   const rows: Row[] = info?.steps.length
     ? info.steps.map((step) => ({
@@ -383,8 +650,7 @@ function Steps({ task, info }: { task: ActionPackage; info: Info }) {
         ...(step.model
           ? { model: step.model + (step.provider ? ' · ' + t(providerLabel[step.provider]) : '') }
           : {}),
-        summary: step.summary,
-        result: step.result,
+        ...stepText(t, step),
         at: step.at,
       }))
     : [
@@ -410,7 +676,7 @@ function Steps({ task, info }: { task: ActionPackage; info: Info }) {
               } satisfies Row,
             ]
           : []),
-        ...(task.after?.state === 'retained'
+        ...(after
           ? [
               {
                 key: 'checked',
@@ -418,8 +684,8 @@ function Steps({ task, info }: { task: ActionPackage; info: Info }) {
                 tone: task.state === 'fixed' || task.state === 'improved' ? 'good' : 'warn',
                 actor: source,
                 summary: t('acStepChecked'),
-                result: t(task.state === 'expired' ? 'expired' : task.state),
-                at: task.after.checkedAt,
+                result: t(task.state === 'done' ? 'fixed' : task.state),
+                at: after.checkedAt,
               } satisfies Row,
             ]
           : []),
@@ -452,6 +718,11 @@ function Steps({ task, info }: { task: ActionPackage; info: Info }) {
             <time className="sub" dateTime={new Date(row.at).toISOString()}>
               {when(t, locale, row.at)}
             </time>
+            {question && row.key === String(question.seq) && (
+              <div className="ac-answer">
+                <InstructionForm packageId={task.packageId} question={question} compact />
+              </div>
+            )}
           </li>
         ))}
       </ol>
@@ -459,20 +730,99 @@ function Steps({ task, info }: { task: ActionPackage; info: Info }) {
   )
 }
 
+// A task without a page of evidence is known from the board. Only the others are read alone.
+function useTask() {
+  const { search } = usePage()
+  const board = useTaskBoard()
+  const measured = useDataWork()
+  const known = [...(board.data?.free ?? []), ...(measured.data ?? [])].find(
+    (task) => task.packageId === search.task,
+  )
+  const { target, query } = useWorkPackage(!known && !board.isPending && !measured.isPending)
+  const found: AnyTask | undefined = known ?? query.data
+  const [task] = found ? withAgentWork([found], board.data?.work) : []
+  return { target, task, query: { ...query, isError: !known && query.isError, data: task } }
+}
+
+// Done outside of Crawl Foundry, open again or back on the board.
+function Decide({ task }: { task: AnyTask }) {
+  const { t, data, site } = usePage()
+  const commands = useAgentCommands()
+  const command = useCommand('decide')
+  if (!site.canStart) return null
+  const button = (label: Label, icon: SymbolName, send: () => Promise<unknown>) => (
+    <Button icon={icon} disabled={command.pending} onClick={() => command.run(send)}>
+      {t(label)}
+    </Button>
+  )
+  return (
+    <>
+      {task.state === 'declined'
+        ? managesSite(data, site) &&
+          button('acRestore', 'refresh', () => commands.restore(task.packageId))
+        : !('workspaceId' in task) &&
+          (task.state === 'open'
+            ? button('acMarkDone', 'check', () => commands.finish(task.packageId, true))
+            : button('acReopen', 'refresh', () => commands.finish(task.packageId, false)))}
+      {command.problem}
+    </>
+  )
+}
+
+// What to do next with the task: start, approve, take back or decide.
+function TaskActions({
+  task,
+  info,
+  show,
+}: {
+  task: AnyTask
+  info: Info
+  show: (dialog: TaskDialog) => void
+}) {
+  const { t, data, site } = usePage()
+  // A connected agent keeps the task while it asks.
+  const held = info?.lane === 'working' || !!info?.runs.some((run) => run.state === 'claimed')
+  const waits = info?.proposal?.state === 'ready'
+  const open =
+    site.canStart && !['expired', 'declined', 'fixed', 'improved', 'done'].includes(task.state)
+  const start = site.canStart && startable(task)
+  const approve = managesSite(data, site) && info?.lane === 'review' && (info.worker || waits)
+  return (
+    <>
+      {start && (
+        // A search task has its main action below, next to who implements it.
+        <Button
+          variant={'kind' in task && task.kind === 'search' ? 'plain' : 'primary'}
+          icon="play"
+          onClick={() => show('start')}
+        >
+          {t('acStartAgent')}
+        </Button>
+      )}
+      {open && approve && (
+        <Button variant={start ? 'plain' : 'primary'} icon="check" onClick={() => show('approve')}>
+          {t('acApproveNow')}
+        </Button>
+      )}
+      {open && held && (
+        <Button icon="close" onClick={() => show('stop')}>
+          {t('acStopRun')}
+        </Button>
+      )}
+      {!held && !waits && <Decide task={task} />}
+    </>
+  )
+}
+
 export function TaskPage() {
-  const { t, data, site, openSite, search, go } = usePage()
-  const { target, query } = useWorkPackage()
+  const { t, site, openSite, search, go } = usePage()
+  const { target, task, query } = useTask()
   const detail = useTaskDetail(target.success ? target.data : undefined)
   const [dialog, show] = useState<TaskDialog>()
   // A change for the website has its own approval. Both never show together.
   const change = usePublications().data?.get(target.data ?? '')
   const [reviewing, review] = useState(false)
-  const task = query.data
-  const board = useTaskBoard().data
-  const start = !!task && site.canStart && withAgentWork([task], board).every(startable)
   const info: Info = detail.isError ? null : detail.data?.detail
-  const open =
-    !!task && site.canStart && !['expired', 'declined', 'fixed', 'improved'].includes(task.state)
   const back = () =>
     search.job
       ? openSite(site, '/lauf', { ...search, task: undefined })
@@ -503,7 +853,7 @@ export function TaskPage() {
         }
         title={t('acTask')}
         actions={
-          change && task ? (
+          !task ? undefined : change ? (
             <Button
               variant={change.canApprove ? 'primary' : 'plain'}
               icon="eye"
@@ -512,30 +862,7 @@ export function TaskPage() {
               {t(change.canApprove ? 'acReviewChange' : 'acViewChange')}
             </Button>
           ) : (
-            <>
-              {start && (
-                // A search task has its main action below, next to who implements it.
-                <Button
-                  variant={task?.kind === 'search' ? 'plain' : 'primary'}
-                  icon="play"
-                  onClick={() => show('start')}
-                >
-                  {t('acStartAgent')}
-                </Button>
-              )}
-              {open &&
-                managesSite(data, site) &&
-                info?.lane === 'review' &&
-                (info.worker || info.proposal?.state === 'ready') && (
-                  <Button
-                    variant={start ? 'plain' : 'primary'}
-                    icon="check"
-                    onClick={() => show('approve')}
-                  >
-                    {t('acApproveNow')}
-                  </Button>
-                )}
-            </>
+            <TaskActions task={task} info={info} show={show} />
           )
         }
       />
@@ -547,8 +874,11 @@ export function TaskPage() {
             <>
               <div className="ac-split">
                 <div className="stack ac-split-main">
-                  {task.kind === 'search' && <Summary task={task} info={info} />}
-                  <WorkEvidence task={task} head={<SummaryBody task={task} info={info} />} />
+                  {(!evident(task) || task.kind === 'search') && <Summary task={task} info={info} />}
+                  {evident(task) && (
+                    <WorkEvidence task={task} head={<SummaryBody task={task} info={info} />} />
+                  )}
+                  {info && <Results info={info} />}
                   <Steps task={task} info={info} />
                 </div>
                 {/* The side column keeps its natural height. The steps under the
@@ -556,6 +886,7 @@ export function TaskPage() {
                 <div className="stack ac-split-side">
                   <Who task={task} info={info} />
                   <Status task={task} info={info} change={change} />
+                  {info && <Links info={info} />}
                   {info && <Instructions task={task} info={info} />}
                 </div>
               </div>

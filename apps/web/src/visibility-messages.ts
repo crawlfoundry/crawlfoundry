@@ -348,10 +348,6 @@ export const visibilityMessages = {
     'Pro Domain zählt jede Antwort einmal je Spalte. Zitate und weitere Quellen bleiben getrennt. Öffne eine Domain für die Belege.',
     'Each answer counts once per domain in each column. Citations and other sources are separate. Open a domain to review the evidence.',
   ],
-  visPartialLinks: [
-    'Nicht alle URLs sind im Auszug enthalten. Die vollständigen Quellen findest du in den einzelnen Antworten.',
-    'Some URLs are missing from this view. Open individual answers to see their complete sources.',
-  ],
   visDomain: ['Domain', 'Domain'],
   visAllModels: ['Alle Assistenten', 'All assistants'],
   visAllAnswers: ['Alle Antworten', 'All answers'],

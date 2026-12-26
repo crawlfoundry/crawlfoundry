@@ -7,6 +7,7 @@ import { rankingFilter } from './ranking-data.ts'
 import { rankingTarget } from './keyword-region.ts'
 import {
   buckets,
+  concentration,
   depthSplit,
   difficultyBounds,
   difficultyLabels,
@@ -15,6 +16,7 @@ import {
   monthsBack,
   movements,
   pageList,
+  pageMoves,
   paidKeywords,
   serpCounts,
   totalsRow,
@@ -22,7 +24,7 @@ import {
   volumeLabels,
   type PageRow,
   type Ranked,
-} from './domain-view-data.ts'
+} from '@crawlfoundry/contracts/domain-view'
 import { OpenList } from './keyword-window.tsx'
 import { BarList, Columns, Diverge, Swatch, TimeChart } from './domain-view-charts.tsx'
 import { Whole } from './target-field.tsx'
@@ -150,15 +152,12 @@ function Moves({ shared, span }: { shared: Shared; span: 3 | 4 }) {
   const items = [
     { key: 'new', label: t('dvNew'), value: m.new, color: 'var(--viz-new)' },
     { key: 'up', label: t('dvUp'), value: m.up, color: 'var(--viz-up)' },
-    ...(m.same === null
-      ? []
-      : [{ key: 'same', label: t('dvSame'), value: m.same, color: 'var(--viz-flat)' }]),
+    { key: 'same', label: t('dvSame'), value: m.same, color: 'var(--viz-flat)' },
     { key: 'down', label: t('dvDown'), value: m.down, color: 'var(--viz-down)' },
     // Lost keywords have no position any more, so there is no list of them.
-    ...(m.lost === null
-      ? []
-      : [{ key: undefined, label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' }]),
-  ]
+    { key: undefined, label: t('dvKwLost'), value: m.lost, color: 'var(--viz-lost)' },
+    // A list that does not tell a figure leaves its column out.
+  ].flatMap(({ value, ...item }) => (value === null ? [] : [{ ...item, value }]))
   return (
     <Card title={t('dvMoves')} info={t(shared.target ? 'tgMovesInfo' : 'dvMovesInfo')} span={span}>
       <Columns
@@ -418,12 +417,10 @@ function Depth({ shared, span }: { shared: Shared; span: 3 | 4 }) {
 function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
   const { t } = usePage()
   const { open } = useWindow()
-  const pages = pageList(shared.docs, shared.ranked).filter((p) => (p.up ?? 0) + (p.down ?? 0) > 0)
+  const pages = pageMoves(pageList(shared.docs, shared.ranked))
   if (!pages.length)
     return <Missing shared={shared} block="pages" title={t('dvPageMoves')} span={span} />
-  const top = [...pages]
-    .sort((a, b) => (b.up ?? 0) + (b.down ?? 0) - (a.up ?? 0) - (a.down ?? 0))
-    .slice(0, 5)
+  const top = pages.slice(0, 5)
   const max = Math.max(1, ...top.flatMap((p) => [p.up ?? 0, p.down ?? 0]))
   const moved = (p: PageRow) =>
     t('dvSwingInfo', { gained: shared.fmt.int(p.up), lost: shared.fmt.int(p.down) })
@@ -480,12 +477,9 @@ function PageMoves({ shared, span }: { shared: Shared; span: 4 | 6 }) {
 // Share of the traffic on the strongest pages: a high share is a cluster risk.
 function Concentration({ shared, span }: { shared: Shared; span: 4 | 6 }) {
   const { t } = usePage()
-  const pages = pageList(shared.docs, shared.ranked)
-  const total = pages.reduce((s, p) => s + (p.traffic ?? 0), 0)
-  if (!pages.length || !total)
-    return <Missing shared={shared} block="pages" title={t('dvConcentration')} span={span} />
-  const sorted = pages.map((p) => p.traffic ?? 0).sort((a, b) => b - a)
-  const share = (n: number) => sorted.slice(0, n).reduce((s, v) => s + v, 0) / total
+  const spread = concentration(pageList(shared.docs, shared.ranked))
+  if (!spread) return <Missing shared={shared} block="pages" title={t('dvConcentration')} span={span} />
+  const { sorted, share } = spread
   const top1 = share(1) * 100
   return (
     <Card title={t('dvConcentration')} info={t('dvConcentrationInfo')} span={span}>

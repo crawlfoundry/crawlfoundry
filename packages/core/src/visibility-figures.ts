@@ -1,5 +1,10 @@
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
-import { mentions, type VisibilityProvider } from '@crawlfoundry/contracts/visibility'
+import {
+  named as names,
+  ownNames,
+  type BrandSpelling,
+  type VisibilityProvider,
+} from '@crawlfoundry/contracts/visibility'
 import {
   comparableCoverage,
   rivalLimit,
@@ -8,6 +13,7 @@ import {
   type RivalReason,
   type ShareOfVoice,
 } from '@crawlfoundry/contracts/visibility-summary'
+import type { TopicStake } from '@crawlfoundry/contracts/visibility-export'
 import type { visibilitySummary } from '@crawlfoundry/database'
 
 // The arithmetic of a period, without any access to stored data.
@@ -89,28 +95,42 @@ export function assistants(pairs: readonly Pair[]) {
 const keyOf = (row: { prompt: string; question: string | null; who: string }) =>
   JSON.stringify([row.prompt, row.question, row.who])
 
-export function shareOfVoice({
-  pairs,
-  voices,
-  questions,
-  rivals,
-  reason,
-  offer,
-  domain,
-}: {
+type Questions = ReadonlyMap<string, { text: string; brand: string }>
+// Whether a question, as it was asked, names the own brand and so provokes the mention.
+export const provokes =
+  (questions: Questions, spelling: BrandSpelling | null) =>
+  (pair: { prompt: string; question: string | null }) => {
+    const question = questions.get(pair.prompt)
+    return (
+      !!question &&
+      names(pair.question ?? question.text, { names: ownNames(question.brand, spelling).names })
+    )
+  }
+
+type VoiceInput = {
   pairs: readonly Pair[]
   voices: readonly Voice[]
-  questions: ReadonlyMap<string, { text: string; brand: string }>
+  questions: Questions
+  spelling?: BrandSpelling | null
   // Null without the module. The server then names no competitor and no number of them.
   rivals: readonly Rival[] | null
   reason: RivalReason | null
   offer: string[]
   domain: string
-}): ShareOfVoice {
-  const naming = (pair: Pair) => {
-    const question = questions.get(pair.prompt)
-    return !!question && mentions(pair.question ?? question.text, question.brand)
-  }
+}
+export const shareOfVoice = (input: VoiceInput): ShareOfVoice => sharesOfVoice(input).share
+// With the way of every brand since the period before, own first. Empty unless both can be compared.
+export function sharesOfVoice({
+  pairs,
+  voices,
+  questions,
+  spelling = null,
+  rivals,
+  reason,
+  offer,
+  domain,
+}: VoiceInput): { share: ShareOfVoice; moves: { domain: string; points: number }[] } {
+  const naming = provokes(questions, spelling)
   const asked = pairs.filter((pair) => !naming(pair))
   const inside = new Set(asked.map(keyOf))
   const brandQuestions = new Set(
@@ -130,34 +150,74 @@ export function shareOfVoice({
   // Without another brand the own share would always be 100 percent and say nothing.
   const part = (value: number | null) =>
     value === null || !sum || !named.length ? null : Math.round((100 * value) / sum)
+  const moves = shareMoves(
+    asked,
+    counted,
+    named.map((row) => row.domain),
+  )
   return {
-    reason,
-    offer,
-    brandQuestions,
-    brands: [own, ...rows].map((row) => ({ ...row, share: part(row.mentioned) })),
-    change: ownChange(asked, counted, new Set(named.map((row) => row.domain))),
+    share: {
+      reason,
+      offer,
+      brandQuestions,
+      brands: [own, ...rows].map((row) => ({ ...row, share: part(row.mentioned) })),
+      change: moves[0] ?? null,
+    },
+    moves: moves.map((points, at) => ({ domain: at ? named[at - 1]!.domain : domain, points })),
   }
 }
 
-// The own share out of the mean of each brand over the pairs measured in both periods.
-function ownChange(
+// Each share out of the mean of each brand over the pairs measured in both periods, the own one first.
+function shareMoves(
   pairs: readonly Pair[],
   voices: readonly Voice[],
-  brands: ReadonlySet<string>,
-): number | null {
-  if (!brands.size || compared(pairs).state !== 'ready') return null
+  brands: readonly string[],
+): number[] {
+  if (!brands.length || compared(pairs).state !== 'ready') return []
   const common = new Map(pairs.filter(inBoth).map((pair) => [keyOf(pair), pair]))
   const list = [...common.values()]
   const own = {
     now: list.reduce((sum, p) => sum + p.mentioned / p.answers, 0),
     then: list.reduce((sum, p) => sum + p.mentioned_before / p.answers_before, 0),
   }
-  const all = { ...own }
+  const heard = new Map(brands.map((brand) => [brand, { now: 0, then: 0 }]))
   for (const voice of voices) {
     const pair = common.get(keyOf(voice))
-    if (!pair || !brands.has(voice.domain)) continue
-    all.now += voice.mentioned / pair.answers
-    all.then += voice.before / pair.answers_before
+    const brand = heard.get(voice.domain)
+    if (!pair || !brand) continue
+    brand.now += voice.mentioned / pair.answers
+    brand.then += voice.before / pair.answers_before
   }
-  return all.now && all.then ? points(100 * (own.now / all.now - own.then / all.then)) : null
+  const each = [own, ...heard.values()]
+  const all = { now: 0, then: 0 }
+  for (const { now, then } of each) {
+    all.now += now
+    all.then += then
+  }
+  return all.now && all.then
+    ? each.map(({ now, then }) => points(100 * (now / all.now - then / all.then)))
+    : []
+}
+
+type Standing = {
+  topic: string | null
+  answers: number
+  share: number | null
+  demand: { searches: number | null }
+}
+// Where work on a topic pays off. Weak is an own share at least a fifth below the one of all topics
+// together. Important is at least the average topic, once by answers and once by searches. The two are
+// named apart and never become one number. Questions without a topic are none to work on.
+export function stakes(rows: readonly Standing[], overall: number | null) {
+  const named = rows.filter((row) => row.topic !== null)
+  const average = (values: readonly number[]) => (values.length ? mean(values) : 0)
+  const answers = average(named.flatMap((row) => row.answers || []))
+  const searches = average(named.flatMap((row) => row.demand.searches || []))
+  return (row: Standing): TopicStake[] => {
+    if (row.topic === null || row.share === null || !overall || row.share * 5 > overall * 4) return []
+    return [
+      ...(row.answers && row.answers >= answers ? (['answers'] as const) : []),
+      ...(row.demand.searches && row.demand.searches >= searches ? (['searches'] as const) : []),
+    ]
+  }
 }

@@ -123,12 +123,19 @@ export const CheckRequest = z
     fresh: z.boolean().optional(),
     // Loads more of this check.
     extends: CheckNumber.optional(),
-    // A question inside the area of a customer belongs to that website.
+    // A question inside the area of a customer belongs to that website. Links asked for one count
+    // for its limits and its customer, the check itself stays with the organization.
     site: WorkspaceId.optional(),
+    // Without a website a person may say which customer the check is for.
+    customer: z.uuid().toLowerCase().optional(),
   })
   .refine(({ check, place }) => (check.kind === 'links') === (place === undefined))
   .refine(({ check, extends: number }) => number === undefined || check.kind === 'links')
-  .refine(({ check, site }) => site === undefined || (check.kind === 'prompt' && check.domain !== null))
+  .refine(
+    ({ check, site }) =>
+      site === undefined || check.kind === 'links' || (check.kind === 'prompt' && check.domain !== null),
+  )
+  .refine(({ site, customer }) => site === undefined || customer === undefined)
 export type CheckRequest = z.infer<typeof CheckRequest>
 export const checkPageSize = 1000
 
@@ -155,6 +162,8 @@ export const CheckEntry = z.strictObject({
   number: z.int().positive(),
   kind: CheckKind,
   domain: z.string().nullable(),
+  // The customer it is for, if somebody named one.
+  customer: z.uuid().nullable().optional(),
   market: z.string(),
   state: CheckState,
   reason: z.string().nullable(),

@@ -11,6 +11,7 @@ import {
   OrderPlan,
   RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
+import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { Scope } from '@crawlfoundry/database'
 import { purchaseKey } from './keyword-key.ts'
 import { Fault } from './access.ts'
@@ -24,6 +25,56 @@ export { rateScope, purchaseKey }
 const day = 86400000
 export function pricedUnits(items: QuoteItem[]) {
   return items.filter((item) => item.unit === item.id).map((item) => item.id)
+}
+
+// An order holds at most 100 keywords. A larger purchase is split into orders of that
+// size, and keywords that share one purchase stay in the same order. Keyword data is
+// ordered per country and language.
+export const orderSize = 100
+export function orderChunks(
+  site: WorkspaceId,
+  kind: KeywordQuote['kind'],
+  keywords: readonly Keyword[],
+): Keyword[][] {
+  const markets = new Map<string, Map<string, Keyword[]>>()
+  for (const keyword of keywords) {
+    const market = kind === 'metrics' ? keyword.market + '/' + keyword.language : ''
+    const groups = markets.get(market) ?? new Map<string, Keyword[]>()
+    markets.set(market, groups)
+    const key = purchaseKey(site, kind, keyword)
+    const group = groups.get(key)
+    if (group) group.push(keyword)
+    else groups.set(key, [keyword])
+  }
+  const chunks: Keyword[][] = []
+  for (const groups of markets.values()) {
+    let current: Keyword[] = []
+    for (const group of groups.values()) {
+      if (current.length > 0 && current.length + group.length > orderSize) {
+        chunks.push(current)
+        current = []
+      }
+      current.push(...group)
+    }
+    if (current.length > 0) chunks.push(current)
+  }
+  return chunks
+}
+
+// Whether an order of this kind may contain the keyword at all.
+export function orderable(kind: KeywordQuote['kind'], depth: KeywordQuote['depth'], keyword: Keyword) {
+  try {
+    prepareKeywordData({ kind, tag: keyword.id, keywords: [keyword], ...(depth ? { depth } : {}) })
+    return true
+  } catch {
+    return false
+  }
+}
+
+// Bought values are reused for this long unless a new measurement is asked for.
+export const readingLasts = { metrics: 30 * day, serp: day } as const
+export function currentReading(kind: KeywordQuote['kind'], at: number | undefined, now: number) {
+  return at !== undefined && at <= now && now - at < readingLasts[kind === 'metrics' ? kind : 'serp']
 }
 
 // Protection against shortened result lists costs one page per lookup,
@@ -201,12 +252,7 @@ export function preparePlan(
     )
       throw new Fault('invalid_request')
     const measuredAt = measured.get(term.id) ?? null
-    if (
-      !fresh &&
-      measuredAt !== null &&
-      measuredAt <= now &&
-      now - measuredAt < (kind === 'metrics' ? 30 : 1) * day
-    )
+    if (!fresh && measuredAt !== null && currentReading(kind, measuredAt, now))
       return { ...target, measuredAt, unit: null }
     const key = purchaseKey(scope.site, kind, term)
     if (pending?.has(key)) return { ...target, measuredAt, unit: null, pending: true }
@@ -289,6 +335,10 @@ export function validatePlan(
   if (q.expiresAt <= now || q.createdAt > now || !isDeepStrictEqual(card, plan.rates))
     throw new Fault('conflict')
   const scope = { site: q.workspaceId, org: q.organizationId }
+  // The version of a keyword rises with its lists, its tags and every reading. None of that changes
+  // the price or what is measured. Everything that does is compared below.
+  const quoted = new Map(q.items.map(({ id, version }) => [id, version]))
+  const terms = rows.map((term) => ({ ...term, version: quoted.get(term.id) ?? term.version }))
   const request = {
     kind: q.kind,
     depth: q.depth,
@@ -297,7 +347,7 @@ export function validatePlan(
   }
   // The known positions are not read again. The number is frozen and every
   // amount that follows from it is calculated anew.
-  const computed = preparePlan(scope, q.id, card, request, rows, measured, q.createdAt, undefined, {
+  const computed = preparePlan(scope, q.id, card, request, terms, measured, q.createdAt, undefined, {
     protect: q.protect === true,
     rechecks: q.recheck?.quantity ?? 0,
   })

@@ -15,7 +15,7 @@ import {
   ruleVersion,
   type Observations,
 } from '@crawlfoundry/contracts/evidence'
-import { ruleGuidance } from '@crawlfoundry/contracts/audit-export'
+import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import { ruleComparable } from '@crawlfoundry/contracts/audit-stats'
 import { files } from '../../packages/database/src/history.ts'
 import { SiteCrawl } from '@crawlfoundry/contracts/audit'
@@ -395,7 +395,7 @@ await test('rule set 12 is registered: levels, comparisons, proofs, fixes and mi
     twelve.map((rule) => ruleLevel(rule)),
     ['warning', 'info', 'warning'],
   )
-  for (const rule of twelve) assert.ok(ruleGuidance[rule][0] && ruleGuidance[rule][1], rule)
+  for (const rule of twelve) assert.ok(ruleText(rule).title && ruleText(rule).fix, rule)
   const sql = await readFile(
     new URL('../../packages/database/migrations/rule_set_twelve.sql', import.meta.url),
     'utf8',

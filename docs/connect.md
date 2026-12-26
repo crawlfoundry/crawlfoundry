@@ -41,6 +41,16 @@ Changing the source does not touch orders under way. They finish with the source
 
 The relay signs what the supplier agreement allows for each product and the installation stores it. For a purchase, the latest version in effect at that time counts. A better agreement also covers earlier purchases, a restriction never takes anything away. While connected, purchased data is visible. After a disconnection it stays visible if the agreement allows `app`.
 
+On which ways data may leave the installation is a statement of its own. The call `uses` returns for each product the ways `api`, `mcp`, `report`, `export` and `reuse` that the agreement covers and the day it ends. Every statement is signed for one link. It is a call of its own because neither side accepts a field it does not know. A relay from before answers 400, an installation from before never asks.
+
+- A way counts only if the agreement covers it for the account that sells now and for every account this link has bought from. One statement therefore covers earlier purchases too.
+- The installation asks together with the status. It stores a statement in `billing.connect_use` when it has changed. The rows stay as they are, with their signature and the time they arrived, so it can be shown what applied to a purchase.
+- The newest statement counts for buying and for reading, up to the end it names. This differs from `app` above: if the agreement no longer names a way, it closes for all data, as in a Cloud and with an own agreement.
+- Without a statement nothing leaves, and programs get `not_shared`. An empty statement means the same.
+- After a disconnection the last statement applies, at most until the end it names.
+
+The check is `billing.connect_covers`, called by `billing.supplier_permitted` like the own agreement of an installation. The product of a purchase, its account and its way decide, never the request of a program.
+
 ## Test relay
 
 `CF_CONNECT_RELAY`, `CF_CONNECT_RELAY_KEYS` and `CF_CONNECT_CLOUD` replace the address, the pinned keys and the Cloud together. Use them only with a relay of your own for tests.

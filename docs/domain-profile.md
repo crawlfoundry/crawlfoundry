@@ -44,6 +44,18 @@ A page shows its full view only after its own fetch of the domain. Parts that ot
 
 Backlinks and the competitor analysis read the profile. The keyword database fills empty volume, difficulty and intent from it, while measured values always win. The website overview shows the newest figures. The Action Center suggests work from it, for example keywords on page two, broken link targets and referring domains with a high spam score.
 
+## Short answers
+
+`domainInsightService` answers each view of the overview in short form: figures, change, the most important rows and the parts nobody fetched yet. It uses the calculations of the page itself, which live in `@crawlfoundry/contracts/domain-view`. Every answer names the day, the lists behind it and whether they are complete. An unknown value is `null` and never 0.
+
+- New and lost keywords are listed only when both lists are complete. Otherwise the answer gives the reason.
+- A new list of a whole domain asks for the keywords with the most traffic, like the lists of its parts. Older lists and waiting orders keep their order by position. The kept entries prove a loss only between two lists with the same order.
+- Saving keywords takes a selection or everything a filter finds. It buys nothing.
+
+## Trash
+
+A manager can put a list the website fetched itself into the trash. All views then act as if it had never been fetched, and its figures are kept aside. Restoring brings both back. After 30 days the worker removes the list like any other deletion.
+
 ## Retention
 
 Figures and observations stay 36 months. Raw documents keep the ten newest lists per module, everything younger than six months and every list that still evidences work. A list of several documents stays or goes as a whole. Removing a raw document keeps its observation, figures and list entries.

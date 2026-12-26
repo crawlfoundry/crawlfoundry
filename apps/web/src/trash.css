@@ -1,0 +1,250 @@
+/* The trash of a website or an organization (trash.tsx). Every row has the same columns, so
+   opening a step moves only the rows below it. */
+.bin {
+  container: bin / inline-size;
+  padding: 0;
+}
+.bin-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px var(--space);
+}
+.bin-tools .select {
+  flex: none;
+  width: 15rem;
+}
+.bin-tools .select select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.bin-row {
+  display: grid;
+  grid-template-columns: 18px 28px minmax(0, 1.5fr) minmax(0, 1fr) 74px 178px;
+  align-items: center;
+  gap: 4px 14px;
+  padding: 11px var(--space);
+}
+.bin-head {
+  border-top: 1px solid var(--line);
+  min-height: 40px;
+  padding-block: 0;
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.bin-head > .bin-what {
+  grid-column: 2 / 4;
+}
+.bin-day {
+  margin: 0;
+  padding: 9px var(--space);
+  border-block: 1px solid var(--line);
+  background: var(--inset);
+  color: var(--sub);
+  font-size: 12.5px;
+  font-weight: 560;
+}
+.bin :is(ul),
+.bin-result ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.bin-steps > li + li {
+  border-top: 1px solid var(--line);
+}
+.bin .chosen {
+  background: color-mix(in oklab, var(--teal-bg) 45%, var(--surface));
+}
+.bin-face {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  background: var(--hover);
+  color: var(--sub);
+  font-size: 11px;
+  font-weight: 660;
+}
+.bin-face svg {
+  width: 16px;
+  height: 16px;
+}
+.bin-face.bot {
+  border-radius: 8px;
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.bin-what {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.bin-row .bin-what b {
+  font-weight: 600;
+}
+.bin-what small,
+.bin-then small {
+  color: var(--sub);
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.bin-left {
+  display: grid;
+  gap: 5px;
+  width: 74px;
+  font-variant-numeric: tabular-nums;
+}
+.bin-bar {
+  height: 4px;
+  border-radius: 2px;
+  background: var(--viz-neutral);
+}
+.bin-left.warn {
+  color: var(--viz-warn-text);
+}
+.bin-left.warn .bin-bar {
+  background: var(--viz-warn);
+}
+.bin-left.bad {
+  color: var(--viz-bad-text);
+}
+.bin-left.bad .bin-bar {
+  background: var(--viz-bad);
+}
+.bin-act {
+  justify-self: end;
+}
+.bin-items {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.bin .bin-items {
+  padding: 0 var(--space) 14px calc(var(--space) + 74px);
+}
+.bin-item:not(.chosen) {
+  background: var(--inset);
+}
+.bin-item {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  min-width: 0;
+  padding: 10px 13px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.chosen > .bin-items > .bin-item {
+  background: var(--surface);
+}
+.bin-item > svg {
+  flex: none;
+  width: 17px;
+  height: 17px;
+  color: var(--sub);
+}
+.bin-item > .bin-what {
+  flex: 1;
+}
+.bin-item b {
+  font-weight: 560;
+}
+.bin-item .btn {
+  flex: none;
+}
+.bin-more {
+  padding: 0 var(--space) 14px calc(var(--space) + 74px);
+}
+.bin > .bin-foot {
+  padding-inline: var(--space);
+  border-top: 1px solid var(--line);
+}
+.bin-result ul {
+  max-height: min(52vh, 460px);
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.bin-result li {
+  display: grid;
+  grid-template-columns: 17px minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 11px;
+  padding: 10px 13px;
+}
+.bin-result li + li {
+  border-top: 1px solid var(--line);
+}
+.bin-result li > svg {
+  width: 17px;
+  height: 17px;
+  color: var(--sub);
+}
+.bin-result li > .btn {
+  grid-column: 2;
+  justify-self: start;
+}
+.bin-result li.back > svg {
+  color: var(--viz-good-text);
+}
+.bin-result li.stays > svg {
+  color: var(--viz-warn-text);
+}
+.bin-result b {
+  font-weight: 560;
+}
+@container bin (max-width: 60rem) {
+  .bin-row {
+    grid-template-columns: 18px 28px minmax(0, 1fr) 74px;
+  }
+  .bin-row > .bin-what {
+    grid-column: 3;
+  }
+  .bin-head > .bin-what {
+    grid-column: 2 / 4;
+  }
+  .bin-head > .bin-then {
+    display: none;
+  }
+  .bin-row > .bin-left {
+    grid-column: 4;
+    grid-row: 1;
+  }
+  .bin-row > .bin-then,
+  .bin-row > .bin-act {
+    grid-column: 3 / -1;
+    justify-self: start;
+  }
+  .bin-items {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@container bin (max-width: 40rem) {
+  .bin-tools {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .bin-tools .table-quick {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .bin-tools .btn {
+    flex: none;
+  }
+  .bin-tools .select {
+    width: 100%;
+  }
+  .bin-row {
+    column-gap: 10px;
+  }
+  .bin .bin-items,
+  .bin-more {
+    padding-left: var(--space);
+  }
+}

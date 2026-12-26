@@ -73,12 +73,6 @@ export async function updateSavedView(
   if (updated.rows.length === 0) return { status: 'not_found' as const }
   return { status: 'ok' as const, view: SavedView.parse(savedViewRow.parse(updated.rows[0])) }
 }
-export async function deleteSavedView(tx: Tx, s: Scope, id: SavedViewId) {
-  const deleted = await tx.execute(
-    sql`DELETE FROM data.keyword_saved_view WHERE workspace_id=${s.site} AND id=${id} RETURNING id`,
-  )
-  return deleted.rows.length === 1
-}
 
 const tagRow = z.strictObject({
   id: TagId,
@@ -162,19 +156,6 @@ export async function updateTag(tx: Tx, s: Scope, id: TagId, input: UpdateTagInp
     updated_at=greatest(created_at,${now}) WHERE workspace_id=${s.site} AND id=${id}`)
   return { status: 'ok' as const, tag: (await readTag(tx, s, id))! }
 }
-export async function deleteTag(tx: Tx, s: Scope, id: TagId, now: number) {
-  await tagLock(tx, s)
-  const current = await readTag(tx, s, id)
-  if (!current) return false
-  await tx.execute(sql`UPDATE data.keyword SET tags=array_remove(tags,${current.name}),
-    updated_at=greatest(updated_at,${now}),version=version+1
-    WHERE workspace_id=${s.site} AND tags @> ARRAY[${current.name}]::text[]`)
-  const deleted = await tx.execute(
-    sql`DELETE FROM data.keyword_tag WHERE workspace_id=${s.site} AND id=${id} RETURNING id`,
-  )
-  return deleted.rows.length === 1
-}
-
 // Board columns of a website. Without stored rows the five standard columns apply.
 const defaultLook = {
   backlog: 'slate',

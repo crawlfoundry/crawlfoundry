@@ -76,8 +76,16 @@ export type CrawlMode = z.infer<typeof CrawlMode>
 // an unreachable host, or pages skipped by robots.txt, scope, size or trap rules.
 export const CrawlStop = z.enum(['limit', 'time', 'throttled', 'unreachable', 'skipped'])
 export type CrawlStop = z.infer<typeof CrawlStop>
+// Every rule of a path runs, also after another one failed, so a broken escape comes here too.
+const proves = (path: string) => {
+  try {
+    return decodeURIComponent(path).toLowerCase() === verificationPath
+  } catch {
+    return false
+  }
+}
 export const CrawlList = z
-  .array(PagePath.refine((path) => decodeURIComponent(path).toLowerCase() !== verificationPath))
+  .array(PagePath.refine((path) => !proves(path)))
   .min(1)
   .max(auditPageLimit)
   .refine((paths) => new Set(paths).size === paths.length)

@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { DetailHeading } from './audit-detail-layout.tsx'
-import { RuleVisibility, useAuditPreferences } from './audit-preferences.tsx'
+import { RuleExceptions, useExceptions } from './audit-exceptions.tsx'
 import {
   Badge,
   Button,
@@ -15,18 +15,10 @@ import {
   type Column,
   State,
 } from '@crawlfoundry/ui'
-import {
-  Rule,
-  descriptionRange,
-  largeHtmlBytes,
-  deepClicks,
-  largeDomElements,
-  shortContentWords,
-  slowResponseMs,
-  titleRange,
-} from '@crawlfoundry/contracts/evidence'
-import { contentWordMinimum, thinContentWords } from '@crawlfoundry/contracts/page-relations'
+import { Rule } from '@crawlfoundry/contracts/evidence'
+import { ruleLimits } from '@crawlfoundry/contracts/audit-export'
 import type { AuditId } from '@crawlfoundry/contracts/access'
+import { findingMove, FindingMove, goneRules, rankRules } from '@crawlfoundry/contracts/audit-stats'
 import { usePage } from './context.ts'
 import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { csvCell, downloadText } from './delimited.ts'
@@ -38,22 +30,8 @@ const level = { error: 'issueError', warning: 'issueWarning', info: 'auHint' } a
 const levels = { error: 'errors', warning: 'warnings', info: 'auHints' } as const
 const tones = { error: 'red', warning: 'amber', info: 'blue' } as const
 const order: Level[] = ['error', 'warning', 'info']
-export function auditGroups(totals: Insight<'overview'>['totals']) {
-  const groups = Rule.options
-    .flatMap((rule) => {
-      const count = totals.rules[rule]
-      return count ? [auditRule(rule, count)] : []
-    })
-    .sort((a, b) =>
-      a.severity === b.severity
-        ? b.count - a.count
-        : order.indexOf(a.severity) - order.indexOf(b.severity),
-    )
-  return groups.map((row) => ({
-    ...row,
-    rank: groups.findIndex((other) => row.severity === other.severity && row.count === other.count) + 1,
-  }))
-}
+export const auditGroups = (totals: Insight<'overview'>['totals']) =>
+  rankRules(totals.rules).map(({ rule, count, rank }) => ({ ...auditRule(rule, count), rank }))
 export function Delta({ value, positive = false }: { value: number; positive?: boolean }) {
   const { t, locale } = usePage()
   const formatted = value ? value.toLocaleString(locale, { signDisplay: 'always' }) : '±0'
@@ -251,14 +229,12 @@ export function PriorGroups({
     rules ? { ...row, delta: row.count - (rules[row.rule] ?? 0) } : row,
   )
   // Rules of the previous run without a current finding.
-  const gone = overview
-    ? []
-    : Rule.options.flatMap((rule) => {
-        const before = rules?.[rule]
-        return before && !rows.some((row) => row.rule === rule)
-          ? [{ ...auditRule(rule, 0), delta: -before }]
-          : []
-      })
+  const gone =
+    overview || !rules
+      ? []
+      : goneRules(Object.fromEntries(rows.map((row) => [row.rule, row.count])), rules).map(
+          ({ rule, delta }) => ({ ...auditRule(rule, 0), delta }),
+        )
   return overview ? (
     <IssueTable rows={compared} report={report} overview />
   ) : (
@@ -266,19 +242,13 @@ export function PriorGroups({
   )
 }
 
-type Move = 'new' | 'up' | 'down' | 'same' | 'gone'
-const moves: Move[] = ['new', 'up', 'down', 'same', 'gone']
-function movement(row: IssueRow): Move | undefined {
-  if (row.delta === undefined) return undefined
-  if (!row.count) return 'gone'
-  if (row.delta === row.count) return 'new'
-  return row.delta > 0 ? 'up' : row.delta < 0 ? 'down' : 'same'
-}
+const movement = (row: IssueRow) =>
+  row.delta === undefined ? undefined : findingMove(row.count, row.delta)
 
 function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
   const { t, site, search, openSite, locale } = usePage()
   const selected = search.auditSeverity
-  const { hidden } = useAuditPreferences()
+  const { accepted } = useExceptions()
   const [reveal, setReveal] = useState(false)
   const [term, setTerm] = useState('')
   // The category lives in the address, so statistics can link straight to it.
@@ -291,7 +261,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
       filter: value ? value.replace(/^auCat_/, '') : undefined,
     })
   const repeated = useRepeatedLinks(report)
-  const [change, setChange] = useState<Move | ''>('')
+  const [change, setChange] = useState<FindingMove | ''>('')
   const [view, setView] = useState<'grouped' | 'table'>('grouped')
   const [copied, setCopied] = useState(false)
   const needle = term.trim().toLowerCase()
@@ -306,7 +276,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
         text.toLowerCase().includes(needle),
       ))
   const available = open.filter(matches)
-  const muted = available.filter((row) => hidden.includes(row.rule))
+  const muted = available.filter((row) => accepted.includes(row.rule))
   const shown = available.flatMap((row) =>
     !muted.includes(row) ? [row] : reveal ? [{ ...row, hidden: true }] : [],
   )
@@ -414,7 +384,7 @@ function IssueGroups({ rows, report }: { rows: IssueRow[]; report: AuditId }) {
             value={change}
             options={[
               { value: '', label: t('auIssueMoves') },
-              ...moves.map((value) => ({ value, label: t(`auIssueMove_${value}`) })),
+              ...FindingMove.options.map((value) => ({ value, label: t(`auIssueMove_${value}`) })),
             ]}
             change={setChange}
           />
@@ -631,7 +601,7 @@ export function RuleHeading({
         run={run}
         actions={
           <>
-            <RuleVisibility rule={rule} />
+            <RuleExceptions rule={rule} />
             {actions}
           </>
         }
@@ -709,20 +679,7 @@ export function IssueExplanation({
         <h3>{t('auWhat')}</h3>
         <p>
           {row.rule
-            ? t(`auWhat_${row.rule}`, {
-                count: thinContentWords,
-                minimum: contentWordMinimum,
-                titleMin: titleRange.min,
-                titleMax: titleRange.max,
-                descriptionMin: descriptionRange.min,
-                descriptionMax: descriptionRange.max,
-                bytes: largeHtmlBytes,
-                slowMs: slowResponseMs.warning,
-                verySlowMs: slowResponseMs.error,
-                shortWords: shortContentWords,
-                clicks: deepClicks,
-                elements: largeDomElements,
-              })
+            ? t(`auWhat_${row.rule}`, ruleLimits)
             : t(row.title) + ' · ' + t('auUrlAffected', { count: row.count })}
         </p>
       </div>

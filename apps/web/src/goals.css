@@ -1,0 +1,317 @@
+/* Goals of a website: figures, course, the way from channel to goal and three lists. */
+.gl-page[aria-busy='true'] > * {
+  opacity: 0.6;
+  transition: opacity 0.2s 0.25s;
+}
+.monitor-metrics.measure-grid.gl-tiles {
+  grid-template-columns: minmax(0, 1.05fr) minmax(0, 1.5fr) repeat(3, minmax(0, 1fr));
+  &[data-count='3'] {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.6fr) repeat(2, minmax(0, 1fr));
+  }
+  /* The second line is empty where a figure needs none, so all changes stand on one height. */
+  & > .btn.row {
+    grid-template-rows: auto auto 1fr;
+    &[aria-pressed='true'] {
+      box-shadow: inset 0 -3px var(--primary);
+    }
+  }
+  & .monitor-value {
+    white-space: nowrap;
+    & small {
+      flex-basis: 100%;
+      min-height: 20px;
+      line-height: 20px;
+    }
+  }
+  & .monitor-foot {
+    align-self: end;
+    min-height: 30px;
+  }
+}
+.gl-what {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 14px 16px 10px;
+  background: var(--surface);
+  & p {
+    margin: 0;
+    color: var(--sub);
+    font-size: 12.5px;
+    line-height: 1.45;
+  }
+  & .btn {
+    align-self: start;
+    min-height: 24px;
+    padding: 0;
+    font-size: 13px;
+  }
+}
+
+.gl-course .daily-scale {
+  /* Room for amounts, so the days keep their place whatever is shown. */
+  min-width: 52px;
+}
+.gl-tools {
+  flex-wrap: nowrap;
+  gap: 8px;
+  & .select {
+    width: 200px;
+  }
+}
+.gl-part {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 8px var(--pad);
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+  font-size: 12.5px;
+  & .btn {
+    flex: none;
+  }
+}
+
+.gl-lists {
+  & > .panel {
+    height: 404px;
+  }
+  & .mv-bar-track {
+    flex: 0 0 60px;
+  }
+  & > .panel:nth-child(1) .mv-bar-track {
+    flex-basis: 44px;
+  }
+  & > .panel:nth-child(2) .mv-bar-track {
+    flex-basis: 110px;
+  }
+}
+.gl-rows {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  & td:first-child {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & td.number {
+    padding-inline-end: 12px;
+    &:last-child {
+      padding-inline-end: 16px;
+    }
+  }
+  & .mv-list tbody th {
+    font-size: 13px;
+  }
+  & .mv-bar > :last-child {
+    min-width: 2.4rem;
+  }
+  & thead:not(.sr) th {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    background: var(--surface);
+  }
+}
+.gl-ai {
+  --share: var(--viz-source-ai);
+  & .monitor-chart.daily-plot {
+    padding: 8px var(--pad) 4px;
+  }
+}
+.gl-ai-head {
+  display: flex;
+  flex-wrap: nowrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 14px var(--pad) 4px;
+  white-space: nowrap;
+  & .oa-figure {
+    flex-wrap: nowrap;
+  }
+  & .figure {
+    font-size: 1.35rem;
+  }
+}
+
+/* Both windows keep one size, whatever is chosen or found in them. */
+dialog:has(.gl-choice) {
+  width: min(760px, calc(100vw - 28px));
+}
+dialog:has(.gl-entries) {
+  width: min(980px, calc(100vw - 28px));
+}
+.gl-entries {
+  max-height: min(66dvh, 620px);
+  overflow: auto;
+  & th:first-child {
+    width: 34%;
+  }
+  & .mv-bar-track {
+    flex: 0 0 56px;
+  }
+  & .mv-bar > :last-child {
+    min-width: 2.6rem;
+  }
+}
+.gl-choice {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  height: min(74dvh, 620px);
+  & > p {
+    margin: 0;
+    color: var(--sub);
+    line-height: 1.5;
+  }
+}
+.gl-events {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  font-variant-numeric: tabular-nums;
+  & > li {
+    display: grid;
+    grid-template-columns: 18px minmax(0, 1fr) 13.5rem 5rem 34px;
+    align-items: center;
+    gap: 12px;
+    min-height: 54px;
+    padding: 6px 10px 6px 14px;
+    font-size: 13px;
+  }
+  & > li + li {
+    border-top: 1px solid var(--line);
+  }
+  & > li.sub {
+    display: block;
+    padding: 18px 14px;
+  }
+}
+.gl-event {
+  display: grid;
+  min-width: 0;
+  & :is(strong, code) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & strong {
+    height: 22px;
+    font-weight: 560;
+    line-height: 22px;
+  }
+  & .field {
+    display: block;
+    & > span {
+      position: absolute;
+      clip-path: inset(50%);
+      width: 1px;
+      height: 1px;
+      overflow: hidden;
+    }
+    & input {
+      box-sizing: border-box;
+      width: 100%;
+      height: 22px;
+      min-height: 0;
+      padding: 0 6px;
+      font-size: 13px;
+      &:focus-visible {
+        outline-offset: -2px;
+      }
+    }
+  }
+  & code {
+    color: var(--sub);
+    font-size: 11.5px;
+    line-height: 17px;
+    background: none;
+    padding: 0;
+  }
+}
+.gl-origin {
+  color: var(--sub);
+}
+.gl-times {
+  text-align: end;
+  white-space: nowrap;
+}
+
+@media (max-width: 1100px) {
+  .monitor-metrics.measure-grid.gl-tiles {
+    &,
+    &[data-count='3'] {
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+    }
+    & > *,
+    & > .btn:last-child:nth-child(odd) {
+      grid-column: span 2;
+    }
+    & > .gl-what {
+      grid-column: span 4;
+    }
+    &[data-count='3'] > :nth-child(n + 3) {
+      grid-column: span 3;
+    }
+  }
+}
+@media (max-width: 900px) {
+  .gl-lists > .panel {
+    height: 330px;
+    &.gl-ai {
+      height: 390px;
+    }
+  }
+}
+@media (max-width: 620px) {
+  .monitor-metrics.measure-grid.gl-tiles {
+    &,
+    &[data-count='3'] {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+    & > *,
+    &[data-count='3'] > :nth-child(n + 3) {
+      grid-column: auto;
+    }
+    & > :nth-child(-n + 2),
+    & > .btn:last-child:nth-child(odd) {
+      grid-column: 1 / -1;
+    }
+  }
+  .gl-course > .panel-title {
+    flex-wrap: wrap;
+  }
+  .gl-tools {
+    width: 100%;
+    & .select {
+      flex: 1;
+      width: auto;
+      min-width: 0;
+    }
+  }
+  .gl-ai-head {
+    flex-wrap: wrap;
+  }
+  .gl-part {
+    min-height: 68px;
+  }
+  .gl-events > li {
+    grid-template-columns: 18px minmax(0, 1fr) auto 34px;
+    & .gl-origin {
+      grid-column: 2 / 4;
+      grid-row: 2;
+      margin-top: -8px;
+      font-size: 12px;
+    }
+  }
+}

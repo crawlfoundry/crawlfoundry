@@ -10,28 +10,45 @@ export function confirmedOffer(seen: CrawlConfirmation) {
   return seen.maximumCents !== undefined || seen.lighthouseUrls !== undefined ? seen : undefined
 }
 
+// What a crawl costs at most, with the part of its lab measurements.
+export function crawlCost(
+  rates: admissions.ComputeRates,
+  pageLimit: number,
+  renderer: boolean,
+  rendering: 'auto' | 'all' | 'off' | undefined,
+  sample: number,
+) {
+  const rendered = rendering === 'all' || (renderer && rendering !== 'off')
+  const offer = crawlMaximum(rates, pageLimit, rendered, sample)
+  // This bounds the sample alone. It is never added to the reservation.
+  const labCents = Math.ceil((offer.lighthouseUrls * rates.lighthousePer100) / 100)
+  const centsPer1000 = rendered ? rates.renderedPer1000 : rates.pagesPer1000
+  return { ...offer, labCents, rendered, centsPer1000 }
+}
+
 export function priceCrawl(
   rates: admissions.ComputeRates | null,
   input: AuditJobInput,
   rendering: boolean,
   sample: number,
   seen: CrawlConfirmation,
+  program = false,
 ) {
-  const render = input.render || input.rendering === 'all' || (rendering && input.rendering !== 'off')
-  const offer = rates && crawlMaximum(rates, input.pageLimit, render, sample)
-  if (seen.priceVersion !== undefined && seen.priceVersion !== (offer?.priceVersion ?? null))
+  const choice = input.render ? 'all' : input.rendering
+  const cost = rates && crawlCost(rates, input.pageLimit, rendering, choice, sample)
+  // The caller expected a free crawl. A person sees the new price in the same dialog, a program
+  // previews it and confirms the price first.
+  if (program && cost && seen.priceVersion === null)
+    throw new Fault('conflict', { reason: 'needs_purchase' })
+  if (seen.priceVersion !== undefined && seen.priceVersion !== (cost?.priceVersion ?? null))
     throw new Fault('conflict')
   if (
     confirmedOffer(seen) &&
-    (!offer ||
-      seen.priceVersion !== offer.priceVersion ||
-      seen.maximumCents !== offer.maximumCents ||
-      seen.lighthouseUrls !== offer.lighthouseUrls)
+    (!cost ||
+      seen.priceVersion !== cost.priceVersion ||
+      seen.maximumCents !== cost.maximumCents ||
+      seen.lighthouseUrls !== cost.lighthouseUrls)
   )
     throw new Fault('conflict')
-  if (offer && rates) {
-    // This bounds the sample alone. It is never added to the reservation.
-    return { ...offer, labCents: Math.ceil((offer.lighthouseUrls * rates.lighthousePer100) / 100) }
-  }
-  return undefined
+  return cost ?? undefined
 }

@@ -13,18 +13,36 @@ import {
   TextArea,
 } from '@crawlfoundry/ui'
 import { MailAddress } from '@crawlfoundry/contracts/mail'
-import { DocumentTitle, Report, SaveDocument, type Stored } from '@crawlfoundry/contracts/documents'
-import { effectiveBrand, recipientLimit } from '@crawlfoundry/contracts/shared-reports'
+import {
+  DocumentId,
+  DocumentTitle,
+  type ReportChapter,
+  type Stored,
+} from '@crawlfoundry/contracts/documents'
+import { calendarDay } from '@crawlfoundry/contracts/monitoring'
+import {
+  chapterSource,
+  composeReport,
+  defaultReportSettings,
+  effectiveBrand,
+  recipientLimit,
+  reportSources,
+  sourceChapters,
+  sourceLabels,
+  type ReportSettings,
+  type ReportSource as SourceKey,
+  type ReportTemplate,
+  type TemplateContent,
+} from '@crawlfoundry/contracts/shared-reports'
 import { formatDay } from './analytics-labels.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
-import { translator, type Label } from './messages.ts'
-import { periodSteps, periodStep, defaultStep } from './period.ts'
+import type { Label } from './messages.ts'
+import { periodSteps, defaultStep } from './period.ts'
 import { rangeOptions } from './period-range.ts'
 import { ReportPage } from './shared-reports-document.tsx'
 import { publicLinkApi } from './shared-reports-api.ts'
-import { sourceName } from './source-info.tsx'
-import { deliveryApi } from './reports-api.ts'
+import { deliveryApi, reportApi } from './reports-api.ts'
 import { AutomationModal } from './automation-modal.tsx'
 import { useWorkspaceSchedules } from './automation-api.ts'
 import {
@@ -34,20 +52,10 @@ import {
   useSourcePrices,
   useSourceStates,
 } from './reports-board.tsx'
-import {
-  arrange,
-  buildChapters,
-  sourceLabels,
-  sourceOrder,
-  type Depth,
-  type SourceKey,
-  type Theme,
-} from './reports-chapters.ts'
-import { periodLabel, reportPeriod, reportWindow } from './reports-data.ts'
-import { iso } from './reports-period.ts'
-import { useReportReadings } from './reports-readings.tsx'
+import { useReportPeriod, useReportSnapshot } from './reports-readings.tsx'
+import { TemplateChoice, useTemplates } from './reports-templates.tsx'
 
-type Layout = NonNullable<Report['layout']>
+type Layout = ReportSettings['layout']
 // E2 needs room for the 450 px form beside a readable page preview.
 const wideQuery = '(min-width: 1280px)'
 function useWide() {
@@ -72,50 +80,34 @@ export function useBrand() {
 }
 
 // Everything a report needs, built from stored data only. Also feeds the empty state.
-export function useReportDraft(settings: {
-  theme: Theme
-  depth: Depth
-  layout: Layout
-  order: SourceKey[]
-  hidden: SourceKey[]
-}) {
-  const { site, locale, t } = usePage()
-  const sources = useReportReadings()
+export function useReportDraft(settings: ReportSettings, template?: TemplateContent) {
+  const { snapshot, loading, problems } = useReportSnapshot()
   const brand = useBrand()
-  const provider = sources.readings.monitoring?.source?.provider
-  const name = provider ? sourceName(translator(locale), provider) : ''
-  const chapters = buildChapters(site, sources.readings, locale, name, settings.depth, settings.theme)
-  const window = reportWindow(sources.readings)
-  const arranged = arrange(chapters, settings, locale, window)
-  const period =
-    window ?? reportPeriod(arranged.map((c) => ({ key: 'audit', period: c.period, section: c.section })))
-  const title =
-    t(settings.theme === 'work' ? 'rsTitleWork' : 'rpDefault') +
-    (period ? ' · ' + periodLabel(period, locale) : '')
-  const body = Report.safeParse({
-    kind: 'report',
-    language: locale,
-    layout: settings.layout,
-    theme: settings.theme,
-    depth: settings.depth,
-    intro: t('rpDefaultIntro', { domain: site.domain }),
-    period,
-    sections: arranged.map((c) => c.section),
-    ...(effectiveBrand(brand.data) && { brand: effectiveBrand(brand.data)?.brand }),
-  })
-  return { sources, chapters, arranged, title, body, loading: sources.loading || brand.isLoading }
+  const report = snapshot
+    ? composeReport(
+        snapshot.site,
+        snapshot.readings,
+        {
+          settings,
+          ...(template?.intro !== undefined && { intro: template.intro }),
+          ...(template?.texts && { texts: template.texts }),
+        },
+        effectiveBrand(brand.data)?.brand,
+      )
+    : { title: '', body: null, chapters: [], missing: [] }
+  return {
+    ...report,
+    problems,
+    loading: loading || brand.isLoading,
+    linksHeld: snapshot?.withheld?.links === 'not_shared',
+  }
 }
 
 // The data status of the board: stored dates and the chapters of a full report.
 export function useSourceStatus() {
   const states = useSourceStates()
-  const draft = useReportDraft({
-    theme: 'seo',
-    depth: 'full',
-    layout: 'cards',
-    order: sourceOrder,
-    hidden: [],
-  })
+  const { locale } = usePage()
+  const draft = useReportDraft(defaultReportSettings(locale))
   return sourceStatus(states.states, draft.chapters)
 }
 
@@ -128,7 +120,7 @@ function Row({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
-function Recipients({
+export function Recipients({
   list,
   change,
   suggestions,
@@ -321,13 +313,19 @@ export function CreateReportModal({ close }: { close: () => void }) {
 }
 
 function CreateReportForm({ close }: { close: () => void }) {
-  const { t, locale, site, data, search, go, client, openSite } = usePage()
+  const { t, locale, site, data, search, go, openSite } = usePage()
   const wide = useWide()
-  const [theme, setTheme] = useState<Theme>('seo')
-  const [depth, setDepth] = useState<Depth>('full')
-  const [layout, setLayout] = useState<Layout>('cards')
-  const [order, setOrder] = useState<SourceKey[]>(sourceOrder)
-  const [hidden, setHidden] = useState<SourceKey[]>([])
+  const [settings, setSettings] = useState(() => defaultReportSettings(locale))
+  const { theme, depth, layout } = settings
+  const choose = (patch: Partial<ReportSettings>) => setSettings((s) => ({ ...s, ...patch }))
+  // The dialog arranges whole sources. A chapter follows its source.
+  const [order, setOrder] = useState<SourceKey[]>(reportSources)
+  const chosen = (key: SourceKey) => settings.chapters.some((c) => sourceChapters[key].includes(c))
+  const pick = (list: SourceKey[], keep: (key: SourceKey) => readonly ReportChapter[]) =>
+    choose({
+      chapters: [...settings.chapters.filter((c) => c === 'summary'), ...list.flatMap(keep)],
+    })
+  const kept = (key: SourceKey) => settings.chapters.filter((c) => sourceChapters[key].includes(c))
   const [note, setNote] = useState('')
   const [mode, setMode] = useState<'mail' | 'link'>('mail')
   const [recipients, setRecipients] = useState<string[]>([])
@@ -335,7 +333,16 @@ function CreateReportForm({ close }: { close: () => void }) {
   const [result, setResult] = useState<{ url?: string; sent?: number }>()
   const [planning, setPlanning] = useState<'recipients' | 'schedule'>()
   const [copied, setCopied] = useState(false)
-  const draft = useReportDraft({ theme, depth, layout, order, hidden })
+  const templates = useTemplates()
+  const [template, setTemplate] = useState<ReportTemplate>()
+  function start(from: ReportTemplate | undefined) {
+    setTemplate(from)
+    if (!from) return
+    setSettings(from.settings)
+    const sources = from.settings.chapters.flatMap((chapter) => chapterSource(chapter) ?? [])
+    setOrder([...new Set([...sources, ...reportSources])])
+  }
+  const draft = useReportDraft(settings, template)
   const states = useSourceStates()
   const status = sourceStatus(states.states, draft.chapters)
   const price = useSourcePrices()
@@ -343,11 +350,12 @@ function CreateReportForm({ close }: { close: () => void }) {
   const links = publicLinkApi(data.identity.session, site)
   const suggestions = useSiteQuery(['report-recipients'], (signal) => delivery.recipients(signal))
   const { run, pending, problem } = useCommand('report-create')
-  const span = periodStep(search.zeit) ?? defaultStep
+  const { span, period } = useReportPeriod()
+  const builder = reportApi(data.identity.session, site)
   const enabled = states.states.map((s) => s.key)
   const visibleOrder = order.filter((key) => enabled.includes(key))
   const name = DocumentTitle.safeParse(draft.title)
-  const ready = draft.body.success && name.success && !draft.loading
+  const ready = draft.body !== null && name.success && !draft.loading
   const sending = mode === 'mail'
   const canSend = !sending || recipients.length > 0
   function move(key: SourceKey, by: number) {
@@ -357,7 +365,9 @@ function CreateReportForm({ close }: { close: () => void }) {
     if (at < 0 || target < 0 || target >= list.length) return
     list.splice(at, 1)
     list.splice(target, 0, key)
-    setOrder([...list, ...order.filter((k) => !list.includes(k))])
+    const next = [...list, ...order.filter((k) => !list.includes(k))]
+    setOrder(next)
+    pick(next, kept)
   }
   function deliver(record: Stored) {
     if (sending)
@@ -384,17 +394,17 @@ function CreateReportForm({ close }: { close: () => void }) {
   }
   function submit() {
     if (saved) return deliver(saved)
-    if (!ready || !draft.body.success || !name.success) return
-    const parsed = SaveDocument.safeParse({
-      id: crypto.randomUUID(),
-      version: null,
-      title: name.data,
-      body: { ...draft.body.data, draft: false },
-      maximumCents: 0,
-    })
-    if (!parsed.success) return
+    if (!ready) return
+    const id = DocumentId.parse(crypto.randomUUID())
     run(
-      () => client.save(parsed.data),
+      () =>
+        builder.create({
+          id,
+          draft: false,
+          period,
+          settings,
+          ...(template && { template: template.id }),
+        }),
       (record) => {
         setSaved(record)
         deliver(record)
@@ -406,8 +416,9 @@ function CreateReportForm({ close }: { close: () => void }) {
       {visibleOrder.map((key, index) => {
         const state = status.find((s) => s.key === key)
         const missing = !state?.chapters
-        const on = !missing && !hidden.includes(key)
-        const date = state?.at ? formatDay(iso(state.at), locale) : undefined
+        const on = !missing && chosen(key)
+        const held = key === 'domains' && draft.linksHeld
+        const date = state?.at ? formatDay(calendarDay(state.at), locale) : undefined
         return (
           <li key={key} className={missing ? 'rs-missing' : undefined}>
             <Check
@@ -415,7 +426,9 @@ function CreateReportForm({ close }: { close: () => void }) {
               label={t(sourceLabels[key])}
               checked={on}
               disabled={missing || !!saved}
-              change={(show) => setHidden((h) => (show ? h.filter((k) => k !== key) : [...h, key]))}
+              change={(show) =>
+                pick(order, (k) => (k === key ? (show ? sourceChapters[k] : []) : kept(k)))
+              }
             />
             <span className="rs-source-icon">
               <Icon name={sourceIcons[key]} />
@@ -428,11 +441,14 @@ function CreateReportForm({ close }: { close: () => void }) {
                     (date ? ' · ' + t('rsMeasuredOn', { date }) : '')
                   : date
                     ? t('rsNoChapterInPeriod', { date })
-                    : t('rsMissing')}
+                    : !held && t('rsMissing')}
               </small>
+              {held && <small>{t('rsLinksHeld')}</small>}
             </span>
             {missing ? (
-              site.canStart && (
+              // Another purchase would not bring them in either.
+              site.canStart &&
+              !held && (
                 <span className="rs-section-measure">
                   <small>{price(key)}</small>
                   <Button
@@ -473,7 +489,7 @@ function CreateReportForm({ close }: { close: () => void }) {
     <Segments<Layout>
       label={t('rpDesign')}
       value={layout}
-      change={setLayout}
+      change={(layout) => choose({ layout })}
       options={[
         { value: 'letter', label: t('rpLetter') },
         { value: 'ledger', label: t('rpLedger') },
@@ -481,18 +497,18 @@ function CreateReportForm({ close }: { close: () => void }) {
       ]}
     />
   )
-  const preview = draft.body.success ? (
-    <ReportPage
-      domain={site.domain}
-      locale={locale}
-      title={draft.title}
-      body={draft.body.data}
-      preview
-    />
+  const preview = draft.body ? (
+    <ReportPage domain={site.domain} locale={locale} title={draft.title} body={draft.body} preview />
   ) : (
     <Notice
       icon="chart"
-      title={t(draft.loading ? 'loading' : hidden.length ? 'rpSelectOne' : 'rsNothingMeasured')}
+      title={t(
+        draft.loading
+          ? 'loading'
+          : reportSources.some((key) => !chosen(key))
+            ? 'rpSelectOne'
+            : 'rsNothingMeasured',
+      )}
     />
   )
   const action = sending
@@ -565,11 +581,22 @@ function CreateReportForm({ close }: { close: () => void }) {
     <Dialog title={t('rpCreate')} closeLabel={t('close')} close={close}>
       <div className={'rs-create ' + (wide ? 'rs-wide' : 'rs-compact')}>
         <div className="rs-form">
+          {(templates.data?.canChange || !!templates.data?.items.length) && (
+            <Row label={t('rtTemplate')}>
+              <TemplateChoice
+                templates={templates}
+                settings={settings}
+                chosen={template}
+                choose={start}
+                disabled={!!saved}
+              />
+            </Row>
+          )}
           <Row label={t('rsTheme')}>
-            <Segments<Theme>
+            <Segments<ReportSettings['theme']>
               label={t('rsTheme')}
               value={theme}
-              change={setTheme}
+              change={(theme) => choose({ theme })}
               options={[
                 { value: 'seo', label: t('rsThemeSeo') },
                 { value: 'work', label: t('rsThemeWork') },
@@ -577,10 +604,10 @@ function CreateReportForm({ close }: { close: () => void }) {
             />
           </Row>
           <Row label={t('rsDepth')}>
-            <Segments<Depth>
+            <Segments<ReportSettings['depth']>
               label={t('rsDepth')}
               value={depth}
-              change={setDepth}
+              change={(depth) => choose({ depth })}
               options={[
                 { value: 'changes', label: t('rsDepthChanges') },
                 { value: 'full', label: t('rsDepthFull') },
@@ -645,7 +672,7 @@ function CreateReportForm({ close }: { close: () => void }) {
           </Button>
         </div>
         {problem && <div className="rs-problem">{problem}</div>}
-        {draft.sources.problems}
+        {draft.problems}
       </div>
     </Dialog>
   )

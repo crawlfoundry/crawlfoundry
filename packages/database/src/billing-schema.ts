@@ -183,7 +183,7 @@ export const limits = billing.table(
     check('budget_nonnegative', sql`${t.maximum}>=0`),
     check(
       'budget_kind',
-      sql`${t.kind} in ('installation','person','organization','customer','workspace','host','member')`,
+      sql`${t.kind} in ('installation','person','organization','customer','workspace','host','member','grant','purchase')`,
     ),
   ],
 )

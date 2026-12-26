@@ -45,6 +45,8 @@ import { analyzeExport } from './import.ts'
 import { confirmedOffer, priceCrawl, type CrawlConfirmation } from './crawl-price.ts'
 import { selected } from './evidence.ts'
 import { digest, Fault, resolveScope, workspaceCommand, workspaceQuery } from './access.ts'
+import { noCrawler } from './fault.ts'
+import { personOrGrant } from './person-or-grant.ts'
 import { limitCode } from './spending.ts'
 
 export function getAuditSummary(db: Database, actor: Principal, target: AuditInput) {
@@ -333,6 +335,7 @@ async function admit(
       renderingEnabled(),
       rates ? await auditPerformance.labPages(tx, current) : 0,
       seen,
+      actor.kind !== 'session',
     )
     const now = clock()
     if (Math.floor(now / 86400000) !== state.day) throw new Fault('unavailable')
@@ -466,7 +469,7 @@ export async function startPublicAudit(
 
 // The status of the workspace website for every member who can read it.
 export function siteCrawlStatus(db: Database, actor: Principal, site: WorkspaceId) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  personOrGrant(actor)
   return workspaceQuery(db, actor, WorkspaceId.parse(site), SiteCrawlStatus, (tx, s) =>
     admissions
       .siteCrawlStatus(tx, s)
@@ -485,7 +488,7 @@ export async function startSiteCrawl(
   key: string,
   body: SiteCrawl,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  personOrGrant(actor)
   const id = WorkspaceId.parse(site)
   const request = RequestKey.parse(key)
   const { pageLimit, scope, crawl, urls, rendering, subdomains, ...seen } = SiteCrawl.parse(body)
@@ -520,6 +523,8 @@ export async function startSiteCrawl(
     const claim = await admissions.claimSiteCrawl(tx, s, request)
     if (claim === 'limit') throw new Fault('limit_reached')
     if (claim === 'busy') throw new Fault('conflict')
+    if (claim === 'offline' && (await admissions.siteCrawlRefusal(tx, s)) === 'not_configured')
+      throw noCrawler()
     if (typeof claim === 'string') throw new Fault('unavailable')
     return { lease: claim.lease, hash, access: s.stamp, ...(subdomains && { subdomains }) }
   })
@@ -535,7 +540,7 @@ export async function importSite(
   key: string,
   body: SiteImport,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  personOrGrant(actor)
   const siteId = WorkspaceId.parse(id)
   const request = RequestKey.parse(key)
   const input = SiteImport.parse(body)

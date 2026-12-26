@@ -3,6 +3,7 @@ import { Segments, type Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
 import {
+  anchorKinds,
   anchorRows,
   authorityTone,
   linkPageRows,
@@ -12,7 +13,7 @@ import {
   spamTone,
   strength,
   entityRow,
-} from './domain-view-data.ts'
+} from '@crawlfoundry/contracts/domain-view'
 import { BarList, Columns, Stack, CellBar } from './domain-view-charts.tsx'
 import {
   AllLink,
@@ -78,6 +79,7 @@ export function Anchors({ shared }: { shared: Shared }) {
       display: (r) => (r.first ? formatDay(r.first, locale) : '–'),
     },
   ]
+  const kinds = anchorKinds(rows, shared.domain)
   return (
     <Card
       title={t('dvAnchors')}
@@ -102,10 +104,10 @@ export function Anchors({ shared }: { shared: Shared }) {
         label={t('dvAnchorKinds')}
         height={120}
         format={(v) => shared.fmt.int(v)}
-        items={anchorKinds(rows, shared.domain).map((k) => ({
-          label: t(k.label),
-          value: k.links,
-          color: k.color,
+        items={anchorStyle.map(([kind, label, color]) => ({
+          label: t(label),
+          value: kinds[kind],
+          color,
           tip: t('dvLinks'),
         }))}
       />
@@ -127,21 +129,11 @@ export function Anchors({ shared }: { shared: Shared }) {
     </Card>
   )
 }
-// Anchors naming the brand or address, empty ones and all others, by links.
-function anchorKinds(rows: { anchor: string | null; links: number }[], domain: string) {
-  const name = domain.split('.')[0]!.toLowerCase()
-  const kinds = [
-    { label: 'dvAnchorBrand' as const, color: 'var(--viz-info)', links: 0 },
-    { label: 'dvEmptyAnchor' as const, color: 'var(--viz-neutral)', links: 0 },
-    { label: 'dvAnchorOther' as const, color: 'var(--viz-domain-4)', links: 0 },
-  ]
-  for (const r of rows) {
-    const text = r.anchor?.toLowerCase()
-    const kind = !text ? 1 : text.includes(name) || text.includes('http') ? 0 : 2
-    kinds[kind]!.links += r.links
-  }
-  return kinds
-}
+const anchorStyle = [
+  ['brand', 'dvAnchorBrand', 'var(--viz-info)'],
+  ['empty', 'dvEmptyAnchor', 'var(--viz-neutral)'],
+  ['other', 'dvAnchorOther', 'var(--viz-domain-4)'],
+] as const
 
 export function Origin({ shared }: { shared: Shared }) {
   const { t } = usePage()

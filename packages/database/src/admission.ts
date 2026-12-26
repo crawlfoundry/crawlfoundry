@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { and, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import type { PgBoss } from 'pg-boss'
 import { AuditId, Cents, OperationId, type PackageId } from '@crawlfoundry/contracts/access'
@@ -83,6 +83,13 @@ export async function claimSiteCrawl(tx: Tx, s: Scope, key: string) {
     .union([z.enum(['offline', 'unavailable', 'busy', 'limit']), z.strictObject({ lease: z.uuid() })])
     .parse(result.rows[0]?.value)
 }
+export async function siteCrawlRefusal(tx: Tx, s: Scope, feature?: 'content' | 'reports' | 'knowledge') {
+  const allowed = feature ? sql`app.module_site(${feature},false)=${s.site}::uuid` : sql`true`
+  const result = await tx.execute(
+    sql`SELECT CASE WHEN ${allowed} THEN app.site_crawl_refusal() ELSE 'unavailable' END AS value`,
+  )
+  return z.enum(['unavailable', 'not_configured']).nullable().parse(result.rows[0]?.value)
+}
 const SiteCrawlRow = SiteCrawlStatus.extend({ origin: z.string().nullable() })
 export async function siteCrawlStatus(tx: Tx, s: Scope) {
   const result = await tx.execute(sql`SELECT app.site_crawl_status(${s.site}) AS value`)
@@ -92,6 +99,21 @@ export async function siteCrawlStatus(tx: Tx, s: Scope) {
     ...row,
     origin: PublicHttpsOrigin.safeParse(row.origin).success ? row.origin : null,
   })
+}
+// The crawl of this website that is on its way. The next one has to wait for it.
+export async function runningCrawl(tx: Tx, s: Scope) {
+  const rows = await tx
+    .select({ id: operations.id })
+    .from(operations)
+    .where(
+      and(
+        eq(operations.workspaceId, s.site),
+        inArray(operations.status, ['queued', 'running', 'acceptance_unknown']),
+        sql`${operations}.public_https_approval_id IS NOT NULL`,
+      ),
+    )
+    .limit(1)
+  return rows.map(({ id }) => id)
 }
 export async function pinPublic(tx: Tx, lease: string) {
   await tx.execute(sql`SELECT set_config('cf.public_lease',${lease},true)`)
@@ -108,6 +130,11 @@ export const ComputeRates = z.strictObject({
   lighthousePer100: z.int().nonnegative(),
 })
 export type ComputeRates = z.infer<typeof ComputeRates>
+// The active price of our own computing. Null: crawls are free here.
+export async function computeRates(tx: Tx) {
+  const result = await tx.execute(sql`SELECT billing.compute_rates() AS value`)
+  return ComputeRates.nullable().parse(result.rows[0]?.value ?? null)
+}
 const BudgetState = z.strictObject({
   price: Cents,
   priceVersion: z.int().positive(),

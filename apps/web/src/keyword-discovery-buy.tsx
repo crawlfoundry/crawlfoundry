@@ -24,11 +24,10 @@ import type {
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { normalizeDomainInput } from './domain-input.ts'
-import { errorLabel } from './api.ts'
+import { errorLabel, missingSource } from './api.ts'
 import { hundredths } from './billing-report-data.ts'
 import { displayDate, usePage } from './context.ts'
 import {
-  unavailable,
   useCompetitorPrice,
   useCompetitors,
   useModels,
@@ -144,7 +143,7 @@ export function usePurchases(discovery: Discovery, run: RunSummary | undefined) 
         refresh()
         if (error.code === 'limit_reached') setProblem(error)
         else setOpen({ request, updated: true })
-      } else if (unavailable(error)) setSetup(true)
+      } else if (missingSource(error)) setSetup(true)
       else setProblem(error)
     }
   }
@@ -322,7 +321,7 @@ function BuyDialog({
   const { busy, buy } = useDiscoveryCheckout(discovery, run, request, retry)
   const current = quote.data
   useEffect(() => {
-    if (unavailable(quote.error)) setup()
+    if (missingSource(quote.error)) setup()
   }, [quote.error])
   async function confirm(value: DiscoveryPreview) {
     if (!request || busy) return
@@ -335,6 +334,7 @@ function BuyDialog({
       if (order === null) reused()
       else if (order) placed(order)
     } catch (failure) {
+      if (missingSource(failure)) return setup()
       if (changedPrice(failure)) await quote.refetch()
       setError(failure)
     }
@@ -510,7 +510,7 @@ function BuyDialog({
                 />
               </>
             ))}
-          {quote.isError && !unavailable(quote.error) && (
+          {quote.isError && !missingSource(quote.error) && (
             <Notice tone="red" alert title={t(errorLabel(quote.error))} />
           )}
           {initial.updated && <Notice tone="amber" title={t('dvBuyUpdated')} />}
@@ -700,7 +700,7 @@ function orderLine(
 }
 
 // Purchases are unavailable: market data is not set up, or this installation's
-// channel has no wallet for discovery yet. The server answers both the same way.
+// channel has no wallet for discovery yet. The server answers both with not_configured.
 export function SetupDialog({ close }: { close: () => void }) {
   const { t, data, href, go } = usePage()
   const operator = !!data.directory?.operator

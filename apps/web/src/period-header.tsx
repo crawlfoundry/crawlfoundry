@@ -41,6 +41,9 @@ export function SpanPicker({
 export function useSitePeriod(): ReactNode {
   const { path, search, site, go, t } = usePage()
   const google = site.indicators?.search?.history
+  // Checked domains and business profiles show their newest figures, whatever the period is.
+  if (path === '/domain' && search.doTab === 'checks') return null
+  if (path === '/gebiet' && search.arSurface === 'profiles') return null
   if (path === '/content') {
     if (
       !google &&

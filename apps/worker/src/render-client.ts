@@ -2,6 +2,8 @@ import { createHash } from 'node:crypto'
 import { request } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
 import {
+  type Printer,
+  type PrintResult,
   type Renderer,
   type RenderResult,
   RenderResult as Result,
@@ -9,6 +11,8 @@ import {
   RenderMissing,
   outputBytes,
   inputBytes,
+  pdfBytes,
+  RenderFailure,
   renderQueueWaitMs,
   renderTimeoutMs,
   renderSockets,
@@ -70,6 +74,41 @@ function post(socket: string, body: string, signal: AbortSignal): Promise<Reply>
   })
 }
 
+type Printed = PrintResult | { ok: 'busy' }
+function postPage(socket: string, page: Uint8Array, signal: AbortSignal) {
+  return new Promise<Printed>((resolve) => {
+    const req = request(
+      {
+        socketPath: socket,
+        agent: false,
+        path: '/pdf',
+        method: 'POST',
+        headers: { 'content-type': 'text/html', 'content-length': page.length },
+        signal,
+      },
+      (res) => {
+        if (res.statusCode === 200 && res.headers['content-type'] === 'application/pdf') {
+          const parts: Buffer[] = []
+          let size = 0
+          res.on('data', (part: Buffer) => {
+            parts.push(part)
+            if ((size += part.length) > pdfBytes) res.destroy(new Error('Too large'))
+          })
+          res.once('end', () => resolve({ ok: true, pdf: Buffer.concat(parts) }))
+          res.once('error', () => resolve({ ok: false, reason: 'unavailable' }))
+          return
+        }
+        res.resume()
+        if (res.statusCode === 429 || res.statusCode === 503) return resolve({ ok: 'busy' })
+        const reason = RenderFailure.safeParse(res.headers['x-reason'])
+        resolve({ ok: false, reason: reason.success ? reason.data : 'unavailable' })
+      },
+    )
+    req.once('error', () => resolve(signal.aborted ? { ok: false, reason: 'timeout' } : { ok: 'busy' }))
+    req.end(page)
+  })
+}
+
 const sha256 = (source: string) => createHash('sha256').update(source).digest('hex')
 
 // The client of one or more local renderer instances (CF_RENDER_SOCKETS). A run stays on
@@ -78,7 +117,7 @@ const sha256 = (source: string) => createHash('sha256').update(source).digest('h
 // Scripts already sent in the run's scope travel as hashes only.
 export function localRenderer(
   sockets: string | readonly string[] = renderSockets(process.env.CF_RENDER_SOCKETS),
-): Renderer {
+): Renderer & Printer {
   const list = typeof sockets === 'string' ? [sockets] : [...sockets]
   const sent = new Map<string, Set<string>>(list.map((s) => [s, new Set()]))
   const remember = (socket: string, key: string) => {
@@ -110,6 +149,18 @@ export function localRenderer(
           }),
       )
       return (await Promise.all(checks)).some(Boolean)
+    },
+    // Somebody waits for the file, so the first free instance takes it and a full one gets a
+    // second chance until the caller's signal ends.
+    async print(page, signal) {
+      for (;;) {
+        for (const socket of list) {
+          const reply = await postPage(socket, page, signal)
+          if (reply.ok !== 'busy') return reply
+        }
+        await delay(500, undefined, { signal }).catch(() => undefined)
+        if (signal.aborted) return { ok: false, reason: 'unavailable' }
+      }
     },
     render: (async (input: RenderInput, signal: AbortSignal, patience?: number) => {
       const page = RenderInput.parse(input)

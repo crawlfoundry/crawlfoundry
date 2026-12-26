@@ -1,0 +1,358 @@
+/* Google and Bing side by side: two equal cards, one table, one dialog. */
+.sb-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+}
+.sb-name::before {
+  content: '';
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: var(--plot-color);
+}
+.sb-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 330px), 1fr));
+  gap: var(--space);
+}
+.sb-engine {
+  container-type: inline-size;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 420px;
+  margin: 0;
+}
+/* The title line keeps its height with and without a button. */
+.sb-engine > .panel-title {
+  min-height: 57px;
+  padding-block: 8px;
+}
+.sb-engine > .panel-title > .sub {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.sb-expired {
+  color: var(--viz-warn-text);
+  font-size: 13px;
+  font-weight: 500;
+}
+.sb-engine > :is(.monitor-metrics, .panel.monitor-plot) {
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+.sb-engine > .monitor-metrics.measure-grid {
+  border-block: 1px solid var(--line);
+}
+.sb-engine .monitor-metrics.measure-grid > .btn.row {
+  padding-inline: 14px;
+}
+.sb-engine .monitor-value .figure {
+  font-size: 22px;
+}
+/* Room for the widest number, so the chart keeps its place for every metric. */
+:is(.sb-engine, .sb-course) .daily-scale {
+  min-width: 48px;
+}
+.sb-engine > .empty-state:not(.es-card) {
+  --es-size: 362px;
+  flex: 1;
+  border: 0;
+  border-radius: 0;
+  border-top: 1px solid var(--line);
+  box-shadow: none;
+}
+.sb-engine > :is(.es-card, .loading, .notice) {
+  flex: 1;
+  border-top: 1px solid var(--line);
+}
+@container (max-width: 480px) {
+  .sb-engine .monitor-metrics.measure-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+/* The table */
+.sb-filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 12px;
+  padding: 0 16px 12px;
+}
+.sb-filters .table-quick {
+  flex: none;
+  max-width: 100%;
+}
+.sb-fields {
+  display: flex;
+  flex: 1 1 500px;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.sb-fields .field.search {
+  flex: 1 1 140px;
+  min-width: 0;
+}
+.sb-fields .select {
+  flex: none;
+  width: 166px;
+}
+.sb-fields .select select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+/* Every choice keeps room for the count of all rows. */
+.sb-count {
+  display: inline-grid;
+  justify-items: start;
+  font-variant-numeric: tabular-nums;
+}
+.sb-count > * {
+  grid-area: 1 / 1;
+}
+.sb-count > [aria-hidden] {
+  visibility: hidden;
+}
+.sb-fields :is(.field input, .select select) {
+  font-size: 13px;
+}
+/* With nothing else to choose the button to empty the search stands inside it. */
+.sb-fields:not(:has(.select)) {
+  position: relative;
+}
+.sb-fields:not(:has(.select)) > .btn {
+  position: absolute;
+  right: 0;
+}
+.sb-hold {
+  visibility: hidden;
+}
+.sb-table .table-heads th {
+  height: 34px;
+  border-top: 1px solid var(--line);
+  color: var(--fg);
+  text-align: left;
+}
+.sb-both .table-heads > :is(.col-google, .col-bing, .col-gap),
+.sb-both tr:not(.table-heads) > :is(.col-clicks, .col-bingClicks, .col-gap) {
+  border-left: 1px solid var(--line);
+}
+.sb-both tbody tr > :is(.col-clicks, .col-bingClicks, .col-gap) {
+  border-left-color: transparent;
+}
+/* The columns keep their width, whatever rows a choice brings. */
+.sb-both.measure-table table {
+  table-layout: fixed;
+}
+.sb-both .table-heads > :is(.col-google, .col-bing) {
+  width: 318px;
+}
+.sb-both th.col-gap {
+  width: 200px;
+}
+.sb-both tr:not(.table-heads) > th.number {
+  width: 106px;
+}
+.sb-places {
+  display: block;
+  width: 100%;
+  height: 18px;
+}
+.sb-places .rail {
+  stroke: var(--line);
+  stroke-width: 2;
+}
+.sb-places .gap {
+  stroke: var(--viz-neutral);
+  stroke-width: 2;
+}
+.sb-places circle {
+  fill: var(--plot-color);
+  stroke: var(--surface);
+  stroke-width: 1.5;
+}
+.sb-narrow {
+  display: none;
+}
+.sb-table td .sb-narrow {
+  font-size: 12px;
+}
+@container (max-width: 860px) {
+  .sb-both .col-gap {
+    display: none;
+  }
+  .sb-both .table-heads > :is(.col-google, .col-bing) {
+    width: 276px;
+  }
+  .sb-both tr:not(.table-heads) > :not(.col-name) {
+    padding-inline: 8px;
+  }
+}
+@container (max-width: 650px) {
+  .sb-table .table-heads,
+  .sb-both tr > :is(.col-clicksChange, .col-position, .col-bingClicksChange, .col-bingPosition) {
+    display: none;
+  }
+  .sb-both .sb-wide {
+    display: none;
+  }
+  .sb-both th .sb-narrow {
+    display: inline;
+  }
+  .sb-both td .sb-narrow {
+    display: block;
+  }
+  .sb-both tr:not(.table-heads) > :is(.col-clicks, .col-bingClicks).number {
+    width: 80px;
+    border-left: 0;
+  }
+  .sb-both tbody td {
+    height: 56px;
+  }
+  .sb-fields {
+    flex: 1 1 100%;
+    flex-wrap: wrap;
+  }
+  .sb-fields .field.search {
+    flex-basis: calc(100% - 60px);
+  }
+  .sb-fields .select {
+    flex: 1 1 40%;
+    order: 1;
+  }
+}
+
+/* Index and links */
+.sb-index dl {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.sb-index dl {
+  align-items: stretch;
+}
+.sb-index dl > div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  padding: 14px 16px;
+}
+.sb-index dl > div + div {
+  border-left: 1px solid var(--line);
+}
+.sb-index dt {
+  color: var(--sub);
+  font-size: 13px;
+}
+.sb-index dd {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 8px;
+  margin: 0;
+}
+.sb-index .figure {
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 32px;
+}
+@media (max-width: 760px) {
+  .sb-index dl {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .sb-index dl > div:nth-child(3) {
+    border-left: 0;
+  }
+  .sb-index dl > div:nth-child(n + 3) {
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* One query or page */
+dialog:has(.sb-two) {
+  width: min(820px, calc(100vw - 28px));
+}
+.sb-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px 24px;
+}
+.sb-side {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+.sb-side > header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 2px 10px;
+}
+.sb-side h3 {
+  font-size: 14px;
+  font-weight: 600;
+}
+.sb-side > header .sub {
+  font-size: 12px;
+}
+/* The room of the chart stays, whatever fills it. */
+.sb-course {
+  display: grid;
+  align-content: center;
+  height: 300px;
+  overflow: hidden;
+  text-align: center;
+}
+.sb-course:has(.monitor-chart) {
+  align-content: start;
+}
+.sb-course .panel.monitor-plot {
+  margin: 0;
+  border: 0;
+  box-shadow: none;
+}
+.sb-course .monitor-chart.daily-plot {
+  padding: 8px 0 0;
+  text-align: left;
+}
+.btn.row.sb-figure {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 34px;
+  padding: 4px 8px;
+  gap: 8px;
+  font-size: 13px;
+  border-radius: 6px;
+}
+.sb-figure > span:first-child {
+  flex: 1;
+  color: var(--sub);
+  text-align: left;
+}
+.sb-figure b {
+  min-width: 56px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.sb-figure[aria-pressed='true'] {
+  background: var(--soft);
+}
+.sb-figure[aria-pressed='true'] > span:first-child {
+  color: var(--fg);
+}
+@media (max-width: 760px) {
+  .sb-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

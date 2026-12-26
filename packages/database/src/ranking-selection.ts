@@ -23,7 +23,8 @@ export function span(period: Period) {
 
 // Day sums exist per device, market, language, place and topic. Other filters read points.
 export function segmentOnly(filter: RankingFilter) {
-  return filter.list === undefined && filter.tracked === undefined && filter.search === undefined
+  const { ids, list, tag, tracked, search } = filter
+  return [ids, list, tag, tracked, search].every((value) => value === undefined)
 }
 
 export function keywordWhere(s: Scope, filter: RankingFilter) {
@@ -32,7 +33,9 @@ export function keywordWhere(s: Scope, filter: RankingFilter) {
   if (filter.market) parts.push(sql`k.market=${filter.market}`)
   if (filter.language) parts.push(sql`k.language=${filter.language}`)
   if (filter.location !== undefined) parts.push(sql`k.location=${filter.location ?? ''}`)
+  if (filter.ids) parts.push(sql`k.id=ANY(${sql.param(filter.ids)}::uuid[])`)
   if (filter.list) parts.push(sql`${filter.list}=ANY(k.lists)`)
+  if (filter.tag) parts.push(sql`${filter.tag}=ANY(k.tags)`)
   if (filter.topic) parts.push(sql`k.topic=${filter.topic}`)
   if (filter.tracked !== undefined) parts.push(sql`k.tracked=${filter.tracked}`)
   if (filter.search) parts.push(sql`strpos(k.normalized,${normalize(filter.search)})>0`)

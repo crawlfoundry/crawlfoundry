@@ -6,8 +6,8 @@ Rankings shows where your website stands in Google for the keywords you track. A
 
 1. Select keywords in **Rankings** and open **Measure**. It checks up to position 100. When you **add keywords** and in a schedule you choose a depth from 10 to 100 positions in steps of ten and see the price of each step.
 2. Check the price and confirm a single measurement, or choose **Set up schedule**.
-3. For a schedule, set rhythm, time and time zone and a maximum per run and per month. Both are required. A run that would cost more does not start and says why.
-4. With **Ends on** the schedule stops after that day. **Reactivate** continues it with a new end date or none.
+3. For a schedule, set rhythm, time and time zone. The maximum per run, per month and in total until the end is filled in from the price, and you can change it. A run that would cost more does not start and says why. Schedules from before have no total limit and continue without one.
+4. With **Ends on** the schedule stops after that day. **Reactivate** continues it, for another twelve months unless you choose a different end.
 
 A schedule can also cover all tracked keywords, the starred ones or a tag, limited to one device or country if you like. Keywords with a place such as `Munich,Bavaria,Germany` are measured there. A search volume you enter yourself for such a keyword is true for that place only. Rankings show national search volume and leave it out. An order holds up to 100 keywords, so larger selections become several orders of the same run. The run starts only if all of them together stay within the maximum.
 
@@ -32,6 +32,12 @@ If your website is missing although it had a position within the measured depth,
 | Measured only to position … | The list ended before the old position. The position stays. |
 
 If the page is found again, nothing was lost. If it is missing again, the loss counts and a schedule can report it. A list that really ends early confirms a loss from the seventh day on. A measurement that does not reach the old position never decides, because it cannot know whether the page is still there.
+
+## Find out why a keyword lost
+
+The tab **Losses** lists every keyword that is worse than at the beginning of the period and has not recovered. Select one to see everything on one time axis: position, other websites, page title, amount of text, result page, impressions and clicks. A hatched part means that the change happened between two checks, so its exact day is unknown. **Open** means that data is missing, never zero.
+
+Below you read what may explain the loss, how strongly it points there, what speaks against it and what is open. None of it is proven. **Compare for free** opens the pages ahead and shows what they do differently. You can create a task or measure the keyword again for at most the amount on the button.
 
 ## Add suggestions
 

@@ -22,8 +22,4 @@ export const brandCheckMessages = {
   ],
   bcRatio: ['{shown, number} von {total, number}', '{shown, number} of {total, number}'],
   bcExisting: ['Zu den Prompts der Website', 'View site prompts'],
-  bcExcerpt: [
-    'Im gezeigten Ausschnitt gibt es keine Antwort für diese Marke.',
-    'The displayed selection contains no answer for this brand.',
-  ],
 } satisfies Record<string, readonly [string, string]>

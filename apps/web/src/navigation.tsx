@@ -189,7 +189,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
   const organizationRoute = data.directory ? organizationPlace(organization) : '/organisation'
   const keywords = site.modules?.includes('keywords')
   const toolSearch = () =>
-    ['/keywords', '/keyword', '/rankings', '/datenbank'].includes(path)
+    ['/keywords', '/ergebnisse', '/keyword', '/rankings', '/datenbank'].includes(path)
       ? { tool: 'keywords' as const }
       : {}
   function visit(target: Route) {
@@ -213,6 +213,7 @@ function Navigation({ show, close }: { show: (name: Overlay) => void; close: () 
           path === target ||
           (target === '/ki/tracking' && path === '/ki/prompts') ||
           (target === '/datenbank' && path === '/keyword') ||
+          (target === '/keywords' && path === '/ergebnisse') ||
           (target === '/audit' && path === '/lauf')
         }
         onClick={() => visit(target)}

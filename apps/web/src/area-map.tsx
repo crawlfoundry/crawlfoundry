@@ -1,5 +1,5 @@
 import { AreaBasemap, positionOnMap } from './area-basemap.tsx'
-import { useRef, useState, useLayoutEffect } from 'react'
+import { useRef, useState, useLayoutEffect, type ReactNode } from 'react'
 import { Badge, Button, DataTable, Dialog, Placed } from '@crawlfoundry/ui'
 import { coordinateKey, sameAreaScope, type AreaMeasurement } from '@crawlfoundry/contracts/documents'
 import { usePage } from './context.ts'
@@ -15,8 +15,9 @@ import {
   rankText,
   type AreaStats,
   type Marker,
+  areaCsvFileName,
+  areaCsvRows,
 } from './area-data.ts'
-import { areaCsvFileName, areaCsvRows } from './area-export-data.ts'
 import { exportRows } from './delimited.ts'
 import { useMarketExport } from './market-export.tsx'
 import type { Translate } from './messages.ts'
@@ -85,6 +86,8 @@ type Props = {
   point: Marker
   choose: (key: string) => void
   domain: string
+  // Measures the grid again, right below the map.
+  measure?: ReactNode
 }
 export function AreaMap({
   delta,
@@ -97,6 +100,7 @@ export function AreaMap({
   point,
   choose,
   domain,
+  measure,
 }: Props) {
   const { t, locale } = usePage()
   const map = useRef<HTMLDivElement>(null)
@@ -191,6 +195,7 @@ export function AreaMap({
         </div>
         <AreaTotals stats={stats} />
       </div>
+      {measure}
       {detail && (
         <Dialog
           title={t('arPoint', { n: point.index + 1 }) + ' · ' + body.phrase}

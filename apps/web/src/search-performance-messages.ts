@@ -55,10 +55,6 @@ export const searchPerformanceMessages = {
     'No matching combination was found in the saved selection.',
   ],
   gpOverlap: ['Mehrere Seiten', 'Multiple pages'],
-  gpOverlapHint: [
-    'Für dieselbe Suchanfrage wurden mehrere Seiten eingeblendet. Vergleiche die Seiten und prüfe, ob sie unterschiedliche Fragen beantworten.',
-    'Multiple pages appeared for the same query. Compare them to see whether they answer different questions.',
-  ],
   gpFilter: ['Entwicklung und Chancen', 'Trends and opportunities'],
   gpBand: ['Nach durchschnittlicher Position filtern', 'Filter by average position'],
   gpAny: ['Alle Positionen', 'All positions'],

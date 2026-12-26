@@ -9,14 +9,7 @@ import type {
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { sameWebsite, type Destination, type Login } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
-import {
-  aiDays,
-  aiRowLimit,
-  aiSources,
-  aiVisits,
-  optionalAiVisits,
-  type AiReading,
-} from './ai-visits.ts'
+import { aiDays, aiRowLimit, aiSources, aiVisits, optional, type AiReading } from './ai-visits.ts'
 import { breakdown, label, periodDays, type Breakdown } from './external-analytics.ts'
 import { dayMs, dayName, dashboardWindows, ranking, zero, type Windows, lastDay } from './periods.ts'
 import { result, type Transport } from './provider-http.ts'
@@ -315,7 +308,7 @@ export function matomo(login: Extract<Login, { provider: 'matomo' }>, send: Tran
   }
   async function history(target: string, domain: string, periods: Windows) {
     const series = await totals(target, domain, periods)
-    return { ...series, ai: await optionalAiVisits(() => ai(target, domain, periods)) }
+    return { ...series, ai: await optional(() => ai(target, domain, periods)) }
   }
 
   async function report(target: string, domain: string, now: number): Promise<TrafficReport> {

@@ -35,10 +35,15 @@ export const packages = data
       decision: text().$type<'applied' | 'declined'>(),
       decidedAt: millis('decided_at'),
       decidedBy: text('decided_by'),
+      priority: text().$type<'high' | 'normal' | 'low'>().notNull().default('normal'),
+      // The version of the brief a person confirmed last (task_orders.sql).
+      confirmedBrief: integer('confirmed_brief'),
     },
     (t) => [
       primaryKey({ columns: [t.workspaceId, t.id] }),
       unique().on(t.workspaceId, t.fingerprint),
+      check('work_priority', sql`${t.priority} in ('high','normal','low')`),
+      check('work_confirmed', sql`${t.confirmedBrief}>0`),
       foreignKey({
         name: 'work_receipt',
         columns: [t.workspaceId, t.receivedAuditId],

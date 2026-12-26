@@ -68,7 +68,11 @@ function Attempts({
   function amount(row: Attempt) {
     // Historical receipts carry the original USD cost, not today's exchange rate.
     if (row.provider !== 'local' && row.maximumCents === 0)
-      return row.actualUsd === null ? t('odNoAmount') : usd(row.actualUsd, locale)
+      return row.actualUsd !== null
+        ? usd(row.actualUsd, locale)
+        : row.chargedCents
+          ? euro(row.chargedCents, locale)
+          : t('odNoAmount')
     return row.chargedCents !== null
       ? euro(row.chargedCents, locale)
       : t('visPendingAmount', { amount: euro(row.maximumCents, locale) })
@@ -105,12 +109,7 @@ function Attempts({
         ))}
       </details>
       {detail?.answer && (
-        <ReadAnswer
-          id={detail.answer}
-          localRun={detail.scheduled ? 'scheduled' : 'once'}
-          question={question}
-          close={() => inspect(undefined)}
-        />
+        <ReadAnswer id={detail.answer} question={question} close={() => inspect(undefined)} />
       )}
     </>
   )

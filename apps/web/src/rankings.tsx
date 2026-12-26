@@ -10,7 +10,7 @@ import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { ToastLine, type Toast } from './keyword-discovery-buy.tsx'
-import { rangeOptions } from './period-range.ts'
+import { rankingOptions } from './period-range.ts'
 import { useRankingExport } from './rankings-export.tsx'
 import { Overview } from './rankings-overview.tsx'
 import {
@@ -33,14 +33,17 @@ import { RankingPages } from './rankings-pages.tsx'
 import { RankingSerp } from './rankings-serp.tsx'
 import { AddDialog } from './rankings-add.tsx'
 import { priceText, useMeasure, useMeasurePrice, type Measure } from './rankings-measure.tsx'
+import { Losses } from './rankings-losses.tsx'
 import { RankingRivals } from './rankings-rivals.tsx'
 import { RunsButton, RunsDialog } from './rankings-runs.tsx'
+import { useCourses } from './result-pages-data.ts'
 
-type Tab = 'overview' | 'keywords' | 'pages' | 'rivals' | 'serp'
+type Tab = 'overview' | 'keywords' | 'losses' | 'pages' | 'rivals' | 'serp'
 // Tab and its address value (ansicht).
 const tabViews = {
   overview: undefined,
   keywords: 'keywords',
+  losses: 'rueckgaenge',
   pages: 'seiten',
   rivals: 'wettbewerber',
   serp: 'suchergebnisse',
@@ -53,6 +56,8 @@ const tabOf = (view: string | undefined): Tab =>
 // Keywords, pages, competitors and search results have their own tabs. The
 // clock of the head opens the schedule, the history button beside it the
 // measurements, whose jobs live under "All jobs".
+// The overview has no table, and the losses keep one height for list and detail.
+const unfitted: readonly Tab[] = ['overview', 'losses']
 export function Rankings() {
   const { t, search, go, path, site, locale, data } = usePage()
   const r = useRankings()
@@ -68,8 +73,10 @@ export function Rankings() {
     () => measure.refresh(),
   )
   const tab: Tab = tabOf(search.ansicht)
-  // Every tab but the overview shows its table with the rows that fill the window.
-  const fit = usePageFit({ enabled: search.rkSize === undefined && tab !== 'overview' })
+  // The other tabs show their table with the rows that fill the window.
+  const fit = usePageFit({
+    enabled: search.rkSize === undefined && !unfitted.includes(tab),
+  })
   const query = tableQuery(r, search, tab === 'keywords' ? fit.rows : undefined)
   const table = useTable(r, query)
   const filtered = narrowed(search)
@@ -200,6 +207,7 @@ export function Rankings() {
                 items: [
                   { id: 'overview', label: t('rkTabOverview') },
                   { id: 'keywords', label: t('rkTabKeywords') },
+                  { id: 'losses', label: t('rlTab') },
                   { id: 'pages', label: t('rkTabPages') },
                   { id: 'rivals', label: t('rkCompetitors') },
                   { id: 'serp', label: t('rkTabSerp') },
@@ -212,6 +220,8 @@ export function Rankings() {
                     page: undefined,
                     rkCPage: undefined,
                     rkSize: undefined,
+                    rkLoss: undefined,
+                    rkLossAt: undefined,
                   }),
               }
         }
@@ -222,7 +232,7 @@ export function Rankings() {
               <PeriodPicker
                 label={t('prLabel')}
                 value={r.range}
-                options={rangeOptions(t)}
+                options={rankingOptions(t)}
                 shortFold
                 change={(range) => set({ range: range === '3m' ? undefined : range })}
                 compare={{
@@ -245,7 +255,8 @@ export function Rankings() {
               {output.button}
               {site.canStart && (
                 <Button
-                  variant="primary"
+                  // The next step of the open loss is the main action there.
+                  variant={tab === 'losses' ? 'plain' : 'primary'}
                   icon="plus"
                   title={t('rkAddTitle')}
                   onClick={() => setAdding(true)}
@@ -302,6 +313,14 @@ export function Rankings() {
               picked={output.picked}
               fit={fit}
             />
+          ) : tab === 'losses' ? (
+            <LossesTab
+              r={r}
+              measure={measure}
+              table={table}
+              picked={output.picked}
+              measureAll={measureButton()}
+            />
           ) : tab === 'pages' ? (
             <RankingPages r={r} fit={fit} />
           ) : tab === 'serp' ? (
@@ -337,6 +356,7 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
   const queries = useQueryClient()
   const [detail, setDetail] = useState<{ rows: RankingRow[]; index: number }>()
   const { selection, select } = picked
+  const courses = useCourses()
   // The preview and the binding request use the same known row revisions.
   const versions = new Map(
     [...(table.data?.items ?? []), ...(detail?.rows ?? [])].map((row) => [row.id, row.version]),
@@ -417,6 +437,7 @@ function useKeywordWork(r: Model, measure: Measure, table: ReturnType<typeof use
     measurePrice: selectionPrice,
     canEdit,
     exportSelection: picked.export,
+    courses: () => courses.open(picked.rows()),
     bulk: (change: { type: 'tag'; list: string } | { type: 'untrack' }) => {
       bulk(change, [...selection]).catch(() => undefined)
     },
@@ -527,6 +548,29 @@ function OverviewTab({
         open={work.open}
         openKeyword={work.openKeyword}
       />
+      {work.elements}
+    </>
+  )
+}
+
+function LossesTab({
+  r,
+  measure,
+  table,
+  picked,
+  measureAll,
+}: {
+  r: Model
+  measure: Measure
+  table: ReturnType<typeof useTable>
+  picked: Picked
+  measureAll: ReactNode
+}) {
+  const work = useKeywordWork(r, measure, table, picked)
+  return (
+    <>
+      {work.notice}
+      <Losses r={r} measure={measure} history={work.openKeyword} measureAll={measureAll} />
       {work.elements}
     </>
   )

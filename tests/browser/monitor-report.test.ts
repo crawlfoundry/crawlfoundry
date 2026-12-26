@@ -43,7 +43,7 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
   await cursor.press('Escape')
   await hover.waitFor({ state: 'hidden' })
   await click('Besucher')
-  await visible('Google, organisch')
+  await page.getByRole('img', { name: 'Besuche je Tag' }).waitFor()
   assert.deepEqual(await plot.locator('.daily-scale span').allInnerTexts(), [
     '1.000',
     '750',
@@ -51,17 +51,22 @@ await test('monitoring compares dated measurements, keeps empty days and sorts b
     '250',
     '0',
   ])
-  // Origin, technology and region are cards of shares with the change beside each row.
-  const origin = page.locator('.mv-card').filter({ hasText: 'Google, organisch' })
-  assert.equal((await page.locator('.mv-grid .mv-card').count()) >= 3, true)
-  assert.equal((await origin.locator('.mv-stack i').count()) > 1, true)
+  // Technology and region are cards of shares. Pages, channels and events share one card
+  // with a bar in each row.
+  const shares = page.locator('.mv-shares .mv-card')
+  assert.equal(await shares.count(), 2)
+  assert.equal((await shares.first().locator('.mv-stack i').count()) > 1, true)
+  await click('Kanäle')
+  await visible('Google, organisch')
+  const origins = page.getByRole('table', { name: 'Kanäle', exact: true })
+  assert.equal((await origins.locator('.mv-bar').count()) > 1, true)
   assert.equal(await page.getByRole('main').locator('details').count(), 0)
   await page.setViewportSize({ width: 375, height: 900 })
   await verifyLayout(page, 'Visitor cards mobile')
   await click('Sprache wechseln · EN')
   await click('Dark theme')
   // Row names come from the source as measured, only the interface changes language.
-  await visible('Daily Visitors')
+  await visible('Daily Visits')
   await visible('Google, organisch')
   await verifyLayout(page, 'English visitor comparison')
   await accessibility(page)

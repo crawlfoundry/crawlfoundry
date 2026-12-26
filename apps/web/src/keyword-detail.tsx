@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Button, Dialog, Field, Notice, PageHeader, Select } from '@crawlfoundry/ui'
+import { Icon, Button, Dialog, Field, Notice, PageHeader, Select } from '@crawlfoundry/ui'
 import {
   KeywordId,
   type Detail,
@@ -19,6 +19,8 @@ import { HistoryCard, RelatedCard } from './keyword-detail-history.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import { useKeywordLists } from './keyword-lists-dialogs.tsx'
 import { useKeywordTags } from './keyword-library-tags.tsx'
+import { PlanningDialog } from './keyword-planning.tsx'
+import { useBinned } from './trash-api.ts'
 
 export function KeywordDetail() {
   const { t, search } = usePage()
@@ -43,7 +45,7 @@ function LoadDetail({ id }: { id: KeywordId }) {
   )
 }
 
-type Dialogs = 'choose' | 'metrics' | 'serp' | 'list' | 'tags' | 'delete'
+type Dialogs = 'choose' | 'metrics' | 'serp' | 'list' | 'tags' | 'plan' | 'delete'
 
 // The keyword as one page: head with every action, four figure cards, demand
 // and click potential, the stored search results as a list or as Google shows
@@ -72,9 +74,14 @@ function Details({
   const backTitle = t(
     back === '/rankings' ? 'rankings' : back === '/keywords' ? 'keywordResearch' : 'keywordLibrary',
   )
+  const binned = useBinned()
   const change = (next: KeywordChange, after?: () => void) =>
     run(async () => {
-      await client.modifyKeywords({ targets: [{ id: entry.id, version: entry.version }], change: next })
+      const { trash } = await client.modifyKeywords({
+        targets: [{ id: entry.id, version: entry.version }],
+        change: next,
+      })
+      if (trash) binned({ kind: 'keywords.keyword', entries: [trash], name: entry.phrase })
       after?.()
     })
   const stage = entry.status ?? 'backlog'
@@ -111,20 +118,28 @@ function Details({
         title={<bdi>{entry.phrase}</bdi>}
         context={
           <span className="kp-context">
-            <span className={'kt-stage look-' + stages.tone(stage)}>
-              <i />
-              {editable ? (
-                <Select
-                  label={t('klStageOf', { phrase: entry.phrase })}
-                  value={stage}
-                  disabled={pending}
-                  options={stages.options}
-                  change={(status) => change({ type: 'status', status })}
-                />
-              ) : (
-                stages.label(stage)
-              )}
-            </span>
+            {editable ? (
+              <Select
+                className={'kt-stage look-' + stages.tone(stage)}
+                face={
+                  <>
+                    <i />
+                    {stages.label(stage)}
+                    <Icon name="expand" />
+                  </>
+                }
+                label={t('klStageOf', { phrase: entry.phrase })}
+                value={stage}
+                disabled={pending}
+                options={stages.options}
+                change={(status) => change({ type: 'status', status })}
+              />
+            ) : (
+              <span className={'kt-stage look-' + stages.tone(stage)}>
+                <i />
+                {stages.label(stage)}
+              </span>
+            )}
             <Tags row={entry} />
           </span>
         }
@@ -146,6 +161,9 @@ function Details({
                 </Button>
                 <Button icon="tag" disabled={pending} onClick={() => open('tags')}>
                   {t('klTags')}
+                </Button>
+                <Button icon="target" disabled={pending} onClick={() => open('plan')}>
+                  {t('klGroupPlanning')}
                 </Button>
                 {!missing && order}
                 <Button
@@ -171,7 +189,7 @@ function Details({
           </>
         }
       />
-      {problem}
+      {dialog !== 'plan' && problem}
       <MetricCards row={entry} data={data} enrich={missing ? order : undefined} />
       <div className="kp-two">
         <DemandCard row={entry} />
@@ -214,6 +232,15 @@ function Details({
       )}
       {dialog === 'tags' && (
         <TagDialog row={entry} busy={pending} change={change} close={() => open(null)} />
+      )}
+      {dialog === 'plan' && (
+        <PlanningDialog
+          row={entry}
+          busy={pending}
+          problem={problem}
+          change={change}
+          close={() => open(null)}
+        />
       )}
       {dialog === 'delete' && (
         <Dialog title={t('kpDelete')} closeLabel={t('close')} close={() => open(null)}>

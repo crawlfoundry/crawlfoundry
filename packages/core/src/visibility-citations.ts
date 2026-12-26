@@ -30,8 +30,8 @@ const rowsOf = (found: Listed) => {
 }
 
 export async function citationPage(tx: Tx, s: Scope, input: CitationQuery) {
-  const { period, origin: wanted, page, size, ...query } = CitationQuery.parse(input)
-  const { reader, origin, head, placed } = await openPeriod(tx, s, period, wanted)
+  const { period, origin: wanted, campaign, page, size, ...query } = CitationQuery.parse(input)
+  const { reader, origin, head, placed } = await openPeriod(tx, s, period, wanted, campaign)
   const { rivals, reason, offer } = await rivalsOf(tx, s)
   const found = origin
     ? await citations.list(
@@ -89,9 +89,9 @@ export function readCitationQuestions(
   workspace: WorkspaceId,
   input: CitationDetailQuery,
 ) {
-  const { period, origin: wanted, item, ...query } = CitationDetailQuery.parse(input)
+  const { period, origin: wanted, campaign, item, ...query } = CitationDetailQuery.parse(input)
   return moduleQuery('visibility', db, actor, workspace, CitationDetail, async (tx, s) => {
-    const { reader, origin } = await openPeriod(tx, s, period, wanted)
+    const { reader, origin } = await openPeriod(tx, s, period, wanted, campaign)
     if (!origin) return undefined
     const known = knownSites(s, (await rivalsOf(tx, s)).rivals)
     const { total, rows } = await citations.questions(tx, s, reader, { ...query, origin, known }, item)
@@ -119,9 +119,9 @@ export function exportCitations(
   workspace: WorkspaceId,
   input: CitationExportQuery,
 ) {
-  const { period: wantedPeriod, origin: wanted, ...query } = CitationExportQuery.parse(input)
+  const { period: wantedPeriod, origin: wanted, campaign, ...query } = CitationExportQuery.parse(input)
   return moduleQuery('visibility', db, actor, workspace, CitationExport, async (tx, s) => {
-    const { reader, origin, head } = await openPeriod(tx, s, wantedPeriod, wanted)
+    const { reader, origin, head } = await openPeriod(tx, s, wantedPeriod, wanted, campaign)
     const { period } = head
     if (!origin)
       return { workspaceId: s.site, period, origin, allowed: true, answers: 0, sources: [], rows: [] }

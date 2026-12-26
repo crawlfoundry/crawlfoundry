@@ -55,7 +55,7 @@ export function AuditExport({
   affected?: Rule
   picked?: UrlId[]
 }) {
-  const { t, site, client, feed, generation, search } = usePage()
+  const { t, site, client, feed, generation, search, locale } = usePage()
   const scope = affected ?? Rule.safeParse(search.rule).data
   const selection = selectedRows(search)
   const [open, setOpen] = useState(false)
@@ -446,7 +446,7 @@ export function AuditExport({
       ? client
           .exportAudit(
             result.auditId,
-            { format, ...(kind === 'affected' && scope ? { rule: scope } : {}) },
+            { format, locale, ...(kind === 'affected' && scope ? { rule: scope } : {}) },
             controller.signal,
           )
           .then(

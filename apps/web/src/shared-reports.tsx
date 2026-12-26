@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Button, DataTable, PageHeader, Loading, Notice, Panel } from '@crawlfoundry/ui'
 import { RequestError, errorLabel } from './api.ts'
 import type { OrganizationPage } from './organization-context.ts'
-import { periodLabel } from './reports-data.ts'
+import { periodLabel } from '@crawlfoundry/contracts/shared-reports'
 import { customerReport } from './shared-reports-api.ts'
 import { CustomerCopy } from './shared-reports-document.tsx'
 

@@ -7,28 +7,31 @@ import { useCommand } from './feature-state.tsx'
 import { canAdminister } from '@crawlfoundry/contracts/organization'
 import { AddRival } from './overview-setup.tsx'
 
+type Origins = Pick<VisibilityCitations, 'origins' | 'origin'>
+const originOrder: AnswerOrigin[] = ['app', 'search', 'api', 'unknown']
+// A chosen origin without answers in this period stays visible.
+export const shownOrigins = (data: Origins) =>
+  originOrder.filter(
+    (origin) => origin === data.origin || data.origins.some((row) => row.origin === origin),
+  )
+
 // The answers of one origin at a time. With only one there is nothing to choose.
 export function OriginPicker({
   data,
   change,
 }: {
-  data: Pick<VisibilityCitations, 'origins' | 'origin'> | undefined
+  data: Origins | undefined
   change: (origin: AnswerOrigin) => void
 }) {
   const { t } = usePage()
   if (!data?.origin) return null
-  const known = data.origins.map((row) => row.origin)
-  // A chosen origin without answers in this period stays visible.
-  const options = known.includes(data.origin) ? known : [...known, data.origin]
+  const options = shownOrigins(data)
   if (options.length < 2) return null
-  const order: AnswerOrigin[] = ['app', 'search', 'api', 'unknown']
   return (
     <Segments<AnswerOrigin>
       label={t('ztOrigin')}
       value={data.origin}
-      options={order
-        .filter((origin) => options.includes(origin))
-        .map((origin) => ({ value: origin, label: t(`ztOrigin_${origin}`) }))}
+      options={options.map((origin) => ({ value: origin, label: t(`ztOrigin_${origin}`) }))}
       change={change}
     />
   )

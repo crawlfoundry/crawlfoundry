@@ -156,6 +156,11 @@ export const SearchRowSort = z.enum([
   'ctr',
   'position',
   'positionChange',
+  // With beside only. gap: how many places Bing is ahead of Google.
+  'bingClicks',
+  'bingClicksChange',
+  'bingPosition',
+  'gap',
 ])
 export type SearchRowSort = z.infer<typeof SearchRowSort>
 export const SearchRowBand = z.enum(['all', 'top', 'first', 'second', 'beyond', 'unranked'])
@@ -168,6 +173,9 @@ export function positionBand(position: number | null): Exclude<SearchRowBand, 'a
 
 export const SearchRowFocus = z.enum(['all', 'near', 'lowCtr', 'growth', 'decline', 'overlap'])
 export type SearchRowFocus = z.infer<typeof SearchRowFocus>
+// Rows of Bing next to those of Google: all of them, ahead at Bing, ahead at Google, only at Bing.
+export const SearchRowBeside = z.enum(['all', 'bing', 'google', 'only'])
+export type SearchRowBeside = z.infer<typeof SearchRowBeside>
 export const SearchRowPivot = z.strictObject({
   field: z.enum(['query', 'page']),
   value: searchKey,
@@ -186,12 +194,15 @@ export const SearchRowQuery = z
     focus: SearchRowFocus.optional(),
     band: SearchRowBand.optional(),
     pivot: SearchRowPivot.optional(),
+    beside: SearchRowBeside.optional(),
     sort: SearchRowSort.optional(),
     direction: z.enum(['asc', 'desc']).optional(),
     page: z.int().min(1).max(5000).optional(),
     pageSize: z.int().min(1).max(1000).optional(),
   })
   .refine((value) => !value.pivot || value.dimension === 'queryPage')
+  // Bing names no pairs of a query and its page.
+  .refine((value) => !value.beside || value.dimension !== 'queryPage')
 export type SearchRowQuery = z.infer<typeof SearchRowQuery>
 export const SearchRowBandCounts = z.strictObject({
   all: count,
@@ -202,6 +213,18 @@ export const SearchRowBandCounts = z.strictObject({
   unranked: count,
 })
 export type SearchRowBandCounts = z.infer<typeof SearchRowBandCounts>
+export const BesideFigures = z.strictObject({
+  // As Bing names the row, a page by its path.
+  name: z.string().min(1).max(2000),
+  clicks: count,
+  impressions: count,
+  ctr: z.number().min(0).max(100).nullable(),
+  position: z.number().min(1).max(100000).nullable(),
+  // Null: Bing did not cover the weeks before in full.
+  before: z.strictObject({ clicks: count, impressions: count }).nullable(),
+  clicksChange: z.number().nullable(),
+})
+export type BesideFigures = z.infer<typeof BesideFigures>
 export const SearchRowItem = z.strictObject({
   id: z.string().min(1).max(2300),
   name: searchKey,
@@ -216,6 +239,8 @@ export const SearchRowItem = z.strictObject({
   impressionsChange: z.number().nullable(),
   positionChange: z.number().nullable(),
   overlap: z.boolean().optional(),
+  // Null: not at Bing. A row without impressions stands at Bing only.
+  bing: BesideFigures.nullable().optional(),
 })
 export type SearchRowItem = z.infer<typeof SearchRowItem>
 export const SearchRowPage = z.strictObject({
@@ -235,6 +260,13 @@ export const SearchRowPage = z.strictObject({
   limited: z.boolean(),
   unavailable: z.boolean(),
   availableDimensions: z.array(SearchRowDimension).max(3),
+  // The whole weeks of Bing and how the rows divide.
+  beside: z
+    .strictObject({
+      period: Window.nullable(),
+      counts: z.strictObject({ all: count, bing: count, google: count, only: count }),
+    })
+    .optional(),
   items: z.array(SearchRowItem).max(1000),
 })
 export type SearchRowPage = z.infer<typeof SearchRowPage>

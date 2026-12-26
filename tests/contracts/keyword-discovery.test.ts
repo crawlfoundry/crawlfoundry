@@ -98,7 +98,7 @@ await test('keyword discovery endpoints follow their contract', async () => {
   await expectProblem(await call('runs/1/detail', { key: 'gibt es nicht' }), 404)
   await expectProblem(await get('runs/1/orders/' + randomUUID() + '/receipt'), 404)
   // Without a supplier account there is no price.
-  await expectProblem(await call('runs/1/price', { kind: 'competitor' }), 503)
+  await expectProblem(await call('runs/1/price', { kind: 'competitor' }), 409, 'not_configured')
   FanoutMatrix.parse(await ok(await get('runs/1/fanout')))
   DiscoveryOrders.parse(await ok(await get('runs/1/orders')))
   assert.deepEqual(FanoutModels.parse(await ok(await get('fanout-models'))).models, [])
@@ -143,7 +143,7 @@ await test('keyword discovery endpoints follow their contract', async () => {
   )
 
   // Purchases: no supplier configured, no consent, no query strings.
-  await expectProblem(await call('runs/1/quotes', { kind: 'metrics' }), 503)
+  await expectProblem(await call('runs/1/quotes', { kind: 'metrics' }), 409, 'not_configured')
   await expectProblem(
     await call(
       'runs/1/orders',
@@ -207,6 +207,8 @@ await test('keyword discovery endpoints follow their contract', async () => {
     await wait(100)
   await expectProblem(await remove('reader', 1), 403)
   await expectProblem(await remove('owner', 99), 404)
-  assert.deepEqual(DeletedRun.parse(await ok(await remove('owner', 1))), { deleted: true })
+  const removed = DeletedRun.parse(await ok(await remove('owner', 1)))
+  assert.equal(removed.deleted, true)
+  assert.match(String(removed.trash), /^[0-9a-f-]{36}$/)
   await expectProblem(await get('runs/1'), 404)
 })

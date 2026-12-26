@@ -595,6 +595,7 @@ export function searchConsole(accessToken: string, send: Transport) {
   ): Promise<Omit<GoogleReport, 'kind' | 'current' | 'previous' | 'sitemaps'>> {
     const current = measured(a)
     const groups: GoogleReport['groups'] = {}
+    const gone: NonNullable<GoogleReport['gone']> = {}
     const breakdown = async (range: Window, group: Exclude<SearchGroup, 'type'>) => {
       const rows = await query(range, group === 'appearance' ? 'searchAppearance' : group)
       const result = new Map<string, SearchValue>()
@@ -618,6 +619,13 @@ export function searchConsole(accessToken: string, send: Transport) {
       const rows = await optional(group, () => breakdown(current, group))
       if (!rows) return
       const prior = b && rows.size ? await optional(group, () => breakdown(measured(b), group)) : null
+      if (prior && (group === 'query' || group === 'page') && !limited.has(group)) {
+        gone[group] = [...prior]
+          .filter(([name, value]) => value.clicks > 0 && !rows.has(name))
+          .sort(([, a], [, b]) => b.clicks - a.clicks)
+          .slice(0, 500)
+          .map(([name, value]) => ({ name, ...value }))
+      }
       groups[group] = [...rows].map(([name, value]) => ({
         name,
         ...value,
@@ -706,6 +714,7 @@ export function searchConsole(accessToken: string, send: Transport) {
     }
     return {
       groups,
+      ...(Object.keys(gone).length ? { gone } : {}),
       ...(Object.keys(daily).length ? { daily } : {}),
       ...(latest ? { queryPages } : {}),
       ...(unavailable.size ? { unavailable: [...unavailable].sort() } : {}),

@@ -14,6 +14,7 @@ import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
 import { marketKey } from '@crawlfoundry/contracts/domain-profile'
 import type { Blocked } from '@crawlfoundry/contracts/cancellation'
 import {
+  agentPurchases,
   admissions,
   domainProfile,
   modules,
@@ -24,7 +25,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { digest, Fault, workspaceCommand, resolveScope } from './access.ts'
+import { digest, Fault, requireBuyer, resolveScope, workspaceCommand } from './access.ts'
 import { checkQuietPurchase } from './account.ts'
 import { requireMarketService } from './market-service.ts'
 import { moduleCommand } from './modules.ts'
@@ -93,12 +94,13 @@ export async function purchasing(
   if (order?.documentDate && (order.documentDate < selection.from || order.documentDate > selection.to))
     order.documentId = null
   const rate = c?.[selection.kind]
+  const direct = c?.dataforseo && !c.wallet && !(await agentPurchases.throughConnect(tx))
   return {
     ...(c && {
       purchase: {
         host: new URL(c.origin).hostname,
         simulated: c.simulated,
-        ...(c.dataforseo && !c.wallet && { direct: true as const }),
+        ...(direct && { direct: true as const }),
         ...(c.dataforseo && { unavailable: unavailable(selection, c) }),
         ...(rate && canVary(c) && { maxRows: rate.rows }),
       },
@@ -197,7 +199,9 @@ export function quoteMarket(
   return moduleCommand(ownerOf[request.selection.kind], db, actor, site, async (tx, s) => {
     if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
     const config = current(s, request.selection, supplier)
-    if (!config || unavailable(request.selection, config)) throw new Fault('unavailable')
+    if (!config) throw new Fault('not_configured')
+    // Purchasable here, but not for this domain, area or period.
+    if (unavailable(request.selection, config)) throw new Fault('unavailable')
     await requireMarketService(db, tx)
     const stored = await storedMonths(tx, s, request, supplier)
     const plan = freshTerms(request, config, undefined, stored)
@@ -205,7 +209,8 @@ export function quoteMarket(
     if (saved) return saved
     const offer = await orders.offer(tx, s, plan)
     if (offer === 'quotes_open') throw new Fault('quotes_open')
-    if (offer === 'closed') throw new Fault('unavailable')
+    // Its sale is switched off or no agreement covers it.
+    if (offer === 'closed') throw new Fault('not_configured')
     if (!offer) throw new Fault(await limitCode(tx, plan.maximumCents))
     return marketOffer(s, plan, offer, request.previewId)
   })
@@ -218,7 +223,7 @@ export async function buyMarket(
   supplier?: SupplierSource,
   quietCents?: number,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  requireBuyer(actor)
   const consent = ConfirmMarket.parse(input)
   // The entry it is listed under is no part of what was approved.
   const approved = { ...consent }
@@ -250,14 +255,20 @@ export async function buyMarket(
       throw new Fault('forbidden')
     if (!prior.replay) {
       const config = current(s, plan.selection, supplier)
+      const externalUsd = plan.wallet ? undefined : plan.pricing?.externalUsd
+      // Paid through Connect, the person approved euros and never saw the dollars.
+      const inEuros = consent.externalUsd === undefined && (await agentPurchases.throughConnect(tx))
       if (
         !config ||
         unavailable(plan.selection, config) ||
         !validateMarketPlan(plan, config) ||
-        (plan.wallet ? undefined : plan.pricing?.externalUsd) !== consent.externalUsd
+        (!inEuros && externalUsd !== consent.externalUsd)
       )
         throw new Fault('conflict')
-      const state = await orders.accept(tx, s, consent)
+      const state = await orders.accept(tx, s, {
+        ...consent,
+        ...(externalUsd !== undefined && { externalUsd }),
+      })
       if (state === 'conflict') throw new Fault('conflict')
       if (state === 'denied') {
         refusal = await limitCode(tx, plan.maximumCents)

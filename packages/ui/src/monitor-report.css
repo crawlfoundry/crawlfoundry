@@ -178,6 +178,102 @@
   border-top: 2.6px solid var(--plot-color, var(--viz-source-visitors));
   border-radius: 2px;
 }
+/* A chosen part of the days: what lies outside steps back, two ends below move it. */
+.daily-cut {
+  rect {
+    fill: var(--surface);
+    opacity: 0.68;
+  }
+  line {
+    stroke: var(--primary);
+    stroke-width: 1.5;
+  }
+}
+.monitor-chart:has(.daily-section) {
+  .daily-scale {
+    margin-bottom: 43px;
+  }
+  .daily-frame > input[type='range'] {
+    height: calc(100% - 48px);
+  }
+  .monitor-tooltip.below {
+    bottom: 56px;
+  }
+  .daily-frame:has(.daily-section :focus-visible) svg {
+    outline: none;
+  }
+}
+.daily-section {
+  position: relative;
+  height: 20px;
+  margin-top: 6px;
+  &::before,
+  & > i {
+    content: '';
+    position: absolute;
+    inset: 8px 0 auto;
+    height: 4px;
+    border-radius: 2px;
+    background: var(--line);
+  }
+  & > i {
+    background: var(--primary);
+  }
+}
+.monitor-chart .daily-frame .daily-section input[type='range'] {
+  appearance: none;
+  inset: 0 auto auto -8px;
+  width: calc(100% + 16px);
+  height: 20px;
+  min-height: 0;
+  opacity: 1;
+  border: 0;
+  background: none;
+  box-shadow: none;
+  pointer-events: none;
+  cursor: ew-resize;
+  &.front {
+    z-index: 1;
+  }
+  &:focus-visible {
+    outline: none;
+  }
+  &::-webkit-slider-runnable-track {
+    background: none;
+  }
+  &::-moz-range-track {
+    background: none;
+  }
+  &::-webkit-slider-thumb {
+    appearance: none;
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 3px solid var(--primary);
+    border-radius: 50%;
+    background: var(--surface);
+    pointer-events: auto;
+    cursor: ew-resize;
+  }
+  &::-moz-range-thumb {
+    box-sizing: border-box;
+    width: 16px;
+    height: 16px;
+    border: 3px solid var(--primary);
+    border-radius: 50%;
+    background: var(--surface);
+    pointer-events: auto;
+    cursor: ew-resize;
+  }
+  &:focus-visible::-webkit-slider-thumb {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+  &:focus-visible::-moz-range-thumb {
+    outline: 2px solid var(--primary);
+    outline-offset: 2px;
+  }
+}
 /* The earlier period: the same colour, thinner and dashed. */
 .monitor-chart span.compare::before {
   border-top: 1.5px dashed var(--plot-color, var(--viz-source-visitors));
@@ -517,12 +613,12 @@
   }
 }
 @container (max-width:850px) {
-  .measure-table tr :is(th, td):is(:nth-child(5), :nth-child(8)) {
+  .measure-table:not(.sb-both) tr :is(th, td):is(:nth-child(5), :nth-child(8)) {
     display: none;
   }
 }
 @container (max-width:650px) {
-  .measure-table tr :is(th, td):nth-child(3) {
+  .measure-table:not(.sb-both) tr :is(th, td):nth-child(3) {
     display: none;
   }
   .measure-table .monitor-narrow {

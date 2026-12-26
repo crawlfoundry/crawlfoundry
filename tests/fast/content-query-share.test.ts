@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { GoogleReport } from '@crawlfoundry/contracts/monitoring'
-import { queryShare } from '../../apps/web/src/content-query-share.ts'
-import { searchIndex } from '../../apps/web/src/content-signals.ts'
+import { queryShare, searchIndex } from '@crawlfoundry/contracts/content-signals'
 
 const domain = 'garten.example'
 const query = 'rosen pflegen'

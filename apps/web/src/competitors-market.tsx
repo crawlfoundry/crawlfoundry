@@ -2,7 +2,15 @@ import type { ReactNode } from 'react'
 import { Notice, Table } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
-import { authorityOf, bandsOf, linkRow, shortHost, type Line, type Side } from './competitors-data.ts'
+import {
+  authorityOf,
+  bandsOf,
+  linkGapRows,
+  linkRow,
+  shortHost,
+  type Line,
+  type Side,
+} from './competitors-data.ts'
 import { Delta, Mark, Meter } from './competitors-chart.tsx'
 import {
   type Shared,
@@ -547,31 +555,9 @@ export function LinkGapCard({ shared }: { shared: Shared }) {
   const { fmt } = shared
   const rivals = shared.sides.slice(1)
   const own = shared.gapDomain
-  const rows = new Map<
-    string,
-    { domain: string; rivals: Side[]; links: number; rank: number; spam: number; first?: string }
-  >()
-  for (const side of rivals) {
-    const gap = shared.gaps.get(side.host)
-    for (const row of gap?.report.rows ?? []) {
-      const entry = rows.get(row.domain) ?? {
-        domain: row.domain,
-        rivals: [],
-        links: 0,
-        rank: 0,
-        spam: 0,
-      }
-      entry.rivals.push(side)
-      entry.links += row.links
-      entry.rank = Math.max(entry.rank, row.rank ?? 0)
-      entry.spam = Math.max(entry.spam, row.spam ?? 0)
-      if (row.first && (!entry.first || row.first < entry.first)) entry.first = row.first
-      rows.set(row.domain, entry)
-    }
-  }
-  const list = [...rows.values()]
-    .toSorted((a, b) => b.rivals.length - a.rivals.length || b.rank - a.rank || b.links - a.links)
-    .slice(0, 10)
+  const sideOf = new Map(rivals.map((side) => [side.host, side]))
+  const rows = linkGapRows(shared.gaps, [...sideOf.keys()])
+  const list = rows.slice(0, 10)
   const lines: Line[] = own
     ? rivals
         .filter((s) => !shared.gaps.has(s.host))
@@ -585,7 +571,7 @@ export function LinkGapCard({ shared }: { shared: Shared }) {
       note={
         dates.length
           ? t('caLinkGapNote', {
-              count: fmt.int(rows.size),
+              count: fmt.int(rows.length),
               date: t('caAsOf', { date: formatDay(dates.at(-1)!, locale, false) }),
             })
           : t('caLinkGapIntro')
@@ -606,7 +592,7 @@ export function LinkGapCard({ shared }: { shared: Shared }) {
             <span>
               {t('caLinkGapFoot', {
                 shown: fmt.int(list.length),
-                total: fmt.int(rows.size),
+                total: fmt.int(rows.length),
                 fetched: fmt.int(shared.gaps.size),
                 rivals: fmt.int(rivals.length),
               })}
@@ -644,10 +630,10 @@ export function LinkGapCard({ shared }: { shared: Shared }) {
                   </th>
                   <td>
                     <span className="ca-marks">
-                      {row.rivals.map((side) => (
-                        <span key={side.host} title={side.host} className="ca-mark-chip">
-                          <Mark side={side} />
-                          {shortHost(side.host)}
+                      {row.rivals.map((host) => (
+                        <span key={host} title={host} className="ca-mark-chip">
+                          <Mark side={sideOf.get(host)!} />
+                          {shortHost(host)}
                         </span>
                       ))}
                     </span>

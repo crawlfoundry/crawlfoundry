@@ -2,6 +2,8 @@
 
 A crawl reads the original HTML. If a website creates titles, headings or links only in the browser, the operator can add a local Chromium service. Crawls then compare the original with the rendered page. The service has no network connection. The fetch service supplies pages and scripts, and Chromium only replays them. There is no external account and no price per page, only the load on your own server.
 
+The same service prints client reports as PDF. Every report gets a browser of its own that has no network, runs no scripts and closes afterwards. While it prints, the service renders one page less at a time. Without the service reports are available as HTML, CSV, Excel and JSON.
+
 ## Build and enable
 
 You need the source of your installed release, a Linux x64 Docker host with Docker Compose and working unprivileged user namespaces for Chromium. Reserve two CPUs and 1 GiB of memory in addition to the base installation. The service then renders two pages at a time. The installer always uses this size.

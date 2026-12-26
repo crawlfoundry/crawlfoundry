@@ -21,6 +21,28 @@ export const toolView = (tool: string | undefined) => ({
   ansicht: tool === 'index' ? ('index' as const) : ('automation' as const),
 })
 
+// Where a person sees what a schedule that only watches has reported.
+export function watchTarget(detail: Record<string, unknown> | null) {
+  switch (detail?.metric) {
+    case 'clicks_drop':
+      return { route: '/uebersicht' as const, view: { tab: 'google' as const } }
+    case 'visits_drop':
+      return { route: '/uebersicht' as const, view: { tab: 'besucher' as const } }
+    case 'measurement_stopped':
+      return {
+        route: '/uebersicht' as const,
+        view: { tab: detail.source === 'visits' ? ('besucher' as const) : ('google' as const) },
+      }
+    case 'local_found_drop':
+    case 'local_top3_drop':
+      return { route: '/gebiet' as const, view: {} }
+    case 'tasks_waiting':
+      return { route: '/action' as const, view: {} }
+    default:
+      return undefined
+  }
+}
+
 export function JobScheduleBackrefButton({
   workspaceId,
   jobId,

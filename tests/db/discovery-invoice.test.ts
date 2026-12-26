@@ -7,7 +7,13 @@ import { compareInvoice, Invoice } from '@crawlfoundry/core/invoice'
 import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { maintain } from '@crawlfoundry/database/operator'
 import { setup, type TestSystem } from '../setup.ts'
-import { daily, organizationLimit, quoteAllModels, world } from './keyword-discovery-fixture.ts'
+import {
+  daily,
+  eraseTrash,
+  organizationLimit,
+  quoteAllModels,
+  world,
+} from './keyword-discovery-fixture.ts'
 
 function statement(t: TestSystem) {
   const { org, a } = t.fixture
@@ -37,7 +43,7 @@ function statement(t: TestSystem) {
 }
 
 for (const trim of [false, true]) {
-  await test(`Discovery invoice outlives ${trim ? 'the 21st run' : 'manual removal'} without retaining research`, async () => {
+  await test(`Discovery invoice outlives ${trim ? 'the 101st run' : 'manual removal'} without retaining research`, async () => {
     await using t = await setup()
     const { owner, a, b, foreignOrg } = t.fixture
     const bill = statement(t)
@@ -56,15 +62,26 @@ for (const trim of [false, true]) {
     assert.equal(before.matched, true)
     assert.equal(before.orders.length, 1)
     if (trim) {
-      for (let i = 0; i < 20; i++)
-        await w.discovery.create(owner, a, {
-          seeds: ['tee ' + i],
-          market: 'DE',
-          language: 'de',
-          groups: ['base'],
-        })
-      assert.equal((await w.discovery.list(owner, a)).runs.length, 20)
-    } else await w.discovery.remove(owner, a, 1)
+      // 99 more runs without orders, then the one that replaces the first.
+      await t.admin.query(
+        `INSERT INTO data.discovery_run SELECT (jsonb_populate_record(r,
+           jsonb_build_object('id',gen_random_uuid(),'number',n,'created_at',r.created_at+n,
+           'updated_at',r.updated_at+n))).*
+         FROM data.discovery_run r CROSS JOIN generate_series(2,100) n WHERE r.workspace_id=$1`,
+        [a],
+      )
+      await w.discovery.create(owner, a, {
+        seeds: ['tee'],
+        market: 'DE',
+        language: 'de',
+        groups: ['base'],
+      })
+      assert.equal((await w.discovery.list(owner, a)).total, 100)
+    } else {
+      await w.discovery.remove(owner, a, 1)
+      assert.deepEqual(await bill.metrics(raw), before)
+      await eraseTrash(t, w.worker)
+    }
     assert.equal(
       (await t.admin.query('SELECT FROM data.discovery_task WHERE id=$1', [order.id])).rowCount,
       0,
@@ -192,6 +209,8 @@ for (const end of ['takeover', 'cancelled', 'expired', 'released'] as const) {
     assert.equal(result.orders[0]?.walletCapturedCents, 0)
     await w.discovery.remove(owner, a, 1)
     assert.deepEqual(await bill.metrics(raw), result)
+    await eraseTrash(t, w.worker)
+    assert.deepEqual(await bill.metrics(raw), result)
     assert.equal(w.posts(), 1)
   })
 }
@@ -245,6 +264,8 @@ await test('an AI invoice after takeover keeps only the delivered cell and the t
   assert.deepEqual(result.findings, [])
   await w.discovery.remove(owner, a, 1)
   assert.deepEqual(await check(), result)
+  await eraseTrash(t, w.worker)
+  assert.deepEqual(await check(), result)
   assert.equal(w.ai.length, 2)
 })
 
@@ -292,6 +313,8 @@ for (const legacy of [false, true])
     assert.ok(!JSON.stringify(await bill.read({ workspace: b })).includes(before.orders[0].ref))
     await w.discovery.remove(owner, a, 1)
     assert.deepEqual(await bill.check([], '0'), before)
+    await eraseTrash(t, w.worker)
+    assert.deepEqual(await bill.check([], '0'), before)
     const status = await maintain(t.urls.migrate, t.epoch, { action: 'status' })
     assert.ok('discoveryAlerts' in status)
     assert.deepEqual(
@@ -319,6 +342,7 @@ await test('deleting a cancelled run before its response keeps only proof of the
       ).rows[0]!.sender
       await cancelOrder(t.app, owner, a, 'discovery', id)
       await w.discovery.remove(owner, a, 1)
+      await eraseTrash(t, w.worker)
       return raw
     },
   })

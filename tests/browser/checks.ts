@@ -63,7 +63,8 @@ declare global {
 }
 
 // Checks the whole page, or one part of it when the rest was already checked.
-export async function accessibility(page: Page, within?: string) {
+// page: also a frame inside a page.
+export async function accessibility(page: Pick<Page, 'evaluate'>, within?: string) {
   if (!(await page.evaluate(() => !!window.axe))) await page.evaluate(await axe())
   const violations = await page.evaluate(async (within) => {
     // Colors are only final once transitions have ended. Endless marks never do.

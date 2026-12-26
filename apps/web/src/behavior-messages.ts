@@ -1,4 +1,7 @@
+import { behaviorAdviceMessages } from '@crawlfoundry/contracts/measure-advice'
+
 export const behaviorMessages = {
+  ...behaviorAdviceMessages,
   bhPages: ['Interaktionen nach Seite', 'Interactions by page'],
   bhDevices: ['Alle Geräte zusammen', 'All devices combined'],
   bhRules: ['Wie entstehen die Hinweise?', 'How are suggestions chosen?'],
@@ -43,22 +46,6 @@ export const behaviorMessages = {
   bhSmall: ['Wenig Daten', 'Limited data'],
   bhPartial: ['Lückenhafte Daten', 'Incomplete data'],
   bhNone: ['Kein Hinweis', 'No suggestion'],
-  bhDeadAction: [
-    'Prüfe, ob die häufig angeklickten Bereiche wie Links oder Schaltflächen aussehen.',
-    'Check whether frequently clicked areas look like links or buttons.',
-  ],
-  bhRageAction: [
-    'Prüfe, ob die Seite nach dem ersten Klick im markierten Bereich eine Rückmeldung gibt.',
-    'Check whether the page responds to the first click in the highlighted area.',
-  ],
-  bhScrollAction: [
-    'Prüfe, ob die wichtigste Information schon weiter oben auf der Seite erreichbar ist.',
-    'Check whether readers can find the most important information higher up the page.',
-  ],
-  bhPartialAction: [
-    'Einige Ereignisse passen nicht zur erfassten Gesamtzahl. Für diese Seite gibt es deshalb keine Empfehlung.',
-    'Some event counts do not match the recorded totals. No suggestion is available for this page.',
-  ],
   bhOpen: ['Klickkarte für {path} anzeigen', 'Show click map for {path}'],
   bhBack: ['Zur Seitenliste', 'Back to pages'],
   bhCount: [

@@ -58,6 +58,21 @@ The apps are not available in the prompt explorer, for single questions and for 
 - The change against the period before appears when at least 90 percent of the questions were measured with the same assistants in both periods. It is given in percentage points.
 - Competitors are shown separately once you have entered them. You can take over confirmed domains from the competitor analysis.
 
+## Compare topics
+
+**AI visibility → Topics** groups questions about the same subject. At the top you see your share of all mentions against your competitors, over time and now. A click on a topic in the table shows both for this topic only.
+
+Two figures say how important a topic is. They are never mixed:
+
+- **Weight** is the part of all counted answers that belongs to the topic. It counts exactly this much in "Brand mentioned" of the overview. More questions or more assistants for a topic raise its weight.
+- **Monthly searches** adds up the search volumes of the keywords in your keyword database that carry the same topic or read exactly like a question. Without such a keyword it says "not known". This view buys nothing.
+
+A target marks where work pays off: your share is at least a fifth below your average, and the topic has at least as many answers or searches as an average topic.
+
+The star marks topics that matter to you, for example a small topic with a lot of revenue. You can sort by it and filter with **Only important**. Weight, share and target do not change with it. Renaming keeps the star. If you merge topics and one of them is important, so is the merged one.
+
+Rename a topic right in the table. Select several to merge them or to remove the topic. Questions and answers stay, and you can undo the change right afterwards. **Brand** holds how answers write your name and those of your competitors. Counting again is free.
+
 ## Export
 
 **Export** saves citations and answers as CSV, answers also as JSON. A request without an answer stands there with its reason and never counts as "not mentioned". Some providers do not allow their answers to be passed on, for example Google and the apps. If the selection contains one, no file is created. Choose another origin or provider then.

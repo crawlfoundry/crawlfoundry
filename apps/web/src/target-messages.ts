@@ -86,8 +86,8 @@ export const targetMessages = {
   ],
   tgRemove: ['Liste löschen', 'Delete list'],
   tgRemoveText: [
-    'Die Linklisten für {target} vom {date} werden endgültig gelöscht. Die Listen der ganzen Domain bleiben. Bezahlte Abrufe werden nicht erstattet.',
-    'The link lists for {target} of {date} are deleted for good. The lists of the whole domain stay. Paid fetches are not refunded.',
+    'Die Linklisten für {target} vom {date} liegen danach 30 Tage im Papierkorb und werden dann endgültig gelöscht. Die Listen der ganzen Domain bleiben. Bezahlte Abrufe werden nicht erstattet.',
+    'The link lists for {target} of {date} stay in the trash for 30 days and are then deleted for good. The lists of the whole domain stay. Paid fetches are not refunded.',
   ],
   tgShowWhole: ['Ganze Domain zeigen', 'Show the whole domain'],
   tgMovesInfo: [

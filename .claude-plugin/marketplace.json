@@ -1,0 +1,12 @@
+{
+  "name": "crawlfoundry",
+  "description": "Guides for agents that work with Crawl Foundry",
+  "owner": { "name": "Crawl Foundry" },
+  "plugins": [
+    {
+      "name": "crawlfoundry",
+      "source": "./packages/knowledge/plugin",
+      "description": "Guides for SEO work with a connected Crawl Foundry"
+    }
+  ]
+}

@@ -6,8 +6,8 @@ Rankings zeigt, wo deine Website bei Google für deine beobachteten Keywords ste
 
 1. Markiere Keywords in **Rankings** und öffne **Messen**. Gemessen wird bis Position 100. Beim **Hinzufügen von Keywords** und im Zeitplan wählst du eine Tiefe von 10 bis 100 Positionen in Zehnerschritten und siehst zu jeder Stufe den Preis.
 2. Prüfe den Preis und bestätige eine einzelne Messung oder wähle **Zeitplan einrichten**.
-3. Lege für einen Zeitplan Rhythmus, Uhrzeit und Zeitzone fest, dazu einen Höchstbetrag je Lauf und je Monat. Beide sind Pflicht. Ein teurerer Lauf startet nicht und nennt den Grund.
-4. Mit **Endet am** hört der Zeitplan nach diesem Tag auf. **Wieder aktivieren** setzt ihn mit neuem oder ohne Enddatum fort.
+3. Lege für einen Zeitplan Rhythmus, Uhrzeit und Zeitzone fest. Der Höchstbetrag je Lauf, je Monat und insgesamt bis zum Ende ist aus dem Preis vorbelegt, und du kannst ihn ändern. Ein teurerer Lauf startet nicht und nennt den Grund. Frühere Zeitpläne haben keine Gesamtgrenze und laufen ohne sie weiter.
+4. Mit **Endet am** hört der Zeitplan nach diesem Tag auf. **Wieder aktivieren** setzt ihn fort, für weitere zwölf Monate, wenn du kein anderes Ende wählst.
 
 Ein Zeitplan kann auch alle beobachteten Keywords, die mit Stern oder ein Schlagwort umfassen, auf Wunsch nur für ein Gerät oder Land. Keywords mit einem Ort wie `Munich,Bavaria,Germany` werden dort gemessen. Ein Suchvolumen, das du für so ein Keyword selbst einträgst, gilt nur für diesen Ort. Rankings zeigen das nationale Suchvolumen und lassen es weg. Ein Auftrag umfasst höchstens 100 Keywords, größere Auswahlen werden zu mehreren Aufträgen desselben Laufs. Der Lauf startet nur, wenn alle zusammen im Höchstbetrag bleiben.
 
@@ -32,6 +32,12 @@ Fehlt deine Website, obwohl sie innerhalb der gemessenen Tiefe eine Position hat
 | Nur bis Position … gemessen | Die Liste endete vor der alten Position. Die Position bleibt. |
 
 Wird die Seite wieder gefunden, war nichts verloren. Fehlt sie erneut, zählt der Verlust und ein Zeitplan kann ihn melden. Eine Liste, die wirklich früh endet, bestätigt einen Verlust ab dem siebten Tag. Eine Messung, die nicht bis zur alten Position reicht, entscheidet nie, denn sie kann nicht wissen, ob die Seite dort noch steht.
+
+## Warum ein Keyword verloren hat
+
+Der Reiter **Rückgänge** nennt jedes Keyword, das schlechter steht als zu Beginn des Zeitraums und sich nicht erholt hat. Wähle eines, dann siehst du alles auf einer Zeitleiste: Position, andere Websites, Seitentitel, Textmenge, Ergebnisseite, Einblendungen und Klicks. Schraffiert heißt, dass die Änderung zwischen zwei Prüfungen liegt und der genaue Tag nicht bekannt ist. **Offen** heißt, dass Daten fehlen, nie null.
+
+Darunter steht, was den Verlust erklären kann, wie stark es dafür spricht, was dagegen spricht und was offen ist. Bewiesen ist davon nichts. **Kostenlos vergleichen** öffnet die Seiten davor und zeigt, was sie anders machen. Du kannst eine Aufgabe anlegen oder das Keyword für höchstens den Betrag auf dem Knopf nachmessen.
 
 ## Vorschläge aufnehmen
 

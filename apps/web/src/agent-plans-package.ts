@@ -4,7 +4,7 @@ import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
 
 // Both the package detail and its single-package report read the same evidence.
-export function useWorkPackage() {
+export function useWorkPackage(enabled = true) {
   const { client, site, search } = usePage()
   const target = PackageId.safeParse(search.task)
   const query = useSiteQuery(
@@ -16,7 +16,7 @@ export function useWorkPackage() {
         throw new RequestError('proxy')
       return result
     },
-    target.success,
+    enabled && target.success,
   )
   return { target, query }
 }

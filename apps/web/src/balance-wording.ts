@@ -12,6 +12,7 @@ export const balanceWording = {
   mlUsdBilling: 'cnPaidBalance',
   mlDirectBilling: 'cnPaidBalance',
   mlNativeConsent: 'cnTransfer',
+  mlConsent: 'cnTransfer',
   mlRate: 'cnRate',
   kdOperatorCost: 'kdFromBalance',
   rkOperatorCost: 'cnCost',

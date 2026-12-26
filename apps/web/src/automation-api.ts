@@ -12,8 +12,6 @@ import {
   BulkActionResult,
   type BulkScheduleCommand,
   CalendarResponse,
-  type CostPreviewRequest,
-  CostPreviewResponse,
   type CreateScheduleInput,
   JobScheduleBackref,
   NotificationListResponse,
@@ -23,6 +21,12 @@ import {
   ScheduleListResponse,
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
+import {
+  SaveSchedule,
+  Schedule,
+  SchedulePreview,
+  SchedulePreviewInput,
+} from '@crawlfoundry/contracts/schedules'
 import type { Dashboard } from '@crawlfoundry/contracts/audit'
 import { canInvite } from '@crawlfoundry/contracts/organization'
 import type { AutomationApi } from '@crawlfoundry/server/automation'
@@ -81,11 +85,11 @@ export function managesSite(
 }
 // Edit may plan what costs nothing. The server checks the same in jobs.guard_automation_schedule.
 export const plansTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
-  tool === 'audit' || tool === 'reports' || tool === 'index' ? canStart : manages
-// "Run now" buys data or sends a report to its recipients. Only an audit and
-// the index watch are free of both.
+  ['audit', 'reports', 'index', 'watch'].includes(tool) ? canStart : manages
+// "Run now" buys data or sends a report to its recipients. Only an audit and what
+// looks at stored values are free of both.
 export const runsTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
-  tool === 'audit' || tool === 'index' ? canStart : manages
+  ['audit', 'index', 'watch'].includes(tool) ? canStart : manages
 // Edit may stop a paid schedule, but not change, start or delete it. AI visibility stays with manage.
 export const pausesTool = (tool: AutomationToolKind, canStart: boolean, manages: boolean) =>
   tool === 'visibility' ? manages : canStart
@@ -228,13 +232,27 @@ export const automationApi = {
       ),
       CalendarResponse,
     ),
-  preview: (session: string, workspaceId: WorkspaceId, json: CostPreviewRequest) =>
+  // Filled in here, because the transport takes complete values.
+  preview: async (
+    session: string,
+    access: string,
+    workspaceId: WorkspaceId,
+    input: SchedulePreviewInput,
+  ) =>
     read(
       client.workspaces[':workspaceId'].automation.preview.$post(
-        { param: { workspaceId }, json },
-        { headers: hdr(session) },
+        { param: { workspaceId }, json: SchedulePreviewInput.parse(input) },
+        { headers: hdr(session, access) },
       ),
-      CostPreviewResponse,
+      SchedulePreview,
+    ),
+  save: async (session: string, access: string, workspaceId: WorkspaceId, input: SaveSchedule) =>
+    read(
+      client.workspaces[':workspaceId'].automation.save.$post(
+        { param: { workspaceId }, json: SaveSchedule.parse(input) },
+        { headers: hdr(session, access) },
+      ),
+      Schedule,
     ),
   saveRules: (
     session: string,

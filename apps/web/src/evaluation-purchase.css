@@ -1,0 +1,53 @@
+/* The window that buys market data, evaluation-purchase.tsx. */
+.ev-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+  gap: 12px;
+}
+.ev-side,
+.ev-price {
+  display: grid;
+  gap: 16px;
+  align-content: start;
+  min-width: 0;
+}
+/* A price needs this much room, so the window has its size from the start. */
+.ev-price {
+  min-height: 312px;
+}
+/* With two columns the choice stands on the left and its price on the right. How many lines a
+   price has depends on the choice, so the window keeps one height and its columns scroll. */
+dialog:has(.ev-wide) {
+  width: min(1040px, calc(100vw - 28px));
+}
+.ev-wide > .kd-buy-body {
+  grid-template-rows: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  gap: 24px;
+  height: min(712px, calc(100dvh - 170px));
+  overflow: hidden;
+}
+.ev-main {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-width: 0;
+  min-height: 0;
+}
+.ev-wide .ev-side {
+  /* Room for the focus ring of the fields. */
+  margin: -4px;
+  padding: 4px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+@media (max-width: 900px) {
+  .ev-wide > .kd-buy-body {
+    grid-template-rows: none;
+    grid-template-columns: minmax(0, 1fr);
+    overflow-y: auto;
+  }
+  .ev-wide .ev-side {
+    overflow: visible;
+  }
+}

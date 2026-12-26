@@ -13,8 +13,9 @@ import type { Tone } from '@crawlfoundry/ui'
 import { searchSchema, usePage, type Search } from './context.ts'
 import { readRange } from './keyword-discovery-view.ts'
 import { rankingsApi } from './rankings-api.ts'
-import { defaultRange, periodOf, previousOf, type Range } from './period-range.ts'
+import { defaultRange, periodOf, previousOf, type RankingRange } from './period-range.ts'
 import type { Label } from './messages.ts'
+import { useBinned } from './trash-api.ts'
 
 // Rankings: one period for every card, table delta and detail (period-range.ts).
 // Lists are paged, sorted and filtered on the server, the browser holds one page.
@@ -23,7 +24,7 @@ export function useRankings() {
   const session = data.identity.session
   const { workspaceId, accessRevision } = site
   const api = useMemo(() => rankingsApi(session, site), [session, workspaceId, accessRevision])
-  const range: Range = search.range ?? defaultRange
+  const range: RankingRange = search.range ?? defaultRange
   const today = new Date().toISOString().slice(0, 10)
   const period = useMemo(() => periodOf(range), [range, today])
   const previous = useMemo(() => previousOf(period), [period])
@@ -241,6 +242,7 @@ export const flagTone = (flag: RankFlag): Tone =>
 const viewKeys = ['rkSort', 'direction', 'rkSize', ...filterKeys] as const
 export function useSavedViews(r: Rankings) {
   const queries = useQueryClient()
+  const binned = useBinned()
   const key = [...r.scope, 'views'] as const
   const views = useQuery({
     queryKey: key,
@@ -266,7 +268,11 @@ export function useSavedViews(r: Rankings) {
         }),
       )
     },
-    remove: async (id: string) => keep(await r.api.removeView({ area: 'rankings', id })),
+    remove: async (id: string) => {
+      const name = items.find((v) => v.id === id)?.name
+      keep(await r.api.removeView({ area: 'rankings', id }))
+      binned({ kind: 'rankings.view', items: [id], ...(name && { name }) })
+    },
     apply: (id: string, search: Search): Search | undefined => {
       const view = items.find((v) => v.id === id)
       if (!view) return undefined

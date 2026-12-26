@@ -1,10 +1,11 @@
 import type { MarketExport } from '@crawlfoundry/contracts/domain-profile'
+import { localDay, type Cell, type ColumnKind } from '@crawlfoundry/contracts/spreadsheet'
 import type { Locale } from './messages.ts'
+
+export { localDay, type Cell, type ColumnKind }
 
 // One export for every area. An area describes its columns and what a customer
 // document says about its rows. Dialog, files and pages are shared.
-export type Cell = string | number | null
-export type ColumnKind = 'text' | 'number' | 'date'
 export type ExportColumn<R> = {
   // Stable header of the CSV file. Other programs rely on it.
   key: string
@@ -66,14 +67,6 @@ export type DocumentContent = {
   sources: Source[]
 }
 
-// The day of an instant in the reader's time zone. A plain day stays as it is.
-export function localDay(instant: string) {
-  if (/^\d{4}-\d\d-\d\d$/.test(instant)) return instant
-  const at = new Date(instant)
-  return [at.getFullYear(), at.getMonth() + 1, at.getDate()]
-    .map((part) => String(part).padStart(2, '0'))
-    .join('-')
-}
 export function dataRows<R>(columns: ExportColumn<R>[], rows: R[]) {
   return rows.map((row) => columns.map((column) => (column.shown ?? column.value)(row)))
 }

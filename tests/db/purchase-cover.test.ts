@@ -4,7 +4,12 @@ import { test } from 'node:test'
 import { sql } from 'drizzle-orm'
 import { PackageId } from '@crawlfoundry/contracts/access'
 import { AgentId } from '@crawlfoundry/contracts/agents'
-import { areaScheduleService, automationService } from '@crawlfoundry/core'
+import {
+  areaScheduleService,
+  automationService,
+  importKeywords,
+  scheduleService,
+} from '@crawlfoundry/core'
 import { startTask } from '@crawlfoundry/core/tasks'
 import { agents, purchaseCover, type Principal } from '@crawlfoundry/database'
 import { moduleCommand } from '../../packages/core/src/modules.ts'
@@ -42,22 +47,29 @@ await test('previews show a manager without billing the price and whether it fit
   const funds = (cents: number) =>
     t.admin.query('UPDATE billing.wallet SET balance=$2 WHERE organization_id=$1', [org, cents])
   await funds(5000)
-  const costs = (who: Principal) =>
-    automationService(t.app).costPreview(who, a, {
-      toolKind: 'reports',
-      scope: { kind: 'reports', topic: 'overview' },
-      rhythm: {
-        frequency: 'weekly',
-        timezone: 'UTC',
-        startDate: new Date().toISOString().slice(0, 10),
-        timeOfDay: '08:00',
-      },
-    } as never)
-  assert.partialDeepStrictEqual(await costs(owner), { availableCents: 5000, exceedsBalance: false })
-  assert.partialDeepStrictEqual(await costs(editor), { availableCents: null, exceedsBalance: false })
-
   await t.admin.query("UPDATE app.membership SET level='manage' WHERE user_id=$1", [editor.subject])
   const rates = exampleRates({ priceVersion: 3, validUntil: Date.now() + 90 * 86_400_000 })
+  await importKeywords(t.app, owner, a, {
+    market: 'DE',
+    language: 'de',
+    engine: 'google',
+    source: 'manual',
+    list: null,
+    device: 'desktop',
+    location: null,
+    tracked: true,
+    maximumCents: 0,
+    entries: ['rosen', 'tulpen'].map((phrase) => ({ phrase, topic: null })),
+  })
+  const getRates = () => rates
+  const plans = scheduleService(t.app, { automation: automationService(t.app, getRates), getRates })
+  const costs = (who: Principal) =>
+    plans.preview(who, a, {
+      tool: 'tracking',
+      scope: { kind: 'tracking', depth: 100, filter: 'all', protect: true },
+    })
+  assert.partialDeepStrictEqual(await costs(owner), { availableCents: 5000, problems: [] })
+  assert.partialDeepStrictEqual(await costs(editor), { availableCents: null, problems: [] })
   const area = async (who: Principal) =>
     areaScheduleService(t.app, () => rates).preview(who, a, {
       config: {
@@ -80,6 +92,8 @@ await test('previews show a manager without billing the price and whether it fit
   const own = await area(editor)
   assert.deepEqual([own.reason, own.maximumCents], [null, paid.maximumCents])
   assert.equal(own.availability?.availableCents, null)
+  await funds(0)
+  assert.partialDeepStrictEqual(await costs(editor), { availableCents: null, problems: ['balance'] })
   await funds(1)
   assert.partialDeepStrictEqual(await area(editor), {
     reason: 'balance',

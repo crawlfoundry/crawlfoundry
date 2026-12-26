@@ -1,38 +1,39 @@
 import type { SerpType } from '@crawlfoundry/contracts/rankings'
+import { serpNames } from '@crawlfoundry/contracts/shared-reports'
 import type { SymbolName } from '@crawlfoundry/ui'
 import type { Label } from './messages.ts'
 
-// Names and symbols of the result page elements. Rare provider types without
-// a name of their own show their provider code.
-export const serpTypes: Partial<Record<SerpType, [Label, SymbolName]>> = {
-  ai_overview: ['rkSerpAi', 'bot'],
-  featured_snippet: ['rkSerpSnippet', 'document'],
-  local_pack: ['rkSerpLocal', 'place'],
-  map: ['rkSerpMap', 'place'],
-  people_also_ask: ['rkSerpQuestions', 'help'],
-  images: ['rkSerpImages', 'grid'],
-  video: ['rkSerpVideo', 'play'],
-  short_videos: ['rkSerpShortVideo', 'play'],
-  paid: ['rkSerpAds', 'wallet'],
-  sitelinks: ['rkSerpSitelinks', 'link'],
-  faq: ['rkSerpFaq', 'help'],
-  shopping: ['rkSerpShopping', 'wallet'],
-  popular_products: ['rkSerpProducts', 'wallet'],
-  top_stories: ['rkSerpNews', 'report'],
-  knowledge_graph: ['rkSerpKnowledge', 'book'],
-  twitter: ['rkSerpX', 'mail'],
-  related_searches: ['rkSerpRelated', 'search'],
-  discussions_and_forums: ['rkSerpForums', 'team'],
-  carousel: ['rkSerpCarousel', 'layers'],
-  answer_box: ['rkSerpAnswer', 'document'],
-  google_reviews: ['rkSerpReviews', 'checked'],
-  perspectives: ['rkSerpPerspectives', 'user'],
+// Symbols of the result page elements. Their names are shared with reports. Rare provider types
+// without a name of their own show their provider code.
+const symbols: Partial<Record<SerpType, SymbolName>> = {
+  ai_overview: 'bot',
+  featured_snippet: 'document',
+  local_pack: 'place',
+  map: 'place',
+  people_also_ask: 'help',
+  images: 'grid',
+  video: 'play',
+  short_videos: 'play',
+  paid: 'wallet',
+  sitelinks: 'link',
+  faq: 'help',
+  shopping: 'wallet',
+  popular_products: 'wallet',
+  top_stories: 'report',
+  knowledge_graph: 'book',
+  twitter: 'mail',
+  related_searches: 'search',
+  discussions_and_forums: 'team',
+  carousel: 'layers',
+  answer_box: 'document',
+  google_reviews: 'checked',
+  perspectives: 'user',
 }
 export const serpLabel = (type: SerpType, t: (key: Label) => string) => {
-  const known = serpTypes[type]
-  return known ? t(known[0]) : type.replaceAll('_', ' ')
+  const known = serpNames[type]
+  return known ? t(known) : type.replaceAll('_', ' ')
 }
-export const serpIcon = (type: SerpType): SymbolName => serpTypes[type]?.[1] ?? 'list'
+export const serpIcon = (type: SerpType): SymbolName => symbols[type] ?? 'list'
 // Short names for chips in narrow table cells, the full name stays the title.
 const shortNames: Partial<Record<SerpType, Label>> = {
   featured_snippet: 'rkSerpSnippetShort',

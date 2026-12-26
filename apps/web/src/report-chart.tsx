@@ -26,7 +26,9 @@ export function ReportChartView({
   if (!series) return null
   const values = series.values
   const known = values.filter((v): v is number => v !== null)
-  const max = Math.max(1, ...known)
+  const highest = Math.max(1, ...known)
+  // Half of an even number is whole. Counts such as clicks never show a decimal on the scale.
+  const max = known.every(Number.isInteger) ? highest + (highest % 2) : highest
   const width = 600
   const height = 150
   const step = values.length > 1 ? width / (values.length - 1) : width
@@ -44,7 +46,7 @@ export function ReportChartView({
           return (
             <div key={i} className="rp-bar">
               <span>{label(name, locale)}</span>
-              <FillBar ratio={(v ?? 0) / max} />
+              <FillBar ratio={(v ?? 0) / highest} />
               <strong>{format(v)}</strong>
             </div>
           )
@@ -90,9 +92,9 @@ export function ReportChartView({
             v === null ? null : (
               <rect
                 key={i}
-                x={i * step - step / 2}
+                x={Math.max(0, (i - 0.5) * step)}
                 y={0}
-                width={step}
+                width={Math.min(width, (i + 0.5) * step) - Math.max(0, (i - 0.5) * step)}
                 height={height}
                 className={'rp-chart-hit' + (i === shown ? ' on' : '')}
                 tabIndex={0}

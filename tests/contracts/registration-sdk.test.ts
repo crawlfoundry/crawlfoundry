@@ -11,7 +11,7 @@ import {
   type StoredOAuthTokens,
 } from '@modelcontextprotocol/client'
 import { Dashboard } from '@crawlfoundry/contracts/audit'
-import { WorkspaceBinding } from '@crawlfoundry/contracts/reader'
+import { ConnectionTargets, presetRights } from '@crawlfoundry/contracts/agent/connections'
 import { OAuthDecisionResult } from '@crawlfoundry/contracts/oauth'
 import { local } from '../../tools/local.ts'
 import { login } from '../client.ts'
@@ -69,21 +69,31 @@ await test('a standard MCP client registers and connects without prepared creden
   const dashboard = Dashboard.parse(
     await (await fetch(api + '/dashboard', { headers: { cookie } })).json(),
   )
-  const consent = await fetch(api + '/oauth/request/decide', {
+  const signed = { cookie, 'X-Crawl-Session': dashboard.identity.session }
+  // Without a scope of its own the program asks for the one the server names: a
+  // connection. The person decides which websites and rights that means.
+  assert.equal(authorization.searchParams.get('scope'), 'mcp offline_access')
+  const { organizations } = ConnectionTargets.parse(
+    await (await fetch(api + '/connection-targets', { headers: signed })).json(),
+  )
+  const customer = organizations
+    .find((o) => o.organizationId === t.fixture.org)
+    ?.customers.find((c) => c.sites.some((s) => s.id === t.fixture.a))
+  assert.ok(customer)
+  const consent = await fetch(api + '/oauth/connect/approve', {
     method: 'POST',
     headers: {
-      cookie,
+      ...signed,
       origin: t.origin,
       'content-type': 'application/json',
-      'X-Crawl-Session': dashboard.identity.session,
     },
     body: JSON.stringify({
       request: decodeURIComponent(path.slice('/oauth/consent#'.length)),
-      decision: 'approve',
       organizationId: t.fixture.org,
-      workspaceId: t.fixture.a,
-      domain: 'garten.example',
-      scope: 'audit:read',
+      label: 'Local Reader',
+      customerId: customer.customerId,
+      sites: [t.fixture.a],
+      rights: presetRights('view'),
       lifetimeDays: 30,
       confirmed: true,
     }),
@@ -98,11 +108,12 @@ await test('a standard MCP client registers and connects without prepared creden
   const client = new Client({ name: 'Local Reader', version: '1.0' })
   try {
     await client.connect(new StreamableHTTPClientTransport(serverUrl, { authProvider: provider }))
-    assert.ok((await client.listTools()).tools.some((tool) => tool.name === 'workspace_binding'))
-    const binding = WorkspaceBinding.parse(
-      (await client.callTool({ name: 'workspace_binding' })).structuredContent,
-    )
-    assert.deepEqual(binding, { workspaceId: t.fixture.a, domain: 'garten.example' })
+    assert.ok((await client.listTools()).tools.some((tool) => tool.name === 'sites_list'))
+    const sites = await client.callTool({ name: 'sites_list', arguments: {} })
+    assert.ok(!sites.isError)
+    const shown = JSON.stringify(sites.structuredContent)
+    assert.match(shown, /garten\.example/)
+    assert.doesNotMatch(shown, /radhaus\.example/)
   } finally {
     await client.close()
   }

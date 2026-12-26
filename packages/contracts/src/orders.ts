@@ -1,6 +1,5 @@
 import { z } from 'zod'
 import { AuditId, OperationId, PackageId, Site, WorkspaceId } from './access.ts'
-import { ClientName } from './settings.ts'
 import { JobQuery, Operation, OperationState, jobsPerPage } from './audit.ts'
 import { KeywordId, Phrase } from './keywords.ts'
 import { BudgetUsage } from './order-money.ts'
@@ -33,6 +32,7 @@ export const OrderKind = z.enum([
   'marketLinks',
   'visibility',
   'companyBrief',
+  'reviewAnswer',
   'localVolume',
 ])
 export type OrderKind = z.infer<typeof OrderKind>
@@ -49,7 +49,8 @@ const usd = z
   .nullable()
 export const OrderConnection = z.strictObject({
   id: z.uuid(),
-  client: ClientName,
+  // The name a person gave the connection, or the program of an older one.
+  client: z.string().regex(/^[^\p{Cc}]{1,80}$/u),
   kind: z.enum(['mcp', 'api']),
 })
 export type OrderConnection = z.infer<typeof OrderConnection>
@@ -96,13 +97,15 @@ const MarketEntry = z
       kept: z.boolean(),
       report: MarketReport.optional(),
       seriesId: z.uuid().optional(),
+      // A check of the backlinks belongs to a schedule of the planner instead.
+      scheduleId: z.uuid().optional(),
       scheduledAt: instant.optional(),
     }),
   })
-  // A scheduled domain query always carries its series and UTC slot as one pair.
+  // A scheduled query always carries its series or schedule and the UTC slot as one pair.
   // A manual order carries neither.
   .refine(({ origin, detail }) => {
-    const planned = detail.seriesId !== undefined
+    const planned = (detail.seriesId ?? detail.scheduleId) !== undefined
     return planned === (detail.scheduledAt !== undefined) && planned === (origin === 'schedule')
   })
 export const Order = z.discriminatedUnion('kind', [
@@ -113,6 +116,8 @@ export const Order = z.discriminatedUnion('kind', [
     detail: z.strictObject({
       channel: z.literal('audit'),
       auditId: AuditId.nullable(),
+      // The schedule that started it.
+      scheduleId: z.uuid().nullable().optional(),
       packageId: PackageId.nullable(),
       reason: Operation.shape.reason,
       cancelRequested: z.boolean(),
@@ -178,6 +183,7 @@ export const Order = z.discriminatedUnion('kind', [
       // One run of many questions. It is one purchase, whatever the number of answers.
       z.strictObject({
         channel: z.literal('visibilityRun'),
+        scheduleId: z.uuid().nullable().optional(),
         lines: z.array(VisibilityRunLine).max(runProviderLimit),
         payer: VisibilityTerms.shape.payer,
         finishedAt: instant.nullable(),
@@ -191,13 +197,14 @@ export const Order = z.discriminatedUnion('kind', [
   }),
   // The text about the company, written for the setup of the agents. With a price
   // version the balance paid, otherwise the provider account of the installation.
+  // review: the answer of the company to a review of Google Maps.
   z.strictObject({
     ...base,
-    kind: z.literal('companyBrief'),
+    kind: z.enum(['companyBrief', 'reviewAnswer']),
     status: z.enum(['running', 'completed', 'failed', 'unresolved']),
     detail: z.strictObject({
       channel: z.literal('brief'),
-      source: z.enum(['stored', 'address', 'document']),
+      source: z.enum(['stored', 'address', 'document', 'review']),
       result: z.enum(['ready', 'little', 'failed']).nullable(),
       maximumCents: count,
       chargedCents: cents,

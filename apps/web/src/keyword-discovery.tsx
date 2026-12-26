@@ -18,15 +18,15 @@ import {
   type DiscoveryLanguage,
   type RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
+import { orderTopics, readSeeds, regionOptions } from '@crawlfoundry/contracts/research'
 import { Preferences } from '@crawlfoundry/contracts/settings'
-import { errorLabel, RequestError } from './api.ts'
+import { errorLabel, missingSource, RequestError } from './api.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteOptions } from './site-options.ts'
 import {
   isCollecting,
-  unavailable,
   useCandidates,
   useDiscovery,
   useModels,
@@ -63,39 +63,28 @@ import {
   filtered,
   onlyQuick,
   quickOf,
-  regionOptions,
   type Row,
 } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 import { ActionBar } from './keyword-discovery-actions.tsx'
 import { useResearchTown } from './keyword-discovery-local.tsx'
+import { useResearchTabs } from './research-tabs.ts'
+import { SearchTrends } from './search-trends.tsx'
 
 // Keyword research: free sources right after a search, paid expansions one by one,
 // every run addressed by its number (…/keywords/r/<n>).
 export function KeywordDiscovery() {
-  return <Research />
+  const { search } = usePage()
+  return search.kwView === 'trends' ? <SearchTrends /> : <Research />
 }
 
 type Region = { market: Preferences['market']; language: DiscoveryLanguage }
 const regionValue = (r: Region) => r.market + ':' + r.language
-function readSeeds(text: string) {
-  const seen = new Set<string>()
-  return text
-    .split(/[,\n;]/)
-    .map((part) => part.trim().replace(/\s+/g, ' '))
-    .filter((part) => {
-      const key = part.toLowerCase()
-      if (!part || part.length > 180 || seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-    .slice(0, runLimits.seeds)
-}
-
 function Research() {
   const page = usePage()
   const { t, search, go, path, href, site } = page
   const discovery = useDiscovery()
+  const tabs = useResearchTabs('ideas')
   const number = search.kwRun
   const runs = useRuns(discovery)
   const run = useRun(discovery, number)
@@ -103,7 +92,7 @@ function Research() {
   const base = candidateQuery(search)
   const candidates = useCandidates(discovery, current, base)
   const topics = useTopics(discovery, current)
-  const topicList = [...(topics.data?.topics ?? [])].sort((a, b) => b.count - a.count).slice(0, 60)
+  const topicList = orderTopics(topics.data?.topics ?? []).slice(0, 60)
   const topicNames = new Map((topics.data?.topics ?? []).map((topic) => [topic.id, topic.name]))
   // Phrases chosen on the start page start the free research as its seeds.
   const [basis, setBasis] = useState<string[]>()
@@ -180,6 +169,7 @@ function Research() {
           <FilterBar
             total={candidates.data?.total}
             counts={candidates.data?.counts}
+            hidden={current.hidden}
             topics={topicList}
             place={town.choice}
             exportCsv={() => {
@@ -199,6 +189,10 @@ function Research() {
               purchases={purchases}
               town={town}
               notify={setNotice}
+              changed={() => {
+                select(noSelection)
+                refresh()
+              }}
               save={(tracked) =>
                 setSaving({
                   keys: selection.all ? 'all' : selection.keys,
@@ -278,6 +272,7 @@ function Research() {
     <div className="stack kd-area">
       <PageHeader
         title={t('keywordResearch')}
+        tabs={tabs}
         lead={
           number !== undefined && (
             // Back to the list of earlier runs on the start page.
@@ -641,7 +636,7 @@ function useBarPrices(discovery: Discovery, run: RunSummary | undefined) {
     write && chosen.length ? { kind: 'fanout', scope: 'compact', models: chosen } : undefined,
   )
   const competitor = useCompetitorPrice(discovery, run, write)
-  const setup = unavailable(metrics.error) || unavailable(related.error)
+  const setup = missingSource(metrics.error) || missingSource(related.error)
   return { metrics, related, fanout, competitor, setup, pending, models }
 }
 

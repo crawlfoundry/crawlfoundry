@@ -26,6 +26,7 @@ export async function agreedCloud(resources: AsyncDisposableStack) {
           'area',
           'domainSnapshot',
           'marketLinks',
+          'businessProfiles',
           'visibility',
         ],
         uses: ['app', 'wallet', 'report', 'export', 'reuse'],

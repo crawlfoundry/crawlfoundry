@@ -7,6 +7,7 @@ import { trendBaseline, useInsights, type Insight } from './audit-state.tsx'
 import { auditGroups, Delta, IssueTable, PriorGroups } from './audit-issues.tsx'
 import { auditTime } from './audit-time.ts'
 import {
+  healthLevel,
   levelCounts,
   runHealth,
   type LevelCounts,
@@ -336,10 +337,6 @@ function StoredGrid({ result }: { result: AuditSummary }) {
 }
 
 type Live = RunDetail & { stats: RunStats }
-function healthLevel(value: number) {
-  return value >= 90 ? 'good' : value >= 70 ? 'fair' : 'weak'
-}
-
 // The stored counts of the run in the selected device view. Desktop adds the page
 // counts that change on desktop (rule set 13), otherwise both views show the same.
 function deviceStats(stats: RunStats, shift: DeviceShift | undefined): RunStats {

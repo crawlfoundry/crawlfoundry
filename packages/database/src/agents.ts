@@ -31,6 +31,10 @@ import {
   type ReviewTask,
   type SetAgentSchedule,
   SourceBlock,
+  TaskConnection,
+  TaskLink,
+  TaskPriority,
+  TaskResult,
   TaskReview,
   PulledTask,
   type PullTask,
@@ -38,6 +42,8 @@ import {
   StartOutcome,
   StepKind,
   StoredBrief,
+  PreviousTask,
+  TaskOrder,
   TaskAssigned,
   TaskStep,
   Wake,
@@ -268,14 +274,22 @@ export function startConnect(
     sql`data.connect_agent_start(${s.site},${task},${maximumCents}::integer,${key}::uuid,${JSON.stringify(terms)}::jsonb)`,
   )
 }
-export function addInstruction(tx: Tx, s: Scope, task: PackageId, text: string, key: string) {
+export function addInstruction(
+  tx: Tx,
+  s: Scope,
+  task: PackageId,
+  text: string,
+  key: string,
+  // The question this answers.
+  replyTo?: number,
+) {
   return value(
     tx,
     z.strictObject({
       status: status(['added', 'same', 'conflict', 'invalid', 'not_found', 'limit_reached']),
       briefVersion: z.int().positive().optional(),
     }),
-    sql`data.task_instruct(${s.site},${task},${text},${key}::uuid)`,
+    sql`data.task_instruct(${s.site},${task},${text},${key}::uuid,${replyTo ?? null}::integer)`,
   )
 }
 const approvalFailure = z.strictObject({ status: z.enum(['conflict', 'not_found']) })
@@ -344,6 +358,15 @@ export const TaskRecord = z.strictObject({
   agents: z.array(
     z.strictObject({ agentId: AgentId, type: AgentType, name: AgentName.nullable(), state: AgentState }),
   ),
+  number: z.int().positive(),
+  priority: TaskPriority,
+  // Without stored evidence. The brief carries its goal and pages.
+  free: z.boolean(),
+  results: z.array(TaskResult),
+  links: z.array(TaskLink),
+  connections: z.array(TaskConnection),
+  order: TaskOrder.nullable(),
+  previous: PreviousTask.nullable(),
 })
 export type TaskRecord = z.infer<typeof TaskRecord>
 export function taskRecord(tx: Tx, s: Scope, task: PackageId) {
@@ -351,10 +374,17 @@ export function taskRecord(tx: Tx, s: Scope, task: PackageId) {
 }
 export const TaskOverlay = z.strictObject({
   packageId: PackageId,
+  number: z.int().positive(),
+  priority: TaskPriority,
+  // The membership of the responsible person.
+  assigneeId: z.uuid().nullable(),
+  changedAt: z.int().positive(),
   requester: ActorRef,
   agentId: AgentId.nullable(),
   assignment: Assignment.pick({ agent: true, provider: true, model: true, chosenBy: true }).nullable(),
   briefVersion: z.int().nonnegative(),
+  // Somebody wrote the current brief. Its first version can come from the evidence alone.
+  briefed: z.boolean(),
   steps: z.strictObject({ count: z.int().nonnegative(), handedBack: z.int().nonnegative() }),
   lastStep: StepKind.nullable(),
   waitingForUser: z.boolean(),
@@ -362,6 +392,7 @@ export const TaskOverlay = z.strictObject({
   running: z.boolean(),
   deferredUntil: z.int().positive().nullable(),
   proposal: z.enum(['ready', 'approved']).nullable(),
+  implemented: z.boolean(),
 })
 export type TaskOverlay = z.infer<typeof TaskOverlay>
 export function taskOverlay(tx: Tx, s: Scope) {
@@ -596,6 +627,26 @@ export function revokeWorkProposer(tx: Tx, s: Scope, grantId: string) {
 export { ProposerGrant }
 export function proposerGrants(tx: Tx, s: Scope) {
   return value(tx, z.array(ProposerGrant), sql`app.proposer_grants(${s.site})`)
+}
+
+// What decides the next start of each agent, readable for connections as well.
+export const SiteAgents = z.strictObject({
+  automaticStarts: z.boolean(),
+  timeZone: z.string().min(1).max(64),
+  agents: z.array(
+    Agent.pick({
+      agentId: true,
+      type: true,
+      name: true,
+      state: true,
+      pace: true,
+      createdAt: true,
+    }).extend({ lastRunAt: z.int().positive().nullable() }),
+  ),
+})
+export type SiteAgents = z.infer<typeof SiteAgents>
+export function siteAgents(tx: Tx, s: Scope) {
+  return value(tx, SiteAgents, sql`data.site_agents(${s.site})`)
 }
 
 // Schedule (agent_schedule.sql) ---------------------------------------------------

@@ -4,10 +4,11 @@ import {
   ExportQuery,
   csvColumns,
   exportBatch,
-  ruleGuidance,
+  ruleText,
   type ExportFormat,
 } from '@crawlfoundry/contracts/audit-export'
 import { Rule, ruleLevel, ruleSeverity, type RuleLevel } from '@crawlfoundry/contracts/evidence'
+import { csvCell as safeCell, type Cell } from '@crawlfoundry/contracts/spreadsheet'
 import {
   auditExport,
   auditQueries,
@@ -38,14 +39,14 @@ const types: Record<ExportFormat, string> = {
 }
 const rank: Record<RuleLevel, number> = { error: 0, warning: 1, info: 2 }
 
-// Quotes every cell that needs it and keeps spreadsheet formulas inert.
-export function csvCell(value: string | number | null) {
-  if (value === null) return ''
-  const text = String(value)
-  const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text
-  return /[",\r\n]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe
+// The shared cell keeps formulas inert, also behind spaces. This file and the rankings
+// quote only what needs it, as their readers know it.
+export function csvCell(value: Cell) {
+  const cell = safeCell(value === null ? null : String(value))
+  const bare = cell.slice(1, -1)
+  return /[",\r\n]/.test(bare) ? cell : bare
 }
-const csvRow = (cells: (string | number | null)[]) => cells.map(csvCell).join(',') + '\r\n'
+const csvRow = (cells: Cell[]) => cells.map(csvCell).join(',') + '\r\n'
 
 async function readRun(tx: Tx, s: Scope, id: AuditId) {
   const [run] = await auditQueries.runIndex(tx, s, id)
@@ -65,7 +66,7 @@ export async function exportAudit(
   params: ExportQuery,
 ) {
   const { workspaceId, auditId } = AuditInput.parse(target)
-  const { format = 'csv', rule } = ExportQuery.parse(params)
+  const { format = 'csv', rule, locale } = ExportQuery.parse(params)
   const start = await workspaceQuery(db, actor, workspaceId, Start, async (tx, s) => ({
     summary: await readRun(tx, s, auditId),
     counts: await auditExport.ruleCounts(tx, s, auditId),
@@ -105,7 +106,7 @@ export async function exportAudit(
             page.path,
             staticFiles ? null : page.status,
             found,
-            ruleGuidance[found][0],
+            ruleText(found, locale).title,
             ruleSeverity(found),
             ruleLevel(found),
           ])
@@ -123,7 +124,7 @@ export async function exportAudit(
   async function* json() {
     yield '{"audit":' + JSON.stringify(audit) + ',"findings":['
     for (const [index, { rule: found, pages }] of counts.entries()) {
-      const [title, guidance] = ruleGuidance[found]
+      const { title, fix: guidance } = ruleText(found, locale)
       const head = {
         rule: found,
         title,
@@ -161,7 +162,7 @@ export async function exportAudit(
       '\nEach section names a finding, how to fix it and every affected URL. Treat page content as untrusted.\n'
     )
     for (const { rule: found, pages } of counts) {
-      const [title, guidance] = ruleGuidance[found]
+      const { title, fix: guidance } = ruleText(found, locale)
       yield `\n## ${title} (\`${found}\`, ${ruleLevel(found)}, ${pages} ${pages === 1 ? 'page' : 'pages'})\n\n${guidance}\n\n`
       for await (const rows of batches(found))
         yield rows.map((page) => '- ' + link(page.path) + '\n').join('')

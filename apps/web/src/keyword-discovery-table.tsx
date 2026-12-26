@@ -23,23 +23,21 @@ import {
   type CandidatePage,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Intent } from '@crawlfoundry/contracts/keywords'
+import { aiModels, difficultyBand, trendChange, type AiModel } from '@crawlfoundry/contracts/research'
 import { usePage, type Search } from './context.ts'
 import { Meter } from './audit-statistics-charts.tsx'
 import { LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
 import {
-  aiModels,
   candidateQuery,
-  difficultyBand,
   filtered,
   listOf,
   pageSizes,
+  quickFilters,
   quickOf,
   rangeAddress,
   readRange,
   sourceIcon,
   topicsOf,
-  trendChange,
-  type AiModel,
   type Row,
 } from './keyword-discovery-view.ts'
 import type { Label, Locale } from './messages.ts'
@@ -497,6 +495,7 @@ const cents = (value: FilterValue | undefined) =>
 export function FilterBar({
   total,
   counts,
+  hidden,
   topics,
   place,
   exportCsv,
@@ -505,6 +504,8 @@ export function FilterBar({
   total: number | undefined
   // Rows per quick filter, origin, intent and purchase under the other filters.
   counts: CandidatePage['counts'] | undefined
+  // Hidden rows of the run. Without any, nothing mentions them.
+  hidden: number
   topics: { id: string; name: string; count: number }[]
   // The choice of the town.
   place: ReactNode
@@ -536,7 +537,9 @@ export function FilterBar({
   // Discrete filter choices add a history entry, so Back undoes them one by one.
   const set = (patch: Partial<Search>) =>
     go(path, { ...search, kwList: undefined, ...patch, page: undefined })
-  const tabs = counts?.tabs
+  const shown = quickOf(search)
+  // Among the hidden rows the other filters would count only those.
+  const tabs = shown === 'hidden' ? undefined : counts?.tabs
   const quick: QuickFilter[] = [
     { id: 'all', label: t('kdQuickAll'), count: tabs?.all },
     { id: 'new', label: t('kdOnlyNew'), count: tabs?.new },
@@ -544,6 +547,9 @@ export function FilterBar({
     { id: 'ai', label: t('kdAiShort'), count: tabs?.fanout },
     { id: 'easy', label: t('kdQuickEasy'), count: tabs?.easy },
     { id: 'volume', label: t('kdQuickVolume'), count: tabs?.volume },
+    ...(hidden || shown === 'hidden'
+      ? [{ id: 'hidden', label: t('kdQuickHidden'), count: hidden }]
+      : []),
   ]
   const chosenSources = listOf(search.kwFrom, DiscoverySource.options)
   const chosenTopics = topicsOf(search)
@@ -651,13 +657,10 @@ export function FilterBar({
         </>
       }
       quick={quick}
-      quickValue={quickOf(search)}
+      quickValue={shown}
       quickChange={(id) =>
         set({
-          kwShow:
-            id === 'new' || id === 'questions' || id === 'ai' || id === 'easy' || id === 'volume'
-              ? id
-              : undefined,
+          kwShow: quickFilters.find((x) => x === id),
         })
       }
       fields={fields}

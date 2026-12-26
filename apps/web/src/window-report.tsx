@@ -2,9 +2,9 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button, Notice } from '@crawlfoundry/ui'
 import {
   dashboardStart,
+  seriesReport,
   type ReportData,
   type SavedPeriods,
-  type PeriodSeries,
 } from '@crawlfoundry/contracts/monitoring'
 import type {
   PeriodRequest,
@@ -34,6 +34,8 @@ export function useStoredPeriod(
   auto?: string,
   // The source behind the period, for the shared older-data rule.
   source: { stale: boolean; to: string | undefined } = { stale: false, to: auto },
+  // What a page misses in a stored period, such as the goals of a new choice.
+  open?: string,
 ) {
   const { t, locale, feed, client, generation } = usePage()
   const controller = useRef<AbortController | null>(null)
@@ -66,7 +68,7 @@ export function useStoredPeriod(
   ])
   const current = saved.isSuccess ? saved.data : undefined
   const mark =
-    auto && request && allowed && current && needsFetch(current, auto)
+    auto && request && allowed && current && (open || needsFetch(current, auto))
       ? [
           generation,
           request.feature,
@@ -77,6 +79,7 @@ export function useStoredPeriod(
           request.selection?.snapshotAt,
           current.fetchedAt,
           auto,
+          open,
         ].join('/')
       : undefined
   useEffect(() => {
@@ -176,25 +179,6 @@ export function useStoredPeriod(
   return { current, controls, loading: saved.isLoading || busy, old }
 }
 
-export function asReport(series: PeriodSeries): ReportData {
-  if (series.kind === 'search')
-    return {
-      kind: 'search',
-      current: series.current,
-      previous: series.previous,
-      ...(series.breakdown ?? { groups: {}, partial: true }),
-    }
-  return {
-    kind: 'traffic',
-    current: series.current,
-    previous: series.previous,
-    measuredThrough: series.measuredThrough,
-    live: null,
-    vitals: null,
-    ...(series.breakdown ?? { groups: {}, groupMetric: 'views' }),
-  }
-}
-
 export function useWindowReport(
   feature: SourceFeature,
   native: ReportData | undefined,
@@ -229,7 +213,7 @@ export function useWindowReport(
     { stale: sourceStale, to: period?.to },
   )
   const series = current?.series ?? (current || auto ? local : undefined)
-  const report = !alternate ? native : series ? asReport(series) : partial
+  const report = !alternate ? native : series ? seriesReport(series) : partial
   return {
     report,
     loading,

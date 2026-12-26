@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import type { AnyTask } from '@crawlfoundry/contracts/task-work'
 import { useAgents } from './action-api.ts'
 import { displayName } from './agents-dialogs.tsx'
 import { euro, initials } from './agents-labels.ts'
@@ -41,15 +41,7 @@ export function MakerLine({ agentId, cents }: { agentId: string; cents: number |
 }
 
 // The one way to approve a change. A new instruction replaces it, never covers it.
-export function LiveDialog({
-  task,
-  title,
-  close,
-}: {
-  task: ActionPackage | DataWorkPackage
-  title: string
-  close: () => void
-}) {
+export function LiveDialog({ task, title, close }: { task: AnyTask; title: string; close: () => void }) {
   const { site } = usePage()
   const [improving, improve] = useState(false)
   // The same name as on the card.

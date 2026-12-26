@@ -14,7 +14,7 @@ import { moduleCommand, moduleQuery } from './modules.ts'
 // The confirmed text lives in the one profile document (documents.ts).
 
 export function companyOverview(db: Database, actor: Principal, site: WorkspaceId) {
-  return moduleQuery(['knowledge', 'agents'], db, actor, site, CompanyOverview, company.overview)
+  return moduleQuery('knowledge', db, actor, site, CompanyOverview, company.overview)
 }
 // Creates the analysis task. Nothing runs before the person starts it with the
 // usual price preview.

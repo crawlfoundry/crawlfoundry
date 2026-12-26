@@ -10,6 +10,12 @@ No browser, client, log or event receives a secret. The operator view shows at m
 
 A changed login, exchange rate or area starts a new price version. Changing only a limit does not. A database lock admits purchases one after another, so two of them cannot exceed the limit together.
 
+## Consent for programs
+
+The box for connected programs is a row of `billing.supplier_agreement` with `confirmed_by`, `wording` and the uses `api` and `mcp`. No second flag stands beside it. `app.set_program_consent` writes and ends it, only for the operator with an own session and only for `billing.own_account()`, and `billing.guard_supplier_agreement` checks both once more. `billing.agreement_covers` lets it count only while its account is still the one of the installation. A trigger on `app.provider_setting` ends it when the login changes or the provider is removed. While Crawl Foundry supplies the data through Connect it rests, and it counts again when the installation returns to the same account. No answer and no log contains the account.
+
+A withdrawal and a purchase of a program take the lock of that row first (`billing.lock_consent`, `jobs.agent_may_send`), then the lock of the account. So nothing is sent after a withdrawal has been answered. `consent_missing` is the reason of `not_shared` only while an own account pays and no agreement opens both ways.
+
 ## End of the result list
 
 An order buys a depth of 10 to 100 positions in steps of ten. Google sometimes shows fewer results. The list counts as checked to the ordered depth only if all of this is true:

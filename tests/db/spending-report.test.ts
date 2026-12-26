@@ -7,7 +7,7 @@ import {
   SpendingSort,
   type SpendingJob,
 } from '@crawlfoundry/contracts/spending-report'
-import { organizationService, startAudit } from '@crawlfoundry/core'
+import { organizationService, runService, startAudit } from '@crawlfoundry/core'
 import { organizations, readSpending, readSpendingJobs, type Principal } from '@crawlfoundry/database'
 import { completeBillingAudit } from '../billing-audit.ts'
 import { euro, setup, standard, type TestSystem } from '../setup.ts'
@@ -613,6 +613,14 @@ await test('discovery, maps, the AI explorer, agents and Connect show only exact
     agentId: agent,
     type: 'watcher',
   })
+  // The list of runs names the same amounts, and only to people who may buy.
+  const billed = async (who: Principal) => {
+    const { items } = await runService(t.app).list(who, a, { kinds: ['area', 'discovery'] })
+    const amounts = new Map(items.map(({ id, cost }) => [id, cost.supplierUsd?.actual]))
+    return [found, failed, unknown, map, openMap].map((id) => amounts.get(id))
+  }
+  assert.deepEqual(await billed(owner), ['0.0135', '0.002', undefined, '0.05', undefined])
+  assert.deepEqual(await billed(t.fixture.reader), Array(5).fill(undefined))
   // The invoice of a deleted search stays.
   await db.query('DELETE FROM data.discovery_run WHERE id=$1', [run])
   assert.deepEqual((await report(t)).totals, view.totals)

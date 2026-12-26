@@ -82,10 +82,20 @@ import {
   startSiteCrawl,
   siteCrawlStatus,
   importSite,
+  auditExceptions,
   getAuditPreferences,
+  removeAuditException,
+  saveAuditExceptions,
   saveAuditPreferences,
 } from '@crawlfoundry/core'
-import { AuditPreferences, SaveAuditPreferences } from '@crawlfoundry/contracts/audit-preferences'
+import {
+  AuditExceptions,
+  AuditPreferences,
+  ExceptionId,
+  SaveAuditPreferences,
+  SavedExceptions,
+  SaveExceptions,
+} from '@crawlfoundry/contracts/audit-preferences'
 import { input, respond, type FailureStatus } from '../transport.ts'
 import type { Services } from '../services.ts'
 
@@ -316,6 +326,34 @@ export function auditRoutes(services: Services, supplier?: SupplierSource) {
         )
       },
     )
+    .get('/workspaces/:workspaceId/audit-exceptions', async (c) => {
+      noFilters(c.req.url)
+      if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+        throw new Fault('forbidden')
+      const site = input(WorkspaceId, c.req.param('workspaceId'))
+      return respond(c, AuditExceptions, await auditExceptions(db, await actor(c.req.raw), site), 200)
+    })
+    .post(
+      '/workspaces/:workspaceId/audit-exceptions',
+      validator('json', (raw) => input(SaveExceptions, raw)),
+      async (c) => {
+        noFilters(c.req.url)
+        if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+          throw new Fault('forbidden')
+        const site = input(WorkspaceId, c.req.param('workspaceId'))
+        const saved = await saveAuditExceptions(db, await actor(c.req.raw), site, c.req.valid('json'))
+        return respond(c, SavedExceptions, saved, 200)
+      },
+    )
+    .delete('/workspaces/:workspaceId/audit-exceptions/:exceptionId', async (c) => {
+      noFilters(c.req.url)
+      if (!c.req.header('X-Crawl-Session') || !c.req.header('X-Crawl-Access'))
+        throw new Fault('forbidden')
+      const site = input(WorkspaceId, c.req.param('workspaceId'))
+      const id = input(ExceptionId, c.req.param('exceptionId'))
+      const removed = await removeAuditException(db, await actor(c.req.raw), site, id)
+      return respond(c, SavedExceptions, removed, 200)
+    })
     .get('/workspaces/:workspaceId/operations/:operationId', async (c) => {
       const site = input(WorkspaceId, c.req.param('workspaceId'))
       const id = input(OperationId, c.req.param('operationId'))

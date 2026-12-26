@@ -1,8 +1,7 @@
 // The browser's only address module (ADR 0010). It translates the app's internal view
 // state (route plus search) into readable paths and back. Addresses only select:
 // every identifier resolved here is authorized again by the server.
-import { defaultParseSearch } from '@tanstack/react-router'
-import { routes, searchSchema, type Route, type Search } from './context.ts'
+import { guideWords, searchSchema, type Route, type Search } from './context.ts'
 import {
   actionViews,
   auditViews,
@@ -71,6 +70,9 @@ export const pathTable = [
   '/o/$org/reports',
   '/o/$org/settings',
   '/o/$org/settings/$section',
+  '/o/$org/settings/agents/$n',
+  '/o/$org/trash',
+  '/o/$org/settings/agents/connect/$program',
   '/o/$org/jobs',
   '/o/$org/jobs/$n',
   '/o/$org/schedules',
@@ -92,8 +94,14 @@ export const pathTable = [
   '/o/$org/w/$ws/keywords',
   '/o/$org/w/$ws/keywords/r/$n',
   '/o/$org/w/$ws/keywords/library',
+  '/o/$org/w/$ws/keywords/trends',
   '/o/$org/w/$ws/keywords/k/$phrase',
+  '/o/$org/w/$ws/keywords/results',
+  '/o/$org/w/$ws/keywords/results/$phrase',
+  '/o/$org/w/$ws/keywords/results/$phrase/$view',
   '/o/$org/w/$ws/rankings',
+  '/o/$org/w/$ws/rankings/losses',
+  '/o/$org/w/$ws/rankings/losses/$phrase',
   '/o/$org/w/$ws/local',
   '/o/$org/w/$ws/local/$n',
   '/o/$org/w/$ws/local/maps',
@@ -107,6 +115,8 @@ export const pathTable = [
   '/o/$org/w/$ws/content/runs/$n/page/$page',
   '/o/$org/w/$ws/reports',
   '/o/$org/w/$ws/reports/$n',
+  '/o/$org/w/$ws/approvals',
+  '/o/$org/w/$ws/approvals/$n',
   '/o/$org/w/$ws/domain',
   '/o/$org/w/$ws/domain/$tab',
   '/o/$org/w/$ws/competitors',
@@ -117,14 +127,17 @@ export const pathTable = [
   '/o/$org/w/$ws/ai/explorer',
   '/o/$org/w/$ws/ai/checker',
   '/o/$org/w/$ws/ai/tracking',
+  '/o/$org/w/$ws/ai/tracking/topics',
   '/o/$org/w/$ws/ai/citations',
   '/o/$org/w/$ws/ai/citations/domains',
+  '/o/$org/w/$ws/trash',
   '/o/$org/w/$ws/settings',
   '/o/$org/w/$ws/settings/$section',
 ] as const
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
 const digits = /^[1-9]\d{0,9}$/
+const resultViews: ReadonlySet<string> = new Set(searchSchema.shape.rsView.unwrap().unwrap().options)
 // /o/<organization>/checks/17
 const isCheck = (parts: readonly string[]) =>
   parts.length === 4 && parts[2] === 'checks' && digits.test(parts[3] ?? '')
@@ -233,14 +246,42 @@ export function toPath(
     parts = ['o', org]
     const area = orgAreas[route]
     if (area) parts.push(area)
-    const section = route === '/org/einstellungen' ? take('s') : undefined
-    if (section && word.test(section)) parts.push(section)
-    else if (section) rest.s = section
+    if (route === '/org/einstellungen') parts.push(...settingsParts(rest, take))
   } else {
     parts = personalParts(route, rest, take, book)
   }
   const query = encodeQuery(route, rest, book, scope, (kind, ws, id) => number(kind, ws, id))
   return { href: '/' + parts.join('/') + query, missing }
+}
+
+// A section of the settings of an organization. A connected program opens inside its
+// section, by its number in the organization, and so does the guide that connects one.
+function settingsParts(rest: Bag, take: (key: keyof Search) => string | undefined) {
+  const section = take('s')
+  if (!section) return []
+  if (!word.test(section)) {
+    rest.s = section
+    return []
+  }
+  if (section !== 'agents') return [section]
+  const agent = take('agent')
+  if (agent) return [section, agent]
+  const guide = take('guide')
+  return guide ? [section, 'connect', guide] : [section]
+}
+function settingsIn(parts: readonly string[], search: Bag) {
+  const [section, agent, ...more] = parts
+  if (section) search.s = section
+  if (agent === undefined) return true
+  if (section !== 'agents') return false
+  if (agent === 'connect') {
+    const [guide = '', ...rest] = more
+    search.guide = guide
+    return !rest.length && (guideWords as readonly string[]).includes(guide)
+  }
+  if (more.length || !digits.test(agent)) return false
+  search.agent = agent
+  return true
 }
 
 function personalParts(
@@ -360,10 +401,59 @@ function workspaceParts(
     return [...base, path]
   }
 
-  const localParts = () =>
-    object('areaDoc', 'document', take('arSurface') ? ['local', 'maps'] : ['local'])
+  const localParts = () => {
+    const surface = take('arSurface')
+    return surface === 'profiles'
+      ? ['local', 'profiles']
+      : object('areaDoc', 'document', surface ? ['local', 'maps'] : ['local'])
+  }
 
+  // A research run is addressed by its number inside the workspace.
+  const researchParts = () => {
+    const view = take('kwView')
+    if (view === 'trends') return ['keywords', view]
+    const run = take('kwRun')
+    return run && digits.test(run) ? ['keywords', 'r', run] : ['keywords']
+  }
+
+  function reportParts(): string[] {
+    const entry = text(rest.entry)
+    if (entry === 'new' || entry === 'messung') {
+      delete rest.entry
+      return ['reports', entry === 'new' ? 'new' : 'measurement']
+    }
+    return object('entry', 'document', ['reports'])
+  }
+  const trackingParts = () => (take('kiView') ? ['ai', 'tracking', 'topics'] : ['ai', 'tracking'])
   const citationParts = () => (take('ztView') ? ['ai', 'citations', 'domains'] : ['ai', 'citations'])
+
+  const backlinkParts = () => {
+    const analysis = object('linkDoc', 'document', [])
+    return analysis.length ? ['backlinks', 'analyses', ...analysis] : ['backlinks']
+  }
+
+  // A question of a program, by the number it has in this website.
+  const approvalParts = () => {
+    const question = text(rest.entry)
+    return question && digits.test(question) ? ['approvals', String(take('entry'))] : ['approvals']
+  }
+
+  function rankingParts() {
+    if (rest.ansicht !== 'rueckgaenge') return ['rankings']
+    delete rest.ansicht
+    const phrase = take('rkLoss')
+    return ['rankings', 'losses', ...(phrase ? [segment(phrase)] : [])]
+  }
+
+  const keywordParts = () => {
+    const term = take('term')
+    return term ? ['keywords', 'k', segment(term)] : ['keywords']
+  }
+
+  const resultParts = () => {
+    const parts = [take('term'), take('rsView')]
+    return ['keywords', 'results', ...(parts[0] ? parts.flatMap((p) => (p ? segment(p) : [])) : [])]
+  }
 
   function competitorParts(): string[] {
     const view = text(rest.cpView)
@@ -396,30 +486,24 @@ function workspaceParts(
       const view = actionViews.to(take('action'))
       return view ? ['actions', view] : ['actions']
     }
-    case '/keyword': {
-      const term = take('term')
-      return term ? ['keywords', 'k', segment(term)] : ['keywords']
-    }
+    case '/keyword':
+      return keywordParts()
+    case '/ergebnisse':
+      return resultParts()
     case '/rankings':
-      return ['rankings']
+      return rankingParts()
     case '/gebiet':
       return localParts()
-    case '/backlinks': {
-      const analysis = object('linkDoc', 'document', [])
-      return analysis.length ? ['backlinks', 'analyses', ...analysis] : ['backlinks']
-    }
+    case '/backlinks':
+      return backlinkParts()
     case '/wissen': {
       if (rest.entry === 'new') return ['knowledge', String(take('entry'))]
       return object('entry', 'document', ['knowledge'])
     }
-    case '/berichte': {
-      const entry = text(rest.entry)
-      if (entry === 'new' || entry === 'messung') {
-        delete rest.entry
-        return ['reports', entry === 'new' ? 'new' : 'measurement']
-      }
-      return object('entry', 'document', ['reports'])
-    }
+    case '/freigaben':
+      return approvalParts()
+    case '/berichte':
+      return reportParts()
     case '/content': {
       const run = object('report', 'run', [])
       if (!run.length) return ['content']
@@ -440,11 +524,8 @@ function workspaceParts(
       if (section) rest.s = section
       return ['settings']
     }
-    case '/keywords': {
-      // A research run is addressed by its number inside the workspace.
-      const run = take('kwRun')
-      return run && digits.test(run) ? ['keywords', 'r', run] : ['keywords']
-    }
+    case '/keywords':
+      return researchParts()
     case '/domain': {
       // A tab of the domain overview has its own address.
       const tab = take('doTab')
@@ -452,10 +533,12 @@ function workspaceParts(
     }
     case '/ki/zitate':
       return citationParts()
+    case '/ki/tracking':
+      return trackingParts()
     case '/datenbank':
     case '/ki/explorer':
     case '/ki/checker':
-    case '/ki/tracking':
+    case '/papierkorb':
       return workspaceAreas[route].split('/')
   }
 }
@@ -596,8 +679,8 @@ export function fromPath(pathname: string, params: URLSearchParams, book: Addres
               : '/organisation'
             : (entry[0] as Route)
         search.org = org
-        if (area === 'settings' && parts[3]) search.s = parts[3]
-        if (parts.length > (area === 'settings' ? 4 : area ? 3 : 2)) return { missing }
+        if (area === 'settings' ? !settingsIn(parts.slice(3), search) : parts.length > (area ? 3 : 2))
+          return { missing }
       }
     }
   } else {
@@ -733,9 +816,18 @@ function workspaceRoute(
       return '/keywords'
     }
     if (a === 'library' && !b) return '/datenbank'
+    if (a === 'trends' && !b) {
+      search.kwView = a
+      return '/keywords'
+    }
     if (a === 'k' && b && !c) {
       search.term = b
       return '/keyword'
+    }
+    if (a === 'results' && !d && (!c || resultViews.has(c))) {
+      if (b) search.term = b
+      if (c) search.rsView = c
+      return '/ergebnisse'
     }
     return undefined
   }
@@ -780,15 +872,36 @@ function workspaceRoute(
       if (b) search.ztView = 'domains'
       return '/ki/zitate'
     }
-    if ((a === 'explorer' || a === 'tracking') && !b)
-      return a === 'explorer' ? '/ki/explorer' : '/ki/tracking'
-    return undefined
+    if (a === 'tracking' && !c && (!b || b === 'topics')) {
+      if (b) search.kiView = 'topics'
+      return '/ki/tracking'
+    }
+    return a === 'explorer' && !b ? '/ki/explorer' : undefined
+  }
+
+  function knowledgeRoute(): Route | undefined {
+    if (b) return undefined
+    if (a === 'new') search.entry = a
+    else if (!object('entry', 'document', a)) return undefined
+    return '/wissen'
   }
 
   function localRoute(): Route | undefined {
+    if (a === 'profiles') {
+      search.arSurface = 'profiles'
+      return b ? undefined : '/gebiet'
+    }
     if (a !== 'maps') return !b && object('areaDoc', 'document', a) ? '/gebiet' : undefined
     search.arSurface = 'maps'
     return !c && object('areaDoc', 'document', b) ? '/gebiet' : undefined
+  }
+
+  function rankingRoute(): Route | undefined {
+    if (a === undefined) return '/rankings'
+    if (a !== 'losses' || c !== undefined) return undefined
+    search.ansicht = 'rueckgaenge'
+    if (b !== undefined) search.rkLoss = b
+    return '/rankings'
   }
 
   switch (area) {
@@ -807,17 +920,21 @@ function workspaceRoute(
     case 'keywords':
       return keywordRoute()
     case 'rankings':
-      return a === undefined ? '/rankings' : undefined
+      return rankingRoute()
     case 'local':
       return localRoute()
     case 'backlinks':
       if (a === undefined) return '/backlinks'
       return a === 'analyses' && !c && b && object('linkDoc', 'document', b) ? '/backlinks' : undefined
     case 'knowledge':
-      if (a === 'new' && !b) return ((search.entry = 'new'), '/wissen')
-      return !b && object('entry', 'document', a) ? '/wissen' : undefined
+      return knowledgeRoute()
     case 'reports':
       return reportRoute()
+    case 'approvals':
+      if (a === undefined) return '/freigaben'
+      if (b !== undefined || !digits.test(a)) return undefined
+      search.entry = a
+      return '/freigaben'
     case 'content':
       return contentRoute()
     case 'domain':
@@ -829,6 +946,8 @@ function workspaceRoute(
       return competitorRoute()
     case 'ai':
       return aiRoute()
+    case 'trash':
+      return a === undefined ? '/papierkorb' : undefined
     case 'settings':
       if (b) return undefined
       if (a) search.s = a
@@ -874,31 +993,6 @@ function decodeQuery(
   }
 }
 
-// Old hash addresses (#/audit?site=…) stay valid for at least two releases. The
-// invitation and OAuth tokens move into the fragment and never reach a path or query.
-export type Legacy =
-  | { kind: 'view'; route: Route; search: Search }
-  | { kind: 'invite'; token: string }
-  | { kind: 'consent'; request: string }
-export function readLegacyHash(hash: string): Legacy | undefined {
-  if (!hash.startsWith('#/')) return undefined
-  const [path = '', query = ''] = hash.slice(1).split(/\?(.*)/s, 2)
-  const values = new URLSearchParams(query)
-  if (path === '/einladung') {
-    const token = values.getAll('invite')
-    return token.length === 1 && token[0]
-      ? { kind: 'invite', token: token[0] }
-      : { kind: 'invite', token: '' }
-  }
-  if (path === '/oauth/authorize') {
-    const request = values.getAll('request')
-    return { kind: 'consent', request: request.length === 1 && request[0] ? request[0] : '' }
-  }
-  const route = routes.find((r) => r === path)
-  if (!route) return { kind: 'view', route: '/dashboard', search: {} }
-  return { kind: 'view', route, search: searchSchema.parse(defaultParseSearch('?' + query)) }
-}
-
 // The request of a self-hosted installation that waits for its payer. The page
 // stands alone, so it is read before the views of a session.
 export function connectRequest(pathname: string) {
@@ -910,33 +1004,4 @@ export function connectRequest(pathname: string) {
 }
 
 export const currentAddress = () => location.pathname + location.search
-
-// A translated old address waits here until the session data can place it.
-let pending: Decoded | undefined
-let since = 0
-const waiting = new Set<() => void>()
-export const pendingView = {
-  set(route: Route, search: Search) {
-    pending = { route, search }
-    since = Date.now()
-    for (const listener of waiting) listener()
-  },
-  read: () => pending,
-  age: () => Date.now() - since,
-  // A new snapshot makes the waiting view try again.
-  retry() {
-    if (!pending) return
-    pending = { ...pending }
-    for (const listener of waiting) listener()
-  },
-  clear() {
-    pending = undefined
-    for (const listener of waiting) listener()
-  },
-  subscribe(listener: () => void) {
-    waiting.add(listener)
-    return () => {
-      waiting.delete(listener)
-    }
-  },
-}
+export { pendingView, readLegacyHash, type Legacy } from './old-addresses.ts'

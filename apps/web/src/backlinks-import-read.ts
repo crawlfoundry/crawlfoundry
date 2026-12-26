@@ -1,6 +1,7 @@
 import { domainKey, searchImportRows } from '@crawlfoundry/contracts/backlinks'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
+import { readArchive } from './zip-read.ts'
 
 // Reads the three files of the Search Console link report ("Top linking sites",
 // "Latest links", "Top linked pages") as CSV, also inside the ZIP of the export.
@@ -191,45 +192,10 @@ export function readSearchFile(name: string, text: string, domain: string): Sear
   return found
 }
 
-// The CSV files inside a ZIP archive, read from its central directory.
+// The CSV files inside a ZIP archive.
 export async function unzip(data: ArrayBuffer) {
-  const view = new DataView(data)
-  const bytes = new Uint8Array(data)
-  let end = -1
-  for (let i = data.byteLength - 22; i >= Math.max(0, data.byteLength - 65557); i--)
-    if (view.getUint32(i, true) === 0x06054b50) {
-      end = i
-      break
-    }
-  if (end < 0) return []
-  const entries = view.getUint16(end + 10, true)
-  let at = view.getUint32(end + 16, true)
-  const files: { name: string; text: string }[] = []
-  for (let n = 0; n < entries && at + 46 <= data.byteLength; n++) {
-    if (view.getUint32(at, true) !== 0x02014b50) break
-    const method = view.getUint16(at + 10, true)
-    const size = view.getUint32(at + 20, true)
-    const nameLength = view.getUint16(at + 28, true)
-    const extra = view.getUint16(at + 30, true)
-    const comment = view.getUint16(at + 32, true)
-    const local = view.getUint32(at + 42, true)
-    const name = new TextDecoder().decode(bytes.subarray(at + 46, at + 46 + nameLength))
-    at += 46 + nameLength + extra + comment
-    if (!/\.csv$/iu.test(name) || size > 8_000_000) continue
-    const start = local + 30 + view.getUint16(local + 26, true) + view.getUint16(local + 28, true)
-    const raw = bytes.slice(start, start + size)
-    let content: Uint8Array
-    if (method === 0) content = raw
-    else if (method === 8)
-      content = new Uint8Array(
-        await new Response(
-          new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw')),
-        ).arrayBuffer(),
-      )
-    else continue
-    files.push({ name: name.split('/').pop() ?? name, text: new TextDecoder().decode(content) })
-  }
-  return files
+  const files = await readArchive(data, (path) => /\.csv$/iu.test(path))
+  return files.map(({ path, text }) => ({ name: path.split('/').pop() ?? path, text }))
 }
 
 export const searchFileBytes = 4_000_000

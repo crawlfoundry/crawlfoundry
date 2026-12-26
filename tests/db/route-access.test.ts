@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { globSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { setup } from '../setup.ts'
+import { agentRequests, connectionRequests } from './route-access-agents.ts'
 import { people, signIn, undoing, type Person } from './route-access-fixture.ts'
 import { routeObjects } from './route-access-objects.ts'
 import { requests, type RouteRequest } from './route-access-requests.ts'
@@ -33,7 +34,7 @@ await test('access to every route', async (ctx) => {
   const objects = await routeObjects(t, sessions, full.send)
   const connect = await accessServer(t, db, sessions, 'connect')
   servers.defer(() => connect.close())
-  const samples = requests(objects)
+  const samples = { ...agentRequests(), ...connectionRequests(objects), ...requests(objects) }
   const registered = new Set([...full.routes, ...connect.routes])
   // Path parameters are taken by name from the prepared objects.
   const named = Object.fromEntries(
@@ -97,16 +98,19 @@ await test('access to every route', async (ctx) => {
   })
 
   const replies = new Map<string, Map<Person, Reply>>()
+  const offered = [...rows.keys()].filter((key) => registered.has(routeOf(key)))
+  async function askAll(key: string) {
+    const found = new Map<Person, Reply>()
+    replies.set(key, found)
+    // One after the other, so nobody waits for the same rows.
+    for (const who of people) found.set(who, await ask(who, key))
+  }
+  for (const key of offered.filter((name) => samples[name]?.kept)) await askAll(key)
   state.keep = false
-  const waiting = [...rows.keys()].filter((key) => registered.has(routeOf(key)))
+  const waiting = offered.filter((key) => !samples[key]?.kept)
   await Promise.all(
     Array.from({ length: 8 }, async () => {
-      for (let key = waiting.shift(); key; key = waiting.shift()) {
-        const found = new Map<Person, Reply>()
-        replies.set(key, found)
-        // One after the other, so nobody waits for the same rows.
-        for (const who of people) found.set(who, await ask(who, key))
-      }
+      for (let key = waiting.shift(); key; key = waiting.shift()) await askAll(key)
     }),
   )
 
@@ -139,6 +143,7 @@ await test('access to every route', async (ctx) => {
     const lists: [string, string][] = [
       ['site/keywords/orders', objects.keywordOrderId],
       ['site/keyword-discovery/runs/1/orders', objects.discoveryOrderId],
+      ['site/evaluations/orders', objects.evaluationOrderId],
     ]
     for (const [path, id] of lists) {
       const seen = await Promise.all(

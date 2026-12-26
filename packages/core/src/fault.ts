@@ -1,5 +1,10 @@
 import type { SourceFailure } from '@crawlfoundry/contracts/sources'
-import type { ConflictReason, ErrorCode, FieldIssue } from '@crawlfoundry/contracts/errors'
+import type {
+  ConflictReason,
+  ErrorCode,
+  FieldIssue,
+  WatchingIssue,
+} from '@crawlfoundry/contracts/errors'
 
 // Refuses a request and rolls its transaction back (docs/adr/0013-errors.md).
 // Expected outcomes of runs and purchases are values, not faults.
@@ -8,8 +13,11 @@ export type FaultDetails = {
   retryAfter?: number
   // Paths and issue codes of an invalid input, never its values.
   fields?: FieldIssue[]
-  // Why the state changed, only with conflict.
+  callWith?: string
+  // Why the state changed, only with conflict and detail_expired. consent_missing only with not_shared.
   reason?: ConflictReason
+  // What fixes the watched keywords, only with forbidden and limit_reached.
+  watching?: WatchingIssue
 }
 export class Fault extends Error {
   readonly code: ErrorCode
@@ -20,6 +28,10 @@ export class Fault extends Error {
     this.details = details
   }
 }
+
+// Without a crawler. The database says whether waiting helps (app.site_crawl_refusal).
+export const noCrawler = () =>
+  new Fault('not_configured', { fields: [{ path: 'crawler', issue: 'not_running' }] })
 
 export class ProviderError extends Error {
   readonly issue: SourceFailure

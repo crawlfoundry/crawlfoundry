@@ -25,14 +25,20 @@ import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
 import { formatDay } from './analytics-labels.ts'
 import { pagerText } from './overview-pager.ts'
-import { coarse, type Block, type CardStatus, type Saved, type Tone } from './domain-view-data.ts'
+import {
+  coarse,
+  type Block,
+  type CardStatus,
+  type Saved,
+  type Tone,
+} from '@crawlfoundry/contracts/domain-view'
 import { useProfileApi } from './domain-profile-api.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 import type { Shared } from './domain-view-model.ts'
 import { useCardTitle, useWhole } from './target-field.tsx'
 import { AimState } from './target-fetch.tsx'
-import { emptyTarget } from './domain-view-target.ts'
+import { emptyTarget } from '@crawlfoundry/contracts/domain-view-target'
 import { Swatch, Ghost } from './domain-view-charts.tsx'
 
 // Building parts of the domain overview: cards, numbers with their rating and

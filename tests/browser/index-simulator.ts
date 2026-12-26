@@ -8,7 +8,6 @@ import {
   CreateScheduleInput,
   NotificationListResponse,
   ScheduleListResponse,
-  UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
 import {
   IndexCheck,
@@ -427,27 +426,6 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
         return {
           items: [{ userId: subject, name: 'Test', email: 'test@gartenwelt.example', role: 'owner' }],
         }
-      case '/automation/preview':
-        return {
-          mode: 'cents',
-          pricePerRunCents: 0,
-          itemCount: 1,
-          cachedCount: 0,
-          capPerRunCents: null,
-          capPerMonthCents: null,
-          payerName: 'Gartenwelt',
-          availableCents: 0,
-          monthSpentCents: 0,
-          monthPlannedCents: 0,
-          thisScheduleMonthCents: 0,
-          runsInMonth: 30,
-          priceValidUntil: null,
-          rateVersion: null,
-          nextDates: [now + day, now + 2 * day],
-          exceedsRunCap: false,
-          exceedsMonthCap: false,
-          exceedsBalance: false,
-        }
       case '/automation/notifications':
         return NotificationListResponse.parse({
           unreadCount: 1,
@@ -496,6 +474,7 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
             capPerRunCents: null,
             capPerMonthCents: null,
             monthSpentCents: 0,
+            version: 1,
             quotaRef: null,
             estimatedRunCents: 0,
             runCount: 0,
@@ -521,19 +500,7 @@ export async function indexSimulator(phase: Phase, options: { dist?: string; can
         })
       }
       default:
-        if (schedule && local === '/automation/schedules/' + schedule.id) {
-          if (body) {
-            const input = UpdateScheduleInput.parse(body)
-            schedule = AutomationSchedule.parse({
-              ...schedule,
-              ...input,
-              rules: input.rules ? rules(input.rules) : schedule.rules,
-              updatedAt: now + 1,
-            })
-          }
-          return schedule
-        }
-        return undefined
+        return local === '/automation/schedules/' + schedule?.id ? schedule : undefined
     }
   }
 

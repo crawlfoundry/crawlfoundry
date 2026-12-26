@@ -2,7 +2,9 @@ import { type WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   AreaQuote,
   AreaQuoteRequest,
+  AreaRunPage,
   AreaScheduleCommand,
+  AreaScheduleId,
   AreaSchedulePage,
   AreaScheduleResult,
   areaCheckUnits,
@@ -10,18 +12,24 @@ import {
   buildAreaPoints,
   gridPointCount,
   hasOperator,
+  LocalGrid,
+  MeasureGrid,
   isBusinessSearch,
   mapsZoom,
   type AreaConfig,
+  type AnyAreaSchedule,
+  type BusinessSearchConfig,
+  type PreparedMeasurement,
 } from '@crawlfoundry/contracts/documents'
 import { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { normalize } from '@crawlfoundry/contracts/keywords'
 import {
+  agentPurchases,
+  admissions,
   areaSchedules,
   keywordOrders,
   localBusinesses,
   purchaseCover,
-  settings,
   type Database,
   type Principal,
   type Scope,
@@ -119,6 +127,8 @@ function offerStamp(
   )
 }
 
+const productOf = (surface: AreaConfig['surface']) => (surface === 'maps' ? 'areaMaps' : 'area')
+
 export function areaScheduleService(
   base: Database,
   policy: (scope: Scope) => RateCard | undefined,
@@ -128,19 +138,41 @@ export function areaScheduleService(
   const db =
     hosted && isCloudCard(hosted) ? keywordOrders.withProfile(base, rateScope(hosted), 'cloud') : base
   const current = (s: Scope) => hosted ?? policy(s)
-  const open = async (tx: Tx, s: Scope, card: RateCard | undefined, { surface }: AreaConfig) => {
-    if (!card) return false
-    const product = surface === 'maps' ? 'areaMaps' : 'area'
-    if (isCloudCard(card)) return keywordOrders.cloudEnabled(tx, s, card, rateScope(card), product)
-    // An installation that buys through Crawl Foundry gets only what is sold there.
-    return card.simulated || surface !== 'maps' || areaSchedules.offered(tx, s, 'areaMaps')
+  // The tariff this grid can be bought with right now.
+  async function tariff(tx: Tx, s: Scope, { surface }: AreaConfig, now: number) {
+    const card = validRate(current(s), s, now)
+    if (!card) return undefined
+    const sold = isCloudCard(card)
+      ? await keywordOrders.cloudEnabled(tx, s, card, rateScope(card), productOf(surface))
+      : // An installation that buys through Crawl Foundry gets only what is sold there.
+        card.simulated || surface !== 'maps' || (await areaSchedules.offered(tx, s, 'areaMaps'))
+    return sold ? card : undefined
   }
   function list(actor: Principal, site: WorkspaceId, page: number) {
     if (!Number.isInteger(page) || page < 1 || page > 9999) throw new Fault('invalid_request')
     return moduleQuery('keywords', db, actor, site, AreaSchedulePage, async (tx, s) => {
-      if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+      if (!(await areaSchedules.manages(tx, s))) throw new Fault('forbidden')
       const service = await marketServiceState(db, tx)
       return { ...(await areaSchedules.list(tx, s, page)), ...(service && { service }) }
+    })
+  }
+
+  function read(actor: Principal, site: WorkspaceId, schedule: AreaScheduleId) {
+    const id = AreaScheduleId.parse(schedule)
+    return moduleQuery('keywords', db, actor, site, LocalGrid, async (tx, s) => {
+      if (!(await areaSchedules.manages(tx, s))) throw new Fault('forbidden')
+      const item = await areaSchedules.read(tx, s, id)
+      const run = item && (await localBusinesses.lastRun(tx, s, id))
+      return run ? { workspaceId: s.site, item, run } : undefined
+    })
+  }
+
+  function runs(actor: Principal, site: WorkspaceId, schedule: AreaScheduleId, page = 1) {
+    const id = AreaScheduleId.parse(schedule)
+    if (!Number.isInteger(page) || page < 1 || page > 9999) throw new Fault('invalid_request')
+    return moduleQuery('keywords', db, actor, site, AreaRunPage, async (tx, s) => {
+      if (!(await areaSchedules.manages(tx, s))) throw new Fault('forbidden')
+      return areaSchedules.runs(tx, s, id, page)
     })
   }
 
@@ -162,13 +194,13 @@ export function areaScheduleService(
     if (parsed.config.keywords.some((phrase) => hasOperator(normalize(phrase))))
       throw new Fault('invalid_request')
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
-      if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+      if (!(await areaSchedules.manages(tx, s))) throw new Fault('forbidden')
       const request = await named(tx, s, parsed)
       const now = Date.now()
       const pointsCount = gridPointCount(request.config.grid)
       const unitCount = areaCheckUnits(request.config)
-      const card = validRate(current(s), s, now)
-      if (!card || !(await open(tx, s, card, request.config))) {
+      const card = await tariff(tx, s, request.config, now)
+      if (!card) {
         const { availableCents } = await purchaseCover(tx, s, 0)
         return AreaQuote.parse({
           workspaceId: s.site,
@@ -255,17 +287,59 @@ export function areaScheduleService(
     })
   }
 
+  // What one run costs right now, for the purchases and schedules of programs. Stores nothing.
+  function price(actor: Principal, site: WorkspaceId, config: AreaConfig) {
+    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
+      if (!(await areaSchedules.buys(tx, s))) throw new Fault('forbidden')
+      const now = Date.now()
+      const card = await tariff(tx, s, config, now)
+      if (!card) throw new Fault('not_configured')
+      await requireMarketService(db, tx)
+      const { unitCount, quote, breakdown, externalUsd, effectivePerRunCents } = priceFor(card, {
+        config,
+        maximumRuns: 1,
+      })
+      const cents = effectivePerRunCents
+      const { limits } = await admissions.lockResources(tx, s, Date.now)
+      const full =
+        limits.some(({ unit, remaining }) => unit === 'cents' && remaining < cents) ||
+        (card.channel === 'selfhost' && !(await areaSchedules.fits(tx, s, card.riskLimitCents, cents)))
+      const { availableCents, coveredCents } = await purchaseCover(tx, s, quote.maximumCents)
+      const short = card.channel !== 'selfhost' && coveredCents < quote.maximumCents
+      return {
+        ...{ channel: card.channel, simulated: card.simulated, eurPerUsd: card.eurPerUsd },
+        ...{ checks: unitCount, unitPrice: breakdown.lookup, cents },
+        // What the confirmation has to repeat.
+        terms: { priceVersion: card.priceVersion, maximumCents: quote.maximumCents, externalUsd },
+        availableCents,
+        blocked: full ? ('limit' as const) : short ? ('balance' as const) : null,
+        validUntil: Math.min(now + 300_000, card.validUntil),
+        // Whose data it brings. Example data belongs to nobody.
+        needs: card.simulated
+          ? []
+          : [
+              {
+                supplier: 'dataforseo',
+                product: productOf(config.surface),
+                account: rateScope(card),
+              },
+            ],
+      }
+    })
+  }
+
   function change(actor: Principal, site: WorkspaceId, raw: AreaScheduleCommand) {
     const command = AreaScheduleCommand.parse(raw)
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
-      if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+      if (!(await areaSchedules.manages(tx, s))) throw new Fault('forbidden')
       let verifiedPricing: areaSchedules.VerifiedAreaPricing | null = null
+      let approved = command
       if (command.action === 'activate' || command.action === 'resume') {
         const now = Date.now()
-        const card = validRate(current(s), s, now)
         const existing = await areaSchedules.read(tx, s, command.id)
         if (!existing) throw new Fault('not_found')
-        if (!card || !(await open(tx, s, card, existing.config))) throw new Fault('unavailable')
+        const card = await tariff(tx, s, existing.config, now)
+        if (!card) throw new Fault('not_configured')
         await requireMarketService(db, tx)
         if (!card.simulated && !command.offerId) throw new Fault('conflict')
         if (
@@ -284,15 +358,23 @@ export function areaScheduleService(
             : { firstAt: command.firstAt }),
         }
         const computed = priceFor(card, request)
+        // Paid through Connect, the person approved euros. The offer binds the exact price.
+        const inEuros =
+          command.externalUsd === null &&
+          command.totalExternalUsd === null &&
+          (await agentPurchases.throughConnect(tx))
         if (
           card.priceVersion !== command.priceVersion ||
           computed.quote.maximumCents !== command.maximumCents ||
           computed.totalCents !== command.totalCents ||
-          computed.externalUsd !== command.externalUsd ||
-          computed.totalExternalUsd !== command.totalExternalUsd ||
+          (!inEuros &&
+            (computed.externalUsd !== command.externalUsd ||
+              computed.totalExternalUsd !== command.totalExternalUsd)) ||
           existing.maximumRuns !== command.maximumRuns
         )
           throw new Fault('conflict')
+        const { externalUsd, totalExternalUsd } = computed
+        if (inEuros) approved = { ...command, externalUsd, totalExternalUsd }
         const needed = computed.quote.maximumCents
         if (card.channel !== 'selfhost' && (await purchaseCover(tx, s, needed)).coveredCents < needed)
           throw new Fault('limit_reached')
@@ -313,15 +395,59 @@ export function areaScheduleService(
           simulated: card.simulated,
         }
       }
-      const outcome = await areaSchedules.change(tx, s, command, verifiedPricing)
+      const outcome = await areaSchedules.change(tx, s, approved, verifiedPricing)
       if (!outcome || outcome === 'conflict') throw new Fault('conflict')
       if (outcome === 'invalid_start') throw new Fault('invalid_request')
-      if (outcome === 'rates_unavailable') throw new Fault('unavailable')
+      if (outcome === 'rates_unavailable') throw new Fault('not_configured')
       if (outcome === 'limit_reached' || outcome === 'cap_exceeded') throw new Fault('limit_reached')
       if (outcome.item && outcome.item.workspaceId !== site) throw new Fault('forbidden')
       return AreaScheduleResult.parse(outcome)
     })
   }
 
-  return { list, preview, change }
+  // One run right away. `change` with `activate` confirms it, like any schedule, and nothing else buys.
+  async function prepared(
+    actor: Principal,
+    site: WorkspaceId,
+    { id, version, config, cadence, firstAt }: AnyAreaSchedule,
+  ): Promise<PreparedMeasurement> {
+    const request = {
+      config,
+      cadence,
+      maximumRuns: 1,
+      firstAt,
+      capPerRunCents: null,
+      capTotalCents: null,
+    }
+    return { id, version, quote: await preview(actor, site, request) }
+  }
+
+  // A stored grid, outside its schedule. Dates, runs and the approved total stay as they are.
+  async function measureNow(actor: Principal, site: WorkspaceId, raw: MeasureGrid) {
+    const input = MeasureGrid.parse(raw)
+    const copy = await moduleCommand('keywords', db, actor, site, async (tx, s) => {
+      if (!(await areaSchedules.manages(tx, s))) throw new Fault('forbidden')
+      const item = await areaSchedules.copy(tx, s, input)
+      if (typeof item === 'string') throw new Fault(item)
+      return item
+    })
+    return prepared(actor, site, copy)
+  }
+
+  // Looks a business up by name or term in one town.
+  async function searchNow(actor: Principal, site: WorkspaceId, config: BusinessSearchConfig) {
+    const { item } = await change(actor, site, {
+      action: 'save',
+      config,
+      cadence: 'daily',
+      maximumRuns: 1,
+      firstAt: null,
+      capPerRunCents: null,
+      capTotalCents: null,
+    })
+    if (!item) throw new Fault('internal_error')
+    return prepared(actor, site, item)
+  }
+
+  return { list, read, runs, preview, price, change, measureNow, searchNow }
 }

@@ -142,12 +142,6 @@ await test('automation schedules enforce tenancy, reader role, unified read mode
         assert.equal(single.id, created.id)
         const rules = await svc.listRules(viewer, a, created.id)
         assert.equal(rules.length, 3)
-        const preview = await svc.costPreview(viewer, a, {
-          toolKind: 'audit',
-          scope: auditInput.scope,
-          rhythm: auditInput.rhythm,
-        })
-        assert.equal(preview.mode, 'quota')
         const cal = await svc.getCalendar(viewer, { workspaceId: a })
         assert.equal(cal.days.length, 28)
         const members = await svc.listMembers(viewer, a)

@@ -114,7 +114,8 @@ function listedPath(path: PurchasePath, url: string, status: string) {
       url === 'v3/serp/google/organic/task_get/advanced') ||
     (path === products.maps.path &&
       status === '20000' &&
-      url === 'v3/serp/google/maps/task_get/advanced')
+      url === 'v3/serp/google/maps/task_get/advanced') ||
+    (path === products.businessReviews.path && url === 'v3/business_data/google/reviews/task_get')
   )
 }
 

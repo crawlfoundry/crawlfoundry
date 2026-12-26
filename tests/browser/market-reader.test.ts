@@ -8,7 +8,7 @@ import { featureClient, ok } from '../features.ts'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
-await test('an owner grants imported evidence to a named client and revokes it on mobile', async () => {
+await test('a key with imported evidence from before stays valid until it is revoked on mobile', async () => {
   await using p = await product()
   const { site, page, dialog, click, accept, visible, screens } = p
   const owner = await featureClient(site, 'owner')
@@ -32,33 +32,25 @@ await test('an owner grants imported evidence to a named client and revokes it o
       },
     }),
   )
+  // The page no longer issues these keys, the ones already issued stay.
+  const issued = Issued.parse(
+    await ok(
+      await owner.call('settings/readers', {
+        requestId: randomUUID(),
+        client: 'market-reader',
+        domain: 'garten.example',
+        kind: 'mcp',
+        scope: 'audit:read market:read',
+        confirmed: true,
+      }),
+    ),
+  )
   await page.getByRole('link', { name: 'Einstellungen', exact: true }).first().click()
   await page.getByRole('link', { name: 'Zugriff', exact: true }).click()
-  await page.getByText('Agenten und API', { exact: true }).first().waitFor()
-  await click('Leseschlüssel erstellen')
-  const optIn = dialog.getByRole('checkbox', {
-    name: 'Auch importierte Rankings und Backlinks freigeben',
-  })
-  assert.equal(await optIn.isChecked(), false)
-  await page.getByLabel('Client-Name').fill('market-reader')
-  await optIn.press('Space')
-  await page.getByText(/aller untersuchten Domains/).waitFor()
-  await dialog.getByText('garten.example', { exact: true }).waitFor()
-  await dialog.getByText(/^Audits.*importierte Rankings und Backlinks/).waitFor()
+  await visible('Ältere Zugänge')
+  await page.getByText(/^Audits.*importierte Rankings und Backlinks/).waitFor()
   await page.setViewportSize({ width: 375, height: 900 })
-  await verifyLayout(page, 'Market consent DE')
-  const created = page.waitForResponse(
-    (r) => r.request().method() === 'POST' && r.url().endsWith('/readers'),
-  )
-  await accept('Leseschlüssel erstellen')
-  const issued = Issued.parse(await (await created).json())
-  assert.equal(issued.scope, 'audit:read market:read')
-  await dialog.getByText(/Dein einmalig sichtbarer Schlüssel/).waitFor()
-  await page.keyboard.press('Escape')
-  await dialog.waitFor({ state: 'hidden' })
-  await click('Leseschlüssel erstellen')
-  assert.equal(await optIn.isChecked(), false)
-  await accept('Abbrechen')
+  await verifyLayout(page, 'Earlier access DE')
   const grant = { token: issued.token, identity: { client: issued.client } }
   const client = await connect(site, modern, grant)
   try {
@@ -72,7 +64,7 @@ await test('an owner grants imported evidence to a named client and revokes it o
     await click('Sprache wechseln · EN')
     await click('Dark theme')
     await page.reload()
-    await page.getByText('Agents and API', { exact: true }).first().waitFor()
+    await visible('Earlier access')
     await visible('Audits, work packages, imported rankings and backlinks')
     await screens('market-reader-en')
     await page.setViewportSize({ width: 375, height: 900 })

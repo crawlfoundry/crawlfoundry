@@ -1,3 +1,4 @@
+import { searchPosition } from './search-position.ts'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { jobsPerPage } from '@crawlfoundry/contracts/audit'
@@ -41,8 +42,11 @@ export async function orderWindow(tx: Tx, s: Scope, q: OrderQuery) {
      (${q.kind ?? null}::text IS NULL OR kind=${q.kind ?? null})
        AND (${q.origin ?? null}::text IS NULL OR origin=${q.origin ?? null})
        AND (${!q.mine} OR mine)
-       AND strpos(lower(concat_ws(' ',${s.organization}::text,${s.domain}::text,
-         (SELECT display_name FROM app.workspace WHERE id=${s.site}),operation_id,terms)),lower(${q.term ?? ''}::text))>0 AS hit,
+       AND ${searchPosition(
+         sql`concat_ws(' ',${s.organization}::text,${s.domain}::text,
+         (SELECT display_name FROM app.workspace WHERE id=${s.site}),operation_id,terms)`,
+         q.term ?? '',
+       )}>0 AS hit,
      (${q.agent ?? null}::text IS NULL
        OR (${q.agent ?? null}::text='person' AND grant_id IS NULL)
        OR (${q.agent ?? null}::text='connection' AND grant_id IS NOT NULL)
@@ -78,7 +82,7 @@ export async function orderWindow(tx: Tx, s: Scope, q: OrderQuery) {
  )
  SELECT coalesce((SELECT jsonb_object_agg(status,n) FROM (SELECT status,count(*) AS n FROM matched GROUP BY status) summary),'{}') counts,
  coalesce((SELECT jsonb_agg(jsonb_build_object(
-   'id',grant_id,'client',grant_client,'kind',grant_kind) ORDER BY grant_client,grant_kind,grant_id)
+   'id',grant_id,'client',app.grant_name(grant_client),'kind',grant_kind) ORDER BY grant_client,grant_kind,grant_id)
    FROM (SELECT DISTINCT ON (grant_id) grant_id,grant_client,grant_kind
      FROM scoped WHERE grant_id IS NOT NULL AND hit
      ORDER BY grant_id,created_at DESC) distinct_agents),'[]') agents,
@@ -103,7 +107,7 @@ export async function orderWindow(tx: Tx, s: Scope, q: OrderQuery) {
            ORDER BY p.created_at,p.operation_id) FILTER (WHERE p.newest))
        FROM parts p WHERE p.bundle=page.operation_id))) ||
    CASE WHEN grant_id IS NOT NULL
-     THEN jsonb_build_object('agent',jsonb_build_object('id',grant_id,'client',grant_client,'kind',grant_kind))
+     THEN jsonb_build_object('agent',jsonb_build_object('id',grant_id,'client',app.grant_name(grant_client),'kind',grant_kind))
      ELSE '{}'::jsonb END
  ) FROM page),'[]') rows
  `)

@@ -1,35 +1,32 @@
 import {
   belongsTo,
-  type Link,
-  type LinkList,
-  type MarketLink,
-  type MarketLinks,
+  linkStart,
+  linkTotals,
+  scopesFor,
+  type Backlink,
+  type LinkInventory,
+  type LinkPeriod,
+  type LinkScope,
+  type LinkTarget,
 } from '@crawlfoundry/contracts/documents'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import type { Search } from './context.ts'
-import { dashboardStart } from '@crawlfoundry/contracts/monitoring'
-import { selectedSpan } from './period.ts'
 
-export type LinkPeriod = NonNullable<Search['zeit']>
+export {
+  linksFor,
+  linkStart,
+  linkTotals,
+  scopesFor,
+  type Backlink,
+  type ImportedLink,
+  type LinkInventory,
+  type LinkPeriod,
+  type LinkScope,
+  type LinkTarget,
+} from '@crawlfoundry/contracts/documents'
 
 export function linkContext({ zeit, kwMarket, kwLanguage, kwDevice, kwLocation }: Search) {
   return { zeit, kwMarket, kwLanguage, kwDevice, kwLocation }
-}
-
-export function linkStart(date: string, period: LinkPeriod) {
-  // A saved list is its own last day: the window ends on the list date.
-  const span = selectedSpan(period)
-  return span
-    ? new Date(dashboardStart(Date.parse(date), span)).toISOString().slice(0, 10)
-    : '1970-01-01'
-}
-
-export type LinkScope = 'domain' | 'host' | 'directory' | 'page'
-export type LinkTarget = { host: string; path: string; scope?: LinkScope }
-
-export function scopesFor(path: string): LinkScope[] {
-  if (!path) return ['domain', 'host', 'page']
-  return path.endsWith('/') ? ['directory', 'page'] : ['page']
 }
 
 export function targetName({ host, path, scope }: LinkTarget) {
@@ -51,74 +48,9 @@ export function linkTarget(input: string, scope?: LinkScope): LinkTarget | undef
 
 export { belongsTo }
 
-export type LinkInventory = LinkList | MarketLinks
-
 // Imports follow the catalog's UTC window. Saved website lists end at the list date.
 export function reportStart(list: LinkInventory, period: LinkPeriod, today = new Date()) {
   return linkStart(list.kind === 'marketLinks' ? today.toISOString().slice(0, 10) : list.date, period)
-}
-
-export type ImportedLink = Pick<MarketLink, 'status' | 'authority' | 'platform'> &
-  Pick<MarketLinks, 'source' | 'sourceVersion' | 'market' | 'date' | 'origin' | 'partial'>
-export type Backlink = Link & {
-  id: string
-  domain: string
-  status: 'new' | 'active' | 'lost'
-  firstInPeriod: boolean
-  imported?: ImportedLink
-}
-
-// The overview and reports use the entire inventory with a one-month badge.
-// In the explorer a period applies to dated events, never to the age of an active link.
-export function linksFor(
-  list: LinkInventory,
-  target: LinkTarget,
-  period?: LinkPeriod,
-  firstDay = linkStart(list.date, period ?? '30'),
-): Backlink[] {
-  if (
-    !belongsTo(target.host, list.domain) ||
-    (target.scope && !scopesFor(target.path).includes(target.scope))
-  )
-    return []
-  const scope = target.scope ?? scopesFor(target.path)[0]
-  const rows: Backlink[] = []
-  const entries: MarketLink[] = list.links
-  for (const [index, item] of entries.entries()) {
-    if ((item.first && item.first > list.date) || (item.lost && item.lost > list.date)) continue
-    if (period && item.lost && item.lost < firstDay) continue
-    const to = new URL(item.to)
-    if (scope === 'domain' ? !belongsTo(to.hostname, target.host) : to.hostname !== target.host) continue
-    if (scope === 'directory' && !to.pathname.startsWith(target.path)) continue
-    if (scope === 'page' && to.pathname !== (target.path || '/')) continue
-    const domain = new URL(item.from).hostname
-    if (belongsTo(domain, list.domain)) continue
-    const firstInPeriod = item.first !== null && item.first >= firstDay
-    const { status, platform, authority, ...link } = item
-    const row: Backlink = {
-      ...link,
-      id: String(index),
-      domain,
-      firstInPeriod,
-      status: item.lost ? 'lost' : firstInPeriod && period !== 'all' ? 'new' : 'active',
-    }
-    if (list.kind === 'marketLinks') {
-      const { source, sourceVersion, market, date, origin, partial } = list
-      row.imported = {
-        source,
-        sourceVersion,
-        market,
-        date,
-        origin,
-        partial,
-        status,
-        platform,
-        authority,
-      }
-    }
-    rows.push(row)
-  }
-  return rows
 }
 
 export const statusOptions = ['all', 'active', 'new', 'lost'] as const
@@ -145,15 +77,6 @@ export function linkFilter(
           (value) => value?.toLowerCase().includes(term),
         )),
   )
-}
-
-export function linkTotals(rows: Backlink[]) {
-  return {
-    domains: new Set(rows.map((row) => row.domain)).size,
-    active: rows.filter((row) => !row.lost).length,
-    recent: rows.filter((row) => row.status === 'new').length,
-    lost: rows.filter((row) => row.lost).length,
-  }
 }
 
 // A hosted URL can identify a platform. A custom domain cannot establish a CMS.

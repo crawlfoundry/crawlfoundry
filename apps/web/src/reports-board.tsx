@@ -1,4 +1,10 @@
-import { periodWindow } from '@crawlfoundry/contracts/monitoring'
+import { calendarDay, periodWindow } from '@crawlfoundry/contracts/monitoring'
+import {
+  reportSources,
+  sourceLabels,
+  type BuiltChapter,
+  type ReportSource as SourceKey,
+} from '@crawlfoundry/contracts/shared-reports'
 import { Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import { formatDay } from './analytics-labels.ts'
 import { usePage, type Page } from './context.ts'
@@ -8,8 +14,6 @@ import { euro } from './order-money.tsx'
 import { useOverviewData } from './overview-sources.ts'
 import { rankingsApi } from './rankings-api.ts'
 import { usePackages } from './use-packages.ts'
-import { iso } from './reports-period.ts'
-import { sourceLabels, sourceOrder, type Chapter, type SourceKey } from './reports-chapters.ts'
 
 const day = 86_400_000
 export type SourceState = { key: SourceKey; at: number | null; enabled: boolean }
@@ -91,14 +95,14 @@ export function useSourceStates() {
   ]
   return {
     loading: overview.loading || work.isLoading || local.isLoading,
-    states: sourceOrder.map((key) => states.find((s) => s.key === key)!).filter((s) => s.enabled),
+    states: reportSources.map((key) => states.find((s) => s.key === key)!).filter((s) => s.enabled),
   }
 }
 
 // The one data status of a source for the board and the create dialog: the newest stored
 // measurement and how many chapters the current period gives it.
 export type SourceStatus = SourceState & { chapters: number }
-export function sourceStatus(states: SourceState[], chapters: Chapter[]): SourceStatus[] {
+export function sourceStatus(states: SourceState[], chapters: BuiltChapter[]): SourceStatus[] {
   return states.map((state) => {
     const own = chapters.filter((c) => c.source === state.key)
     const dated = own.map((c) => Date.parse(c.section.date)).filter((v) => !Number.isNaN(v))
@@ -168,7 +172,9 @@ export function SourceBoard({ states }: { states: SourceStatus[] }) {
               <i aria-hidden="true" />
               {state === 'open'
                 ? t('rsOpen')
-                : (state === 'old' ? t('rsOld') : t('rsCurrent')) + ' · ' + formatDay(iso(at!), locale)}
+                : (state === 'old' ? t('rsOld') : t('rsCurrent')) +
+                  ' · ' +
+                  formatDay(calendarDay(at!), locale)}
             </span>
             {state !== 'current' && site.canStart && (
               <Button variant="link" title={price(key)} onClick={() => openSite(site, path, query)}>

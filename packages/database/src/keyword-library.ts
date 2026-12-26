@@ -1,3 +1,4 @@
+import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import {
@@ -42,14 +43,14 @@ import { doubted, doubts } from './keyword-doubt.ts'
 import { stages } from './keyword-catalog.ts'
 
 // A manual import and a purchased observation can share a timestamp.
-const newest = sql`observed_at DESC,(source='provider') DESC`
+export const newest = sql`observed_at DESC,(source='provider') DESC`
 const readingProjection = sql`jsonb_build_object('kind',kind,'observedAt',observed_at,'source',source,
  'costCents',CASE WHEN source='provider' THEN NULL ELSE 0 END,'value',value)`
 const positionExtras = sql`CASE WHEN value ? 'features' THEN jsonb_build_object('features',value->'features') ELSE '{}'::jsonb END`
 const positionProjection = sql`jsonb_build_object('observedAt',observed_at,'source',source,'organic',position,'absolute',absolute,'url',landing,'depth',depth)
  || ${positionExtras}`
 const compactProjection = sql`jsonb_build_object('observedAt',observed_at,'source',source,'organic',position,'absolute',absolute,'url',nullif(landing,''),'depth',depth,'compact',true)`
-const keywordProjection = sql`k.id,k.phrase,k.topic,k.target_page AS "targetPage",k.priority,k.source,k.adopted_at AS "adoptedAt",k.market,k.language,k.device,nullif(k.location,'') AS location,k.engine,k.lists,
+const keywordProjection = sql`k.id,k.phrase,k.topic,k.target_page AS "targetPage",k.priority,k.note,k.source,k.adopted_at AS "adoptedAt",k.market,k.language,k.device,nullif(k.location,'') AS location,k.engine,k.lists,
  k.status,k.tags,k.tracked,k.created_at AS "createdAt",k.updated_at AS "updatedAt",k.version`
 const projection = sql`${keywordProjection},m.metrics,p.latest AS position,p.prior AS previous`
 function rankReadings(s: Scope, since?: number, depth?: number) {
@@ -57,7 +58,7 @@ function rankReadings(s: Scope, since?: number, depth?: number) {
   const exact = depth === undefined ? sql`` : sql`AND depth = ${depth}`
   return sql`FROM data.keyword_reading WHERE workspace_id=${s.site} AND keyword_id=k.id AND kind='serp' ${period} ${exact}`
 }
-function positionSeries(
+export function positionSeries(
   s: Scope,
   keywordId: KeywordId | SQL,
   since?: number,
@@ -105,7 +106,7 @@ function fillMetrics(primary: SQL, fallback: SQL) {
 // Fill gaps from research of the same website, market and language, then from
 // the customer's domain profile. A known value (including zero) always wins.
 // Both sources are national, so a keyword with a place gets neither.
-function knownMetrics(s: Scope, ids: SQL) {
+export function knownMetrics(s: Scope, ids: SQL) {
   const own = sql`SELECT keyword_id,observed_at,source,value,
      CASE WHEN value->>'volume' IS NOT NULL THEN observed_at END AS volume_at
    FROM data.keyword_metrics(${s.site},${ids})`
@@ -236,18 +237,18 @@ function parseRow(row: unknown) {
   if (!row || typeof row !== 'object') throw new Error('Missing keyword row')
   return KeywordRow.parse({ ...row, ...times })
 }
-const latestOrganic = sql`(p.latest).organic`
-const priorOrganic = sql`p.previous_position`
+export const latestOrganic = sql`(p.latest).organic`
+export const priorOrganic = sql`p.previous_position`
 export const volume = sql`(m.value->>'volume')::bigint`
 export const difficulty = sql`(m.value->>'difficulty')::int`
-const intentCol = sql`m.value->>'intent'`
+export const intentCol = sql`m.value->>'intent'`
 const cpcCol = sql`(m.value#>>'{cpc,minor}')::bigint`
-const volumeAt = sql`m.volume_at`
-const staleBefore = sql`((extract(epoch FROM now())*1000)::bigint-${staleAfter})`
+export const volumeAt = sql`m.volume_at`
+export const staleBefore = sql`((extract(epoch FROM now())*1000)::bigint-${staleAfter})`
 // Newest month against the month before, only for adjacent months with demand.
 const lastMonth = sql`(m.value->'trend'->-1->>'volume')::numeric`
 const priorMonth = sql`(m.value->'trend'->-2->>'volume')::numeric`
-const momentum = sql`CASE WHEN ${priorMonth}>0
+export const momentum = sql`CASE WHEN ${priorMonth}>0
   AND (m.value->'trend'->-2->>'month')::date=((m.value->'trend'->-1->>'month')::date-interval '1 month')::date
   THEN round((${lastMonth}-${priorMonth})*100/${priorMonth}) END`
 const competition = sql`(m.value->>'competition')::int`
@@ -327,7 +328,7 @@ function conditionSql(c: ListCondition): SQL {
       if (c.operator === 'missing') return sql`k.topic IS NULL`
       if (c.operator === 'present') return sql`k.topic IS NOT NULL`
       if (c.operator === 'equals') return sql`lower(k.topic)=lower(${c.value})`
-      if (c.operator === 'contains') return sql`strpos(lower(k.topic),lower(${c.value}))>0`
+      if (c.operator === 'contains') return sql`${searchPosition(sql`k.topic`, c.value)}>0`
       return sql`FALSE`
     case 'data':
       if (c.operator === 'missing') return sql`${volume} IS NULL`
@@ -378,7 +379,7 @@ async function listFilterClause(tx: Tx, s: Scope, q: Pick<BulkFilter, 'list' | '
 export async function buildFilter(tx: Tx, s: Scope, q: BulkFilter) {
   const clauses = [sql`k.workspace_id=${s.site}`]
   if (q.text) clauses.push(sql`strpos(k.normalized,${normalize(q.text)})>0`)
-  if (q.url) clauses.push(sql`strpos(lower((p.latest).url),lower(${q.url}))>0`)
+  if (q.url) clauses.push(sql`${searchPosition(sql`(p.latest).url`, q.url)}>0`)
   if (q.focus) clauses.push(focuses[q.focus])
   if (q.origin) clauses.push(sql`k.source=${q.origin}`)
   const listClause = await listFilterClause(tx, s, q)
@@ -594,8 +595,11 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
   }
 }
 
+// The spellings a result list may use for one address.
+export const spellings = (url: string) =>
+  url.endsWith('/') && new URL(url).pathname === '/' ? [url, url.slice(0, -1)] : [url]
 export async function rankingsForPage(tx: Tx, s: Scope, url: string) {
-  const addresses = url.endsWith('/') && new URL(url).pathname === '/' ? [url, url.slice(0, -1)] : [url]
+  const addresses = spellings(url)
   const position = sql`(p.latest->>'organic')::int`
   const rows = await tx.execute(sql`SELECT ${projection},count(*) OVER()::int AS total
    FROM data.keyword k ${recent(s, { addresses })} WHERE k.workspace_id=${s.site}

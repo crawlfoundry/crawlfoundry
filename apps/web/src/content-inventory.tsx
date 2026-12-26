@@ -20,8 +20,13 @@ import { AuditStart } from './first-audit-crawl.tsx'
 import { useStartState } from './start.tsx'
 import { useCrawlPrice, useLocked } from './empty-state-owner.tsx'
 import { RequestError } from './api.ts'
-import { firstIssue, sitePath } from './content-data.ts'
-import { contentKind, recommendation, type PageSearch } from './content-signals.ts'
+import {
+  firstIssue,
+  sitePath,
+  contentKind,
+  recommendation,
+  type PageSearch,
+} from '@crawlfoundry/contracts/content-signals'
 import { Sources, useObservedPages, useSearchData, verifyRun } from './content-source.tsx'
 import { usePage } from './context.ts'
 import { LoadProblem, useExpired } from './evidence.tsx'

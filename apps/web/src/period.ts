@@ -4,7 +4,7 @@ import { dashboardSpans, nearestStep, periodWindow } from '@crawlfoundry/contrac
 export function showsOverviewPeriod({ search, site }: Pick<Page, 'search' | 'site'>) {
   const { search: google, traffic } = site.indicators ?? {}
   if (search.tab === 'google') return !!google?.history
-  if (search.tab === 'besucher') return !!traffic?.history
+  if (search.tab === 'besucher' || search.tab === 'ziele') return !!traffic?.history
   return !search.tab && !!(google?.history || traffic?.history)
 }
 

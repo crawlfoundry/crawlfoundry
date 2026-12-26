@@ -19,6 +19,8 @@ export type Adoption = {
   target: Target
   // Newly saved keywords and saved ones that only joined the list or the rankings.
   added: KeywordId[]
+  // The versions of added keywords that came back from the trash. New ones start at 0.
+  versions: Map<KeywordId, number>
   joined: KeywordId[]
   // Unchanged, because they were there before.
   known: number
@@ -63,10 +65,18 @@ export async function adopt(
   const present = phrases.flatMap((phrase) => saved.get(phrase) ?? [])
   const list = target.type === 'list' ? target.list : null
   const newList = !!list && !(await api.keywordLists(signal)).lists.some((entry) => entry.name === list)
-  const result: Adoption = { target, added: [], joined: [], known: 0, missed: phrases.length, newList }
+  const result: Adoption = {
+    target,
+    added: [],
+    versions: new Map(),
+    joined: [],
+    known: 0,
+    missed: phrases.length,
+    newList,
+  }
   try {
     for (const part of chunks(fresh, importLimit)) {
-      const { ids, changed } = await api.importKeywords({
+      const { ids, changed, recalled } = await api.importKeywords({
         ...market,
         source: 'domains',
         list,
@@ -79,6 +89,7 @@ export async function adopt(
       if (changed === part.length) result.added.push(...ids)
       else if (target.type === 'save') result.known += part.length
       else result.joined.push(...ids)
+      for (const { id, version } of recalled ?? []) result.versions.set(id, version)
       result.missed -= part.length
     }
     for (const part of target.type === 'save' ? [] : chunks(present, importLimit)) {
@@ -127,9 +138,8 @@ export async function revert(api: Api, change: Adoption, canDelete: boolean) {
       canDelete &&
       (await api
         .modifyKeywords({
-          // A new keyword starts at version 0. After any later change the server
-          // refuses, and the keyword stays.
-          targets: part.map((id) => ({ id, version: 0 })),
+          // After any later change the server refuses, and the keyword stays.
+          targets: part.map((id) => ({ id, version: change.versions.get(id) ?? 0 })),
           change: { type: 'delete', confirmed: true },
         })
         .then(() => true)

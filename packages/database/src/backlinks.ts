@@ -79,9 +79,9 @@ export async function linkStates(tx: Tx, s: Scope, limit: number) {
     .map((state) => ({ ...state, modules: [...state.modules] }))
 }
 
-// Deletes one saved state with every page. Each needs the right to manage the website. With
-// a key only the lists of that part of the domain go, else those of the whole day.
-export async function removeLinkState(
+// The lists of one saved day as the trash names them. With a key only those of that part of
+// the domain, else those of the whole day.
+export async function linkStateItems(
   tx: Tx,
   s: Scope,
   domain: string,
@@ -89,9 +89,9 @@ export async function removeLinkState(
   key: string | null = null,
 ) {
   const answer = await tx.execute(
-    sql`SELECT data.erase_link_state(${s.site},ARRAY[${nameList(domain)}]::text[],${date},${key}::text) AS removed`,
+    sql`SELECT item,documents FROM data.link_state_items(${s.site},ARRAY[${nameList(domain)}]::text[],${date},${key}::text)`,
   )
-  return z.int().parse(answer.rows[0]?.removed)
+  return z.array(z.strictObject({ item: z.string(), documents: z.int() })).parse(answer.rows)
 }
 
 const SearchImportRow = z.object({ day: z.string(), body: z.unknown(), created_at: z.coerce.number() })
@@ -101,12 +101,27 @@ export async function searchImports(tx: Tx, s: Scope, limit: number) {
     WHERE workspace_id=${s.site} ORDER BY day DESC LIMIT ${limit}`)
   return z.array(SearchImportRow).parse(result.rows)
 }
+// The saved exports without their rows.
+export async function searchImportList(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT day,domains,jsonb_array_length(body->'links') AS links,
+      jsonb_array_length(body->'pages') AS pages,created_at
+    FROM data.search_link_import WHERE workspace_id=${s.site} ORDER BY day DESC LIMIT 400`)
+  return z
+    .array(
+      z.object({
+        day: z.string(),
+        domains: z.int(),
+        links: z.int(),
+        pages: z.int(),
+        created_at: z.coerce.number(),
+      }),
+    )
+    .parse(result.rows)
+}
 export async function saveSearchImport(tx: Tx, s: Scope, day: string, body: unknown, domains: number) {
-  const at = Date.now()
-  await tx.execute(sql`INSERT INTO data.search_link_import(workspace_id,day,body,domains,created_at,created_by)
-    VALUES (${s.site},${day},${JSON.stringify(body)}::jsonb,${domains},${at},${s.actor})
-    ON CONFLICT ON CONSTRAINT search_link_import_pk DO UPDATE SET body=excluded.body,
-      domains=excluded.domains,created_at=excluded.created_at,created_by=excluded.created_by`)
+  await tx.execute(
+    sql`SELECT data.save_link_import(${s.site},${day},${JSON.stringify(body)}::jsonb,${domains})`,
+  )
 }
 
 const Referrers = z.object({

@@ -226,7 +226,8 @@ await test('area recovery verifies the original center ticket and supplements on
     order: job.id,
     area: true,
   }
-  assert.deepEqual(cli(schedule, false, '--confirm'), [{ ...request, order: schedule }])
+  const other = randomUUID()
+  assert.deepEqual(cli(other, false, '--confirm'), [{ ...request, order: other }])
   const [preflight, workerArgs] = cli(job.id, true, '--confirm')
   assert.deepEqual(preflight, request)
   assert.deepEqual(byRef, { ...request, order: ref })

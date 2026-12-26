@@ -19,7 +19,7 @@ export const yearShift = -364
 function delivered(range: Window, website: SearchDays, pages: SearchDays, shift = 0) {
   return Array.from({ length: impactDays }, (_, index) => shiftDay(range.from, index + shift))
     .filter((day) => website.has(day) || pages.has(day))
-    .map((day) => ({ page: pages.get(day) ?? none, website: website.get(day) ?? none }))
+    .map((day) => ({ page: pages.get(day) ?? none, website: website.get(day) }))
 }
 function metrics(rows: SearchValue[]): SearchMetrics {
   const { clicks, impressions, ctr, position } = searchSummary(rows)
@@ -39,15 +39,11 @@ export function impactReading(
 ): Omit<impact.Reading, 'terms'> {
   const read = (shift?: number) =>
     [windows.before, windows.after].map((range) => delivered(range, website, pages, shift))
-  // Two sums are only comparable when both windows are complete.
+  // Two sums are only comparable when both windows are complete. Null is unknown, never zero.
   const compared = (sets: ReturnType<typeof read>, pick: 'page' | 'website') => {
-    const [before = [], after = []] = sets
+    const [before = [], after = []] = sets.map((rows) => rows.flatMap((row) => row[pick] ?? []))
     if (before.length < impactDays || after.length < impactDays) return null
-    const pair = {
-      before: clicks(before.map((row) => row[pick])),
-      after: clicks(after.map((row) => row[pick])),
-    }
-    return pair.before ? pair : null
+    return { before: clicks(before), after: clicks(after) }
   }
   const current = read()
   const [before = [], after = []] = current

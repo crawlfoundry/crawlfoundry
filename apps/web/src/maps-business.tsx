@@ -26,6 +26,7 @@ import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
 import { placeKey, readMapsDetails } from './maps-data.ts'
 import { PlaceField } from './place-field.tsx'
 import { placeName } from './place-names.ts'
+import { useBinned } from './trash-api.ts'
 
 type Save = Extract<LocalBusinessCommand, { action: 'save' }>
 type Picked = Omit<Save, 'action'>
@@ -152,6 +153,7 @@ function Choices({
 }) {
   const { t, locale, client, site } = usePage()
   const { pending, run, problem } = useCommand()
+  const binned = useBinned()
   const [text, setText] = useState('')
   const [name, setName] = useState('')
   const [selected, select] = useState(items.length === 1 ? 's' + items[0]?.id : '')
@@ -224,7 +226,7 @@ function Choices({
       },
     )
   }
-  function remove({ id, version }: LocalBusiness) {
+  function remove({ id, version, name }: LocalBusiness) {
     run(
       async () => {
         await client.changeBusiness({ action: 'remove', id, version })
@@ -232,6 +234,7 @@ function Choices({
       },
       () => {
         select('')
+        binned({ kind: 'local.business', items: [id], name })
         removed(id)
       },
     )

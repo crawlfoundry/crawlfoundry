@@ -114,12 +114,12 @@ await test('keyword catalog: looks, figures, smart fields, tags, matrix and move
     ['ratgeber', 'shop'],
   )
   await assert.rejects(createKeywordTag(t.app, reader, a, { name: 'leser', color: 'red' }), /forbidden/)
-  await assert.rejects(createKeywordTag(t.app, editor, a, { name: 'shop', color: 'red' }), /conflict/)
+  await assert.rejects(createKeywordTag(t.app, editor, a, { name: 'shop', color: 'red' }), /duplicate/)
   const saison = await createKeywordTag(t.app, editor, a, { name: 'saison', color: 'amber' })
   assert.equal(saison.tag.count, 0)
   const ratgeber = catalog.tags.find((tag) => tag.name === 'ratgeber')
   assert.ok(ratgeber)
-  await assert.rejects(updateKeywordTag(t.app, editor, a, ratgeber.id, { name: 'shop' }), /conflict/)
+  await assert.rejects(updateKeywordTag(t.app, editor, a, ratgeber.id, { name: 'shop' }), /duplicate/)
   const renamed = await updateKeywordTag(t.app, editor, a, ratgeber.id, { name: 'guide', color: 'blue' })
   assert.equal(renamed.tag.count, 12)
   assert.equal(

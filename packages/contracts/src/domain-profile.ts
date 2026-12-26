@@ -9,6 +9,7 @@ import { MarketTarget } from './market-target.ts'
 import { TargetLinkReportType, TargetReportType } from './target-report.ts'
 import { marketFailureFamily } from './backlinks.ts'
 import { reasonEnum } from './errors.ts'
+import { shiftDay } from './period-data.ts'
 import { PoolState } from './competitors.ts'
 import { Blocked } from './cancellation.ts'
 
@@ -112,16 +113,20 @@ export function isLinkModule(module: ProfileModule) {
 // Days a saved module stays fresh before a new purchase makes sense. The SQL
 // function data.domain_fresh keeps the same numbers.
 export const freshness = { ownDays: 14, foreignDays: 30, linkDays: 7 } as const
-export function isFresh(module: ProfileModule, own: boolean, day: string, today: string) {
-  if (module === 'history' || module === 'linkHistory') return day.slice(0, 7) === today.slice(0, 7)
-  if (module === 'linkDays' || module === 'linkChanges') return day === today
-  const age = (Date.parse(today) - Date.parse(day)) / 86400000
+// The first day on which a module of this day counts as outdated.
+export function outdatedOn(module: ProfileModule, own: boolean, day: string) {
+  if (module === 'history' || module === 'linkHistory')
+    return shiftDay(day.slice(0, 7) + '-01', 32).slice(0, 7) + '-01'
+  if (module === 'linkDays' || module === 'linkChanges') return shiftDay(day, 1)
   const limit = isLinkModule(module)
     ? freshness.linkDays
     : own
       ? freshness.ownDays
       : freshness.foreignDays
-  return age < limit
+  return shiftDay(day, limit)
+}
+export function isFresh(module: ProfileModule, own: boolean, day: string, today: string) {
+  return today < outdatedOn(module, own, day)
 }
 
 export const EntityKind = z.enum([

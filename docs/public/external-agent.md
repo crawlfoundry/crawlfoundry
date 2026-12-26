@@ -1,6 +1,8 @@
 # Run agents on your computer or server
 
-There are two ways. Connect a computer with your own AI account, or let a model on your own hardware write proposals. In both cases you approve every result and Crawl Foundry charges nothing.
+Do you already work with Claude Code, Codex or Gemini CLI? The easiest way is to [connect the program](mcp-actions.md) and say "Work through my tasks". The two ways on this page need no open program.
+
+Connect a computer with your own AI account, or let a model on your own hardware write proposals. In both cases you approve every result and Crawl Foundry charges nothing.
 
 ## Use your own AI account on your computer
 

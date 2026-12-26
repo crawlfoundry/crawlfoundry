@@ -10,6 +10,7 @@ import {
 import { poolHost } from '@crawlfoundry/contracts/competitors'
 import {
   competitors,
+  visibilityBrand,
   visibilitySummary,
   type Database,
   type Principal,
@@ -137,6 +138,7 @@ export async function periodSummary(tx: Tx, s: Scope, input: VisibilitySummaryQu
       pairs,
       voices,
       questions: new Map(reader.questions.map((question) => [question.id, question])),
+      spelling: await visibilityBrand.spelling(tx, s),
       rivals,
       reason,
       offer,

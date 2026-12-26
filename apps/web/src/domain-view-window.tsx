@@ -26,7 +26,7 @@ import {
   type PageRow,
   type Ranked,
   type Zone,
-} from './domain-view-data.ts'
+} from '@crawlfoundry/contracts/domain-view'
 import type { Shared } from './domain-view-model.ts'
 import { WindowContext, useWindow, type Axis, type View } from './domain-view-open.ts'
 import { intentStyle, keywordColumns, useCompare, zoneStyle } from './domain-view-keywords.tsx'

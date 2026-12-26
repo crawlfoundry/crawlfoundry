@@ -92,9 +92,9 @@ await test('the Cloud sells keyword research from the balance', async () => {
     ).rows[0]
 
   // No switch, no agreement, no price.
-  assert.equal(await code(() => related('Kaffeemaschine')), 'unavailable')
+  assert.equal(await code(() => related('Kaffeemaschine')), 'not_configured')
   await cloud.sell(true)
-  assert.equal(await code(() => related('Kaffeemaschine')), 'unavailable')
+  assert.equal(await code(() => related('Kaffeemaschine')), 'not_configured')
   await cloud.agree()
 
   // The buyer sees one price and never what we pay.
@@ -188,7 +188,7 @@ await test('the Cloud sells keyword research from the balance', async () => {
   assert.equal(posts.length, 2)
   assert.equal((await task(waiting.id))?.charged, 0)
   assert.deepEqual(await wallet(), { balance: 998, reserved: 0 })
-  assert.equal(await code(() => related('Kaffeebohnen')), 'unavailable')
+  assert.equal(await code(() => related('Kaffeebohnen')), 'not_configured')
 
   // A removed research was still paid.
   await discovery.remove(owner, a, 1)

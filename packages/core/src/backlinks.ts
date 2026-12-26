@@ -19,6 +19,7 @@ import {
   BacklinkView,
   type BacklinkPart,
   type BacklinkSource,
+  type LinkFlag,
   type LinkState,
 } from '@crawlfoundry/contracts/backlinks'
 import { belongsTo, type MarketLink } from '@crawlfoundry/contracts/documents'
@@ -30,10 +31,14 @@ import { inTarget, targetKey, type MarketTarget } from '@crawlfoundry/contracts/
 import { windowEnding } from '@crawlfoundry/contracts/monitoring'
 import { platformHosts } from '@crawlfoundry/contracts/competitors'
 import {
+  agentPurchases,
   backlinks,
   competitors,
   domainProfile,
+  marketAccess,
+  marketMarks,
   settings,
+  trash,
   type Database,
   type Principal,
   type Scope,
@@ -41,6 +46,7 @@ import {
 } from '@crawlfoundry/database'
 import { z } from 'zod'
 import { Fault } from './access.ts'
+import { across } from './market-access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import {
   linkSource,
@@ -106,6 +112,7 @@ type TableRead = Read & {
   query: z.output<typeof BacklinkTableQuery>
   workspaceId: WorkspaceId
   fetched?: FetchedLinks[]
+  marks?: ReadonlyMap<string, { flag: LinkFlag | null; note: string | null }>
 }
 const search = (text: string, ...values: (string | null | undefined)[]) =>
   !text || values.some((value) => value?.toLowerCase().includes(text.toLowerCase()))
@@ -221,6 +228,8 @@ export function readTable(read: TableRead): BacklinkTable {
   const { data, at, window, query } = read
   const { target } = query
   const isNew = (first: string | null | undefined) => !!first && first >= window.current.from
+  const strongEnough = (authority: number | null) =>
+    query.minAuthority === undefined || (authority !== null && authority >= query.minAuthority)
   const head = (
     saved:
       | {
@@ -254,16 +263,19 @@ export function readTable(read: TableRead): BacklinkTable {
       rows: list.rows.map((link) => linkRow(link, isNew(link.first) ? 'new' : 'active')),
     }
   }
-  // Lost links come from whole lists, so the target applies after the comparison.
+  // Lost links are named by the list itself or missing from a newer whole one. The target applies
+  // after that comparison.
   const savedLinks = () => {
     const current = newest(data.links, at)
     const previous = current && before(data.links, current.date)
     const key = (link: MarketLink) => link.from + '\n' + link.to
-    const live = new Set(current?.links.map(key))
+    const gone = current?.gone ?? []
+    const named = new Set([...(current?.links ?? []), ...gone].map(key))
     const rows = [
       ...(current?.links.map((link) => linkRow(link, isNew(link.first) ? 'new' : 'active')) ?? []),
+      ...gone.map((link) => linkRow(link, 'lost')),
       ...(previous && !previous.partial && !current?.partial
-        ? previous.links.filter((link) => !live.has(key(link))).map((link) => linkRow(link, 'lost'))
+        ? previous.links.filter((link) => !named.has(key(link))).map((link) => linkRow(link, 'lost'))
         : []),
     ]
     return {
@@ -304,10 +316,24 @@ export function readTable(read: TableRead): BacklinkTable {
         : []),
     ]
     // One link per domain leaves the number of links open.
-    type Row = Omit<(typeof whole)[number], 'links'> & { links: number | null }
+    type Row = Omit<(typeof whole)[number], 'links'> & {
+      links: number | null
+      mark?: { flag: LinkFlag | null; note: string | null }
+    }
     const own = target && fetchedLinks('targetReferrers', 'targetLinks')
     const links = own ?? (target && liveLinks())
-    const rows: Row[] = links ? targetDomains(links.rows, own?.type !== 'targetReferrers') : whole
+    const rows = (links ? targetDomains(links.rows, own?.type !== 'targetReferrers') : (whole as Row[]))
+      .map((row): Row => {
+        const mark = read.marks?.get(row.domain)
+        return mark ? { ...row, mark: { flag: mark.flag, note: mark.note } } : row
+      })
+      .filter(
+        (row) =>
+          strongEnough(row.authority) &&
+          (query.maxSpam === undefined || (row.spam !== null && row.spam <= query.maxSpam)) &&
+          (query.mark === undefined ||
+            (row.mark?.flag ?? null) === (query.mark === 'open' ? null : query.mark)),
+      )
     return {
       table: 'domains',
       ...(links ? links.about : head(current)),
@@ -336,7 +362,8 @@ export function readTable(read: TableRead): BacklinkTable {
   }
   if (query.table === 'links') {
     const own = target && fetchedLinks('targetLinks', 'targetReferrers')
-    const { about, rows } = own ?? savedLinks()
+    const { about, rows: all } = own ?? savedLinks()
+    const rows = all.filter((row) => strongEnough(row.authority))
     type Row = (typeof rows)[number]
     return {
       table: 'links',
@@ -445,7 +472,7 @@ export function readTable(read: TableRead): BacklinkTable {
 // ---------------------------------------------------------------- service
 
 async function marketOf(tx: Tx, s: Scope): Promise<Market> {
-  const { market, language } = await settings.preferences(tx, s)
+  const { market, language } = await marketAccess.siteMarket(tx, s)
   return { market, language, device: 'desktop', engine: 'google', location: null }
 }
 
@@ -490,6 +517,9 @@ async function fetchedFor(
   })
 }
 
+const linkMarksOf = async (tx: Tx, s: Scope) =>
+  new Map((await marketMarks.linkMarks(tx, s)).map((mark) => [mark.domain, mark]))
+
 async function rivalsOf(tx: Tx, s: Scope) {
   const pool = await competitors.confirmed(tx, s)
   return pool
@@ -529,9 +559,10 @@ const SavedImport = z.object({
   pages: z.array(z.object({ url: z.string(), links: z.number(), domains: z.number().nullable() })),
 })
 
+type Visits = Awaited<ReturnType<typeof backlinks.visitorReferrers>>
 // The own website's three sources, each keyed by registrable domain. A part of an export has
 // its own rows of the links, so the same part is read here.
-async function ownSources(tx: Tx, s: Scope, part?: number) {
+async function ownSources(tx: Tx, s: Scope, part?: number, visits?: Visits) {
   const { read } = await load(tx, s, { domain: ownTarget(s), span: 30 }, [], part)
   const current = newest(read.data.reports.referrers, read.at)
   const previous = current && before(read.data.reports.referrers, current.date)
@@ -566,7 +597,7 @@ async function ownSources(tx: Tx, s: Scope, part?: number) {
     const body = SavedImport.safeParse(row.body)
     return body.success ? [{ day: row.day, at: row.created_at, ...body.data }] : []
   })
-  const visitor = await backlinks.visitorReferrers(tx, s)
+  const visitor = visits === undefined ? await backlinks.visitorReferrers(tx, s) : visits
   const searchConnected = await backlinks.sourceConnected(tx, s, 'googleSearch')
   return {
     searchConnected,
@@ -660,7 +691,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           const states = (await backlinks.linkStates(tx, s, checkLimit)).filter(
             (st) => st.date <= today(),
           )
-          const { canManage } = await settings.preferences(tx, s)
+          const canManage = await marketAccess.manages(tx, s)
           const market = await marketOf(tx, s)
           const byDomain = group(states, (st) => st.domain)
           const figures = new Map<string, { domains: number | null; score: number | null }>()
@@ -711,19 +742,35 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         },
       )
     },
-    // Deletes one saved fetch. Only people who manage the website can.
+    // Puts one saved fetch into the trash. Only people who manage the website can.
     removeCheck(actor: Principal, id: WorkspaceId, input: BacklinkCheckRemoval) {
       const { domain, date, target } = BacklinkCheckRemoval.parse(input)
       return moduleCommand('backlinks', db, actor, WorkspaceId.parse(id), async (tx, s) => {
-        if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
-        const removed = await backlinks.removeLinkState(tx, s, domain, date, target && targetKey(target))
-        if (!removed) throw new Fault('not_found')
-        return BacklinkCheckRemoved.parse({ workspaceId: s.site, domain, date, removed })
+        if (!(await marketAccess.manages(tx, s))) throw new Fault('forbidden')
+        const lists = await backlinks.linkStateItems(tx, s, domain, date, target && targetKey(target))
+        if (!lists.length) throw new Fault('not_found')
+        const entries: string[] = []
+        for (const { item } of lists) {
+          const gone = await trash.put(tx, s, 'backlinks.snapshot', item)
+          if ('error' in gone) throw new Fault(gone.error)
+          entries.push(gone.id)
+        }
+        const removed = lists.reduce((sum, { documents }) => sum + documents, 0)
+        return BacklinkCheckRemoved.parse({ workspaceId: s.site, domain, date, removed, trash: entries })
       })
     },
     // The own website's referring domains across its sources, each exactly once.
-    merged(actor: Principal, id: WorkspaceId, input: BacklinkMergedQuery) {
+    async merged(actor: Principal, id: WorkspaceId, input: BacklinkMergedQuery) {
       const query = BacklinkMergedQuery.parse(input)
+      // A program reads the hosts visitors came from with its right to the visitors.
+      const visits =
+        actor.kind === 'session'
+          ? undefined
+          : await across(actor, 'visitors', (reader) =>
+              moduleQuery('monitoring', db, reader, id, z.custom<Visits>(), (tx, s) =>
+                backlinks.visitorReferrers(tx, s),
+              ),
+            )
       return moduleQuery(
         'backlinks',
         db,
@@ -731,7 +778,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         WorkspaceId.parse(id),
         BacklinkMerged,
         async (tx, s) => {
-          const own = await ownSources(tx, s)
+          const own = await ownSources(tx, s, undefined, visits === 'no_right' ? null : visits)
           const rows = mergeSources(own.links, own.search, own.visits)
           const newestImport = own.imports[0]
           return {
@@ -752,6 +799,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
               },
               visits: {
                 connected: !!own.visitor,
+                ...(visits === 'no_right' && { denied: true as const }),
                 metric: own.visitor?.metric ?? null,
                 from: own.visitor?.period.from ?? null,
                 to: own.visitor?.period.to ?? null,
@@ -764,6 +812,21 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           }
         },
       )
+    },
+    // Every domain known to link to the website now, the one with the most links first.
+    linking(actor: Principal, id: WorkspaceId) {
+      const Linking = z.custom<{
+        measured: boolean
+        rows: { domain: string; links: number | null }[]
+      }>()
+      return moduleQuery('backlinks', db, actor, WorkspaceId.parse(id), Linking, async (tx, s) => {
+        const known = await ownSources(tx, s, undefined, null)
+        const rows = mergeSources(known.links, known.search, new Map())
+          .filter(({ state }) => state !== 'lost')
+          .toSorted((a, b) => (b.links ?? 0) - (a.links ?? 0) || a.domain.localeCompare(b.domain))
+          .map(({ domain, links }) => ({ domain, links }))
+        return { measured: known.linkDate !== null || known.imports.length > 0, rows }
+      })
     },
     // Reads or saves one Search Console link export of the own website. Free, no supplier.
     importSearch(actor: Principal, id: WorkspaceId, input: SearchLinkImport) {
@@ -784,7 +847,9 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         const keys = [...fresh.keys()]
         const added = keys.filter((key) => !origins(key).length).length
         if (!value.preview) {
-          if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+          // A connection comes with the right to write, which SQL checks again.
+          if (actor.kind === 'session' && !(await marketAccess.manages(tx, s)))
+            throw new Fault('forbidden')
           await backlinks.saveSearchImport(tx, s, value.date, body, keys.length)
         }
         return SearchLinkReceipt.parse({
@@ -816,12 +881,23 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
         const { read } = await load(tx, s, query, [], query.part)
         const { target } = query
         const fetched = target && (await fetchedFor(tx, s, { ...query, target }, read.at))
-        const table = readTable({
-          ...read,
-          query,
-          workspaceId: s.site,
-          ...(fetched && { fetched }),
-        })
+        const totals = target ? undefined : newest(read.data.reports.linkTotals, read.at)
+        const all = totals?.report.rows[0]
+        const table = {
+          ...readTable({
+            ...read,
+            query,
+            workspaceId: s.site,
+            ...(fetched && { fetched }),
+            ...(query.table === 'domains' && { marks: await linkMarksOf(tx, s) }),
+          }),
+          ...(all && {
+            overview: {
+              ...{ date: totals.date, domains: all.domains ?? null, links: all.links },
+              brokenPages: all.brokenPages ?? null,
+            },
+          }),
+        }
         if (table.table !== 'domains' || query.domain !== ownTarget(s)) return table
         // Source marks of the own website: which other sources know the domain too.
         const own = await ownSources(tx, s, query.part)
@@ -847,6 +923,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
           const { canBuy } = await settings.preferences(tx, s)
           const day = today()
           let direct = false
+          const linked = await agentPurchases.throughConnect(tx)
           const selectionOf = (target: string) => ({
             kind: 'marketLinks' as const,
             domain: target,
@@ -882,7 +959,7 @@ export function backlinkService(db: Database, supplier?: SupplierSource) {
               module === 'linkHistory' ? months.get(target) : undefined,
             )
             if (!price) return []
-            direct ||= price.direct
+            direct ||= price.direct && !linked
             return [
               {
                 domain: target,

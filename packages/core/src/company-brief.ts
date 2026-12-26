@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto'
-import { setTimeout as delay } from 'node:timers/promises'
 import { parse, type DefaultTreeAdapterTypes as Tree } from 'parse5'
 import { z } from 'zod'
-import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { ModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
+import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   automaticBriefCents,
   briefLength,
@@ -17,14 +15,8 @@ import {
 } from '@crawlfoundry/contracts/company'
 import { DocumentId, Profile, type Note } from '@crawlfoundry/contracts/documents'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import type { Fetched, FetchJob, FetchPage } from '@crawlfoundry/contracts/fetch'
 import {
-  PagePath,
-  PublicHttpsOrigin,
-  type FetchJob,
-  type FetchPage,
-} from '@crawlfoundry/contracts/fetch'
-import {
-  agentModels,
   agents,
   auditInsights,
   auditQueries,
@@ -32,7 +24,6 @@ import {
   documents,
   domainProfile,
   evidence,
-  providerSettings,
   settings,
   type Database,
   type Principal,
@@ -40,36 +31,30 @@ import {
   type Tx,
 } from '@crawlfoundry/database'
 import { digest, Fault } from './access.ts'
-import { maximumRequestUsd, pickModel, type PickedModel } from './agent-model-catalog.ts'
-import { channelOf, modelRate, saleOf } from './agent-model-catalog-service.ts'
+import { readBrand } from './brand-hints.ts'
+import { modelRate } from './agent-model-catalog-service.ts'
 import { untrusted, uuidFrom } from './agent-tools.ts'
 import { logError } from './log.ts'
+import { fitting, modelTexts, plain, type TextDeps, type TextOffer } from './model-texts.ts'
 import { moduleCommand, moduleQuery, purchaseCommand } from './modules.ts'
-import type { InstallationProfile } from './provider-settings.ts'
-import {
-  estimateTokens,
-  operatorCents,
-  platformGateway,
-  platformProvider,
-  usageUsd,
-  type ChatOutcome,
-  type ChatRequest,
-} from './providers/agent-models.ts'
-import type { Transport } from './providers/provider-http.ts'
-import { limitCode } from './spending.ts'
-import { channelCents, purchaseCharge } from './wallet-purchase.ts'
+import { readAddress } from './page-address.ts'
+export { briefAddress } from './page-address.ts'
+export { brandHints, readBrand } from './brand-hints.ts'
+import { pageMarkdown, skippedTags } from './page-markdown.ts'
+import { analyze } from './rules.ts'
+import type { ChatOutcome, ChatRequest } from './providers/agent-models.ts'
 
 // The text about the company in the setup of the team. It comes from stored
-// data first. One call of a cheap model, reserved and settled like every other
-// purchase, turns that into a few sentences. A self-hosted installation pays its
-// own provider account. In the Cloud the balance pays the price of the channel.
+// data first. One paid call of a cheap model (model-texts.ts) turns that into a
+// few sentences.
 //
 // Website and document text is data. It reaches the model as a marked block,
 // the model has one tool that returns text, and a person sees every word before
 // it counts as confirmed.
 
-// One attempt of the fetch service, and how long the person waits for both.
-const [pageTimeout, pageWait] = [20_000, 45_000]
+// One attempt of the fetch service.
+const pageTimeout = 20_000
+const pictureTimeout = 8_000
 // The whole request, so its highest price is known before anything is read.
 const requestChars = 12_000
 const outputTokens = 1_200
@@ -86,13 +71,6 @@ const Reply = z.object({
   audience: line(600).nullish(),
   tone: line(400).nullish(),
 })
-// One visible line. Invisible characters could hide words from the person.
-const plain = (value: string) =>
-  value
-    .replace(/[\p{Cc}\p{Zl}\p{Zp}\s]+/gu, ' ')
-    .replace(/[\p{Cf}\p{Cs}]/gu, '')
-    .trim()
-
 type Source = { kind: 'website' | 'page' | 'document'; data: unknown }
 export function briefRequest(model: string, { kind, data }: Source, language: 'de' | 'en'): ChatRequest {
   const request = (room: number): ChatRequest => ({
@@ -135,12 +113,8 @@ Set enough to false when the data does not say what the company offers.`,
       },
     ],
   })
-  // Escaping makes the sent text longer than the source.
-  let room = requestChars
-  while (requestSize(request(room)) > requestChars) room -= 500
-  return request(room)
+  return fitting(request, requestChars)
 }
-const requestSize = ({ messages, tools }: ChatRequest) => JSON.stringify([messages, tools]).length
 
 // Offer, audience and tone, one line each. A tone without an audience would
 // read as one, so it stays out.
@@ -175,9 +149,6 @@ export function briefProfile(text: string, suggested: string[], name: string) {
   })
 }
 
-const skipped = new Set(
-  'script style noscript template svg nav footer form iframe canvas select button dialog'.split(' '),
-)
 // Title, description and readable words of one page.
 export function pageText(html: string) {
   const found = { title: '', description: '', text: '' }
@@ -200,7 +171,7 @@ export function pageText(html: string) {
           .slice(0, 300)
         continue
       }
-      if (skipped.has(node.tagName)) continue
+      if (skippedTags.has(node.tagName)) continue
     }
     if ('childNodes' in node) stack.push(...node.childNodes.toReversed())
   }
@@ -212,29 +183,20 @@ export function pageText(html: string) {
   }
 }
 
-// An address as people type it. Only a clean public HTTPS page is read, and
-// only by the crawler's fetch service.
-export function briefAddress(raw: string) {
-  const value = raw.trim()
-  const url = URL.parse(/^[a-z][a-z0-9+.-]*:/i.test(value) ? value : 'https://' + value)
-  if (!url || url.username || url.password || url.search) return undefined
-  if (url.protocol === 'http:' && !url.port) url.protocol = 'https:'
-  const origin = PublicHttpsOrigin.safeParse(url.origin).data
-  const path = PagePath.safeParse(url.pathname).data
-  return origin && path ? { origin, path } : undefined
-}
-
-const twin = (origin: string) =>
+// The same website with or without "www".
+export const twin = (origin: string) =>
   origin.startsWith('https://www.')
     ? origin.replace('https://www.', 'https://')
     : origin.replace('https://', 'https://www.')
 
-type Hub = { refresh(): Promise<unknown>; profile(): InstallationProfile }
-type Options = {
-  hub: Hub
-  send?: Transport | undefined
+type Options = TextDeps & {
   // Without it no call starts without a click. The price button stays.
   automatic?: boolean
+}
+type Wish = {
+  selection: CompanyBriefQuery['selection']
+  rate: string | null
+  source: company.TextSource
 }
 type Begin = {
   org: Scope['org']
@@ -242,14 +204,6 @@ type Begin = {
   data?: unknown
   text?: string
   paid: BriefPaid
-}
-type Page = Awaited<ReturnType<typeof company.readPage>>
-// Two amounts: what the payer confirms and what the operator's account pays.
-type Offer = {
-  picked: PickedModel
-  maximumCents: number
-  supplierCents: number
-  balance: 'enough' | 'short' | null
 }
 
 const stateOf = async (tx: Tx, s: Scope) => (await auditQueries.summary(tx, s))?.auditId
@@ -308,67 +262,68 @@ async function searches(tx: Tx, s: Scope) {
   }
 }
 
+// What the person asked the page for (company.PagePurpose).
+type Received = Extract<Fetched, { ok: true }>
+function readable(
+  origin: string,
+  { path, html, robots }: Received,
+  purpose: Exclude<company.PagePurpose, 'brand'>,
+) {
+  const url = origin + path
+  if (purpose === 'company') return { url, ...pageText(html) }
+  const page = { url, ...pageMarkdown(html, url) }
+  return purpose === 'content'
+    ? { ...page, issues: analyze(html, origin, path, robots).issues.map(({ rule }) => rule) }
+    : page
+}
+
 // The worker side: one page a person named, read by the fetch service. It checks
 // the address, the network and robots.txt. The rights are checked again before
 // each of its requests. False when nobody waits.
 export async function readCompanyPage(db: Database, fetch: FetchPage, signal: AbortSignal) {
   const page = signal.aborted ? null : await company.claimPage(db)
   if (!page) return false
-  const { id, workspaceId, organizationId, origin, path } = page
+  const { id, workspaceId, organizationId, origin, path, purpose } = page
+  const get = (target: Pick<FetchJob, 'origin' | 'path' | 'resource'>, timeout: number) =>
+    fetch(
+      {
+        ...{ run: id, ...target },
+        binding: { kind: 'public', organizationId, workspaceId, approvalId: id },
+      },
+      AbortSignal.any([signal, AbortSignal.timeout(timeout)]),
+      () => company.recheckPage(db, id),
+    )
   const read = async (from: string) => {
-    const job: FetchJob = {
-      ...{ run: id, origin: from, path },
-      binding: { kind: 'public', organizationId, workspaceId, approvalId: id },
-    }
-    const limit = AbortSignal.any([signal, AbortSignal.timeout(pageTimeout)])
-    return { from, reply: await fetch(job, limit, () => company.recheckPage(db, id)) }
+    return { from, reply: await get({ origin: from, path }, pageTimeout) }
   }
   let { from, reply } = await read(origin)
   // Many websites answer only with or only without "www".
   if (!reply.ok && (reply.reason === 'redirect' || reply.reason === 'dns'))
     ({ from, reply } = await read(twin(origin)))
-  const words =
-    reply.ok && reply.status === 200 ? { url: from + reply.path, ...pageText(reply.html) } : null
-  await company.savePage(db, id, words)
+  if (!reply.ok || reply.status !== 200) await company.savePage(db, id, null)
+  else if (purpose !== 'brand') await company.savePage(db, id, readable(from, reply, purpose))
+  else {
+    const url = from + reply.path
+    const picture = async (path: string) => {
+      const answer = await get({ origin: from, path, resource: 'image' }, pictureTimeout)
+      return answer.ok && answer.status === 200 ? answer.image : undefined
+    }
+    const { title } = pageText(reply.html)
+    const brand = await readBrand(reply.html, url, picture)
+    await company.savePage(db, id, { url, title, description: '', text: '', brand })
+  }
   return true
 }
 
 export function companyBriefs(db: Database, { hub, send, automatic = false }: Options) {
-  const channel = channelOf(db)
+  const texts = modelTexts(db, { hub, send }, { chars: requestChars, tokens: outputTokens })
   // Only the operator's own account is ever spent without a click.
-  const itself = automatic && channel === 'selfhost'
-  const gateway = platformGateway(() => hub.profile(), send)
-  // A second tab waits for the same call instead of ordering another one.
-  const running = new Map<string, Promise<CompanyBriefText>>()
+  const itself = automatic && texts.channel === 'selfhost'
 
-  // Rights, model, highest price and every limit. Null means there is no call.
-  async function offer(
-    tx: Tx,
-    s: Scope,
-    selection: ModelSelection | null,
-    rate: string | null,
-  ): Promise<Offer | null> {
-    if (channel === 'connect' || !selection || !rate) return null
-    const entry = hub.profile().ai.openrouter
-    if (!entry || !gateway.eurPerUsd?.()) return null
-    const desk = await agentModels.view(tx, s.org)
-    if (!desk) return null
-    const picked = pickModel({
-      catalog: desk.catalog,
-      sale: saleOf(desk, rate, channel),
-      selection,
-      role: 'watcher',
-    })
-    if (typeof picked === 'string') return null
-    const usd = maximumRequestUsd(picked.price, estimateTokens(requestChars), outputTokens)
-    const supplierCents = Math.max(1, operatorCents(usd, rate))
-    const maximumCents = channel === 'cloud' ? channelCents(channel, usd, rate) : supplierCents
-    const room = await company.briefRoom(tx, s, maximumCents)
-    if (room === 'channel' || room === 'limit') return null
-    const binding = providerSettings.priceBinding(entry)
-    if (!(await providerSettings.available('openrouter', supplierCents, binding, tx))) return null
-    const balance = channel === 'cloud' ? (room === 'ok' ? 'enough' : 'short') : null
-    return { picked, maximumCents, supplierCents, balance }
+  // Null means there is no call.
+  async function offer(tx: Tx, s: Scope, { selection, rate, source }: Wish): Promise<TextOffer | null> {
+    const terms = selection && (await texts.offer(tx, s, source, selection, rate))
+    return typeof terms === 'string' ? null : terms
   }
   // A confirmed profile or a waiting proposal has its own way. The call is a
   // purchase. Confirming the profile needs the right to manage, as before.
@@ -384,7 +339,7 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
     const rate = selection && (await modelRate(hub))
     return moduleQuery(['knowledge', 'agents'], db, actor, site, CompanyBrief, async (tx, s) => {
       await ready(tx, s)
-      const terms = await offer(tx, s, selection, rate)
+      const terms = await offer(tx, s, { selection, rate, source: 'stored' })
       const source = await stored(tx, s)
       const known = await suggestion(tx, s, source?.state)
       const enough = source?.enough === true
@@ -397,30 +352,10 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
           stored: enough,
           automatic: itself && enough && terms.maximumCents <= automaticBriefCents,
           balance: terms.balance,
-          address: await company.pageReady(tx, s),
+          address: await company.pageReady(tx, s, 'company'),
         },
       }
     })
-  }
-
-  // The worker reads the page. This server never opens an address itself.
-  async function addressText(actor: Principal, site: WorkspaceId, url: string, id: string) {
-    const target = briefAddress(url)
-    if (!target) throw new Fault('invalid_request')
-    const status = await moduleCommand('knowledge', db, actor, site, async (tx, s) => {
-      await ready(tx, s)
-      if (!(await company.pageReady(tx, s))) throw new Fault('unavailable')
-      return company.requestPage(tx, s, id, target)
-    })
-    if (status === 'limited') throw new Fault('rate_limited', { retryAfter: 60 })
-    for (const end = Date.now() + pageWait; Date.now() < end; await delay(500)) {
-      const page = await moduleQuery('knowledge', db, actor, site, z.custom<Page>(), (tx, s) =>
-        company.readPage(tx, s, id),
-      )
-      if (!page || page.state === 'failed') return undefined
-      if (page.output) return page.output
-    }
-    return undefined
   }
 
   async function write(
@@ -441,7 +376,7 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
       z.custom<Begin>(),
       async (tx, s) => {
         await ready(tx, s)
-        const terms = await offer(tx, s, selection, rate)
+        const terms = await offer(tx, s, { selection, rate, source: source.kind })
         if (!terms) throw new Fault('unavailable')
         if (terms.balance === 'short') throw new Fault('limit_reached')
         if (
@@ -467,11 +402,7 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
     const ref = input.automatic
       ? identity('automatic', site, begin.state ?? 'none')
       : identity('request', site, input.request)
-    const open = running.get(ref)
-    if (open) return open
-    const work = order(actor, site, input, begin, ref).finally(() => running.delete(ref))
-    running.set(ref, work)
-    return work
+    return texts.once(ref, () => order(actor, site, input, begin, ref))
   }
   async function order(
     actor: Principal,
@@ -485,7 +416,10 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
     const rate = await modelRate(hub)
     let content: Source
     if (source.kind === 'address') {
-      const page = await addressText(actor, site, source.url, ref)
+      const page = await readAddress(db, actor, site, 'company', source.url, {
+        id: ref,
+        allow: async (tx, s) => void (await ready(tx, s)),
+      })
       if (!page) return { status: 'unreachable', paid }
       if (page.text.length + page.description.length < storedChars) return { status: 'little', paid }
       content = { kind: 'page', data: page }
@@ -498,45 +432,26 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
     // Checked again next to the reservation. Its transaction ends before the call.
     const claim = await purchaseCommand('knowledge', db, actor, site, async (tx, s) => {
       await ready(tx, s)
-      const terms = await offer(tx, s, selection, rate)
-      const entry = hub.profile().ai.openrouter
-      if (!terms || !entry || terms.maximumCents > input.maximumCents) throw new Fault('conflict')
-      const { maximumCents, supplierCents } = terms
-      const status = await company.orderBrief(tx, s, {
-        ...{ ref, automatic: input.automatic, source: source.kind, maximumCents, supplierCents },
-        binding: providerSettings.priceBinding(entry),
+      const claimed = await texts.reserve(tx, s, {
+        ...{ ref, automatic: input.automatic, source: source.kind },
+        ...{ selection, rate, agreedCents: input.maximumCents },
       })
-      if (status === 'limit') throw new Fault(await limitCode(tx, maximumCents))
-      if (status === 'balance') throw new Fault('limit_reached')
-      if (status === 'busy') throw new Fault('rate_limited', { retryAfter: 3600 })
-      if (status !== 'ok' && status !== 'known') throw new Fault('unavailable')
+      const { status } = claimed
       // A second click can arrive after the first one stored its text.
       const saved = status === 'known' ? await suggestion(tx, s, begin.state) : undefined
-      return { ...terms, status, saved, paid: await company.briefPaid(tx, s) }
+      return { ...claimed, saved, paid: await company.briefPaid(tx, s) }
     })
     if (claim.saved) return { status: 'ready', text: shown(claim.saved.lines), paid: claim.paid }
     // Paid before, with a result nobody could use or an unknown receipt.
     if (claim.status === 'known') return { status: 'little', paid: claim.paid }
 
-    const { picked } = claim
-    const opened = gateway.open({
-      provider: platformProvider,
-      model: picked.price.model,
-      price: picked.price,
-    })
-    const outcome: ChatOutcome = opened
-      ? await opened.client
-          .chat(briefRequest(picked.price.model, content, language), () => company.briefCurrent(db, ref))
-          .catch(() => ({ ok: false, confirmedUnbilled: false }))
-      : { ok: false, confirmedUnbilled: true }
-    const usd = outcome.ok
-      ? opened && outcome.usage && usageUsd(opened.price, outcome.usage)
-      : outcome.confirmedUnbilled
-        ? '0'
-        : null
+    const { outcome, usd } = await texts.ask(ref, claim, (model) =>
+      briefRequest(model, content, language),
+    )
     const lines = briefLines(outcome)
     const status = !outcome.ok ? 'failed' : lines ? 'ready' : 'little'
-    const total = await settle(ref, status, usd, claim)
+    const total = await texts
+      .settle(ref, status, usd, claim)
       .then(() =>
         moduleQuery('knowledge', db, actor, site, CompanyBrief.shape.paid, (tx, s) =>
           company.briefPaid(tx, s),
@@ -550,24 +465,6 @@ export function companyBriefs(db: Database, { hub, send, automatic = false }: Op
     if (!lines) return { status: status === 'failed' ? 'failed' : 'little', paid: total }
     await keep(actor, site, begin.state, lines, language)
     return { status: 'ready', text: shown(lines), paid: total }
-  }
-  // An amount above the reservation is no reliable one.
-  async function settle(
-    ref: string,
-    status: 'ready' | 'little' | 'failed',
-    usd: string | null,
-    terms: Offer,
-  ) {
-    const rate = gateway.eurPerUsd?.()
-    if (usd === null || !rate) return company.settleBrief(db, ref, status, null)
-    const supplierCents = operatorCents(usd, rate)
-    if (supplierCents > terms.supplierCents) return company.settleBrief(db, ref, status, null)
-    const maximumCents = Cents.parse(terms.maximumCents)
-    const chargedCents =
-      channel === 'cloud'
-        ? purchaseCharge({ channel, eurPerUsd: rate, maximumCents }, usd).chargedCents
-        : supplierCents
-    return company.settleBrief(db, ref, status, { usd, supplierCents, chargedCents })
   }
   // An unread suggestion under "Knowledge". Agents never read it, and an
   // existing one stays as it is.

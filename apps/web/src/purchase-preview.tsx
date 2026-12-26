@@ -22,6 +22,8 @@ export type PurchaseLine = {
   amount: string
   // A part that may not be needed: "up to 43 × …", "up to 0.15 €".
   upTo?: boolean | undefined
+  // What the line is for, when its name does not say it.
+  note?: string | undefined
 }
 export type PurchasePreviewProps = {
   icon: SymbolName
@@ -41,7 +43,8 @@ export type PurchasePreviewProps = {
   available?: number | null | undefined
   // Only with the own provider access, not with a balance at Crawl Foundry.
   supplier?: { maximumUsd: string; budget?: input<typeof Budget> | undefined } | undefined
-  expiresAt: number
+  // Null: the server names no end, so none is shown.
+  expiresAt: number | null
   // The purchase is blocked, for example by a balance that is too low.
   blocked?: boolean | undefined
   note?: string | undefined
@@ -54,17 +57,17 @@ export type PurchasePreviewProps = {
 export function PurchasePreview(props: PurchasePreviewProps) {
   const { t, locale } = useSessionPage()
   const { lines, reused, supplier, available, expiresAt, currency } = props
-  const expired = useExpired(expiresAt)
+  const expired = useExpired(expiresAt ?? 0)
   const label = ({ label, quantity: count, unit, upTo }: PurchaseLine) =>
     unit === undefined
       ? t(upTo ? 'ppLineCountUpTo' : 'ppLineCount', { label, count })
       : t(upTo ? 'ppLineUpTo' : 'ppLine', { label, count, price: shortPrice(unit, locale, currency) })
   // A price of a few minutes needs the time only, a longer one its day as well.
-  const today = new Date(expiresAt).toDateString() === new Date().toDateString()
+  const today = new Date(expiresAt ?? 0).toDateString() === new Date().toDateString()
   const time = new Intl.DateTimeFormat(locale, {
     ...(today ? {} : { dateStyle: 'medium' }),
     timeStyle: 'short',
-  }).format(expiresAt)
+  }).format(expiresAt ?? 0)
   return (
     <>
       <div className="kd-order">
@@ -84,7 +87,10 @@ export function PurchasePreview(props: PurchasePreviewProps) {
         <dl className="rk-add-facts">
           {lines.map((line, index) => (
             <div key={index}>
-              <dt>{label(line)}</dt>
+              <dt>
+                {label(line)}
+                {line.note && <span className="sub">{line.note}</span>}
+              </dt>
               <dd className="rk-num">{line.upTo ? t('ppUpTo', { price: line.amount }) : line.amount}</dd>
             </div>
           ))}
@@ -126,14 +132,16 @@ export function PurchasePreview(props: PurchasePreviewProps) {
             <dd className="rk-num">{euro(available, locale)}</dd>
           </div>
         )}
-        <div>
-          <dt>{t('ppValid')}</dt>
-          <dd className="rk-num">
-            <time dateTime={new Date(expiresAt).toISOString()}>
-              {expired ? t('ppExpired') : t('ppTime', { time })}
-            </time>
-          </dd>
-        </div>
+        {expiresAt !== null && (
+          <div>
+            <dt>{t('ppValid')}</dt>
+            <dd className="rk-num">
+              <time dateTime={new Date(expiresAt).toISOString()}>
+                {expired ? t('ppExpired') : t('ppTime', { time })}
+              </time>
+            </dd>
+          </div>
+        )}
       </dl>
       {props.note && <span className="sub">{props.note}</span>}
     </>

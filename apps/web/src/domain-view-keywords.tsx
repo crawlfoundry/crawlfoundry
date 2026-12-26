@@ -5,7 +5,12 @@ import { usePage } from './context.ts'
 import type { Label } from './messages.ts'
 import { CutAddress } from './cut-address.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
-import { difficultyTone, positionTone, type Ranked, type Zone } from './domain-view-data.ts'
+import {
+  difficultyTone,
+  positionTone,
+  type Ranked,
+  type Zone,
+} from '@crawlfoundry/contracts/domain-view'
 import { Spark, Swatch } from './domain-view-charts.tsx'
 import {
   Delta,

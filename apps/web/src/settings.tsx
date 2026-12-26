@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect } from 'react'
 import { canAdminister } from '@crawlfoundry/contracts/organization'
 import type { Settings as SettingsData } from '@crawlfoundry/contracts/settings'
 import { Button, Loading, Notice, Panel } from '@crawlfoundry/ui'
@@ -59,7 +59,6 @@ function SectionContent({
   refresh: () => void
 }) {
   const { site, data, t, openSite, href } = usePage()
-  const [transferActive, setTransferActive] = useState(false)
   const org = data.directory?.organizations.find((o) => o.organizationId === site.organizationId)
   if (prefs.workspaceId === site.workspaceId) {
     const paused = prefs.canManage && !site.canStart
@@ -130,10 +129,8 @@ function SectionContent({
         if (prefs.owner)
           return (
             <>
-              {!paused && <ReadersPanel transferActive={transferActive} />}
-              {org?.role === 'owner' && (
-                <TransferPanel org={org} site={site} dialogActive={setTransferActive} />
-              )}
+              {!paused && <ReadersPanel />}
+              {org?.role === 'owner' && <TransferPanel org={org} site={site} />}
             </>
           )
         break

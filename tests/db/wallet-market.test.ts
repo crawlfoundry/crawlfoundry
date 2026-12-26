@@ -71,9 +71,9 @@ await test('the Cloud sells domain data from gifts and payments under one agreem
     ).rows[0]
 
   // Nothing is for sale without the switch and the agreement.
-  await assert.rejects(quote('closed.example'), { code: 'unavailable' })
+  await assert.rejects(quote('closed.example'), { code: 'not_configured' })
   await cloud.sell(true)
-  await assert.rejects(quote('closed.example'), { code: 'unavailable' })
+  await assert.rejects(quote('closed.example'), { code: 'not_configured' })
   const agreement = await cloud.agree()
 
   // 0.012 + 100 × 0.00012 = 0.024 USD, with 50 % 3.6 cents, rounded up once.
@@ -192,11 +192,11 @@ await test('the Cloud sells domain data from gifts and payments under one agreem
   await process(waiting.id)
   assert.deepEqual(await row(waiting.id), { state: 'failed', failure: 'revoked', price: 4, charged: 0 })
   assert.deepEqual(await wallet(), { balance: 1496, reserved: 0 })
-  await assert.rejects(quote('zu.example'), { code: 'unavailable' })
+  await assert.rejects(quote('zu.example'), { code: 'not_configured' })
   await cloud.sell(true)
   await quote('offen.example')
   assert.equal(await revokeAgreement(cash, epoch, agreement), true)
-  await assert.rejects(quote('widerrufen.example'), { code: 'unavailable' })
+  await assert.rejects(quote('widerrufen.example'), { code: 'not_configured' })
   assert.equal(bought.length, 2)
 
   // The same Cloud serves Connect under its own agreement and supplier account.

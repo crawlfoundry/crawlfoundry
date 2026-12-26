@@ -192,7 +192,7 @@ await test('cards with real amounts of rows stay level, uncut and on one line', 
       assert.ok(box && box.height < 30, `${figure} wraps at ${width}: ${box?.height}`)
     }
     const shares = main.locator('.mv-shares .mv-card')
-    assert.equal(await shares.count(), 3)
+    assert.equal(await shares.count(), 2)
     for (const card of await shares.all()) {
       assert.deepEqual(await cut(card), [], 'no name or figure is cut at ' + width)
       // Five rows and the rest, or a short list followed by the next view.
@@ -200,11 +200,20 @@ await test('cards with real amounts of rows stay level, uncut and on one line', 
       const free = await slack(card)
       assert.ok(free >= 0 && free < 56, `share card leaves ${free}px free at ${width}`)
     }
-    await main.getByText('Organische Suche').waitFor()
-    await main.getByText('Soziale Netzwerke').waitFor()
-    await shares.nth(2).getByText('3 weitere').waitFor()
+    await shares.nth(1).getByText('3 weitere').waitFor()
+    // Channels and events take the place of the pages, and the card keeps its size.
+    const card = main.locator('.mv-table').filter({ has: page.locator('.mv-pages') })
+    const size = await card.boundingBox()
+    await card.getByRole('button', { name: 'Kanäle' }).click()
+    await card.getByText('Organische Suche').waitFor()
+    await card.getByText('Soziale Netzwerke').waitFor()
+    assert.equal(await pages.isVisible(), false)
+    assert.deepEqual(await card.boundingBox(), size)
+    await card.getByRole('button', { name: 'Ereignisse' }).click()
+    assert.deepEqual(await card.boundingBox(), size)
     // One line per event: one bar, the earlier figure in the tooltip.
-    const events = main.locator('.mv-table').filter({ hasText: 'newsletter_signup' })
+    const events = main.locator('.mv-events')
+    await events.getByText('newsletter_signup').waitFor()
     const event = events.locator('tbody tr').first()
     assert.equal(await event.locator('.mv-bar').count(), 1)
     assert.equal(await event.locator('.mv-bar').getAttribute('title'), 'Vorzeitraum · 900')

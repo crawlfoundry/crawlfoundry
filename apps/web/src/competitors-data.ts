@@ -1,9 +1,11 @@
 import { useMemo } from 'react'
 import { useQueries, useQuery, keepPreviousData } from '@tanstack/react-query'
-import { sameMarket } from '@crawlfoundry/contracts/documents'
-import { AnyLinkReportDocument, DomainReportDocument } from '@crawlfoundry/contracts/market-reports'
-import type { DomainReport, DomainSegment } from '@crawlfoundry/contracts/domain-report'
-import type { AnyLinkReport, LinkReport } from '@crawlfoundry/contracts/link-report'
+import {
+  profileBodies,
+  readFigures,
+  readGaps,
+  type GapReport,
+} from '@crawlfoundry/contracts/competitor-figures'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import type {
   AnalysisModule,
@@ -15,11 +17,12 @@ import { RequestError } from './api.ts'
 import { usePage, type Search } from './context.ts'
 import { competitorPoolApi } from './competitor-pool-api.ts'
 import { useProfileApi } from './domain-profile-api.ts'
-import { documentKind, type ReportBody } from './market-report-data.ts'
 import { periodOf, previousOf, type Range } from './period-range.ts'
 import { periodStep } from './period.ts'
 import { rankingsApi } from './rankings-api.ts'
 import type { Rankings } from './rankings-data.ts'
+
+export * from '@crawlfoundry/contracts/competitor-figures'
 
 // The competitor analysis (W4): one period for every figure, the own website
 // first, then the confirmed pool in the order hosts joined.
@@ -122,66 +125,28 @@ export function sideOf(host: Pick<HostStanding, 'host' | 'label' | 'own'>, index
 export function sidesOf(data: CompetitorAnalysis | undefined): Side[] {
   return (data?.hosts ?? []).map((host, i) => sideOf(host, i))
 }
+// Round steps through the values for an axis that names each of them. least: the finest step
+// its labels can show.
+export function roundTicks(values: number[], least: number) {
+  if (!values.length) return [0, least]
+  const [low, high] = [Math.min(...values), Math.max(...values)]
+  for (let power = least; ; power *= 10)
+    for (const step of [power, power * 2, power * 5]) {
+      const from = Math.floor(low / step)
+      const to = Math.max(from + 1, Math.ceil(high / step))
+      if (to - from <= 5) return Array.from({ length: to - from + 1 }, (_, i) => (from + i) * step)
+    }
+}
+
 // The shorter name of a host for dense cards: without the public suffix.
 export function shortHost(host: string) {
   const parts = host.split('.')
   return parts.length > 1 ? parts.slice(0, -1).join('.') : host
 }
 
-// Market figures per domain: the newest saved module inside the period window.
-export type Figures = {
-  totals: Extract<ReportBody, { kind: 'domainReport' }> | null
-  links: Extract<ReportBody, { kind: 'linkReport' }> | null
-  pages: Extract<ReportBody, { kind: 'domainReport' }> | null
-  // Organic competitors, read for the own website only.
-  rivals: Extract<ReportBody, { kind: 'domainReport' }> | null
-  // Monthly series of the market and of the link index.
-  history: Extract<ReportBody, { kind: 'domainReport' }> | null
-  linkHistory: Extract<ReportBody, { kind: 'linkReport' }> | null
-}
-export type DomainModule = 'totals' | 'linkTotals' | 'pages' | 'rivals' | 'history' | 'linkHistory'
-export const reportModules = [
-  'totals',
-  'linkTotals',
-  'pages',
-  'history',
-  'linkHistory',
-] as const satisfies DomainModule[]
-const emptyFigures = (): Figures => ({
-  totals: null,
-  links: null,
-  pages: null,
-  rivals: null,
-  history: null,
-  linkHistory: null,
-})
 export function marketWindow(period: { from: string }) {
   return { from: period.from, to: new Date().toISOString().slice(0, 10) }
 }
-// Saved modules of one domain from the domain profile of the customer: the
-// newest per module, from any website of the customer, keyword modules in the
-// selected market and link modules from the worldwide index.
-function profileBodies(
-  documents: { id: string; kind: string; body: unknown }[],
-  domain: string,
-  market: Market,
-) {
-  const bodies: ReportBody[] = []
-  for (const doc of documents) {
-    const parsed =
-      doc.kind === 'domainReport'
-        ? DomainReportDocument.safeParse(doc.body)
-        : doc.kind === 'linkReport'
-          ? AnyLinkReportDocument.safeParse(doc.body)
-          : undefined
-    const body = parsed?.data
-    if (!body || body.domain !== domain) continue
-    if (body.kind === 'domainReport' && !sameMarket(body.market, market)) continue
-    bodies.push(body)
-  }
-  return bodies
-}
-
 export function useFigures(
   domains: string[],
   market: Market,
@@ -215,65 +180,20 @@ export function useFigures(
       },
     })),
   })
-  const figures = new Map<string, Figures>()
-  jobs.forEach(({ domain }, i) => {
-    const entry = figures.get(domain) ?? emptyFigures()
-    for (const body of results[i]?.data ?? []) {
-      const type = body.report.type
-      if (body.kind === 'domainReport') {
-        if (type === 'totals') entry.totals ??= body
-        if (type === 'pages') entry.pages ??= body
-        if (type === 'history') entry.history ??= body
-        // The full list of organic competitors wins over a pool filter.
-        if (type === 'rivals' && domain === own) {
-          const filtered = 'domains' in body.report && body.report.domains !== undefined
-          const held = entry.rivals?.report
-          const heldFiltered = held && 'domains' in held && held.domains !== undefined
-          if (!entry.rivals || (heldFiltered && !filtered)) entry.rivals = body
-        }
-      } else {
-        if (type === 'linkTotals') entry.links ??= body
-        if (type === 'linkHistory') entry.linkHistory ??= body
-      }
-    }
-    figures.set(domain, entry)
-  })
+  const figures = new Map(
+    domains.map((domain) => [
+      domain,
+      readFigures(
+        jobs.flatMap((job, i) => (job.domain === domain ? (results[i]?.data ?? []) : [])),
+        domain === own,
+      ),
+    ]),
+  )
   return {
     figures,
     loading: results.some((r) => r.isPending && r.fetchStatus !== 'idle'),
     refetch: () => Promise.all(results.map((r) => r.refetch())),
   }
-}
-
-type Only<R, T> = Extract<R, { type: T }>
-export function totalsRow(figures: Figures | undefined) {
-  const report = figures?.totals?.report as Only<DomainReport, 'totals'> | undefined
-  return report?.rows[0]
-}
-export function linkRow(figures: Figures | undefined) {
-  const report = figures?.links?.report as Only<LinkReport, 'linkTotals'> | undefined
-  return report?.rows[0]
-}
-export function pageRows(figures: Figures | undefined) {
-  const report = figures?.pages?.report as Only<DomainReport, 'pages'> | undefined
-  return report?.rows ?? []
-}
-export function rivalRows(figures: Figures | undefined) {
-  const report = figures?.rivals?.report as Only<DomainReport, 'rivals'> | undefined
-  return report?.rows ?? []
-}
-// Rank bands 1–3, 4–10, 11–20, 21–50 and 51–100 of the organic market keywords.
-export function marketBands(figures: Figures | undefined) {
-  const o = totalsRow(figures)?.organic
-  if (!o) return undefined
-  const v = (x: number | undefined) => x ?? 0
-  return [
-    v(o.pos1) + v(o.pos2_3),
-    v(o.pos4_10),
-    v(o.pos11_20),
-    v(o.pos21_30) + v(o.pos31_40) + v(o.pos41_50),
-    v(o.pos51_100),
-  ]
 }
 
 // One market module to buy. A link gap also names the rival whose links the domain lacks.
@@ -337,10 +257,6 @@ export function priceOf(
   return sum
 }
 
-// Saved keyword or link gaps of a domain: the newest module per rival inside the period window.
-export type LinkGap = Extract<AnyLinkReport, { type: 'linkGap' }>
-export type KeywordGap = Extract<DomainReport, { type: 'gap' }>
-type GapReport<T> = T extends 'gap' ? KeywordGap : LinkGap
 export function useGaps<T extends 'gap' | 'linkGap'>(
   type: T,
   domain: string | undefined,
@@ -351,7 +267,6 @@ export function useGaps<T extends 'gap' | 'linkGap'>(
   const { site, generation } = usePage()
   const api = useProfileApi()
   const { from, to } = marketWindow(period)
-  const kind = documentKind(type)
   const query = useQuery({
     queryKey: [
       'competitor-gaps',
@@ -367,102 +282,16 @@ export function useGaps<T extends 'gap' | 'linkGap'>(
     enabled: enabled && !!domain && !!site.modules?.includes(type === 'gap' ? 'keywords' : 'backlinks'),
     retry: false,
     queryFn: async ({ signal }) => {
-      const gaps = new Map<string, { date: string; report: GapReport<T> }>()
-      if (kind === 'domainSnapshot' || !domain) return gaps
+      if (!domain) return new Map<string, { date: string; report: GapReport<T> }>()
       const answer = await api.modules(
         { domains: [domain], group: type === 'gap' ? 'keywords' : 'backlinks', market },
         signal,
       )
       if (answer.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-      for (const body of profileBodies(answer.documents, domain, market)) {
-        const report = body.report
-        if (report.type === type && 'rival' in report && !gaps.has(report.rival))
-          gaps.set(report.rival, { date: body.date, report: report as GapReport<T> })
-      }
-      return gaps
+      return readGaps(profileBodies(answer.documents, domain, market), type)
     },
   })
   return { gaps: query.data ?? new Map<string, { date: string; report: GapReport<T> }>(), query }
-}
-
-// The stored module of a kind, or null.
-export function moduleOf(figures: Figures | undefined, m: DomainModule) {
-  if (!figures) return null
-  return m === 'linkTotals' ? figures.links : figures[m]
-}
-// The modules a domain lacks in the period window.
-export function missing(figures: Figures | undefined, modules: readonly DomainModule[]) {
-  return modules.filter((m) => !moduleOf(figures, m))
-}
-
-// Market figures of one domain: the key figures module, else the full metrics
-// of the organic competitors of the own website, else the newest history month.
-export type MarketRow = {
-  organic?: DomainSegment | undefined
-  paid?: DomainSegment | undefined
-  date: string
-  source: 'totals' | 'rivals' | 'history'
-}
-export function marketRow(
-  figures: Map<string, Figures>,
-  host: string,
-  own: string | undefined,
-): MarketRow | undefined {
-  const f = figures.get(host)
-  const totals = totalsRow(f)
-  if (totals && f?.totals) return { ...totals, date: f.totals.date, source: 'totals' }
-  const history = historyRows(f)
-  const last = history.at(-1)
-  const rival =
-    own && own !== host ? rivalRows(figures.get(own)).find((r) => r.domain === host) : undefined
-  const rivalsDate = own ? figures.get(own)?.rivals?.date : undefined
-  if (rival?.full && rivalsDate && (!last || !f?.history || rivalsDate >= f.history.date))
-    return { ...rival.full, date: rivalsDate, source: 'rivals' }
-  if (last && f?.history)
-    return { organic: last.organic, paid: last.paid, date: f.history.date, source: 'history' }
-  if (rival?.full && rivalsDate) return { ...rival.full, date: rivalsDate, source: 'rivals' }
-  return undefined
-}
-export function historyRows(figures: Figures | undefined) {
-  const report = figures?.history?.report as Only<DomainReport, 'history'> | undefined
-  return report?.rows ?? []
-}
-export function linkHistoryRows(figures: Figures | undefined) {
-  const report = figures?.linkHistory?.report as Only<LinkReport, 'linkHistory'> | undefined
-  return report?.rows ?? []
-}
-// Monthly market series: one value per month of a metric, keyed by the month.
-export type MonthMetric = 'traffic' | 'keywords' | 'paid' | 'domains'
-export function monthSeries(figures: Figures | undefined, metric: MonthMetric) {
-  const values = new Map<string, number>()
-  if (metric === 'domains') {
-    for (const row of linkHistoryRows(figures))
-      if (row.domains != null) values.set(row.date.slice(0, 7), row.domains)
-    return values
-  }
-  for (const row of historyRows(figures)) {
-    const v =
-      metric === 'traffic'
-        ? row.organic?.traffic
-        : metric === 'keywords'
-          ? row.organic?.keywords
-          : row.paid?.traffic
-    if (v != null) values.set(row.month.slice(0, 7), v)
-  }
-  return values
-}
-// Rank bands 1–3, 4–10, 11–20, 21–50 and 51–100 of a market row.
-export function bandsOf(row: MarketRow | undefined) {
-  const o = row?.organic
-  if (!o || o.keywords === undefined || o.pos1 === undefined) return undefined
-  const v = (x: number | undefined) => x ?? 0
-  return [
-    v(o.pos1) + v(o.pos2_3),
-    v(o.pos4_10),
-    v(o.pos11_20),
-    v(o.pos21_30) + v(o.pos31_40) + v(o.pos41_50),
-    v(o.pos51_100),
-  ]
 }
 
 // Numbers in the language of the interface.
@@ -498,19 +327,4 @@ export function formats(locale: string, eurPerUsd: string | null) {
   const signed = (v: number, digits = 0) =>
     (v > 0 ? '+' : v < 0 ? '−' : '') + (digits ? dec(Math.abs(v), digits) : int(Math.abs(v)))
   return { int, dec, big, money, pct, signed, currency: rate === null ? 'USD' : 'EUR' }
-}
-
-// Days of the period over the days of an average month: monthly supplier
-// estimates become an estimated sum of the period.
-export function monthsOf(period: { from: string; to: string }) {
-  const days = (Date.parse(period.to) - Date.parse(period.from)) / 86400000 + 1
-  return Math.max(1, days) / 30.4375
-}
-
-// Authority of the link index on 0 to 100 with a status, as on the backlinks page.
-export function authorityOf(rank: number | null | undefined) {
-  if (rank == null) return undefined
-  const value = Math.round(rank / 10)
-  const tone = value >= 60 ? 'good' : value >= 30 ? 'warn' : 'bad'
-  return { value, tone } as const
 }

@@ -26,12 +26,18 @@ import { localFetch } from './fetch-client.ts'
 import { readIndexList } from './index-lists.ts'
 import { labsIdle, storePerformance } from './lab-metrics.ts'
 import { readCompanyPage } from '@crawlfoundry/core/company-brief'
+import { readLinkCheck } from '@crawlfoundry/core/link-checks'
+import { readBenchmarkPage } from '@crawlfoundry/core/serp-benchmarks'
+import { readComparedPage } from '@crawlfoundry/core/site-comparisons'
 import {
   processAreaSchedule,
   processKeywordOrder,
   reconcileKeywordReceipt,
   resumeAccountOrders,
   processVisibilityApps,
+  emptyTrash,
+  expireExports,
+  noticeWebmasters,
   warnAgreements,
   warnSupply,
   fillLinkMetrics,
@@ -40,7 +46,7 @@ import {
   type KeywordSource,
 } from '@crawlfoundry/core/worker'
 import type { OperationId } from '@crawlfoundry/contracts/access'
-import { sharedReports, type ConnectClient } from '@crawlfoundry/core'
+import { reportDelivery, sharedReports, type ConnectClient } from '@crawlfoundry/core'
 import { researchWorker, type ResearchOptions } from './discovery.ts'
 import { finishPurchases } from '@crawlfoundry/core/purchase-stop'
 import { setTimeout as delay } from 'node:timers/promises'
@@ -60,9 +66,11 @@ import {
 } from '@crawlfoundry/database'
 
 import { logged, workJobs } from './job.ts'
+import { printWorker } from './print.ts'
 
 export { keywordWorker }
 export { suggestionWorker } from './suggestions.ts'
+export { printWorker } from './print.ts'
 
 function poll(
   reconcile: () => Promise<void>,
@@ -136,6 +144,7 @@ export function contractWarnings(db: Database) {
   return poll(
     async () => {
       await warnAgreements(db)
+      await noticeWebmasters(db)
       if (db.serviceMode === 'cloud') await warnSupply(db)
     },
     3600000,
@@ -586,8 +595,12 @@ export async function runWorker(
     await sharedReports.issueEditions(db)
     await company.closeBriefs(db)
     await maintainChecks(db)
+    await emptyTrash(db)
+    await expireExports(db)
+    await reportDelivery.sendDue(db, shutdown.signal)
   }
   await cleanup()
+  await printWorker(db, shutdown.signal)
   // One delivery per slot. Only wait between polls once the backlog is empty.
   await workJobs(
     db,
@@ -626,6 +639,21 @@ export async function runWorker(
     while (await readIndexList(db, fetchPage, shutdown.signal));
   }
   const stopLists = Array.from({ length: 2 }, () => poll(readLists, 15000, onError))
+  // Pages with a link to a website, for the free check whether it still stands.
+  const readLinks = async () => {
+    while (await readLinkCheck(db, fetchPage, shutdown.signal));
+  }
+  // Pages of a result page somebody compares the own page with.
+  const readBenchmarks = async () => {
+    while (await readBenchmarkPage(db, fetchPage, shutdown.signal));
+  }
+  const stopBenchmarks = Array.from({ length: 3 }, () => poll(readBenchmarks, 2000, onError))
+  // Pages of a website beside pages of its competitors.
+  const readCompared = async () => {
+    while (await readComparedPage(db, fetchPage, shutdown.signal));
+  }
+  const stopCompared = Array.from({ length: 3 }, () => poll(readCompared, 2000, onError))
+  const stopLinks = Array.from({ length: 3 }, () => poll(readLinks, 5000, onError))
   let verifying: Promise<void> | undefined
   const timer = setInterval(() => {
     if (publicProfile)
@@ -649,7 +677,9 @@ export async function runWorker(
       stopHeartbeat(),
       stopCleanup(),
       stopErasure(),
-      ...[...stopPages, ...stopLists].map((stop) => stop()),
+      ...[...stopPages, ...stopLists, ...stopLinks, ...stopBenchmarks, ...stopCompared].map((stop) =>
+        stop(),
+      ),
       pending,
       verifying,
     ])

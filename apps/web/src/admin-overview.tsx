@@ -2,7 +2,7 @@ import { Button, Icon, PageHeader, Panel, type SymbolName } from '@crawlfoundry/
 import { linkedSource } from './admin-checks.ts'
 import type { AdminProblem, AdminSection, Check } from './admin-checks.ts'
 import { mailFailures } from './admin-mail.tsx'
-import { Refresh, StateText, Stamp, Two } from './admin-parts.tsx'
+import { Refresh, StateText, Stamp, Two, useEventText } from './admin-parts.tsx'
 import type { Admin } from './admin-state.ts'
 import { displayDate, useSessionPage } from './context.ts'
 import { providerNames } from './instance-providers.tsx'
@@ -40,6 +40,7 @@ function Problem({ problem, first, admin }: { problem: AdminProblem; first: bool
 export function AdminOverview({ admin }: { admin: Admin }) {
   const { t, locale, go, href } = useSessionPage()
   const { checks, status, providers } = admin
+  const named = useEventText()
   const count = providers
     ? providers.items.length + providers.fallback.length + (linkedSource(admin.connect.view) ? 1 : 0)
     : undefined
@@ -124,7 +125,7 @@ export function AdminOverview({ admin }: { admin: Admin }) {
           <ul className="ad-rows">
             {(status?.events ?? []).slice(0, 4).map((record, index) => (
               <li key={index}>
-                <span>{t(record.event)}</span>
+                <span>{named(record)}</span>
                 <span className="ad-end sub">
                   <Stamp at={record.at} />
                 </span>

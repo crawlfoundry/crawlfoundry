@@ -32,7 +32,7 @@ await test('a day without the page is zero only when Google delivered that day',
   assert.equal(interim.after.days, 20)
   assert.equal(interim.after.metrics?.clicks, 60)
   assert.equal(interim.context.site, null)
-  assert.equal(interim.context.lastYear, null, 'no clicks last year give no comparison')
+  assert.deepEqual(interim.context.lastYear, { before: 0, after: 0 }, 'known days without a click')
 
   for (const [day, row] of days(windows.after.from, 28, 60)) website.set(day, row)
   for (const [day, row] of days('2025-05-12', 28, 1)) pages.set(day, row)
@@ -44,6 +44,13 @@ await test('a day without the page is zero only when Google delivered that day',
     lastYear: { before: 28, after: 0 },
   })
   assert.deepEqual(impactReading(windows, new Map(), new Map()).before, { days: 0, metrics: null })
+
+  // The page has every day and the website lacks one: its clicks are unknown, not zero.
+  for (const [day, row] of days(windows.before.from, 28, 2)) pages.set(day, row)
+  website.delete(windows.before.from)
+  const gap = impactReading(windows, website, pages)
+  assert.equal(gap.before.days, 28)
+  assert.equal(gap.context.site, null)
 })
 
 await test('page filters match the address of Google exactly, in bounded groups', () => {

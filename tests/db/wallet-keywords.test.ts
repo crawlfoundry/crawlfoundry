@@ -77,7 +77,7 @@ await test('one written agreement opens keyword figures and rankings, warns befo
   await cloud.sell(true)
   assert.equal(await enabled(), true)
   // The contract names no rankings, so nobody can buy them.
-  await assert.rejects(quote('serp'), { code: 'unavailable' })
+  await assert.rejects(quote('serp'), { code: 'not_configured' })
 
   // The operator hears of the end once per step, and not at all after a renewal.
   assert.equal(await warnAgreements(worker), 1)

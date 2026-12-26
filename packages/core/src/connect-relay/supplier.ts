@@ -43,9 +43,13 @@ const Usage = z.object({
   id: externalId.nullable().catch(null),
   usage: z.object({ cost: amount }),
 })
+// The relay sells this path for AI answers only (catalogue.ts). The result pages of research share
+// it and are never bought through a link.
+const listed = Object.values(products).filter((p) => p !== products.liveSerp)
+const productAt = (path: string) => listed.find((p) => p.path === path)
 // The fixed fee inside each amount. A search has none, its pages are the price.
 function withBase(path: string, lines: Omit<Receipt, 'base'>[]): Receipt[] {
-  const known = Object.values(products).find((p) => p.path === path)
+  const known = productAt(path)
   const base = known ? (known.rowUsd === null ? '0' : known.baseUsd) : null
   return lines.map((line) => ({ ...line, base }))
 }
@@ -110,7 +114,7 @@ const Account = z.object({
 type Prices = z.output<typeof Account>['tasks'][0]['result'][0]['price']
 // The supplier still charges what the catalogue says.
 function pricedAs(price: Prices, path: string) {
-  const known = Object.values(products).find((p) => p.path === path)
+  const known = productAt(path)
   const same = (value: unknown, expected: Record<string, string>) => {
     const list = Rates.safeParse(value).data?.priority_normal
     return (
@@ -219,8 +223,7 @@ export function supplierAccount(config: RelayConfig, override?: Transport) {
 
   // Free. Finds out what became of a request whose reply was lost.
   async function lookup(part: Part): Promise<Outcome | null> {
-    if (part.supplier !== 'dataforseo' || !Object.values(products).some((p) => p.path === part.path))
-      return null
+    if (part.supplier !== 'dataforseo' || !productAt(part.path)) return null
     const path = part.path as PurchasePath
     const rows = await findReceipts(
       connect('dataforseo'),

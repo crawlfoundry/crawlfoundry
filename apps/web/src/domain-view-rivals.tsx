@@ -11,7 +11,7 @@ import {
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { usePoolApi } from './competitors-data.ts'
-import { sharedTop10, sameSite } from './domain-view-data.ts'
+import { sharedTop10, sameSite } from '@crawlfoundry/contracts/domain-field'
 import { Diverge, Stack, CellBar } from './domain-view-charts.tsx'
 import {
   AllLink,

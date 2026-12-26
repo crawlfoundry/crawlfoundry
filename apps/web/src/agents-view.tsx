@@ -48,6 +48,7 @@ import {
   rightLevels,
   when,
 } from './agents-labels.ts'
+import { ScheduleButton } from './agents-schedule.tsx'
 import { StartNow } from './task-dialogs.tsx'
 import { KnowledgeBasics } from './knowledge-basics.tsx'
 import { topicTitle } from './knowledge-topics.ts'
@@ -375,7 +376,18 @@ function Table({ view, next, show }: { view: View; next: NextTask; show: (open: 
     models === null && view.environment.kind === 'crawlfoundry' && !!data.directory?.operator
   const agents = view.agents.filter((agent) => agent.state !== 'removed')
   return (
-    <Panel className="ac-agents-table" title={t('acAgents')} tools={<AddAgentButton view={view} />}>
+    <Panel
+      className="ac-agents-table"
+      title={t('acAgents')}
+      tools={
+        view.canManage && (
+          <>
+            <ScheduleButton view={view} />
+            <AddAgentButton view={view} />
+          </>
+        )
+      }
+    >
       <DataTable
         caption={t('acAgents')}
         rows={agents}

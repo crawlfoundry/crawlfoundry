@@ -9,7 +9,7 @@ import {
   type DomainKeywordRow,
   type KeywordDocument,
 } from './export-domain-keywords.ts'
-import type { Docs } from './domain-view-data.ts'
+import type { Docs } from '@crawlfoundry/contracts/domain-view'
 import type { Shared } from './domain-view-model.ts'
 import { savedText } from './domain-view-parts.tsx'
 

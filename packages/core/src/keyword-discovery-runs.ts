@@ -11,11 +11,13 @@ import {
   RunNumber,
   RunSummary,
   runLimits,
+  UpdateRun,
   type SourceIssue,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import {
   keywordDiscovery as store,
   settings,
+  trash,
   type Database,
   type Principal,
   type Scope,
@@ -33,16 +35,43 @@ import {
   type Found,
 } from './keyword-discovery-text.ts'
 import { matchesQuery, searchProvenance, titlePhrases } from './keyword-discovery-sources.ts'
-import { enrich, metricInput } from './keyword-discovery-enrich.ts'
+import { enrichFor, metricInput, refreshEnrichment, staleFor } from './keyword-discovery-enrich.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 
 type Run = store.RunRow
-const reuseAge = 30 * 86_400_000
+export const reuseAge = 30 * 86_400_000
 
 export async function findRun(tx: Tx, s: Scope, number: number) {
   const run = await store.runByNumber(tx, s.site, RunNumber.parse(number))
   if (!run) throw new Fault('not_found')
   return run
+}
+
+// Reads a run after its stored enrichment is current. A change since the last
+// refresh (new candidates, saved keywords, six hours) refreshes once.
+export async function currentRun<S extends z.ZodType>(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  number: number,
+  schema: S,
+  load: (tx: Tx, s: Scope, run: Run) => Promise<z.input<S>>,
+) {
+  const state = await moduleQuery(
+    'keywords',
+    db,
+    actor,
+    site,
+    z.object({ id: z.uuid(), stale: z.boolean() }),
+    async (tx, s) => {
+      const run = await findRun(tx, s, number)
+      return { id: run.id, stale: staleFor(actor, run, Date.now()) }
+    },
+  )
+  if (state.stale) await refreshEnrichment(db, actor, site, state.id, Date.now())
+  return moduleQuery('keywords', db, actor, site, schema, async (tx, s) =>
+    load(tx, s, await findRun(tx, s, number)),
+  )
 }
 
 const StoredProgress = z.object({
@@ -60,6 +89,9 @@ function summary(s: Scope, run: Run, busy: boolean): RunSummary {
   return RunSummary.parse({
     id: run.id,
     number: run.number,
+    name: run.name,
+    pinned: run.pinned,
+    note: run.note,
     workspaceId: s.site,
     seeds: run.seeds,
     market: run.market,
@@ -67,6 +99,7 @@ function summary(s: Scope, run: Run, busy: boolean): RunSummary {
     groups: run.groups,
     state: busy ? 'collecting' : 'ready',
     candidates: run.candidates ?? 0,
+    hidden: run.hidden ?? 0,
     measured: run.measured ?? 0,
     withVolume: run.with_volume ?? 0,
     sources: Object.entries(run.sources).flatMap(progress),
@@ -87,7 +120,7 @@ const unavailable = (issue: SourceIssue) => ({
 // Local collection and its provenance. Only saved results for matching
 // keywords contribute related searches. Fresh metrics remain reusable
 // across all candidates, including those from other sources.
-async function localSources(tx: Tx, s: Scope, run: Run, seeds: string[]) {
+async function localSources(tx: Tx, s: Scope, actor: Principal, run: Run, seeds: string[]) {
   const { language, market } = run
   const match = seedMatcher(seeds, language)
   const lang = language === 'de' || language === 'en' ? language : null
@@ -105,7 +138,10 @@ async function localSources(tx: Tx, s: Scope, run: Run, seeds: string[]) {
       ? (metricInput(fold(k.phrase), k.phrase, k.metrics, k.observed_at) ?? [])
       : [],
   )
-  if (reuse.length) await store.upsertMetrics(tx, s.site, market, language, reuse)
+  if (reuse.length)
+    await store.upsertMetrics(tx, s.site, market, language, reuse, {
+      onlyMissing: actor.kind !== 'session',
+    })
   const search = await store.searchQueries(tx, s.site)
   const queries = (search?.rows ?? []).flatMap((row) => {
     const seed = seeds.find((x) => matchesQuery(row.name, x, language))
@@ -140,11 +176,20 @@ async function localSources(tx: Tx, s: Scope, run: Run, seeds: string[]) {
   }
 }
 
+// A program that lost the answer asks again within minutes.
+const repeatTime = 600000
 export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocomplete'>) {
   // Free local sources run inside the request. Google suggestions follow in
   // the worker, delivered in the same transaction.
-  async function collect(tx: Tx, s: Scope, queue: Database['queue'], run: Run, seeds: string[]) {
-    const { found, sources, gatewaySupported } = await localSources(tx, s, run, seeds)
+  async function collect(
+    tx: Tx,
+    s: Scope,
+    actor: Principal,
+    queue: Database['queue'],
+    run: Run,
+    seeds: string[],
+  ) {
+    const { found, sources, gatewaySupported } = await localSources(tx, s, actor, run, seeds)
     const config = deps.autocomplete()
     const supported = !!config && ('direct' in config || gatewaySupported)
     // Without a running service nobody would look the suggestions up. The run is then
@@ -192,7 +237,8 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
     }
     // Enrichment uses the run's market, language and complete seed list.
     // Read candidate and measurement totals only after storing it.
-    await enrich(tx, s, run, Date.now())
+    const stored = (await store.runById(tx, s.site, run.id))!
+    await enrichFor(actor, tx, s, stored, Date.now())
     const fresh = await store.runById(tx, s.site, run.id)
     return summary(s, fresh!, await store.busy(tx, s.site, run.id))
   }
@@ -202,14 +248,20 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
     const input = CreateRun.parse(raw)
     return moduleCommand('keywords', db, actor, site, async (tx, s, queue) => {
       const seeds = cleanSeeds(input.seeds)
+      // Only numbers, addresses or signs: nothing to search with.
+      if (!seeds.length)
+        throw new Fault('invalid_request', { fields: [{ path: 'seeds', issue: 'invalid_value' }] })
       const groups = input.groups?.length ? [...new Set(input.groups)] : defaultGroups
-      const run = await store.createRun(
-        tx,
-        s,
-        { seeds, market: input.market, language: input.language, groups, sources: {} },
-        Date.now(),
-      )
-      return collect(tx, s, queue, run, seeds)
+      const wanted = { seeds, market: input.market, language: input.language, groups }
+      if (actor.kind !== 'session') {
+        const known = await store.recentRun(tx, s.site, wanted, Date.now() - repeatTime)
+        if (known !== null) {
+          const run = await findRun(tx, s, known)
+          return summary(s, run, await store.busy(tx, s.site, run.id))
+        }
+      }
+      const run = await store.createRun(tx, s, { ...wanted, sources: {} }, Date.now())
+      return collect(tx, s, actor, queue, run, seeds)
     })
   }
 
@@ -223,15 +275,15 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
       if (run.seeds.length + added.length > runLimits.seeds * 5) throw new Fault('limit_reached')
       const seeds = [...run.seeds, ...added]
       await store.updateRun(tx, s.site, run.id, { seeds }, Date.now())
-      return collect(tx, s, queue, { ...run, seeds }, added)
+      return collect(tx, s, actor, queue, { ...run, seeds }, added)
     })
   }
 
-  // Runs newest first. Without a query: the first 100.
+  // Pinned runs first, then the newest. Without a query: the first 100.
   function list(actor: Principal, site: WorkspaceId, query: RunListQuery = { pageSize: 100 }) {
-    const { page, pageSize } = RunListQuery.parse(query)
+    const { page, pageSize, text } = RunListQuery.parse(query)
     return moduleQuery('keywords', db, actor, site, RunList, async (tx, s) => {
-      const listed = await store.listRuns(tx, s.site, page, pageSize)
+      const listed = await store.listRuns(tx, s.site, page, pageSize, text)
       const ids = listed.runs.map((r) => r.id)
       const busy = new Set(ids.length ? await store.busyRuns(tx, s.site, ids) : [])
       return {
@@ -261,17 +313,36 @@ export function discoveryRuns(db: Database, deps: Pick<DiscoveryDeps, 'autocompl
     })
   }
 
-  // Deletes a run with its candidates, orders and topics. A run with open
-  // work or an open hold stays (conflict).
-  function remove(actor: Principal, site: WorkspaceId, number: number) {
-    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
-      if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
-      const outcome = await store.deleteRun(tx, s, RunNumber.parse(number))
-      if (outcome === 'not_found') throw new Fault('not_found')
-      if (outcome === 'busy') throw new Fault('conflict')
-      return { deleted: true as const }
+  // The ID behind the number of a research in the trash.
+  function deletedRun(actor: Principal, site: WorkspaceId, number: number) {
+    return moduleCommand('keywords', db, actor, site, async (tx) => {
+      const id = await store.deletedRun(tx, RunNumber.parse(number))
+      if (id === null) throw new Fault('not_found')
+      return id
     })
   }
 
-  return { create, extend, list, get, remove }
+  function update(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
+    const change = UpdateRun.parse(raw)
+    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
+      const run = await findRun(tx, s, number)
+      if (change.pinned && !run.pinned && (await store.pinnedRuns(tx, s.site)) >= runLimits.pinned)
+        throw new Fault('limit_reached')
+      await store.labelRun(tx, s.site, run.id, change)
+      return summary(s, await findRun(tx, s, number), await store.busy(tx, s.site, run.id))
+    })
+  }
+
+  // Puts a run with its candidates, orders and topics into the trash. A run with
+  // open work or an open hold stays (conflict).
+  function remove(actor: Principal, site: WorkspaceId, number: number) {
+    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
+      if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+      const entry = await trash.put(tx, s, 'research.run', (await findRun(tx, s, number)).id)
+      if ('error' in entry) throw new Fault(entry.error)
+      return { deleted: true as const, trash: entry.id }
+    })
+  }
+
+  return { create, extend, list, get, deletedRun, update, remove }
 }

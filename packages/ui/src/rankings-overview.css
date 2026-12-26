@@ -395,7 +395,7 @@ svg .heat-none {
 .rk .page-head {
   container: rankings-head / inline-size;
 }
-@container rankings-head (max-width: 1150px) {
+@container rankings-head (max-width: 1235px) {
   .rk .page-actions .btn {
     position: relative;
   }
@@ -410,16 +410,22 @@ svg .heat-none {
   .rk .page-actions .btn:has(> .rk-head-label) {
     gap: 0;
   }
+}
+@container rankings-head (max-width: 1150px) {
   .rk .rk-device .btn[aria-pressed='false'] {
     display: none;
   }
 }
+/* The fullest head of all: a little less room between its tools keeps the tabs beside them. */
+.rk .page-actions {
+  gap: 6px;
+}
 @media (max-width: 1400px) {
   .rk .page-bar[data-fit='compact'] > .tabs {
-    gap: 0 9px;
+    gap: 0 8px;
   }
   .rk .page-actions {
-    gap: 6px;
+    gap: 4px;
   }
 }
 /* The folded period names "12 W", so the select needs no fixed width. */
@@ -592,7 +598,7 @@ svg .heat-none {
 .rk-add-facts {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  grid-auto-rows: minmax(34px, 1fr);
+  grid-auto-rows: minmax(34px, auto);
   align-items: stretch;
   gap: 0;
   margin: 0;
@@ -604,7 +610,7 @@ svg .heat-none {
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  padding: 0 12px;
+  padding: 6px 12px;
 }
 .rk-add-facts > div + div {
   border-top: 1px solid var(--line);
@@ -612,6 +618,9 @@ svg .heat-none {
 .rk-add-facts dt {
   color: var(--sub);
   font-size: 0.86rem;
+}
+.rk-add-facts dt .sub {
+  display: block;
 }
 .rk-add-facts dd {
   margin: 0;

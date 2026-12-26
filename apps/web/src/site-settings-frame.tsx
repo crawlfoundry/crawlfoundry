@@ -33,6 +33,7 @@ function organizationEntries(o: Organization, sells: boolean, site?: Page['site'
     items.push({ path, section: 'modules', label: 'modules', icon: 'tools' })
   if (site && canInvite(o) && prefs?.canManage)
     items.push({ path, section: 'connections', label: 'orgContact', icon: 'plug' })
+  if (o.role === 'owner') items.push({ path, section: 'agents', label: 'vaTitle', icon: 'bot' })
   if (canAdminister(o) || (site && canInvite(o) && prefs?.canManage))
     items.push({ path, section: 'github', label: 'gkSection', icon: 'link' })
   if (canAdminister(o) && o.pdfStyle)

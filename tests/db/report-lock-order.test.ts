@@ -1,0 +1,103 @@
+// A release and the deletion of an own account lock organizations before a website. Whoever works
+// on that website stores rows that name the organization. Both have to succeed at the first try:
+// the database repeats a deadlocked command, and nobody would notice the circle.
+import assert from 'node:assert/strict'
+import { randomBytes, randomUUID } from 'node:crypto'
+import { test } from 'node:test'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { sql } from 'drizzle-orm'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { sharedReports, storeDocument } from '@crawlfoundry/core'
+import { bind, listScopes, modules, reportDelivery, type Principal } from '@crawlfoundry/database'
+import { setup } from '../setup.ts'
+
+await test('a release and a deleted account let work on the website finish', async (suite) => {
+  const hash = randomBytes(64).toString('hex')
+  await using t = await setup({ passwordHash: hash })
+  const { a, owner, editor, reader } = t.fixture
+  await t.admin.query("UPDATE app.membership SET level='manage' WHERE user_id=$1", [editor.subject])
+  const [scope] = await t.app.read(owner, (tx) => listScopes(tx, a))
+  assert.ok(scope)
+  const manager = { ...owner, expectedAccess: scope.stamp }
+  const blocked = async () => {
+    await t.admin.query('SELECT pg_stat_clear_snapshot()')
+    const { rowCount } = await t.admin.query(
+      `SELECT FROM pg_stat_activity WHERE datname=current_database()
+         AND cardinality(pg_blocking_pids(pid))>0`,
+    )
+    return (rowCount ?? 0) > 0
+  }
+  // Somebody holds the website, the other command arrives, then a row names the organization.
+  async function meet(who: Principal, other: () => Promise<unknown>) {
+    let tries = 0
+    let arrived: Promise<unknown> | undefined
+    await t.app.write(who, async (tx) => {
+      tries++
+      const [s] = await listScopes(tx, a)
+      assert.ok(s)
+      await bind(tx, s, 'start')
+      await modules.lock(tx, s, 'reports')
+      if (!arrived) {
+        arrived = other()
+        for (const end = Date.now() + 10_000; !(await blocked()); await sleep(10))
+          assert.ok(Date.now() < end, 'The other command never arrived')
+      }
+      assert.ok(await reportDelivery.takeRecipients(tx, s, [randomUUID() + '@kunde.example']))
+    })
+    assert.equal(tries, 1)
+    return arrived
+  }
+
+  await suite.test('a colleague works while a report is released and withdrawn', async () => {
+    const id = DocumentId.parse(randomUUID())
+    await storeDocument(t.app, manager, a, {
+      ...{ id, title: 'Bericht', version: null, maximumCents: 0 },
+      body: {
+        kind: 'report',
+        language: 'de',
+        layout: 'letter',
+        period: { from: '2026-10-01', to: '2026-10-31' },
+        intro: 'Oktober',
+        sections: [{ heading: 'Audit', date: '2026-10-31', source: 'Audit', text: 'Gut.' }],
+      },
+    })
+    for (const action of ['release', 'withdraw'] as const) {
+      const { version, siteRevision } = await sharedReports.state(t.app, manager, a, id)
+      // One answer of the database, so a repeated release would show.
+      let tries = 0
+      const db: typeof t.app = {
+        ...t.app,
+        write: (actor, run) => t.app.write(actor, (tx, queue) => (tries++, run(tx, queue))),
+      }
+      const command = { id, version, siteRevision, action, confirmed: true as const }
+      const state = await meet(editor, () => sharedReports.change(db, manager, a, command))
+      assert.equal(tries, 1)
+      assert.equal((state as { releasedAt: number | null }).releasedAt !== null, action === 'release')
+    }
+    // Who may not release cannot hold the organization either.
+    const { version, siteRevision } = await sharedReports.state(t.app, manager, a, id)
+    await assert.rejects(
+      sharedReports.change(t.app, { ...reader, expectedAccess: scope.stamp }, a, {
+        ...{ id, version, siteRevision, action: 'release', confirmed: true },
+      }),
+    )
+  })
+
+  await suite.test('somebody works in one window and deletes the account in another', async () => {
+    const { rows } = await t.admin.query<{ email: string }>(
+      'SELECT email FROM auth."user" WHERE id=$1',
+      [editor.subject],
+    )
+    const command = JSON.stringify({ action: 'delete', confirm: rows[0]?.email })
+    let tries = 0
+    const answer = await meet(editor, () =>
+      t.app.write(editor, async (tx) => {
+        tries++
+        const result = await tx.execute(sql`SELECT app.account_closure(${command}::jsonb,${hash}) AS v`)
+        return result.rows[0]?.['v']
+      }),
+    )
+    assert.equal(tries, 1)
+    assert.partialDeepStrictEqual(answer, { action: 'delete' })
+  })
+})

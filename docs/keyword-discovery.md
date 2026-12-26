@@ -30,4 +30,4 @@ The maximum of an AI question is four rounds of 96,000 input tokens and the answ
 
 ## Cleanup
 
-A website keeps its 20 newest runs. Removing a run keeps workspace, time, amounts, exchange rate and a fingerprint of the supplier ID for [invoice checks](public/invoice-check.md). It keeps no search terms, prompts, answers or user IDs.
+A website keeps its 100 newest runs, pinned ones (at most 50) in any case. A removed run waits 30 days in the trash (`keyword_trash.sql`). Its final deletion keeps workspace, time, amounts, exchange rate and a fingerprint of the supplier ID for [invoice checks](public/invoice-check.md). It keeps no search terms, prompts, answers or user IDs.

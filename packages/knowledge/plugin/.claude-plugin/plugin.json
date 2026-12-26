@@ -1,0 +1,10 @@
+{
+  "name": "crawlfoundry",
+  "version": "1.0.0+6aecc722",
+  "description": "Guides for SEO work with a connected Crawl Foundry: keyword research, competitor gaps, page updates, audits, traffic drops, monthly reports, link gaps, AI visibility and tasks.",
+  "author": {
+    "name": "Crawl Foundry"
+  },
+  "repository": "https://github.com/crawlfoundry/crawlfoundry",
+  "license": "AGPL-3.0-only"
+}

@@ -7,7 +7,6 @@ import type {
   QuoteDiscovery,
   RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
-import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { keywordDiscoveryApi } from './keyword-discovery-api.ts'
 import { active } from './keyword-discovery-result.ts'
@@ -156,9 +155,6 @@ export function useDetail({ api, scope }: Discovery, run: number, key: string) {
     staleTime: 60000,
   })
 }
-export const unavailable = (error: unknown) =>
-  error instanceof RequestError && error.code === 'unavailable'
-
 // The purchases of a run. While one is running, the list follows its progress.
 export function useOrders({ api, scope }: Discovery, run: number | undefined) {
   return useQuery({

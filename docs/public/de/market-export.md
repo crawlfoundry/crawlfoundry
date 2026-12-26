@@ -16,7 +16,9 @@ Ein Dokument aus einer Auswahl, einer Seite oder einer gefilterten Tabelle nennt
 
 Vor jedem Export prüft der Server, ob die Daten die App verlassen dürfen. Ist ein Teil nicht erlaubt, entsteht keine Datei. Eigene Importe, kostenlose Linklisten und Werte aus Search Console und Webanalyse brauchen keine Freigabe.
 
-Im Eigenbetrieb darf eine angemeldete Person Daten exportieren, die über das eigene Konto des Betreibers gekauft wurden. Für den Zugriff über API oder MCP, die Wiederverwendung bei einer anderen Website und Daten eines gehosteten Dienstes braucht der Betreiber eine Freigabe, die zur Vereinbarung mit dem Anbieter passt.
+Im Eigenbetrieb darf eine angemeldete Person Daten exportieren, die über das eigene Konto des Betreibers gekauft wurden. Für den Zugriff über API oder MCP bestätigt der Admin einmal, dass der Vertrag mit dem Anbieter das erlaubt, mit einem [Haken im Fenster des Anbieters](providers.md#verbundene-programme). Für die Wiederverwendung bei einer anderen Website und für Daten eines gehosteten Dienstes braucht der Betreiber eine Freigabe, die zur Vereinbarung mit dem Anbieter passt.
+
+Daten aus [Connect](connect.md#programme-berichte-und-exporte) brauchen keine eigene Freigabe. Crawl Foundry nennt, was seine Vereinbarung erlaubt, und deine Installation richtet sich danach.
 
 Wer Daten sieht, kann sie auch aus dem Browser kopieren. Eine zurückgezogene Freigabe holt Kopien nicht zurück. Begrenze deshalb Mitgliedschaften und geteilte Berichte.
 
@@ -43,5 +45,7 @@ Der erste Befehl liefert die Kennung und das Ablaufdatum. `scope.json` enthält 
 | `recipient`                     | Bei `api` und `mcp` der Zugriffsschlüssel, bei `report` und `export` der Kunde, bei `reuse` die Zielwebsite, bei `app` die ursprüngliche Website |
 | `reference`                     | UUID, die du der Vereinbarung gibst                                                                                                              |
 | `expiresAt`                     | Ende in UTC-Millisekunden, höchstens 24 Stunden im Voraus                                                                                        |
+
+`organic` umfasst die Ergebnisseiten gespeicherter Keywords, nachgeschlagene Ergebnisseiten und deren Verlauf über zwölf Monate.
 
 Eine Freigabe wird nie automatisch verlängert und gibt niemandem Zugriff oder das Recht zu kaufen. Nach einer Wiederherstellung gilt sie nicht mehr.

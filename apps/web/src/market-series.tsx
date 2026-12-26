@@ -50,7 +50,9 @@ export function MarketSeriesPanel({ compact, ...target }: Target & { compact?: b
     <>
       {compact ? (
         <Button
+          variant="ghost"
           icon="history"
+          className="icon-only page-tool"
           title={t('dsTitle')}
           aria-label={t('dsTitle')}
           onClick={() => show(true)}

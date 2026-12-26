@@ -1,5 +1,4 @@
 import {
-  topClickRate,
   type Filter,
   type Intent,
   type KeywordRow,
@@ -9,7 +8,15 @@ import {
   type RankDoubt,
   type Statistics,
 } from '@crawlfoundry/contracts/keywords'
+import { monthChange, monthNumber } from '@crawlfoundry/contracts/keyword-insights'
 import type { Locale } from './messages.ts'
+
+export {
+  clickRates,
+  estimateClicks,
+  expectedClicks,
+  monthChange,
+} from '@crawlfoundry/contracts/keyword-insights'
 
 const readingLabels = { manual: 'kwManual', file: 'kwFromCsv', provider: 'kwProvider' } as const
 export function readingLabel(source: Position['source']) {
@@ -50,15 +57,6 @@ export type Entry = {
 export type Summary = Pick<Library, 'total' | 'summary' | 'withSerp' | 'topTen' | 'lists'>
 export const libraryDefaults: Filter = { page: 1, order: 'volume', desc: true }
 export const rankingDefaults: Filter = { page: 1, tracked: true, order: 'position', desc: false }
-export const clickRates = [topClickRate, 15.8, 11, 8.4, 6.3, 4.9, 3.9, 3.3, 2.7, 2.4] as const
-export function expectedClicks(volume: number | null | undefined, target: number) {
-  const rate = clickRates[target - 1]
-  return volume == null || rate == null ? null : (volume * rate) / 100
-}
-export function estimateClicks(volume: number | null | undefined, target: number) {
-  const clicks = expectedClicks(volume, target)
-  return clicks === null ? null : Math.round(clicks)
-}
 export function currency(price: Statistics['cpc'] | undefined, locale: Locale) {
   return price
     ? new Intl.NumberFormat(locale, { style: 'currency', currency: price.currency }).format(
@@ -93,16 +91,6 @@ export function comparableRanks(history: Position[]) {
     if (ranks.length === 12) break
   }
   return ranks
-}
-function monthNumber(date: string) {
-  return Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7))
-}
-export function monthChange(points: Statistics['trend']) {
-  const latest = points.at(-1),
-    prior = points.at(-2)
-  if (!latest || !prior?.volume || monthNumber(latest.month) - monthNumber(prior.month) !== 1)
-    return null
-  return Math.round(((latest.volume - prior.volume) * 100) / prior.volume)
 }
 export function recentDemand(points: Statistics['trend']) {
   const last = points.at(-1)

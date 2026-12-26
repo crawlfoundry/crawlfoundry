@@ -5,11 +5,13 @@ import {
   agentLimits,
   DismissalCode,
   type ApproveTask,
-  type ChangeProposal,
+  type ResultBody,
+  type ResultKind,
   type StartQuote,
   type TaskDetail,
+  type TaskStep,
 } from '@crawlfoundry/contracts/agents'
-import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import type { AnyTask } from '@crawlfoundry/contracts/task-work'
 import { Button, ChoiceCard, Dialog, Icon, Notice, TextArea } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { OwnLimit } from './team-spending-request.tsx'
@@ -17,13 +19,14 @@ import { usePage } from './context.ts'
 import { useCommand } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import { Missing, useAgentCommands, useAgents, useTaskDetail } from './action-api.ts'
-import { agentName, euro, when } from './agents-labels.ts'
+import { agentName, euro, resultLabel, when } from './agents-labels.ts'
 import { blockText, useBlock } from './agents-place.tsx'
 import type { Label } from './messages.ts'
 import { decimal } from './order-money.tsx'
+import { useBinned } from './trash-api.ts'
 
-type Work = ActionPackage | DataWorkPackage
-export type TaskDialog = 'start' | 'instruction' | 'remove' | 'approve'
+type Work = AnyTask
+export type TaskDialog = 'start' | 'stop' | 'instruction' | 'remove' | 'approve'
 
 function Problem({ error, review }: { error: unknown; review?: boolean }) {
   const { t, site, openSite } = usePage()
@@ -51,7 +54,7 @@ function Problem({ error, review }: { error: unknown; review?: boolean }) {
   )
 }
 
-function Rows({ rows }: { rows: [Label, string][] }) {
+export function Rows({ rows }: { rows: [Label, string][] }) {
   const { t } = usePage()
   return (
     <dl className="ac-rows">
@@ -232,12 +235,15 @@ export function StartNow({
   )
 }
 
+// An instruction for whoever works on the task, or the answer to a question.
 export function InstructionForm({
   packageId,
+  question,
   done,
   compact = false,
 }: {
   packageId: PackageId
+  question?: TaskStep
   done?: () => void
   compact?: boolean
 }) {
@@ -247,38 +253,49 @@ export function InstructionForm({
   const [text, setText] = useState('')
   const [key, setKey] = useState(() => crypto.randomUUID())
   const value = text.trim()
+  const send = (words: string) =>
+    command.run(
+      () =>
+        commands.instruct(packageId, { text: words, key, ...(question && { replyTo: question.seq }) }),
+      () => {
+        setText('')
+        setKey(crypto.randomUUID())
+        done?.()
+      },
+    )
   return (
     <form
       className="stack compact ac-instruction"
       onSubmit={(event) => {
         event.preventDefault()
-        if (!value) return
-        command.run(
-          () => commands.instruct(packageId, { text: value, key }),
-          () => {
-            setText('')
-            setKey(crypto.randomUUID())
-            done?.()
-          },
-        )
+        if (value) send(value)
       }}
     >
+      {question?.options && (
+        <div className="actions">
+          {question.options.map((option) => (
+            <Button key={option} disabled={command.busy} onClick={() => send(option)}>
+              {option}
+            </Button>
+          ))}
+        </div>
+      )}
       <TextArea
-        label={t('acInstructionLabel')}
+        label={t(question ? 'acAnswerLabel' : 'acInstructionLabel')}
         value={text}
         change={setText}
         rows={compact ? 2 : 3}
         maxLength={agentLimits.instruction}
-        placeholder={t('acInstructionHint')}
+        {...(!question && { placeholder: t('acInstructionHint') })}
         disabled={command.busy}
       />
       <div className="feature-row split">
         <span className="sub">{t('acInstructionNote')}</span>
         <Button type="submit" icon="check" disabled={!value || command.busy}>
-          {t('save')}
+          {t(question ? 'acAnswerSend' : 'save')}
         </Button>
       </div>
-      <Problem error={command.error} />
+      <Problem error={command.error} review={!!question} />
     </form>
   )
 }
@@ -287,6 +304,7 @@ function Remove({ task, title, close }: { task: Work; title: string; close: () =
   const { t, client } = usePage()
   const commands = useAgentCommands()
   const command = useCommand('remove')
+  const binned = useBinned()
   const [code, choose] = useState<DismissalCode>()
   const [note, write] = useState('')
   const [key] = useState(() => crypto.randomUUID())
@@ -298,11 +316,11 @@ function Remove({ task, title, close }: { task: Work; title: string; close: () =
   } as const satisfies Record<DismissalCode, [Label, Label]>
   // Older servers know only "decline". A lasting reason then declines the package.
   const decline = () =>
-    task.kind === 'data'
+    'kind' in task && task.kind === 'data'
       ? client.changeDataWork(task.packageId, { action: 'declined', revision: task.revision })
       : client.decide(task.packageId, {
           decision: 'declined',
-          ...(task.assignment ? { revision: task.revision } : {}),
+          ...('assignment' in task && task.assignment ? { revision: task.revision } : {}),
         })
   return (
     <Dialog title={t('acRemoveTitle')} closeLabel={t('close')} close={() => !command.busy && close()}>
@@ -314,7 +332,11 @@ function Remove({ task, title, close }: { task: Work; title: string; close: () =
           const body = { code, key, ...(note.trim() ? { note: note.trim() } : {}) }
           command.run(async () => {
             try {
-              return await commands.remove(task.packageId, body)
+              await commands.remove(task.packageId, body)
+              // "Not now" only puts it off, the task comes back on its own.
+              if (code !== 'not_now')
+                binned({ kind: 'actions.task', items: [task.packageId], name: title })
+              return undefined
             } catch (e) {
               if (e instanceof Missing && code !== 'not_now') return decline()
               throw e
@@ -362,18 +384,19 @@ function Remove({ task, title, close }: { task: Work; title: string; close: () =
   )
 }
 
-function Instructions({ result }: { result: ChangeProposal }) {
+// What a result consists of: its steps or findings, its pages and where it is.
+export function ResultText({ summary, body }: { summary: string; body: ResultBody }) {
   const { t } = usePage()
   return (
     <>
-      {result.summary}
-      {result.instruction.steps.map((line, i) => (
+      {summary}
+      {body.steps.map((line, i) => (
         <Fragment key={i}>
           <br />
           {i + 1}. {line}
         </Fragment>
       ))}
-      {result.instruction.pages.map(({ url, before, after }, i) => (
+      {body.pages.map(({ url, before, after }, i) => (
         <Fragment key={i}>
           <br />
           {url}
@@ -391,10 +414,33 @@ function Instructions({ result }: { result: ChangeProposal }) {
           )}
         </Fragment>
       ))}
+      {body.url && (
+        <>
+          <br />
+          <a className="ac-out" href={body.url} target="_blank" rel="noreferrer">
+            {body.url}
+          </a>
+        </>
+      )}
+      {body.commit && (
+        <>
+          <br />
+          {t('acCommit', { commit: body.commit.slice(0, 12) })}
+        </>
+      )}
       <br />
     </>
   )
 }
+
+// What the approval means depends on what was handed in.
+const approvalHint = {
+  instruction: 'acApproveResultHint',
+  research: 'acApproveFindingsHint',
+  artifact: 'acApproveFindingsHint',
+  pull_request: 'acApprovePullHint',
+  implemented: 'acApproveImplementedHint',
+} as const satisfies Record<ResultKind, Label>
 
 // Keep the first view and its receipt together until the dialog is dismissed.
 // A refetch must never replace a proposal or renew an expired confirmation.
@@ -455,8 +501,8 @@ function Approve({
       step.briefVersion === result.briefVersion,
   )
   const worker = detail.worker
-  const external =
-    result && detail.runs.find((run) => run.runId === result.runId)?.runner === 'external_mcp'
+  const run = result && detail.runs.find((run) => run.runId === result.runId)
+  const external = !!run && run.runner !== 'platform'
   return (
     <Dialog
       title={t(result ? 'acApproveResult' : 'acApproveStart')}
@@ -470,12 +516,18 @@ function Approve({
             <dt>{t('acWhoDoes')}</dt>
             <dd>
               {external
-                ? t('acExternalAgent')
+                ? (run.client ?? t('acExternalAgent'))
                 : worker
                   ? (worker.name ?? t(agentName[worker.type]))
                   : t('agAgent')}
             </dd>
           </div>
+          {result && (
+            <div>
+              <dt>{t('acResult')}</dt>
+              <dd>{t(resultLabel[result.source])}</dd>
+            </div>
+          )}
           {result && (
             <div>
               <dt>{t('acChecked')}</dt>
@@ -495,8 +547,8 @@ function Approve({
           )}
         </dl>
         <p className="sub">
-          {result && <Instructions result={result} />}
-          {t(result ? 'acApproveResultHint' : 'acApproveStartHint')}
+          {result && <ResultText summary={result.summary} body={result.instruction} />}
+          {t(result ? approvalHint[result.source] : 'acApproveStartHint')}
         </p>
         <Problem error={command.error ?? error} review />
         <div className="actions end">
@@ -511,6 +563,43 @@ function Approve({
           >
             {t('acApproveNow')}
           </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+// Stops a run of the team, or takes the task back from a connected agent.
+function Stop({ packageId, title, close }: { packageId: PackageId; title: string; close: () => void }) {
+  const { t } = usePage()
+  const commands = useAgentCommands()
+  const command = useCommand('stop')
+  const [stopping, wait] = useState(false)
+  return (
+    <Dialog title={t('acStopRun')} closeLabel={t('close')} close={() => !command.busy && close()}>
+      <div className="stack">
+        <p className="sub">{title}</p>
+        <p>{t(stopping ? 'acStopping' : 'acStopHint')}</p>
+        <Problem error={command.error} review />
+        <div className="actions end">
+          <Button disabled={command.busy} onClick={close}>
+            {t(stopping ? 'close' : 'cancel')}
+          </Button>
+          {!stopping && (
+            <Button
+              className="danger"
+              icon="close"
+              disabled={command.busy}
+              onClick={() =>
+                command.run(
+                  () => commands.stop(packageId),
+                  ({ status }) => (status === 'stopping' ? wait(true) : close()),
+                )
+              }
+            >
+              {t('acStopRun')}
+            </Button>
+          )}
         </div>
       </div>
     </Dialog>
@@ -551,6 +640,8 @@ export function TaskDialogs({
   switch (open) {
     case 'start':
       return <StartNow packageId={task.packageId} title={title} close={close} />
+    case 'stop':
+      return <Stop packageId={task.packageId} title={title} close={close} />
     case 'remove':
       return <Remove task={task} title={title} close={close} />
     case 'approve':

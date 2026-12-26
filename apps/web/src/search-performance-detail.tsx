@@ -1,4 +1,4 @@
-import { searchSummary, type SearchRowItem } from '@crawlfoundry/contracts/analytics'
+import type { Window } from '@crawlfoundry/contracts/analytics'
 import { Phrase } from '@crawlfoundry/contracts/keywords'
 import { publicInspectionPage } from '@crawlfoundry/contracts/google'
 import type { GoogleReport, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
@@ -8,10 +8,10 @@ import { metrics, range } from './analytics-labels.ts'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
-import type { Locale } from './messages.ts'
 import { comparison, measuredWindow } from './monitor-report-data.ts'
 import { Difference } from './monitor-report-trends.tsx'
 import { MeasurementHistory } from './measurement-history.tsx'
+import { BesideDetail } from './search-beside-detail.tsx'
 import { SearchAudit } from './search-audit-link.tsx'
 import { CreateSearchWork } from './search-work.tsx'
 import { useInspectionDraft } from './search-audit-inspection.ts'
@@ -21,46 +21,12 @@ import {
   matchesFocus,
   searchRows,
   searchSelection,
+  searchValue,
+  toSearchRow,
+  type DetailedSearchRow,
   type Pivot,
   type SearchRow,
 } from './search-performance-data.ts'
-
-export type DetailedSearchRow = SearchRow & { overlap?: boolean }
-
-export function toSearchRow(item: SearchRowItem): DetailedSearchRow {
-  return {
-    id: item.id,
-    name: item.name,
-    ...(item.query !== undefined ? { query: item.query } : {}),
-    ...(item.page !== undefined ? { page: item.page } : {}),
-    clicks: item.clicks,
-    impressions: item.impressions,
-    ctr: item.ctr,
-    position: item.position,
-    prior: item.previous ? searchSummary([item.previous]) : null,
-    clicksChange: item.clicksChange,
-    impressionsChange: item.impressionsChange,
-    positionChange: item.positionChange,
-    ...(item.overlap ? { overlap: true } : {}),
-  }
-}
-
-export function searchValue(metric: (typeof searchMetrics)[number], n: number | null, locale: Locale) {
-  if (n === null) return '–'
-  // A positive CTR must not look like a measured zero, nor should a rate
-  // below the opportunity threshold round up to one percent.
-  if (metric === 'ctr' && n > 0 && (n < 0.05 || (n >= 0.95 && n < 1))) {
-    const upper = n < 0.05 ? 0.001 : 0.01
-    return '< ' + upper.toLocaleString(locale, { style: 'percent', maximumFractionDigits: 1 })
-  }
-  if (metric === 'ctr' || metric === 'position')
-    return (metric === 'ctr' ? n / 100 : n).toLocaleString(locale, {
-      style: metric === 'ctr' ? 'percent' : 'decimal',
-      minimumFractionDigits: 1,
-      maximumFractionDigits: 1,
-    })
-  return n.toLocaleString(locale)
-}
 
 function RelatedRows({
   data,
@@ -198,6 +164,7 @@ export function SearchDetail({
   saved,
   canRefresh,
   serverMode = false,
+  beside,
   historyKey,
   row,
   field,
@@ -207,6 +174,8 @@ export function SearchDetail({
 }: {
   data: GoogleReport
   serverMode?: boolean
+  // Bing stands next to Google. The days are its whole weeks.
+  beside?: { period: Window | null } | undefined
   historyKey?: string | undefined
   source: Connection | undefined
   saved: SavedPeriod | undefined
@@ -285,31 +254,37 @@ export function SearchDetail({
             <bdi>{row.query ?? row.name}</bdi>
           </strong>
           {row.query && row.page && <bdi>{row.page}</bdi>}
-          <div className="sub">
-            {t('msCurrent')} · {range(t, locale, measuredWindow(data.current))}
-          </div>
-          {prior && (
+          {!beside && (
+            <div className="sub">
+              {t('msCurrent')} · {range(t, locale, measuredWindow(data.current))}
+            </div>
+          )}
+          {!beside && prior && (
             <div className="sub">
               {t('msPrevious')} · {range(t, locale, prior.period)}
             </div>
           )}
         </div>
-        <dl className="facts monitor-detail">
-          {searchMetrics.flatMap((metric) => [
-            <dt key={metric}>{t(metrics[metric])}</dt>,
-            <dd key={metric + '-value'}>
-              <strong>{searchValue(metric, row[metric], locale)}</strong>
-              <Difference metric={metric} now={row[metric]} previous={row.prior?.[metric]} />
-              <small className="sub">
-                {row.prior?.[metric] == null
-                  ? t('msNoComparison')
-                  : t('msPrevious') + ' · ' + searchValue(metric, row.prior[metric], locale)}
-              </small>
-            </dd>,
-          ])}
-        </dl>
+        {beside ? (
+          <BesideDetail {...{ row, data, source, canRefresh, selection }} period={beside.period} />
+        ) : (
+          <dl className="facts monitor-detail">
+            {searchMetrics.flatMap((metric) => [
+              <dt key={metric}>{t(metrics[metric])}</dt>,
+              <dd key={metric + '-value'}>
+                <strong>{searchValue(metric, row[metric], locale)}</strong>
+                <Difference metric={metric} now={row[metric]} previous={row.prior?.[metric]} />
+                <small className="sub">
+                  {row.prior?.[metric] == null
+                    ? t('msNoComparison')
+                    : t('msPrevious') + ' · ' + searchValue(metric, row.prior[metric], locale)}
+                </small>
+              </dd>,
+            ])}
+          </dl>
+        )}
         {rowActions()}
-        {selection && source && (
+        {!beside && selection && source && (
           <section className="gp-history stack compact">
             <MeasurementHistory
               key={row.id}

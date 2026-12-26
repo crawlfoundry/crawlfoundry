@@ -1,4 +1,5 @@
 import { searchSummary } from '@crawlfoundry/contracts/analytics'
+import type { Measure, Measures } from '@crawlfoundry/contracts/measures'
 import type {
   SearchExport,
   VisitorExport,
@@ -7,6 +8,13 @@ import type {
 } from '@crawlfoundry/contracts/analytics'
 
 export { searchSummary }
+export {
+  opportunity,
+  searchMetrics,
+  visitorMetrics,
+  type Measure,
+  type Measures,
+} from '@crawlfoundry/contracts/measures'
 export type Measurement = SearchExport | VisitorExport
 export type Dimension = Measurement['dimension']
 export function visitorSummary(rows: VisitorValue[], dimension: VisitorExport['dimension']) {
@@ -28,10 +36,6 @@ export function visitorSummary(rows: VisitorValue[], dimension: VisitorExport['d
   }
 }
 
-export const searchMetrics = ['clicks', 'impressions', 'ctr', 'position'] as const
-export const visitorMetrics = ['visitors', 'visits', 'views', 'bounce', 'duration'] as const
-export type Measure = (typeof searchMetrics)[number] | (typeof visitorMetrics)[number]
-export type Measures = Partial<Record<Measure, number | null>>
 export type Result = { key: string; name: string; page?: string | undefined; values: Measures }
 export function totals(data: Measurement): Measures {
   if (data.kind === 'traffic') return visitorSummary(data.rows, data.dimension)
@@ -73,10 +77,4 @@ export function daySeries(period: Window, data: Result[], metric: Measure) {
       return { date, value: byDay.get(date) ?? null }
     },
   )
-}
-export function opportunity(values: Measures) {
-  if (values.position == null || values.impressions == null || values.ctr == null) return null
-  if (values.position <= 10 && values.impressions >= 20 && values.ctr < 1) return 'lowCtr'
-  if (values.position >= 8 && values.position <= 20) return 'near'
-  return null
 }

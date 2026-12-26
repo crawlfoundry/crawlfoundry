@@ -1,6 +1,6 @@
 import { and, desc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import type { AuditId } from '@crawlfoundry/contracts/access'
+import { UrlId, type AuditId } from '@crawlfoundry/contracts/access'
 import {
   AuditCompare,
   AuditRuleChanges,
@@ -14,7 +14,8 @@ import {
 } from '@crawlfoundry/contracts/audit-stats'
 import type { CrawlExtent } from '@crawlfoundry/contracts/audit'
 import { Rule, ruleLevel, ruleSeverity } from '@crawlfoundry/contracts/evidence'
-import { results as a, pages } from './schema.ts'
+import { pageSizes } from '@crawlfoundry/contracts/agent/common'
+import { results as a } from './schema.ts'
 import { captureInfo, hasDetails, retention } from './audit.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
@@ -49,14 +50,23 @@ function withExtent<
 
 // Newest first. Older runs keep their counts after their details are removed.
 // Rule counts stay, so deltas and trends compare only rules both runs checked.
-export async function series(tx: Tx, s: Scope) {
+export async function series(tx: Tx, s: Scope, window: { limit?: number; offset?: number } = {}) {
   const rows = await tx
     .select({ ...point, stats: stored })
     .from(a)
     .where(eq(a.workspaceId, s.site))
     .orderBy(...order)
-    .limit(seriesLimit)
+    .limit(window.limit ?? seriesLimit)
+    .offset(window.offset ?? 0)
   return rows.map((row) => withExtent({ ...row, stats: TrendStats.nullable().parse(row.stats ?? null) }))
+}
+
+export async function count(tx: Tx, s: Scope) {
+  const [row] = await tx
+    .select({ runs: sql<number>`count(*)::int` })
+    .from(a)
+    .where(eq(a.workspaceId, s.site))
+  return row?.runs ?? 0
 }
 
 export async function points(tx: Tx, s: Scope, ids: AuditId[]) {
@@ -70,26 +80,37 @@ export async function points(tx: Tx, s: Scope, ids: AuditId[]) {
 // Counts over the pages both runs checked (CommonPages). Pages match by URL
 // identity, so both runs must share one normalization. Reads only the issue
 // lists of matching pages, at most one row per page of the smaller run.
-export async function commonPages(tx: Tx, s: Scope, before: AuditId, after: AuditId) {
+export async function commonPages(
+  tx: Tx,
+  s: Scope,
+  before: AuditId,
+  after: AuditId,
+  keep: (rule: Rule) => boolean = () => true,
+) {
   const same = await tx
     .select({ ok: sql<boolean>`count(distinct ${a.normalization})=1 and count(${a.normalization})=2` })
     .from(a)
     .where(and(eq(a.workspaceId, s.site), inArray(a.id, [before, after])))
   if (!same[0]?.ok) return null
-  const result = await tx.execute(sql`SELECT e.issues AS before,l.issues AS after
-    FROM ${pages} e JOIN ${pages} l ON l.workspace_id=e.workspace_id AND l.url_id=e.url_id
-    WHERE e.workspace_id=${s.site} AND e.audit_id=${before} AND l.audit_id=${after}`)
+  const result = await tx.execute(sql`SELECT before_issues AS before,after_issues AS after
+    FROM data.common_pages(${s.site},${before},${after})`)
   const rows = z.array(z.object({ before: z.array(Rule), after: z.array(Rule) })).parse(result.rows)
   const counts = (lists: Rule[][]) => {
+    const found = { error: 0, warning: 0, notice: 0 }
     let findings = 0,
       warnings = 0,
       errorPages = 0,
       affected = 0,
       warned = 0,
       noticed = 0
-    for (const list of lists) {
+    for (const all of lists) {
+      const list = all.filter(keep)
       findings += list.length
       const levels = new Set(list.map(ruleLevel))
+      for (const rule of list) {
+        const level = ruleLevel(rule)
+        found[level === 'info' ? 'notice' : level]++
+      }
       warnings += list.filter((rule) => ruleSeverity(rule) === 'warning').length
       if (list.length) affected++
       if (levels.has('error')) errorPages++
@@ -98,7 +119,7 @@ export async function commonPages(tx: Tx, s: Scope, before: AuditId, after: Audi
     }
     const levels = { error: errorPages, warning: warned, notice: noticed }
     const health = runHealth({ checked: lists.length, errors: errorPages, affected, levels })
-    return { findings, warnings, errorPages, affected, health }
+    return { findings, warnings, errorPages, affected, health, levels: found }
   }
   return AuditCompare.shape.common
     .unwrap()
@@ -118,6 +139,10 @@ export async function ruleChanges(tx: Tx, s: Scope, before: AuditId, after: Audi
   return value == null ? null : AuditCompare.shape.pages.unwrap().parse(value)
 }
 
+const RulePages = z.strictObject({
+  total: AuditRuleChanges.shape.total,
+  rows: z.array(AuditRuleChanges.shape.rows.element).max(pageSizes.api.most),
+})
 export async function rulePages(
   tx: Tx,
   s: Scope,
@@ -128,7 +153,23 @@ export async function rulePages(
       ${query.state},${query.page}::int) AS value`,
   )
   const value = result.rows[0]?.value
-  return value == null ? undefined : AuditRuleChanges.omit({ workspaceId: true }).parse(value)
+  return value == null ? undefined : RulePages.parse(value)
+}
+
+// Every page whose findings differ, over the rules both runs checked (website_opening.sql).
+const FindingChanges = z.array(
+  z.object({ url_id: UrlId, path: z.string(), fresh: z.array(Rule), gone: z.array(Rule) }),
+)
+export async function changedPages(tx: Tx, s: Scope, before: AuditId, after: AuditId) {
+  const { rows } = await tx.execute(
+    sql`SELECT url_id,path,fresh,gone FROM data.changed_pages(${s.site},${before},${after})`,
+  )
+  return FindingChanges.parse(rows).map(({ url_id: urlId, path, fresh, gone }) => ({
+    urlId,
+    path,
+    new: fresh,
+    fixed: gone,
+  }))
 }
 
 // Template links of a run with stored details (audit_live_template.sql).

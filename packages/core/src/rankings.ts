@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { Keyword, KeywordId, type FeatureState } from '@crawlfoundry/contracts/keywords'
+import { entitySorts, marketKey } from '@crawlfoundry/contracts/domain-profile'
+import { KeywordId, normalize, type FeatureState, type Keyword } from '@crawlfoundry/contracts/keywords'
+import { MarketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
   AddCompetitor,
   CompetitorQuery,
@@ -11,8 +13,11 @@ import {
   MeasureQuotes,
   MeasureRequest,
   RankFlag,
+  rankingPageLimit,
   RemoveView,
   RetryRequest,
+  SuggestionQuery,
+  suggestionsOf,
   SaveView,
   SavedViews,
   ViewArea,
@@ -25,11 +30,14 @@ import {
   RankingMovers,
   RankingQuery,
   RankingRow,
+  RankingSuggestions,
   RankingSummary,
   RankingTable,
   RankingTimeline,
   RemoveCompetitor,
   competitorHost,
+  TimelineQuery,
+  lastOf,
   weightedByVolume,
   competitorLimit,
   exportLimit,
@@ -37,6 +45,7 @@ import {
   type StatusCounts,
 } from '@crawlfoundry/contracts/rankings'
 import {
+  domainProfile,
   keywordOrders,
   keywords,
   modules,
@@ -49,20 +58,29 @@ import {
 } from '@crawlfoundry/database'
 import { decimal, units } from './amount.ts'
 import { trackingChunks } from './automation.ts'
+import { keywordBatches } from './keyword-order-batch.ts'
 import { price, purchaseKey, rateScope } from './keyword-quote.ts'
 import { clickRates, depthQueries, pageTwo, serpTypes, traffic } from './rankings-depth.ts'
-import { Fault, resolveScope } from './access.ts'
+import { diagnosisQuery } from './ranking-diagnosis.ts'
+import { lossQueries } from './ranking-losses.ts'
+import { Fault, requireAccess, resolveScope } from './access.ts'
+import { trashService } from './trash.ts'
 import { csvCell } from './audit-export.ts'
 import { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
-import { rankDepths, type RankDepth, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
+import {
+  rankDepths,
+  type KeywordQuote,
+  type RankDepth,
+  type RateCard,
+} from '@crawlfoundry/contracts/keyword-orders'
 
 // Rankings read model of one website (docs/rankings-read.md). All sums,
 // pages and filters are computed in the database. Provider measurements are
 // visible only with the active data profile, as on the keyword pages.
 
 // weighted: the decision of the request (weightedByVolume), the same for every day.
-function state(raw: rankings.RawState, weighted: boolean): RankState {
+export function rankState(raw: rankings.RawState, weighted: boolean): RankState {
   const groups = {
     pos1: raw.pos1,
     pos2_3: raw.pos2_3,
@@ -105,6 +123,29 @@ function state(raw: rankings.RawState, weighted: boolean): RankState {
       raw.demand && raw.volumeKnown
         ? { ...raw.demand, unknownVolume: raw.measured - raw.volumeKnown }
         : null,
+  }
+}
+
+// Stored positions stay in the table. Period totals only include observations in the window.
+async function measuredSelection(tx: Tx, s: Scope, q: RankingQuery) {
+  const ids: KeywordId[] = []
+  const start = Date.parse(q.period.from)
+  const sorted = { ...q, baseline: 'start', sort: 'measured' } as const
+  const oldest = await rankings.table(tx, s, { ...sorted, desc: false, page: 1, pageSize: 1 })
+  const first = oldest.rows[0]?.observed_at
+  if (first == null || first >= start) return { total: oldest.total, filter: q.filter }
+  for (let page = 1; ; page++) {
+    const { rows, total } = await rankings.table(tx, s, {
+      ...sorted,
+      desc: true,
+      page,
+      pageSize: rankingPageLimit,
+    })
+    for (const row of rows) {
+      if (row.observed_at === null || row.observed_at < start) return { total, filter: { ids } }
+      ids.push(KeywordId.parse(row.id))
+    }
+    if (ids.length >= total || !rows.length) return { total, filter: q.filter }
   }
 }
 
@@ -161,13 +202,9 @@ function row(raw: rankings.RawRow, extra: Extras): z.input<typeof RankingRow> {
     change: raw.change,
     flags: RankFlag.array().parse(raw.flags),
     features: { ai: feature(raw.ai), snippet: feature(raw.snippet), local: feature(raw.local) },
-    volume: raw.volume ?? extra.volumes?.get(raw.id) ?? null,
+    volume: extra.volumes?.get(raw.id) ?? raw.volume,
     cpc: extra.prices?.get(raw.id) ?? null,
-    traffic: traffic(
-      raw.volume ?? extra.volumes?.get(raw.id) ?? null,
-      raw.pos,
-      raw.observed_at !== null,
-    ),
+    traffic: traffic(extra.volumes?.get(raw.id) ?? raw.volume, raw.pos, raw.observed_at !== null),
     serp: serpTypes(raw.serp),
     searchConsole: (normalized && extra.search?.get(normalized)) || null,
     sparkline: extra.sparklines?.get(raw.id) ?? [],
@@ -209,36 +246,52 @@ function sqlState(error: unknown) {
   return String(code ?? cause)
 }
 
+export { trackKeywords } from './ranking-track.ts'
 export type Rankings = ReturnType<typeof rankingService>
 export function rankingService(base: Database, policy?: RateCard | KeywordPolicy) {
   const orders = keywordOrderService(base, policy)
   const db = orders.db
   // Own saved views are personal settings: readers of the website may write
-  // them. Row security binds every row to the signed-in person.
+  // them. Row security binds every row to the signed-in person, or to the one behind a connection.
   const personal = <T>(actor: Principal, id: WorkspaceId, run: (tx: Tx, s: Scope) => Promise<T>) => {
-    if (actor.kind !== 'session') throw new Fault('forbidden')
+    if (actor.kind !== 'session') requireAccess(actor)
     return db.write(actor, async (tx) => {
       const s = await resolveScope(tx, WorkspaceId.parse(id), 'read')
       await modules.ensure(tx, s, 'keywords')
       return run(tx, s)
     })
   }
-  async function quoteAll(actor: Principal, site: WorkspaceId, rows: Keyword[], depth: RankDepth) {
-    const quotes = []
-    for (const chunk of trackingChunks(site, rows))
-      quotes.push(
-        await orders.quote(actor, site, {
-          kind: 'tracking',
-          depth,
-          fresh: true,
-          targets: chunk.map((k) => ({ id: k.id, version: k.version })),
-        }),
-      )
+  const batches = keywordBatches(orders)
+  // As many quotes as one person may hold open (30), in batches of ten.
+  async function quoteAll(actor: Principal, site: WorkspaceId, ids: string[], depth: RankDepth) {
+    const quotes: KeywordQuote[] = []
+    let rest = ids.map((id) => KeywordId.parse(id))
+    let [pending, unsuited] = [0, 0]
+    for (let batch = 0; batch < 3 && rest.length; batch++) {
+      const part = await batches
+        .quote(actor, site, {
+          ...{ kind: 'tracking', depth, fresh: true },
+          selection: { kind: 'ids', ids: rest },
+        })
+        .catch((error: unknown) => {
+          // What fits stays usable.
+          if (quotes.length && error instanceof Fault && error.code === 'limit_reached') return
+          throw error
+        })
+      if (!part) break
+      quotes.push(...part.quotes)
+      const quoted = new Set(part.quotes.flatMap((quote) => quote.items.map((item) => item.id)))
+      rest = rest.filter((id) => !quoted.has(id))
+      pending = part.pending + part.reused
+      unsuited = part.unsuited
+      if (!part.left) break
+    }
+    const left = rest.length - pending - unsuited
     const own = quotes.filter((quote) => quote.channel === 'selfhost' && quote.externalUsd !== null)
     const budgets = own.map((quote) => quote.availability?.budget?.maximumCents)
     return MeasureQuotes.parse({
       workspaceId: site,
-      keywords: rows.length,
+      keywords: quotes.reduce((sum, quote) => sum + quote.items.length, 0),
       maximumCents: quotes.reduce((sum, quote) => sum + quote.maximumCents, 0),
       operatorCost: own.length
         ? {
@@ -246,7 +299,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
             cents: budgets.every((c) => c !== undefined) ? budgets.reduce((s, c) => s + c, 0) : null,
           }
         : null,
-      quotes,
+      ...{ pending, unsuited, left, quotes },
     })
   }
   const query = <S extends z.ZodType>(
@@ -268,40 +321,59 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
 
   return {
     ...depthQueries(query),
+    diagnosis: diagnosisQuery(db, query),
+    ...lossQueries(db, query, enrich),
 
-    summary(actor: Principal, id: WorkspaceId, input: RankingQuery) {
+    summary(actor: Principal, id: WorkspaceId, input: RankingQuery, inPeriod = false) {
       const q = RankingQuery.parse(input)
       return query(actor, id, RankingSummary, async (tx, s) => {
-        const raw = await rankings.summary(tx, s, q.period, q.filter)
+        const selection = inPeriod ? await measuredSelection(tx, s, q) : null
+        const filter = selection?.filter ?? q.filter
+        const raw = await rankings.summary(tx, s, q.period, filter)
         const weighted = weightedByVolume(raw.current.measured, raw.current.volumeKnown)
+        const before = previousPeriod(q.period)
+        const ends = raw.previous.measured
+          ? { day: before.to, before: raw.previous, now: raw.compared }
+          : raw.current.measured
+            ? await rankings.sinceFirst(tx, s, q.period, filter)
+            : null
         return {
           workspaceId: s.site,
           period: q.period,
-          previousPeriod: previousPeriod(q.period),
-          keywords: raw.keywords,
-          current: state(raw.current, weighted),
-          previous: state(raw.previous, weighted),
+          previousPeriod: before,
+          keywords: selection?.total ?? raw.keywords,
+          current: rankState(raw.current, weighted),
+          previous: rankState(raw.previous, weighted),
           comparable: raw.comparable,
+          comparison: ends && {
+            day: ends.day,
+            keywords: ends.before.measured,
+            before: rankState(ends.before, weighted),
+            now: rankState(ends.now, weighted),
+          },
           sinceLast: counts(raw.since_last),
+          comparedAt: raw.compared_at,
+          sinceStart: counts(raw.since_start),
           basis: { visibility: 'ctr' as const, clickRates, pageTwo },
           lastMeasuredAt: raw.last_at,
         }
       })
     },
 
-    timeline(actor: Principal, id: WorkspaceId, input: RankingQuery) {
-      const q = RankingQuery.parse(input)
+    timeline(actor: Principal, id: WorkspaceId, input: TimelineQuery) {
+      const q = TimelineQuery.parse(input)
       return query(actor, id, RankingTimeline, async (tx, s) => {
         const result = await rankings.timeline(tx, s, q.period, q.filter)
         // The last point is the state on the last day, as in the summary.
         const last = result.points.at(-1)
         const weighted = last ? weightedByVolume(last.measured, last.volumeKnown) : false
+        const days = q.measured ? result.points.filter(({ carried }) => !carried) : result.points
         return {
           workspaceId: s.site,
           period: q.period,
           source: result.source,
-          points: result.points.map(({ day, never, ...raw }) => {
-            const value = state(raw, weighted)
+          points: lastOf(days, q.interval).map(({ day, never, ...raw }) => {
+            const value = rankState(raw, weighted)
             return {
               day,
               never,
@@ -340,9 +412,23 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
       })
     },
 
-    movers(actor: Principal, id: WorkspaceId, input: RankingQuery) {
+    // One keyword as a row of the table.
+    async keyword(
+      actor: Principal,
+      id: WorkspaceId,
+      keyword: KeywordId,
+      input: Pick<z.input<typeof KeywordTableQuery>, 'period' | 'baseline'>,
+    ) {
+      const table = await this.table(actor, id, { ...input, filter: { ids: [keyword] } })
+      const [found] = table.items
+      if (!found) throw new Fault('not_found')
+      return found
+    },
+
+    movers(actor: Principal, id: WorkspaceId, input: RankingQuery, inPeriod = false) {
       const q = RankingQuery.parse(input)
       return query(actor, id, RankingMovers, async (tx, s) => {
+        if (inPeriod) q.filter = (await measuredSelection(tx, s, q)).filter
         const [previous, start] = [
           await rankings.movers(tx, s, { ...q, baseline: 'previous' }),
           await rankings.movers(tx, s, { ...q, baseline: 'start' }),
@@ -390,6 +476,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           url: p.url,
           features: { ai: feature(p.ai), snippet: feature(p.snippet), local: feature(p.local) },
           results: p.results,
+          ...(p.source !== 'provider' && { readingId: `${term}:${p.observed_at}` }),
         }))
         const urlChanges = []
         let before: string | null | undefined
@@ -417,14 +504,17 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           // Validated against the contract when the query returns.
           keyword: found as z.input<typeof KeywordHistory>['keyword'],
           period: q.period,
-          points,
+          points: lastOf(points, q.interval),
           competitors: [...data.fixed, ...data.leaders].map((host) => ({
             host,
             fixed: fixed.has(host),
-            points: data.series
-              .filter((p) => p.host === host)
-              .sort((a, b) => a.day - b.day)
-              .map((p) => ({ day: rankings.isoDay(p.day), position: Math.min(p.pos, 100) })),
+            points: lastOf(
+              data.series
+                .filter((p) => p.host === host)
+                .sort((a, b) => a.day - b.day)
+                .map((p) => ({ day: rankings.isoDay(p.day), position: Math.min(p.pos, 100) })),
+              q.interval,
+            ),
           })),
           urlChanges,
           urls: [...urls]
@@ -485,6 +575,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
             ...data.fixed.map((f) => item(f, true)),
             ...data.top.filter((t) => !fixedHosts.has(t.host)).map((t) => item(t, false)),
           ],
+          pendingDays: sums?.pending ?? 0,
           canManage: s.writable,
         }
       })
@@ -516,22 +607,25 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         const end = days.sample.at(-1)
         const weighted = end ? weightedByVolume(end.measured, end.known) : false
         const series = (host: string) =>
-          days.hosts
-            .filter((d) => d.host === host)
-            .sort((a, b) => a.day - b.day)
-            .map((d) => ({
-              day: rankings.isoDay(d.day),
-              sample: sample.get(d.day)?.listed ?? 0,
-              keywords: d.keywords,
-              top10: d.top10,
-              averagePosition: average(d.position_sum, d.keywords),
-              visibility: Math.min(
-                100,
-                weighted
-                  ? share(d.vctr, sample.get(d.day)?.vsum ?? 0)
-                  : share(d.ctr, sample.get(d.day)?.listed ?? 0),
-              ),
-            }))
+          lastOf(
+            days.hosts
+              .filter((d) => d.host === host)
+              .sort((a, b) => a.day - b.day)
+              .map((d) => ({
+                day: rankings.isoDay(d.day),
+                sample: sample.get(d.day)?.listed ?? 0,
+                keywords: d.keywords,
+                top10: d.top10,
+                averagePosition: average(d.position_sum, d.keywords),
+                visibility: Math.min(
+                  100,
+                  weighted
+                    ? share(d.vctr, sample.get(d.day)?.vsum ?? 0)
+                    : share(d.ctr, sample.get(d.day)?.listed ?? 0),
+                ),
+              })),
+            q.interval,
+          )
         const labels = new Map(fixed.map((f) => [f.host, f.label]))
         return {
           workspaceId: s.site,
@@ -550,25 +644,59 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
       })
     },
 
-    // Binding quotes for measuring a selection now, one per order of at most
-    // 100 keywords (the split of scheduled runs). Each quote is confirmed with
-    // the keyword order confirmation.
+    // Keywords from the saved domain profile that the website could observe.
+    suggestions(actor: Principal, id: WorkspaceId, input: z.input<typeof SuggestionQuery>) {
+      const { markets, limit } = SuggestionQuery.parse(input)
+      return query(actor, id, RankingSuggestions, async (tx, s) => {
+        const domain = MarketDomain.parse(s.domain)
+        const { rows } = await domainProfile.entityPage(tx, s, {
+          ...{ domain, kind: 'keyword', scope: null, search: null, state: 'current', field: null },
+          market: marketKey({ ...markets[0]!, device: 'desktop', location: null }),
+          ...{ path: entitySorts.keyword.traffic, descending: true, size: limit, skip: 0 },
+        })
+        const found = suggestionsOf(rows)
+        const tracked: Set<string>[] = []
+        for (const market of found.length ? markets : [])
+          tracked.push(
+            new Set(
+              (
+                await keywords.existing(
+                  tx,
+                  s,
+                  market,
+                  found.map((f) => f.phrase),
+                )
+              )
+                .filter((k) => k.tracked)
+                .map((k) => normalize(k.phrase)),
+            ),
+          )
+        const items = found.map((f) => ({ ...f, tracked: tracked.every((set) => set.has(f.key)) }))
+        return {
+          workspaceId: s.site,
+          domain,
+          asOf: rows.reduce((day, row) => (row.last_seen > day ? row.last_seen : day), '') || null,
+          items: [...items.filter((i) => !i.tracked), ...items.filter((i) => i.tracked)],
+        }
+      })
+    },
+
+    // Binding quotes for measuring a selection now, one per order of at most 100
+    // keywords. confirmMeasurement accepts all of them at once.
     async measureQuotes(actor: Principal, id: WorkspaceId, input: z.input<typeof MeasureRequest>) {
       const q = MeasureRequest.parse(input)
       const site = WorkspaceId.parse(id)
-      const rows = await query(actor, site, z.array(Keyword), async (tx, s) => {
-        const ids =
-          'ids' in q.selection ? q.selection.ids : await rankings.selection(tx, s, q.selection.query)
-        return ids.length
-          ? await keywords.selected(
-              tx,
-              s,
-              ids.map((v) => KeywordId.parse(v)),
+      const { selection } = q
+      const ids =
+        'ids' in selection
+          ? selection.ids
+          : await query(actor, site, z.array(z.string()), (tx, s) =>
+              rankings.selection(tx, s, selection.query),
             )
-          : []
-      })
-      return quoteAll(actor, site, rows, q.depth)
+      return quoteAll(actor, site, ids, q.depth)
     },
+
+    confirmMeasurement: batches.admit,
 
     // A free price preview from the tariff, split like the orders of a
     // measurement. Needs the right to order, like a quote.
@@ -577,7 +705,7 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
       return query(actor, WorkspaceId.parse(id), MeasurePrice, async (tx, s) => {
         if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
         const card = orders.current(s)
-        if (!card) throw new Fault('unavailable')
+        if (!card) throw new Fault('not_configured')
         let sizes: { units: number; rechecks: number }[]
         if (q.count !== undefined) {
           sizes = Array.from({ length: Math.ceil(q.count / 100) }, (_, i) => ({
@@ -656,18 +784,9 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
       const found = await moduleCommand('keywords', db, actor, site, async (tx, s) => {
         const missing = await rankings.orderMissing(tx, s, q.orderId)
         if (!missing) throw new Fault('not_found')
-        return {
-          depth: missing.depth,
-          rows: missing.ids.length
-            ? await keywords.selected(
-                tx,
-                s,
-                missing.ids.map((v) => KeywordId.parse(v)),
-              )
-            : [],
-        }
+        return missing
       })
-      return quoteAll(actor, site, found.rows, found.depth)
+      return quoteAll(actor, site, found.ids, found.depth)
     },
 
     views(actor: Principal, id: WorkspaceId, area: ViewArea) {
@@ -681,7 +800,6 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
 
     async saveView(actor: Principal, id: WorkspaceId, input: z.input<typeof SaveView>) {
       const change = SaveView.parse(input)
-      if (actor.kind !== 'session') throw new Fault('forbidden')
       if (Buffer.byteLength(JSON.stringify(change.state)) > 16384) throw new Fault('invalid_request')
       if ((change.id === undefined) !== (change.version === undefined))
         throw new Fault('invalid_request')
@@ -699,13 +817,15 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
     },
 
     async removeView(actor: Principal, id: WorkspaceId, input: z.input<typeof RemoveView>) {
-      const change = RemoveView.parse(input)
-      if (actor.kind !== 'session') throw new Fault('forbidden')
-      const removed = await personal(actor, id, (tx, s) =>
-        rankings.removeView(tx, s, change.area, change.id),
-      )
-      if (!removed) throw new Fault('not_found')
-      return this.views(actor, id, change.area)
+      const { area, id: item } = RemoveView.parse(input)
+      const writable = await personal(actor, id, async (tx, s) => {
+        if (!(await rankings.views(tx, s, area)).some((v) => v.id === item)) throw new Fault('not_found')
+        // Readers have no trash, their own view goes at once.
+        if (!s.writable) await rankings.removeView(tx, s, area, item)
+        return s.writable
+      })
+      if (writable) await trashService(db).put(actor, id, { kind: 'rankings.view', items: [item] })
+      return this.views(actor, id, area)
     },
 
     fixedCompetitors,
@@ -727,6 +847,19 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         if (!(await rankings.removeCompetitor(tx, s, host))) throw new Fault('not_found')
       })
       return fixedCompetitors(actor, id)
+    },
+
+    // A thousand rows of the filtered table for a file (ranking-exports.ts).
+    exportPage(actor: Principal, id: WorkspaceId, input: ExportQuery, page: number) {
+      const shape = z.object({ rows: z.array(RankingRow), more: z.boolean() })
+      return query(actor, id, shape, async (tx, s) => {
+        const found = await rankings.table(tx, s, { ...input, page, pageSize: 1000 })
+        const ids = found.rows.map((row) => row.id)
+        if (ids.length && !(await keywords.rankingExportAllowed(tx, s, ids)))
+          throw new Fault('forbidden')
+        const rows = await enrich(tx, s, input.period, found.rows)
+        return { rows, more: page * 1000 < found.total }
+      })
     },
 
     // The filtered table as CSV, at most exportLimit rows.

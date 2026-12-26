@@ -3,8 +3,8 @@ import { test } from 'node:test'
 import { AutomationToolKind } from '@crawlfoundry/contracts/automation'
 import {
   alertMetrics,
-  fittingMetric,
   limitText,
+  metricLabels,
   metricHints,
   notificationText,
 } from '../../apps/web/src/automation-alert-text.ts'
@@ -20,14 +20,16 @@ const text = (
     notificationText({ event, detail, message: 'Text des Servers' }, locale, translator(locale)),
   )
 
-await test('a schedule only offers limits its tool measures, also after a change of tool', () => {
-  assert.equal(fittingMetric('tracking', 'errors_min'), 'rank_drop')
-  assert.equal(fittingMetric('audit', 'rank_drop'), 'errors_min')
-  assert.equal(fittingMetric('tracking', 'visibility_drop'), 'visibility_drop')
-  assert.equal(fittingMetric('index', 'links_lost'), 'index_dropped')
-  assert.equal(fittingMetric('reports', 'rank_drop'), undefined)
-  for (const metric of AutomationToolKind.options.flatMap(alertMetrics))
+await test('a schedule only offers limits its tool measures, and explains each in both languages', () => {
+  assert.deepEqual(alertMetrics('index'), ['index_dropped'])
+  assert.deepEqual(alertMetrics('reports'), [])
+  assert.ok(!alertMetrics('tracking').includes('errors_min'))
+  const all = AutomationToolKind.options.flatMap(alertMetrics)
+  assert.equal(new Set(all).size, all.length)
+  for (const metric of all) {
     assert.notEqual(de(metricHints[metric]), en(metricHints[metric]))
+    assert.notEqual(de(metricLabels[metric]), en(metricLabels[metric]))
+  }
 })
 
 await test('a saved limit names its metric, or that it never fits', () => {

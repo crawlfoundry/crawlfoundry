@@ -1,8 +1,8 @@
 import {
+  CandidateFilter,
   DiscoverySource,
   type CandidatePage,
   type CandidateQuery,
-  type DiscoveryLanguage,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Intent } from '@crawlfoundry/contracts/keywords'
 import type { Preferences } from '@crawlfoundry/contracts/settings'
@@ -19,7 +19,7 @@ export const pageSizeOf = (search: Search) => search.kwSize ?? 50
 export const quietLimit = 10
 
 // One table, one quick filter at a time. Old addresses with a view (?list=) keep working.
-export type Quick = 'all' | 'new' | 'questions' | 'ai' | 'easy' | 'volume'
+export type Quick = 'all' | 'new' | 'questions' | 'ai' | 'easy' | 'volume' | 'hidden'
 export const quickOf = (search: Search): Quick =>
   search.kwShow ?? (search.kwList === 'questions' || search.kwList === 'ai' ? search.kwList : 'all')
 const quickTab = {
@@ -29,7 +29,10 @@ const quickTab = {
   ai: 'fanout',
   easy: 'easy',
   volume: 'volume',
+  hidden: 'all',
 } as const satisfies Record<Quick, CandidateQuery['tab']>
+
+export const quickFilters = ['new', 'questions', 'ai', 'easy', 'volume', 'hidden'] as const
 
 // The address keeps what a bookmark must reopen. Changing a filter starts on page one.
 export const filterKeys = [
@@ -110,6 +113,7 @@ export function candidateQuery(search: Search): CandidateQuery {
     desc: search.kwAsc !== '1',
     page: search.page ?? 1,
     pageSize: pageSizeOf(search),
+    ...(quickOf(search) === 'hidden' ? { hidden: true } : {}),
     ...(volume ? { volume } : {}),
     ...(difficulty ? { difficulty } : {}),
     ...(cpc ? { cpc } : {}),
@@ -125,46 +129,10 @@ export function candidateQuery(search: Search): CandidateQuery {
   }
 }
 
-// One language per market, the English one where the market speaks it too.
-const marketLanguage: Partial<Record<Market, DiscoveryLanguage>> = {
-  DE: 'de',
-  AT: 'de',
-  CH: 'de',
-  FR: 'fr',
-  BE: 'fr',
-  ES: 'es',
-}
-export function regionOptions(markets: readonly Market[]) {
-  return markets.flatMap((market) => {
-    const own = marketLanguage[market] ?? 'en'
-    return (own === 'en' ? ['en'] : [own, 'en']).map((language) => ({
-      market,
-      language: language as DiscoveryLanguage,
-    }))
-  })
-}
-
-// The AI models that ran or named a phrase, from its origins. observed wins.
-export type AiModel = { model: string; origin: 'observed' | 'stated' }
-export function aiModels(provenance: Row['provenance']): AiModel[] {
-  const models = new Map<string, AiModel>()
-  for (const item of provenance) {
-    if (!item.model || (item.source !== 'fanout' && item.source !== 'fanout_stated')) continue
-    const model = item.model.split('/').at(-1) ?? item.model
-    const origin = item.source === 'fanout' ? 'observed' : 'stated'
-    if (models.get(model)?.origin !== 'observed') models.set(model, { model, origin })
-  }
-  return [...models.values()]
-}
-
-// Monthly change between the first and last trend month, in percent.
-export function trendChange(trend: { volume: number }[]) {
-  const first = trend[0]?.volume
-  const last = trend.at(-1)?.volume
-  if (first === undefined || last === undefined || trend.length < 2 || first === 0) return null
-  return Math.round(((last - first) / first) * 100)
-}
-export const difficultyBand = (value: number) => (value < 30 ? 'easy' : value < 60 ? 'medium' : 'hard')
+// The same rows without their order and page.
+const order = new Set(['sort', 'desc', 'page', 'pageSize'])
+export const filterOf = (query: CandidateQuery) =>
+  CandidateFilter.parse(Object.fromEntries(Object.entries(query).filter(([key]) => !order.has(key))))
 
 // Free sources in the order the bar shows them.
 export const freeSources = ['autocomplete', 'questions', 'search_console', 'saved', 'audit'] as const

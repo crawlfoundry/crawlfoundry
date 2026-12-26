@@ -52,7 +52,7 @@ async function refused(t: Cloud, config: AreaConfig) {
         firstAt: morning,
       }),
     ),
-    { code: 'unavailable' },
+    { code: 'not_configured' },
   )
   await t.tick()
   assert.equal((await t.run(item.id)).length, 0)

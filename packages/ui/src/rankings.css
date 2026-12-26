@@ -271,6 +271,19 @@
   width: 72px;
   color: var(--viz-source-rankings);
 }
+.rk-course {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.rk-course > .rk-nil {
+  width: 72px;
+}
+.rk-course > .btn.link {
+  min-height: 24px;
+  padding: 0;
+  font-size: 0.88rem;
+}
 .rk-url {
   display: inline-flex;
   align-items: center;

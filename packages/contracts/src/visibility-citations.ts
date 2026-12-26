@@ -11,6 +11,7 @@ import {
   rivalHead,
   summaryPointLimit,
   VisibilitySummary,
+  VisibilitySummaryQuery,
 } from './visibility-summary.ts'
 import { linkLimit, VisibilityProvider } from './visibility.ts'
 
@@ -36,7 +37,11 @@ export const citationExportLimit = 50_000
 const selection = {
   period: AnswerPeriod,
   origin: AnswerOrigin.optional(),
+  // Only the watched questions of one brand, market and language.
+  campaign: VisibilitySummaryQuery.shape.campaign,
   source: Assistant.optional(),
+  // Only answers that name the brand, or only those that leave it out.
+  mentioned: z.boolean().optional(),
   kind: CitationKind.default('cited'),
 }
 const listing = {

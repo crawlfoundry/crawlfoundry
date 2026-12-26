@@ -10,6 +10,9 @@ import { SearchRowFailure } from '@crawlfoundry/contracts/analytics'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
+import { LinkCheckReason } from '@crawlfoundry/contracts/link-checks'
+import { ReportSendFailure } from '@crawlfoundry/contracts/shared-reports'
+import { PingIssue } from '@crawlfoundry/contracts/index-ping'
 import { FetchFailure } from '@crawlfoundry/contracts/fetch'
 import { RenderFailure } from '@crawlfoundry/contracts/render'
 import { LabFailure } from '@crawlfoundry/contracts/audit-performance'
@@ -45,6 +48,9 @@ const enums = {
   impact: ImpactReason,
   place: PlaceFailure,
   localVolume: LocalVolumeFailure,
+  linkCheck: LinkCheckReason,
+  reportSend: ReportSendFailure,
+  indexPing: PingIssue,
 } satisfies Record<ReasonArea, { options: readonly string[] }>
 
 function capture() {

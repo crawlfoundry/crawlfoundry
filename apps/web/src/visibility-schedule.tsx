@@ -64,6 +64,7 @@ const gaps: Record<VisibilityGap, Label> = {
   module: 'vsGapModule',
   permission: 'vsGapPermission',
   schedule: 'vsGapSchedule',
+  cancelled: 'vsGapCancelled',
   prompt: 'vsGapPrompt',
   invalid: 'vsGapInvalid',
   interrupted: 'vsGapInterrupted',
@@ -259,12 +260,15 @@ function Current({
           <dd className="sub">
             {t('vsOfAtMost', { amount: euro(schedule.capPerMonthCents ?? 0, locale) })}
           </dd>
-          {terms?.totalCents && endDate && (
+          {terms && (
             <dd className="sub">
-              {t('vsTotalCap', {
-                amount: euro(terms.totalCents, locale),
-                date: formatDay(endDate, locale),
-              })}
+              {schedule.capTotalCents != null && endDate
+                ? t('vsTotalLeft', {
+                    left: euro(schedule.totalLeftCents ?? 0, locale),
+                    total: euro(schedule.capTotalCents, locale),
+                    date: formatDay(endDate, locale),
+                  })
+                : t('autoNoTotal')}
             </dd>
           )}
         </div>
@@ -287,7 +291,7 @@ function Waiting({
   const { save, pending, retryable, problem } = useSaveSchedule(page, () => show(false))
   const scope = visibilityScope(schedule)
   // Today's prices and the suggested limits for all questions.
-  const next = price({ ...startDraft(page), runCap: '', monthCap: '' }, page)
+  const next = price({ ...startDraft(page), runCap: '', monthCap: '', totalCap: '' }, page)
   const { paused, dropped } = missingProviders(page)
   const before = visibilityRunCents(scope?.agreed?.lines ?? [], waiting.within)
   const total = page.questions.length

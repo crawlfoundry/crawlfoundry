@@ -298,6 +298,8 @@ await test('the settings show every account, what it needs and which website use
     assert.equal(await page.getByRole('button', { name: /verbinden/i }).count(), 0)
     await page.getByRole('button', { name: 'Ansehen · alpenrad.example' }).waitFor()
     await page.getByRole('button', { name: 'Aktionen für ofen.example' }).click()
+    // The menu shows once its place is known.
+    await page.getByRole('menuitem').first().waitFor()
     assert.deepEqual(await page.getByRole('menuitem').allInnerTexts(), ['Link zurückziehen'])
     await page.keyboard.press('Escape')
     await screens(page, 'lost')

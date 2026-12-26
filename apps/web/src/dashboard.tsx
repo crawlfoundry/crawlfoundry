@@ -482,6 +482,7 @@ export function DashboardPage({ organization = false }: { organization?: boolean
       ) : (
         <>
           {search.google === 'failed' && <Notice tone="amber" icon="warning" title={t('gcFailure')} />}
+          {search.bing === 'failed' && <Notice tone="amber" icon="warning" title={t('biFailed')} />}
           <RepositoryFailed />
           {noJobs() ? (
             <JobsEmpty jobs />

@@ -23,6 +23,7 @@ import { Bar, Scatter } from './rankings-heatmap.tsx'
 import type { Label } from './messages.ts'
 
 type Point = RankingTimeline['points'][number]
+type State = Omit<Point, 'day' | 'never'>
 
 // Overview (Ü7 in the calm order of Ü5): six small histories with one shared
 // hover, the distribution over every measurement, search demand and scatter,
@@ -107,7 +108,7 @@ function OverviewScatter({
 type History = {
   id: string
   label: Label
-  value: (p: Point) => number | null
+  value: (p: State) => number | null
   now: number | null
   // Positive is better: the change shows green.
   better: 1 | -1
@@ -143,7 +144,9 @@ function Histories({
     earlier.get(new Date(Date.parse(day) - length * 86400000).toISOString().slice(0, 10))
   const weighted = weightedBy(summary)
   const now = summary.current
-  const top10 = (p: Point) => p.groups.pos1 + p.groups.pos2_3 + p.groups.pos4_10
+  // Keywords measured for the first time join the figure, so a change counts the others only.
+  const ends = summary.comparison
+  const top10 = (p: State) => p.groups.pos1 + p.groups.pos2_3 + p.groups.pos4_10
   const n = (v: number, digits = 0) =>
     v.toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits })
   const items: History[] = [
@@ -210,13 +213,14 @@ function Histories({
   return (
     <section className="panel rk-histories" aria-label={t('rkHistories')}>
       {items.map((item) => {
-        const first = points.find((p) => item.value(p) !== null)
         const shown = day ? item.value(day) : item.now
-        const start = first ? item.value(first) : null
+        // The set only grows, so the same number of keywords means the same keywords.
+        const then = day ? (day.measured === ends?.keywords ? day : undefined) : ends?.now
+        const [start, end] = [ends && item.value(ends.before), then ? item.value(then) : null]
         const change =
-          shown === null || start === null || points.length < 2
+          start === null || end === null
             ? null
-            : Math.round((shown - start) * item.better * 10 ** item.digits) / 10 ** item.digits
+            : Math.round((end - start) * item.better * 10 ** item.digits) / 10 ** item.digits
         return (
           <div key={item.id} className="rk-history">
             <header>
@@ -225,7 +229,13 @@ function Histories({
                 <span className="sub">{day ? tick(day.day) : item.sub}</span>
               </span>
               <b className="rk-num">{shown === null ? '–' : n(shown, item.digits)}</b>
-              <Delta value={change} digits={item.digits} />
+              <span
+                title={
+                  ends ? t('rkCompared', { count: ends.keywords, date: tick(ends.day) }) : undefined
+                }
+              >
+                <Delta value={change} digits={item.digits} />
+              </span>
             </header>
             {loading ? (
               <Loading label={t('loading')} />

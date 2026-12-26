@@ -10,7 +10,7 @@ import {
 } from '@crawlfoundry/contracts/fetch'
 import { DeviceFacts, Rule, ruleLevel, ruleVersion } from '@crawlfoundry/contracts/evidence'
 import { DeviceSummary } from '@crawlfoundry/contracts/devices'
-import { ruleGuidance } from '@crawlfoundry/contracts/audit-export'
+import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import { ruleComparable } from '@crawlfoundry/contracts/audit-stats'
 import { samples } from '@crawlfoundry/worker/sample'
 import { crawlerAgent } from '../../apps/worker/src/gateway/http.ts'
@@ -284,7 +284,7 @@ await test('rule set 13 is registered: levels, comparisons, proofs, fixes and mi
     thirteen.map((rule) => ruleLevel(rule)),
     ['warning', 'warning', 'warning', 'warning', 'warning', 'info'],
   )
-  for (const rule of thirteen) assert.ok(ruleGuidance[rule][0] && ruleGuidance[rule][1], rule)
+  for (const rule of thirteen) assert.ok(ruleText(rule).title && ruleText(rule).fix, rule)
   const sql = await readFile(
     new URL('../../packages/database/migrations/rule_set_thirteen.sql', import.meta.url),
     'utf8',

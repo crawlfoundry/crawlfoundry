@@ -21,10 +21,10 @@ await test('Discovery quotes bind domain permissions, profile revision and opera
   assert.ok(price.maximumCents > 0)
   for (const gapOnly of [false, true]) {
     const blocked = { ...competitor, limit: 31, gapOnly }
-    assert.equal(await code(() => w.discovery.quote(owner, a, 1, blocked)), 'unavailable')
+    assert.equal(await code(() => w.discovery.quote(owner, a, 1, blocked)), 'not_configured')
     assert.equal(
       await code(() => w.discovery.price(owner, a, 1, { kind: 'competitor', limit: 31, gapOnly })),
-      'unavailable',
+      'not_configured',
     )
   }
   const offer = await w.discovery.quote(owner, a, 1, competitor)
@@ -36,7 +36,7 @@ await test('Discovery quotes bind domain permissions, profile revision and opera
   assert.deepEqual((await t.admin.query(charges, [offer.id])).rows, [
     { state: 'quoted', charged_cents: null, cost_cents: null, sends: 0 },
   ])
-  assert.equal(await code(() => w.discovery.quote(owner, a, 1, related)), 'unavailable')
+  assert.equal(await code(() => w.discovery.quote(owner, a, 1, related)), 'not_configured')
   assert.equal(w.supplier.length, 0)
 })
 

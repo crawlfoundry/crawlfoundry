@@ -6,7 +6,7 @@ import { useCommand } from './evidence.tsx'
 // A saved profile bumps the site revision. Keep the dialog mounted during
 // revalidation, but never carry choices across sites, identities or grants.
 export function useAuditOptions<T>(
-  kind: 'audit-preferences' | 'public-https',
+  kind: 'audit-preferences' | 'audit-exceptions' | 'public-https',
   read: (signal: AbortSignal) => Promise<T>,
   enabled = true,
 ) {

@@ -3,12 +3,11 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Operation } from '@crawlfoundry/contracts/audit'
 import { WorkPackage, type ActionPackage } from '@crawlfoundry/contracts/evidence'
+import { deadline, requesterOf } from '@crawlfoundry/contracts/task-work'
 import {
-  deadline,
   finding,
   liveRank,
   monthlyWork,
-  requesterOf,
   visibleWork,
   withAgentWork,
   workMilestones,

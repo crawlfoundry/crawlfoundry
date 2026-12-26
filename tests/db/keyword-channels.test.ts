@@ -3,8 +3,34 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { sql } from 'drizzle-orm'
-import { digest, importKeywords, issueReader, policy, visibilitySummary } from '@crawlfoundry/core'
-import { bind, keywordOrders, keywords, listScopes, openDatabase } from '@crawlfoundry/database'
+import { KeywordId } from '@crawlfoundry/contracts/keywords'
+import { presetRights } from '@crawlfoundry/contracts/agent/connections'
+import {
+  agentConnections,
+  agentContext,
+  digest,
+  importKeywords,
+  issueReader,
+  keywordHistory,
+  keywordOverview,
+  keywordSerpMoves,
+  library,
+  policy,
+  serpHistory,
+  serpPages,
+  serpRivals,
+  storedFigures,
+  storedPage,
+  visibilitySummary,
+} from '@crawlfoundry/core'
+import {
+  bind,
+  keywordOrders,
+  keywords,
+  listScopes,
+  openDatabase,
+  type Principal,
+} from '@crawlfoundry/database'
 import { migrate, validateHistory } from '@crawlfoundry/database/migrate'
 import { seed } from '@crawlfoundry/database/testing'
 import { disposablePostgres } from '../../tools/postgres.ts'
@@ -16,7 +42,7 @@ await test('channel rights follow the original purchase through cache, exports a
   const urls = await pg.developer(true)
   const epoch = randomUUID()
   await migrate(urls.migrate, epoch, policy, { baseline: true })
-  const { a, b, org, customerA, owner } = await seed(urls.migrate, epoch)
+  const { a, b, org, customerA, customerB, owner } = await seed(urls.migrate, epoch)
   const db = new Client({ connectionString: urls.migrate })
   await db.connect()
   await using resources = new AsyncDisposableStack()
@@ -28,20 +54,32 @@ await test('channel rights follow the original purchase through cache, exports a
   const direct = digest(JSON.stringify(['keyword-data/v1', directId, false]))
   const order = randomUUID()
   const term = randomUUID()
-  const receipt = {
+  // The same phrase in another website, bought once for metrics and once for its results.
+  const twin = KeywordId.parse(randomUUID())
+  const receiptOf = (term: string) => ({
     tickets: [{ id: term, tag: 'test', taskId: randomUUID(), costUsd: '0.01' }],
     statuses: [{ id: term, state: 'complete' }],
     costCents: 1,
     costUsd: '0.01',
-  }
-  const saveOrder = async (id: string, channel: 'cloud' | 'selfhost', key: string) => {
+  })
+  const receipt = receiptOf(term)
+  const home = [a, customerA, term] as const
+  const saveOrder = async (
+    id: string,
+    channel: 'cloud' | 'selfhost',
+    key: string,
+    kind: 'metrics' | 'serp' = 'metrics',
+    [a, customerA, term]: readonly string[] = home,
+    observed = at,
+  ) => {
+    const receipt = receiptOf(String(term))
     const plan = {
       scope: key,
       quote: {
         id,
         organizationId: org,
         workspaceId: a,
-        kind: 'metrics',
+        kind,
         channel,
         simulated: false,
         items: [{ id: term, unit: term }],
@@ -72,10 +110,21 @@ await test('channel rights follow the original purchase through cache, exports a
         receipt,
       ],
     )
+    const metrics = {
+      ...{ volume: 400, difficulty: 20, competition: 30, intent: 'commercial', trend: [] },
+      cpc: { minor: 85, currency: 'EUR' },
+    }
+    const results = [
+      { absolute: 1, organic: 1, url: 'https://rival.example/', title: 'Rosen' },
+      { absolute: 2, organic: 2, url: 'https://radhaus.example/rosen', title: 'Rosen' },
+    ]
     await db.query(
-      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,order_id,value)
-      VALUES ($1,$2,'metrics',$3,'provider',$4,'{"volume":400}')`,
-      [a, term, at, id],
+      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,observed_at,source,order_id,value,depth,position)
+      VALUES ($1,$2,$3,$4,'provider',$5,$6,$7,$8)`,
+      [
+        ...[a, term, kind, observed, id],
+        ...(kind === 'metrics' ? [metrics, null, null] : [{ depth: 10, results, ended: true }, 10, 2]),
+      ],
     )
   }
   // The new hosted purchase guard rejects direct inserts. Upgrade a real
@@ -90,10 +139,15 @@ await test('channel rights follow the original purchase through cache, exports a
   }
   await db.query(
     `INSERT INTO data.keyword(workspace_id,id,phrase,normalized,market,language,device,engine,location,source,tracked,lists,created_at,updated_at)
-    VALUES ($1,$2,'Rosen','rosen','DE','de','desktop','google','','manual',true,'{}',$3,$3)`,
-    [a, term, at],
+    VALUES ($1,$2,'Rosen','rosen','DE','de','desktop','google','','manual',true,'{}',$3,$3),
+      ($4,$5,'Rosen','rosen','DE','de','desktop','google','','manual',true,'{}',$3,$3)`,
+    [a, term, at, b, twin],
   )
   await saveOrder(order, 'cloud', account)
+  for (const kind of ['metrics', 'serp'] as const)
+    await saveOrder(randomUUID(), 'cloud', account, kind, [b, customerB, twin])
+  const older = randomUUID()
+  await saveOrder(older, 'cloud', account, 'serp', [b, customerB, twin], at - 1)
   await db.query('UPDATE app.installation SET paused=true')
   await db.query('COMMIT')
   await migrate(urls.migrate, epoch, policy)
@@ -127,6 +181,7 @@ await test('channel rights follow the original purchase through cache, exports a
     recipient: string,
     product = 'keywordMetrics',
     hash = account,
+    site = a,
   ) => {
     const id = randomUUID()
     await db.query(
@@ -134,7 +189,7 @@ await test('channel rights follow the original purchase through cache, exports a
       (id,epoch,mode,organization_id,workspace_id,supplier,account_hash,channel,product,recipient,
          reference,evidence_hash,expires_at)
       VALUES ($1,$2,'selfhost',$3,$4,'dataforseo',$5,$6,$7,$8,'test-approval',$9,$10)`,
-      [id, epoch, org, a, hash, channel, product, recipient, digest(id), Date.now() + 60000],
+      [id, epoch, org, site, hash, channel, product, recipient, digest(id), Date.now() + 60000],
     )
     return async () => db.query('UPDATE billing.supplier_contract SET revoked_at=1 WHERE id=$1', [id])
   }
@@ -190,6 +245,99 @@ await test('channel rights follow the original purchase through cache, exports a
     },
   )
 
+  await suite.test('a connection reads bought figures only on a way the agreement names', async () => {
+    const profile = keywordOrders.withProfile(app, account, 'cloud')
+    const permit = (channel: string, recipient: string, product = 'keywordMetrics') =>
+      grant(channel, recipient, product, account, b)
+    for (const kind of ['api', 'mcp'] as const) {
+      const { connection, token, resource } = await agentConnections.createConnection(
+        app,
+        owner,
+        org,
+        'http://127.0.0.1:3100',
+        {
+          kind,
+          label: 'Kanal ' + kind,
+          customerId: customerB,
+          sites: [b],
+          rights: presetRights('view'),
+          lifetimeDays: null,
+          requestId: randomUUID(),
+        },
+      )
+      const actor: Principal = {
+        ...{ kind, digest: digest(token), client: '', resource },
+        ...{ area: 'keywords', right: 'read' },
+      }
+      const seen = async () => {
+        const { items } = await library(profile, actor, b, {
+          order: 'phrase',
+          desc: false,
+          page: 1,
+          size: 25,
+        })
+        const row = items.find(({ id }) => id === twin)
+        return {
+          volume: row?.metrics?.value.volume ?? null,
+          position: row?.position?.organic ?? null,
+          withheld: await agentContext.withheldKeywordData(profile, actor, b),
+          // The archive of rankings, which does not know the orders behind it.
+          archive: (await keywordSerpMoves(profile, actor, b, { id: twin })).measuredAt !== null,
+        }
+      }
+      // Every other way to the same data: stored pages, insights and figures by phrase.
+      const reader: Principal = { ...actor, area: 'research' }
+      const wide = async () => {
+        const rows = { limit: 10, offset: 0 }
+        const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10)
+        const span = { from: dayOf(at - 86400000), to: dayOf(at), interval: 'day' as const }
+        const phrases = { market: 'DE' as const, language: 'de' as const, phrases: ['rosen'] }
+        const { figures: sums } = await keywordOverview(profile, actor, b, { filter: {} })
+        const course = await keywordHistory(profile, actor, b, { id: twin, ...span })
+        const page = await storedPage(profile, reader, b, { id: twin })
+        const listed = await serpPages(profile, reader, b, rows)
+        const rivals = await serpRivals(profile, reader, b, rows)
+        const past = await serpHistory(profile, reader, b, { id: twin, ...span })
+        const figures = await storedFigures(profile, reader, b, phrases).then(
+          (found) => found.rows[0]?.volume,
+          (error: unknown) => (error as { code: string }).code,
+        )
+        return {
+          metrics: [sums.volume, course.figures.length, figures],
+          pages: [
+            course.positions.length,
+            page.position,
+            page.results.length,
+            listed.total,
+            rivals.total,
+            past.pages.length,
+          ],
+        }
+      }
+      const noPages = [0, null, 0, 0, 0, 0]
+      const closed = { volume: null, position: null, withheld: ['metrics', 'serp'], archive: false }
+      const others = [
+        await permit('app', b),
+        await permit('app', b, 'organic'),
+        await permit(kind === 'api' ? 'mcp' : 'api', connection.id),
+      ]
+      assert.deepEqual(await seen(), closed)
+      assert.deepEqual(await wide(), { metrics: [null, 0, 'not_shared'], pages: noPages })
+      const metrics = await permit(kind, connection.id)
+      assert.deepEqual(await seen(), { ...closed, volume: 400, withheld: ['serp'] })
+      assert.deepEqual(await wide(), { metrics: [400, 1, 400], pages: noPages })
+      const results = await permit(kind, connection.id, 'organic')
+      const open = { volume: 400, position: 2, withheld: [], archive: true }
+      assert.deepEqual(await seen(), open)
+      assert.deepEqual(await wide(), { metrics: [400, 1, 400], pages: [1, 2, 2, 1, 2, 1] })
+      // One order without proof keeps the whole archive in the app.
+      await db.query("UPDATE jobs.keyword_order SET receipt=receipt-'tickets' WHERE id=$1", [older])
+      assert.deepEqual(await seen(), { ...open, withheld: ['serp'], archive: false })
+      await db.query('UPDATE jobs.keyword_order SET receipt=$1 WHERE id=$2', [receiptOf(twin), older])
+      for (const revoke of [metrics, results, ...others]) await revoke()
+      assert.deepEqual(await seen(), closed)
+    }
+  })
   await suite.test(
     'a discovery copy cannot become a freely exportable import on cache refresh',
     async () => {

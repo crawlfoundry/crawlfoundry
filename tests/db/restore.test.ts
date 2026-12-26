@@ -83,7 +83,11 @@ await test('restore a populated predecessor, quarantine authorization and jobs, 
           'app.autocomplete_pace',
           'app.automation_policy',
           'app.erasure_rule',
+          // Which areas and rights a connection of a program can use at all.
+          'app.grant_opening',
           'app.installation',
+          // What can go into the trash and how it is found, parked and deleted.
+          'app.trash_kind',
           'billing.compute_price',
           // The one switch that pauses the deletion of old invoices, off at the start.
           'billing.invoice_retention',

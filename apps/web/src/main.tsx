@@ -2,7 +2,7 @@
 import './validation.ts'
 import { invitationLink } from './invitation-link.ts'
 import { emailLink, resetLink } from './link-token.ts'
-import { oauthConsentLink, OAuthConsentPage } from './oauth-consent.tsx'
+import { oauthConsentLink } from './oauth-consent.tsx'
 import { createRoot } from 'react-dom/client'
 import {
   lazy,
@@ -66,11 +66,17 @@ import {
   toPath,
 } from './paths.ts'
 import { pageSearch } from './period.ts'
+import type { ConsentPage as Consent } from './program-consent.tsx'
 import { screenModule } from './screen-module.tsx'
+import { BinHead } from './trash-link.tsx'
 import { addressBook, addressStore, load } from './address-book.ts'
 
 const DashboardPage = screenModule<{ organization?: boolean }>(() =>
   import('./dashboard.tsx').then((m) => m.DashboardPage),
+)
+const Approvals = screenModule(() => import('./program-approval.tsx').then((m) => m.ApprovalPage))
+const ConsentPage = screenModule<React.ComponentProps<typeof Consent>>(() =>
+  import('./program-consent.tsx').then((m) => m.ConsentPage),
 )
 const AuditPage = screenModule(() => import('./audit.tsx').then((m) => m.AuditPage))
 const AuditAutomationScreen = screenModule(() =>
@@ -98,10 +104,12 @@ const KeywordDiscovery = screenModule(() =>
 )
 const KeywordLibrary = screenModule(() => import('./keyword-library.tsx').then((m) => m.KeywordLibrary))
 const KeywordDetail = screenModule(() => import('./keyword-detail.tsx').then((m) => m.KeywordDetail))
+const ResultPages = screenModule(() => import('./result-pages.tsx').then((m) => m.ResultPages))
 const Rankings = screenModule(() => import('./rankings.tsx').then((m) => m.Rankings))
 const Tools = screenModule(() => import('./tools.tsx').then((m) => m.Tools))
 const AreaTracking = screenModule(() => import('./area-tracking.tsx').then((m) => m.AreaTracking))
 const Account = screenModule(() => import('./account.tsx').then((m) => m.Account))
+const TrashPage = screenModule(() => import('./trash.tsx').then((m) => m.TrashPage))
 const Settings = screenModule(() => import('./settings.tsx').then((m) => m.Settings))
 const OrganizationHub = screenModule<{ organization: Organization }>(() =>
   import('./organization.tsx').then((m) => m.OrganizationHub),
@@ -136,6 +144,7 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/org/rechnungen': OrganizationHub,
   '/org/berichte': OrganizationHub,
   '/org/einstellungen': OrganizationHub,
+  '/org/papierkorb': OrganizationHub,
   '/betreiber': AdminArea,
   '/start': FirstSite,
   '/einladung': Invitation,
@@ -152,13 +161,16 @@ const screens: Record<Route, { fetch: () => Promise<unknown> | undefined }> = {
   '/keywords': KeywordDiscovery,
   '/datenbank': KeywordLibrary,
   '/keyword': KeywordDetail,
+  '/ergebnisse': ResultPages,
   '/rankings': Rankings,
   '/tools': Tools,
+  '/papierkorb': TrashPage,
   '/gebiet': AreaTracking,
   '/backlinks': Backlinks,
   '/wissen': Knowledge,
   '/content': Content,
   '/berichte': Reports,
+  '/freigaben': Approvals,
   '/domain': DomainOverview,
   '/domains': Domains,
   '/ki/prompts': Visibility,
@@ -279,6 +291,8 @@ function SiteScreen({
       return <Content t={t} />
     case '/berichte':
       return <Reports t={t} />
+    case '/freigaben':
+      return <Approvals t={t} />
     case '/domain':
       return <DomainOverview t={t} />
     case '/domains':
@@ -300,10 +314,14 @@ function SiteScreen({
       return <KeywordLibrary t={t} />
     case '/keyword':
       return <KeywordDetail t={t} />
+    case '/ergebnisse':
+      return <ResultPages t={t} />
     case '/rankings':
       return <Rankings t={t} />
     case '/tools':
       return <Tools t={t} />
+    case '/papierkorb':
+      return <TrashPage t={t} />
     case '/konto':
       return <Account t={t} />
     case '/einstellungen':
@@ -325,6 +343,7 @@ const handledBefore = [
   '/org/aktivitaet',
   '/org/berichte',
   '/org/einstellungen',
+  '/org/papierkorb',
   '/org/guthaben',
   '/org/rechnungen',
   '/org/team',
@@ -612,12 +631,14 @@ function Personal({
       ) : !chosen && (creating || path === '/dashboard') ? (
         <DashboardStart t={t} />
       ) : (
-        <Screen
-          key={[chosen?.workspaceId, path, search.task, search.tab, search.entry].join('-')}
-          path={path}
-          t={t}
-          automation={search.ansicht === 'automation'}
-        />
+        <BinHead>
+          <Screen
+            key={[chosen?.workspaceId, path, search.task, search.tab, search.entry].join('-')}
+            path={path}
+            t={t}
+            automation={search.ansicht === 'automation'}
+          />
+        </BinHead>
       )}
     </Suspense>
   )
@@ -734,15 +755,19 @@ function App() {
   }, [path, t])
   if (path === '/oauth/consent' && state.phase === 'ready')
     return (
-      <OAuthConsentPage
-        key={oauthVersion}
-        version={oauthVersion}
-        shell={shell}
-        token={oauthConsentLink.read()}
-        feed={feed}
-        session={state.data.identity.session}
-        generation={state.generation}
-      />
+      <Suspense fallback={<Loading label={t('loading')} />}>
+        <ConsentPage
+          key={oauthVersion}
+          t={t}
+          version={oauthVersion}
+          shell={shell}
+          token={oauthConsentLink.read()}
+          feed={feed}
+          session={state.data.identity.session}
+          person={state.data.identity.name}
+          generation={state.generation}
+        />
+      </Suspense>
     )
   const asked = connectRequest(path)
   if (asked && state.phase === 'ready')

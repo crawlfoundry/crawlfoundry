@@ -70,7 +70,7 @@ await test('list, saved view, and keyword planning constraints + RLS enforce ten
       kind: 'createList',
       input: { mode: 'manual', name: 'Q2 Planung' },
     }),
-    /conflict/,
+    /duplicate/,
   )
 
   // Rename manual list updates both data.keyword_list and data.keyword.lists[].

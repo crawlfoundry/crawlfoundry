@@ -16,6 +16,7 @@ import { RequestError, workspaceApi } from './api.ts'
 import { useSiteQuery, useCommand, ResultPanel } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
 import type { documentRemovalMessages } from './document-removal-messages.ts'
+import { useBinned } from './trash-api.ts'
 
 export function useDocuments(kind: Kind, page = 1, text = '', enabled = true) {
   return useBrowse({ kind, page, ...(text.trim() ? { text: text.trim() } : {}) }, enabled)
@@ -82,6 +83,15 @@ type Effect = Extract<
 // Only consequences the server enforces: the receipt stays, reuse and catalogue import end,
 // schedules are independent and only a new confirmed purchase saves a new snapshot.
 // Report modules are purchases by schema, even when a catalogue entry carries no snapshot.
+// These go into the trash, everything else is erased at once.
+const kept: Partial<Record<DocumentInfo['kind'], string>> = {
+  prompt: 'ai_visibility.question',
+  answer: 'ai_visibility.answer',
+  competitor: 'ai_visibility.competitor',
+  areaMeasurement: 'local.measurement',
+  mapsMeasurement: 'local.measurement',
+  note: 'knowledge.document',
+}
 function removalEffects({ kind, snapshot }: DocumentInfo): Effect[] {
   if (kind === 'domainReport' || kind === 'linkReport' || snapshot?.delivery === 'purchase')
     return [
@@ -110,6 +120,7 @@ export function RemoveDocument({
   // The dialog keeps the record and version it was opened for. Another selection or lost rights close it.
   const [target, setTarget] = useState<DocumentInfo>()
   const { pending, run, problem, clear } = useCommand()
+  const binned = useBinned()
   const allowed = !!options.data?.canManage
   if (target && !pending && (target.id !== record.id || !allowed)) setTarget(undefined)
   if (!allowed) return null
@@ -137,7 +148,12 @@ export function RemoveDocument({
       {target && (
         <Dialog closeLabel={t('close')} close={close} title={t('docDelete')}>
           <div className="stack">
-            <p>{t('docConfirm', { domain: site.domain, name: target.title })}</p>
+            <p>
+              {t(target.kind === 'note' ? 'drmTrash' : kept[target.kind] ? 'drmKept' : 'docConfirm', {
+                domain: site.domain,
+                name: target.title,
+              })}
+            </p>
             <p className="sub">
               {label && label !== target.title
                 ? t('drmTarget', { name: label, version: target.version })
@@ -171,6 +187,8 @@ export function RemoveDocument({
                   run(
                     () => client.remove({ id, version, kind, confirmed: true }),
                     () => {
+                      const bin = kept[kind]
+                      if (bin) binned({ kind: bin, items: [id], name: target.title })
                       setTarget(undefined)
                       done(target)
                     },

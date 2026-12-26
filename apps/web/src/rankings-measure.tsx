@@ -1,8 +1,12 @@
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { hashKey, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Button, Check, Dialog, Notice } from '@crawlfoundry/ui'
-import type { Site } from '@crawlfoundry/contracts/access'
-import type { KeywordOrder, KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import { Cents, ErrorCode, type Site } from '@crawlfoundry/contracts/access'
+import {
+  batchOrders,
+  type KeywordOrder,
+  type KeywordQuote,
+} from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordId } from '@crawlfoundry/contracts/keywords'
 import type {
   ExportQuery,
@@ -10,7 +14,7 @@ import type {
   MeasureQuotes,
   MeasureRequest,
 } from '@crawlfoundry/contracts/rankings'
-import { errorLabel, RequestError } from './api.ts'
+import { errorLabel, missingSource, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useKeywordOrders, useOrderUpdates } from './keyword-orders.tsx'
 import { matches, quoteCounts } from './keyword-orders-review.tsx'
@@ -41,6 +45,8 @@ type Offer = MeasureQuotes & {
   retry: boolean
   scope: string
   uncertain?: boolean
+  // The server accepted some orders and refused the next one.
+  partial?: { done: number; total: number; reason: ErrorCode }
   // Asks for a new price of the same selection.
   renew: () => void
 }
@@ -139,7 +145,7 @@ function checkQuotes(
   ids?: KeywordId[],
   versions?: Versions,
 ) {
-  const { quotes, keywords, maximumCents, operatorCost } = batch
+  const { quotes, keywords, maximumCents, operatorCost, pending = 0, unsuited = 0, left = 0 } = batch
   if (batch.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
   const seen = new Set<KeywordId>()
   let units = 0
@@ -162,7 +168,9 @@ function checkQuotes(
   }
   if (
     seen.size !== keywords ||
-    (ids && (ids.length !== keywords || ids.some((id) => !seen.has(id)))) ||
+    (ids &&
+      (ids.length !== keywords + pending + unsuited + left ||
+        [...seen].some((id) => !ids.includes(id)))) ||
     new Set(quotes.map((q) => q.id)).size !== quotes.length ||
     maximumCents !== quotes.reduce((sum, q) => sum + q.maximumCents, 0) ||
     !matchesOperator(quotes, operatorCost)
@@ -172,9 +180,9 @@ function checkQuotes(
 }
 
 // Measuring now: binding quotes per click (one per order of at most 100
-// keywords), the K4 purchase line with the price on the button, quiet small
-// purchases by the same setting as in keyword research, then the orders are
-// watched until they are final.
+// keywords) with one confirmation, the K4 purchase line with the price on the
+// button, quiet small purchases by the same setting as in keyword research, then
+// the orders are watched until they are final.
 export function useMeasure(r: Rankings) {
   const { client, site, t, locale, feed, generation, linked } = usePage()
   const preference = usePurchasePreference()
@@ -263,6 +271,9 @@ export function useMeasure(r: Rankings) {
   async function confirm(chosen: Offer, preview?: ApprovedPreview) {
     if (!active(chosen.scope) || chosen.quotes.some((q) => q.expiresAt <= Date.now()))
       throw new RequestError('conflict')
+    // An order that was already sent on its own is repeated on its own, with its key.
+    if (!preview && chosen.quotes.length > 1 && !chosen.quotes.some((q) => keys.current.has(q.id)))
+      return confirmAll(chosen)
     let count = 0
     for (const [index, value] of chosen.quotes.entries()) {
       if (!active(chosen.scope) || value.expiresAt <= Date.now()) throw new RequestError('conflict')
@@ -280,15 +291,69 @@ export function useMeasure(r: Rankings) {
         return
       }
     }
+    await started(chosen, count, !!preview)
+  }
+  async function started(chosen: Offer, count: number, quiet = false) {
     setOffer(undefined)
     orders.check()
     await queries.invalidateQueries({ queryKey: r.scope })
     setToast({
-      text: t(preview ? 'rkQuietBought' : 'rkMeasureStarted', {
+      text: t(quiet ? 'rkQuietBought' : 'rkMeasureStarted', {
         price: offerPrice(chosen, linked, locale, t),
         count,
       }),
     })
+  }
+  // All orders of an offer with one click, ten with one key. Repeating never buys one twice.
+  async function confirmAll(chosen: Offer) {
+    const { quotes } = chosen
+    let count = 0
+    for (let at = 0; at < quotes.length; at += batchOrders) {
+      const part = quotes.slice(at, at + batchOrders)
+      const stopped = (open: KeywordQuote[], reason: ErrorCode) => {
+        orders.check()
+        const partial = { done: quotes.length - open.length, total: quotes.length, reason }
+        setOffer({ ...chosen, ...remainingQuotes(open), partial, uncertain: false })
+      }
+      try {
+        const result = await submitAll(part)
+        if (!active(chosen.scope)) return
+        if (result.state === 'partial')
+          return stopped(quotes.slice(at + result.orders.length), result.reason)
+        count += result.orders.reduce((sum, order) => sum + order.requested, 0)
+      } catch (error) {
+        if (!active(chosen.scope)) return
+        if (!(error instanceof RequestError)) throw error
+        const reason = ErrorCode.safeParse(error.code).data
+        if (error.retry === 'now')
+          setOffer({ ...chosen, ...remainingQuotes(quotes.slice(at)), uncertain: true })
+        else if (at && reason) stopped(quotes.slice(at), reason)
+        else throw error
+        return
+      }
+    }
+    await started(chosen, count)
+    // The rest of a very large selection follows with its own price.
+    if (chosen.left) chosen.renew()
+  }
+  async function submitAll(quotes: KeywordQuote[]) {
+    const { maximumCents, operatorCost } = remainingQuotes(quotes)
+    const name = quotes.map((q) => q.id).join()
+    const key = keys.current.get(name) ?? crypto.randomUUID()
+    keys.current.set(name, key)
+    const result = await client.confirmKeywordBatch(
+      {
+        orders: quotes.map(({ id, priceVersion, maximumCents, externalUsd }) => ({
+          ...{ id, priceVersion, maximumCents, externalUsd },
+          confirmed: true,
+        })),
+        ...{ maximumCents: Cents.parse(maximumCents) },
+        ...{ externalUsd: operatorCost?.usd ?? null, confirmed: true },
+      },
+      key,
+    )
+    if (result.workspaceId !== site.workspaceId) throw new RequestError('forbidden')
+    return result
   }
   async function submit(value: KeywordQuote, quietCents?: number) {
     const { id, priceVersion, maximumCents, externalUsd } = value
@@ -319,7 +384,7 @@ export function useMeasure(r: Rankings) {
       if (!enabled) setSetup(true)
       else await work()
     } catch (error) {
-      if (error instanceof RequestError && error.code === 'unavailable') setSetup(true)
+      if (missingSource(error)) setSetup(true)
       else setProblem(error)
     } finally {
       setBusy(false)
@@ -487,6 +552,29 @@ function MeasureItems({
   )
 }
 
+// What this offer leaves out and what the server already accepted of it.
+function Remaining({ offer }: { offer: Offer }) {
+  const { t } = usePage()
+  const { partial, pending = 0, unsuited = 0, left = 0 } = offer
+  const notes = [
+    pending > 0 && t('koPendingCount', { count: pending }),
+    unsuited > 0 && t('kbUnsuited', { count: unsuited }),
+    left > 0 && t('kbLeft', { count: left }),
+  ].filter((note) => note !== false)
+  return (
+    <>
+      {partial && (
+        <Notice
+          tone="amber"
+          title={t('kbPartial', { done: partial.done, total: partial.total })}
+          description={t(errorLabel(new RequestError(partial.reason)))}
+        />
+      )}
+      {notes.length > 0 && <p className="sub">{notes.join(' · ')}</p>}
+    </>
+  )
+}
+
 function MeasureDialog({
   offer,
   preference,
@@ -511,12 +599,14 @@ function MeasureDialog({
   const unpriced = linked && cents === null
   // An uncertain confirmation may only be repeated for the same order.
   const expired = useExpired(offerEnd(offer)) && !offer.uncertain
+  // A refusal is final for this price. The rest is priced again.
+  const again = expired || unpriced || !!offer.partial
   const price = offerPrice(offer, linked, locale, t)
   const own = offer.operatorCost && !linked ? offer.operatorCost : undefined
   const organization = data.directory?.organizations.find(
     (o) => o.organizationId === site.organizationId,
   )
-  const topUp = reason === 'balance' && !offer.operatorCost && !!organization?.billing
+  const topUp = reason === 'balance' && !linked && !offer.operatorCost && !!organization?.billing
   return (
     <Dialog title={t('rkMeasureTitle')} close={close} closeLabel={t('close')}>
       <div className="stack kd-buy">
@@ -530,6 +620,7 @@ function MeasureDialog({
             <p className="kd-short">{t(topUp ? 'rkMeasureNoBalance' : 'rkMeasureBlocked')}</p>
           </OwnLimit>
         )}
+        <Remaining offer={offer} />
         {offer.uncertain && (
           <Notice tone="amber" title={t(offer.quotes.length === 1 ? 'koUncertain' : 'dvBuyUnclear')} />
         )}
@@ -556,10 +647,10 @@ function MeasureDialog({
                 variant="primary"
                 icon={busy ? 'loading' : 'refresh'}
                 disabled={busy}
-                onClick={() => (expired || unpriced ? offer.renew() : buy(skipSmall))}
+                onClick={() => (again ? offer.renew() : buy(skipSmall))}
               >
-                {expired || unpriced
-                  ? t('ppRenew')
+                {again
+                  ? t(offer.partial ? 'kbRest' : 'ppRenew')
                   : t('rkMeasureFor', { price: own ? price : t('ppAtMostPrice', { price }) })}
               </Button>
             )
@@ -572,8 +663,8 @@ function MeasureDialog({
 
 // The price of an offer: the provider cost in euro (an estimate) with the own
 // access, in dollars when no rate is known, otherwise the balance charge.
-function offerPrice(
-  offer: Offer,
+export function offerPrice(
+  offer: Pick<MeasureQuotes, 'operatorCost' | 'maximumCents'>,
   linked: boolean,
   locale: Parameters<typeof euro>[1],
   t: (key: Label, values?: Record<string, string | number>) => string,
@@ -587,7 +678,7 @@ function offerPrice(
 }
 
 // The reservation of the whole offer at the operator's exchange rate.
-function offerBudget({ quotes, operatorCost }: Offer) {
+export function offerBudget({ quotes, operatorCost }: Pick<MeasureQuotes, 'operatorCost' | 'quotes'>) {
   const eurPerUsd = quotes[0]?.availability?.budget?.eurPerUsd
   if (!eurPerUsd || !operatorCost || operatorCost.cents === null) return undefined
   return { eurPerUsd, maximumCents: operatorCost.cents }

@@ -9,6 +9,7 @@ import { CheckKind } from './domain-checks.ts'
 import { DataSource } from './evidence.ts'
 import { Measurement, OrderState } from './keyword-orders.ts'
 import { OrderConnection, OrderCounts, OrderKind, OrderStatus } from './orders.ts'
+import { ReportPeriod, reportDays } from './periods.ts'
 import { WebsiteDomain } from './settings.ts'
 
 export const ActivityFilter = z.enum(['all', 'organization', 'audit', 'work', 'keywords'])
@@ -100,7 +101,8 @@ export const activityRows = { page: 50, full: 500 } as const
 
 const ActivityScope = z.strictObject({
   zone: Timezone,
-  period: z.literal(activityPeriods),
+  // Days back from today as on the page, or exact days of up to 16 months.
+  period: z.union([z.literal(activityPeriods), ReportPeriod]),
   workspaceId: WorkspaceId.optional(),
   by: TriggerKey.optional(),
   term: Term.optional(),
@@ -122,7 +124,7 @@ export const ActivityOverview = z
     // Every day of the period, oldest first, empty days included.
     days: z
       .array(z.strictObject({ date: day, changes: count, tasks: count, states: OrderCounts }))
-      .max(Math.max(...activityPeriods)),
+      .max(reportDays),
     // The same entries once more by kind, for the notes next to the sums.
     actions: z.partialRecord(z.enum(activityKinds), count),
     tasks: z.record(TaskEvent, count),
@@ -151,6 +153,8 @@ export type ActivityDaysRequest = z.infer<typeof ActivityDaysRequest>
 export const ActivityChange = Activity.omit({ actor: true }).extend({
   workspaceId: WorkspaceId.nullable(),
   trigger: Trigger,
+  // Only for a connected program: what it did. Null: this version no longer knows it.
+  title: z.strictObject({ de: z.string().max(120), en: z.string().max(120) }).nullish(),
 })
 export type ActivityChange = z.infer<typeof ActivityChange>
 // What the page needs to name a task. Expired evidence names no page, query or link.

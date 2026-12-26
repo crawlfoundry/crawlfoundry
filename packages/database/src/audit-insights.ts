@@ -10,6 +10,7 @@ import {
   InventoryStats,
   LinkChangeWindow,
   Route,
+  LinkInsight,
   LinkWindow,
   PageInsight,
   PageTitles,
@@ -17,6 +18,7 @@ import {
   type RunSnapshot,
 } from '@crawlfoundry/contracts/audit-insights'
 import { Rule, ruleSeverity } from '@crawlfoundry/contracts/evidence'
+import { pageSizes } from '@crawlfoundry/contracts/agent/common'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -72,10 +74,18 @@ export async function runs(tx: Tx, s: Scope, ids: AuditId[]): Promise<RunSnapsho
 }
 
 const ordinal = z.int().nonnegative()
+// One window holds the rows chosen with `resize`, twenty for the app.
+const linkWindow = LinkWindow.extend({ rows: z.array(LinkInsight).max(pageSizes.api.most) })
+const changeWindow = LinkChangeWindow.extend({
+  rows: z.array(LinkChangeWindow.shape.rows.element).max(pageSizes.api.most),
+})
+export async function resize(tx: Tx, rows: number) {
+  await tx.execute(sql`SELECT set_config('cf.window',${String(rows)},true)`)
+}
 const windowSchema = z.strictObject({
   total: z.int().nonnegative(),
   stats: InventoryStats,
-  rows: z.array(PageInsight.omit({ graph: true }).extend({ ordinal })).max(20),
+  rows: z.array(PageInsight.omit({ graph: true }).extend({ ordinal })).max(pageSizes.api.most),
 })
 export async function inventory(
   tx: Tx,
@@ -119,7 +129,7 @@ export async function linkChanges(
     await tx.execute(sql`SELECT data.insight_link_changes(${s.site},${id},${query.before},${query.state ?? null},
     ${Number(query.page ?? 1)},${query.term ?? null}) AS value`)
   const value = result.rows[0]?.value
-  return value == null ? undefined : LinkChangeWindow.parse(value)
+  return value == null ? undefined : changeWindow.parse(value)
 }
 
 export async function titles(tx: Tx, s: Scope, id: AuditId, urls: UrlId[]) {
@@ -236,5 +246,5 @@ export async function links(
     await tx.execute(sql`SELECT data.insight_links(${s.site},${id},${query.focus ?? null},${query.side ?? null},
     ${query.area ?? null},${query.rel ?? 'all'},${Number(query.page ?? 1)},${query.term ?? null}) AS value`)
   const value = result.rows[0]?.value
-  return value == null ? undefined : LinkWindow.parse(value)
+  return value == null ? undefined : linkWindow.parse(value)
 }

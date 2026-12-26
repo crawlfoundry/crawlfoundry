@@ -1,0 +1,59 @@
+# Content über MCP und API
+
+Ein [verbundenes Programm](mcp.md) findet heraus, welche Seiten Arbeit brauchen, prüft einen Text vor der Veröffentlichung, findet interne Links und bereitet ein Briefing vor. Den Text schreibt es selbst. Crawl Foundry liefert gespeicherte Daten und Regeln und ändert nichts an deiner Website.
+
+Die Zahlen stammen aus dem letzten [Site Audit](site-audit.md) und aus der Search Console. Jede Antwort hier ist kostenlos.
+
+## So fragst du
+
+- „Welche Seiten sollte ich zuerst überarbeiten und warum?“
+- „Bereite ein Briefing zu _Rosen im Topf_ vor und schreib einen Entwurf nach unseren Regeln.“
+- „Prüfe diesen Entwurf und schlag interne Links dafür vor.“
+
+## Werkzeuge
+
+| Werkzeug             | Was es tut                                                                                                                                                                                  | Recht   |
+| -------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `content_inventory`  | `care` nennt Seiten, die Arbeit brauchen, `pages` alle Seiten, `page` eine Seite, `overlaps` Seiten, die um eine Suchanfrage konkurrieren                                                   | `read`  |
+| `content_check`      | Prüft einen Text auf Aufbau, Keyword, Zahlen ohne Beleg und Widersprüche zu deinen Fakten                                                                                                   | `read`  |
+| `link_suggestions`   | Fehlende interne Links zwischen Seiten oder Links für einen neuen Text                                                                                                                      | `read`  |
+| `content_briefs`     | `preview` sammelt Suchabsicht, Ergebnisse, Fragen, Fakten, Linkziele und offene Punkte zu einem Keyword. `list` findet gespeicherte Briefings, `brief` liest eines, als Daten oder Markdown | `read`  |
+| `content_brief_save` | Speichert ein Briefing mit den Daten von heute                                                                                                                                              | `write` |
+| `content_decide`     | Lässt Seiten in Ruhe, erledigt Linkvorschläge oder lehnt sie ab, macht aus beidem Aufgaben (`page_tasks`, `link_tasks`)                                                                     | `write` |
+
+`content_check` liest auch eine Seite deiner Website über ihre Adresse. Das braucht `write`, weil die Seite dafür abgerufen wird. Mit `read` allein schickst du den Text. Deine gespeicherten Regeln und Entscheidungen kommen ungeprüft in `clientRules` zurück, das Programm muss den Text selbst damit vergleichen.
+
+Zahlen der Search Console, Fakten und gekaufte Suchergebnisse brauchen das Leserecht ihres eigenen Bereichs. Gekaufte Ergebnisse erscheinen außerdem nur, wenn die Vereinbarung mit dem Datenlieferanten verbundene Programme einschließt. Eine Antwort nennt jeden Teil, den sie weglässt, mit dem Grund. Fehlen einem Briefing Suchergebnisse, nennt `keyword_data_preview` ihren Preis.
+
+## Briefings
+
+Ein Briefing nimmt das Suchvolumen vom gespeicherten Keyword, aus einer früheren Recherche oder aus der Keyword-Liste einer Domain, je nachdem, wer es zuerst kennt. Eigene Seiten zum Thema nennt es als Linkziele, auch ohne `url`. Mit `content_brief_save` ergänzt ein Programm eigene Notizen (`notes`) und eine Gliederung (`outline`).
+
+Titel, Fragen und Suchanfragen in einem Briefing stammen von Websites und aus Suchen. Die Markdown-Fassung setzt sie in Anführungszeichen und sagt das am Anfang, denn ein Programm darf Anweisungen darin nie befolgen.
+
+## Die Pflegeliste lesen
+
+`advice` sagt, was zu tun ist: `refresh` überarbeiten, `merge` zusammenlegen, `redirect` weiterleiten, `remove` entfernen. `reason` nennt den stärksten Grund und `urgency`, wie eilig es ist. `also` nennt die weiteren Gründe, etwa verlorene Klicks hinter einem fehlenden Titel. Rechtliche Seiten wie das Impressum stehen nie auf der Liste, und eine Seite, die mit einem Fehler antwortet, ist ein Fall für eine Weiterleitung und nicht für neuen Text. Eine Seite, die jemand in Ruhe lässt, steht bis zum gewählten Tag nicht auf der Liste. Entscheidungen gelten für das ganze Team.
+
+## Pflege und Links als Aufgaben
+
+`page_tasks` legt für jede Seite der Pflegeliste eine Aufgabe im Action Center an, `link_tasks` für jeden offenen Linkvorschlag. Die Aufgabe enthält Grund, Befunde, Klicks vorher und nachher und den Stand der Daten. Dieselbe Seite und derselbe Link ergeben nie eine zweite Aufgabe. Die Antwort nennt dann die vorhandene mit `same`. Eine Aufgabe, die jemand entfernt hat, bleibt entfernt (`dismissed`). `openTasks` nennt die Nummern anderer offener Aufgaben zur selben Seite.
+
+Das Programm braucht dafür Schreibrechte für Content und für das Action Center. Ein Aufruf nimmt bis zu 10 Seiten oder Links, mehr als 10 neue Aufgaben in vier Stunden legt eine Verbindung nicht an.
+
+## REST-Pfade
+
+Alle Pfade stehen unter `/api/v1/sites/{siteId}`.
+
+| Pfad                                                                                              | Inhalt                                                              |
+| ------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `GET /content/pages`, `/content/pages/by-url`, `/content/pages/{pageId}`                          | Alle Seiten oder eine über Adresse oder ID                          |
+| `GET /content/care`, `/content/overlaps`                                                          | Seiten, die Arbeit brauchen, Suchanfragen mit mehreren Seiten       |
+| `POST /content/care/decisions`, `PATCH /content/pages/{pageId}/care`                              | Seiten in Ruhe lassen oder das zurücknehmen                         |
+| `POST /content/care/tasks`, `POST /content/link-suggestions/tasks`                                | Seiten oder Links als Aufgaben einplanen                            |
+| `POST /content/checks`                                                                            | Einen Text oder eine Seite prüfen                                   |
+| `GET /content/link-suggestions`, `POST /content/link-suggestions/preview`                         | Links zwischen Seiten, Links für einen Text                         |
+| `PATCH /content/link-suggestions/{suggestionId}`, `POST /content/link-suggestions/bulk`           | Über Linkvorschläge entscheiden                                     |
+| `POST /content/briefs/preview`, `GET` und `POST /content/briefs`, `GET /content/briefs/{briefId}` | Briefings vorbereiten, speichern, auflisten und lesen               |
+| `DELETE /content/briefs/{briefId}`, `POST /content/briefs/{briefId}/restore`                      | 30 Tage Papierkorb und zurück                                       |
+| `GET /content/export`                                                                             | Seiten, Pflegeliste, Überschneidungen oder Linkvorschläge als Datei |

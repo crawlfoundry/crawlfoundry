@@ -14,12 +14,17 @@ import { ResultPanel } from './feature-state.tsx'
 import type { Label } from './messages.ts'
 import type { OrganizationPage } from './organization-context.ts'
 import { ModuleSettings } from './module-settings.tsx'
+import { screenModule } from './screen-module.tsx'
 import { SettingsFrame } from './site-settings-frame.tsx'
 import { SettingDialog, SettingRow, SettingsSection } from './site-settings-form.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { TransferPanel } from './site-transfer.tsx'
 import { slugApi } from './address-book.ts'
 import { SlugPanel } from './slug-dialog.tsx'
+
+const ProgramSettings = screenModule<{ organization: Organization }>(() =>
+  import('./program-list.tsx').then((m) => m.ProgramSettings),
+)
 
 function General({ page }: { page: OrganizationPage }) {
   const {
@@ -126,11 +131,12 @@ function OrganizationConnections({ page }: { page: OrganizationPage }) {
 }
 
 type OrganizationSection =
-  'general' | 'modules' | 'connections' | 'github' | 'exports' | 'connect' | 'archive'
+  'general' | 'modules' | 'connections' | 'agents' | 'github' | 'exports' | 'connect' | 'archive'
 // People who invite but do not administer see the connections only.
 function organizationSection(o: Organization, s: Search['s'], sells: boolean): OrganizationSection {
   if (s === 'github') return s
   if (s === 'archive') return s
+  if (s === 'agents' && o.role === 'owner') return s
   if (s === 'connections' || !canAdminister(o)) return 'connections'
   if (s === 'connect' && sells && o.role === 'owner') return s
   return s === 'modules' || (s === 'exports' && o.pdfStyle) ? s : 'general'
@@ -162,8 +168,6 @@ export function OrganizationSettingsFrame({
   )
 }
 
-const ignore = () => undefined
-
 export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { hasSite: boolean }) {
   const {
     t,
@@ -185,6 +189,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
       </>
     )
   if (section === 'connect') return <ConnectedPanel organization={o} />
+  if (section === 'agents') return <ProgramSettings t={t} organization={o} />
   if (section === 'exports' && o.pdfStyle) return <ExportStyle page={page} current={o.pdfStyle} />
   if (section === 'github') return <GithubSettings page={page} />
   if (section !== 'general') {
@@ -205,7 +210,7 @@ export function OrganizationSettings({ hasSite, ...page }: OrganizationPage & { 
           slugApi(data.identity.session).renameOrganization(o.organizationId, o.accessRevision, value)
         }
       />
-      {o.role === 'owner' && <TransferPanel org={o} dialogActive={ignore} />}
+      {o.role === 'owner' && <TransferPanel org={o} />}
       <CloseCard org={o} target={target} />
     </>
   )

@@ -97,7 +97,7 @@ await test('website defaults and customer access use independent confirmations, 
   await page.goto(target + '&s=agenten')
   await visible('Aktive Leseschlüssel')
   await click('Zugriff verwalten')
-  await visible('Leseschlüssel erstellen')
+  await visible('Ältere Zugänge')
   await page.goto(target + '&s=verbindungen')
   await visible('Verbindungen der Organisation')
   await page.goto(site.origin + '/#/audit?site=' + site.fixture.a)

@@ -1,7 +1,7 @@
 import { useLayoutEffect, useRef, useState } from 'react'
-import type { SearchRowQuery } from '@crawlfoundry/contracts/analytics'
+import type { SearchRowQuery, Window } from '@crawlfoundry/contracts/analytics'
 import { Button, Notice } from '@crawlfoundry/ui'
-import type { GoogleReport, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
+import { seriesReport, type GoogleReport, type SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import type { Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
@@ -9,9 +9,12 @@ import { searchMetrics } from './analytics-data.ts'
 import { metrics } from './analytics-labels.ts'
 import { exportRows } from './delimited.ts'
 import { comparison, measuredWindow } from './monitor-report-data.ts'
-import { asReport } from './window-report.tsx'
-import { sameSearchReport, type Group, type SearchRow } from './search-performance-data.ts'
-import { toSearchRow } from './search-performance-detail.tsx'
+import {
+  sameSearchReport,
+  toSearchRow,
+  type DetailedSearchRow,
+  type Group,
+} from './search-performance-data.ts'
 
 export function SearchExport({
   data,
@@ -23,27 +26,29 @@ export function SearchExport({
   serverQuery,
   serverUnfilteredTotal,
   serverLimited,
+  beside,
 }: {
   data: GoogleReport
   source: Connection | undefined
   saved: SavedPeriod | undefined
   group: Group
   field: string
-  rows: SearchRow[]
+  rows: DetailedSearchRow[]
   serverQuery?: Omit<SearchRowQuery, 'page' | 'pageSize'> | undefined
   serverUnfilteredTotal?: number | undefined
   serverLimited?: boolean | undefined
+  // The whole weeks of Bing beside the rows. Alone means that Google has no report.
+  beside?: { period: Window; alone: boolean } | undefined
 }) {
   const { t, client, generation, feed, site } = usePage()
   const controller = useRef<AbortController | null>(null)
   const [busy, setBusy] = useState(false)
   const [changed, setChanged] = useState(false)
   const [error, fail] = useState<unknown>()
+  const allowed = !!source || !!beside?.alone
   useLayoutEffect(() => () => controller.current?.abort(), [])
 
-  function save(exportList = rows, unfiltered = serverUnfilteredTotal) {
-    const current = measuredWindow(data.current)
-    const prior = comparison(data)?.period
+  function save(exportList: DetailedSearchRow[] = rows, unfiltered = serverUnfilteredTotal) {
     const headers = searchMetrics.map((key) => t(metrics[key]) + (key === 'ctr' ? ' (%)' : ''))
     const dates = [t('gpFrom'), t('gpTo')]
     const subset = serverQuery
@@ -52,13 +57,16 @@ export function SearchExport({
         group === 'queryPage' ||
         (unfiltered ?? exportList.length) !== exportList.length
       : data.partial || group === 'queryPage' || data.groups[group]?.length !== exportList.length
-    const name = 'search-console-' + group + '-' + current.to
-    exportRows(name, [
+    const google = beside?.alone ? undefined : googleCells(dates, headers)
+    const bing = beside && bingCells(beside.period, [...dates, ...headers])
+    const file = google
+      ? 'search-console-' + group + '-' + google.to
+      : 'bing-' + group + '-' + beside?.period.to
+    exportRows(file, [
       [
         ...(group === 'queryPage' ? [t('msQueryOne'), t('msPageOne')] : [field]),
-        ...dates,
-        ...headers,
-        ...[...dates, ...headers].map((value) => value + ' · ' + t('msPrevious')),
+        ...(google?.head ?? []),
+        ...(bing?.head ?? []),
         t('gpSource'),
         t('gpScope'),
       ],
@@ -66,20 +74,47 @@ export function SearchExport({
         ...(group === 'queryPage'
           ? [row.query ?? null, row.page ?? null]
           : [row.page ?? row.query ?? row.id]),
-        current.from,
-        current.to,
-        ...searchMetrics.map((key) => row[key]),
-        prior?.from ?? null,
-        prior?.to ?? null,
-        ...searchMetrics.map((key) => row.prior?.[key] ?? null),
-        t('msSearch'),
+        ...(google?.cells(row) ?? []),
+        ...(bing?.cells(row) ?? []),
+        [...(google ? [t('msSearch')] : []), ...(bing ? [t('biTitle')] : [])].join(', '),
         t(subset ? 'gpSelection' : 'gpReport'),
       ]),
     ])
   }
+  function googleCells(dates: string[], headers: string[]) {
+    const current = measuredWindow(data.current)
+    const prior = comparison(data)?.period
+    return {
+      to: current.to,
+      head: [...dates, ...headers, ...[...dates, ...headers].map((v) => v + ' · ' + t('msPrevious'))],
+      // A row that only Bing names has no figures at Google, not zero.
+      cells: (row: DetailedSearchRow) => [
+        ...[current.from, current.to],
+        ...searchMetrics.map((key) => (beside && !row.impressions ? null : row[key])),
+        ...[prior?.from ?? null, prior?.to ?? null],
+        ...searchMetrics.map((key) => row.prior?.[key] ?? null),
+      ],
+    }
+  }
+  const bingCells = (period: Window, head: string[]) => ({
+    head: head.map((value) => value + ' · Bing'),
+    cells: ({ bing }: DetailedSearchRow) => [
+      ...[period.from, period.to],
+      ...searchMetrics.map((key) => bing?.[key] ?? null),
+    ],
+  })
+  async function unchanged(source: Connection, signal: AbortSignal) {
+    const current = await client.source('googleSearch', signal)
+    return (
+      current.workspaceId === site.workspaceId &&
+      current.source?.provider === 'gsc' &&
+      current.source.id === source.id &&
+      current.source.target === source.target
+    )
+  }
   async function download() {
     if (controller.current || feed.getSnapshot().generation !== generation || !rows.length) return
-    if (!source || !site.modules?.includes('googleSearch')) return
+    if (!allowed || !site.modules?.includes('googleSearch')) return
     const request = new AbortController()
     controller.current = request
     setBusy(true)
@@ -88,18 +123,13 @@ export function SearchExport({
     try {
       const stale = () => request.signal.aborted || feed.getSnapshot().generation !== generation
       if (serverQuery) {
-        const current = await client.source('googleSearch', request.signal)
-        const sourceOk =
-          current.workspaceId === site.workspaceId &&
-          current.source?.provider === 'gsc' &&
-          current.source.id === source.id &&
-          current.source.target === source.target
+        const same = !source || (await unchanged(source, request.signal))
         if (stale()) return
-        if (!sourceOk) {
+        if (!same) {
           setChanged(true)
           return
         }
-        const collected: SearchRow[] = []
+        const collected: DetailedSearchRow[] = []
         let expectedFetchedAt: number | null | undefined
         let unfiltered: number | undefined
         let valid = true
@@ -126,6 +156,7 @@ export function SearchExport({
         else setChanged(true)
         return
       }
+      if (!source) return
       // Re-authorize the exact stored rows on export. A matching source alone
       // does not guarantee that its historical breakdown is unchanged.
       const history = site.indicators?.search?.history
@@ -138,7 +169,7 @@ export function SearchExport({
         valid =
           current.fetchedAt === saved.at &&
           current.series?.kind === 'search' &&
-          JSON.stringify(asReport(current.series)) === JSON.stringify(data)
+          JSON.stringify(seriesReport(current.series)) === JSON.stringify(data)
       } else if (!saved && source.snapshot === data) {
         const current = await client.source('googleSearch', request.signal)
         valid = sameSearchReport(current, site.workspaceId, source)
@@ -162,7 +193,7 @@ export function SearchExport({
         icon={busy ? 'loading' : 'download'}
         className="count"
         title={t('msExport')}
-        disabled={!rows.length || busy || !source}
+        disabled={!rows.length || busy || !allowed}
         onClick={() => {
           download().catch((reason: unknown) => fail(reason))
         }}

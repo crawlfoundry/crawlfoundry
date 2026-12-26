@@ -35,8 +35,15 @@ const address = () =>
     ? String.raw`\\.\pipe\cf-render-${randomUUID()}`
     : join(tmpdir(), 'render-' + randomUUID() + '.sock')
 const signal = () => AbortSignal.timeout(15000)
+// Without this the pool replaces the browser once other tests fill the memory of the machine.
+const ownMemory = () => undefined
 const pool = (browser: PoolBrowser, stalled: () => void, slots = 2) => {
-  const value = new RenderPool(() => Promise.resolve(browser), { ...poolOptions({}, 4), slots }, stalled)
+  const value = new RenderPool(
+    () => Promise.resolve(browser),
+    { ...poolOptions({}, 4), slots },
+    stalled,
+    ownMemory,
+  )
   value.adopt(browser)
   return value
 }
@@ -340,6 +347,7 @@ await test('a crashing tab fails alone while other tabs render, and a full queue
     () => launchBrowser(undefined, 64),
     { ...poolOptions({}, 4), slots: 2, queue: 1, scopeQueue: 1 },
     assert.fail,
+    ownMemory,
   )
   value.adopt(browser)
   const server = await serve(socket, value)

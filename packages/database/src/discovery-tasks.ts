@@ -9,8 +9,21 @@ import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 
 export const TaskRow = z.object({
   id: z.uuid(),
-  run_id: z.uuid(),
-  kind: z.enum(['collect', 'metrics', 'related', 'competitor', 'fanout']),
+  // Null for market data that belongs to no research (serp_lookups.sql, market_orders.sql).
+  run_id: z.uuid().nullable(),
+  kind: z.enum([
+    'collect',
+    'metrics',
+    'related',
+    'competitor',
+    'fanout',
+    'serps',
+    'serp_history',
+    'target_check',
+    'search_trends',
+    'business_profiles',
+    'business_reviews',
+  ]),
   state: z.enum([
     'quoted',
     'queued',
@@ -59,7 +72,7 @@ export async function insertTask(
   s: Scope,
   task: {
     id: string
-    run: string
+    run: string | null
     kind: TaskRow['kind']
     plan: object
     maximumCents: number
@@ -83,6 +96,44 @@ export async function task(tx: Tx, site: string, id: string) {
     sql`SELECT ${taskColumns} FROM data.discovery_task WHERE workspace_id=${site} AND id=${id}`,
   )
   return result.rows[0] ? TaskRow.parse(result.rows[0]) : undefined
+}
+// Orders without a research that still deliver, whoever started them, with what they are about.
+export async function openPlans<T>(tx: Tx, s: Scope, kind: TaskRow['kind'], Plan: z.ZodType<T>) {
+  const { rows } = await tx.execute(sql`SELECT t.id,t.plan FROM data.discovery_task t
+    WHERE t.workspace_id=${s.site} AND t.kind=${kind} AND t.state IN ('queued','running')
+    ORDER BY t.accepted_at DESC,t.id LIMIT 100`)
+  return z.array(z.object({ id: z.uuid(), plan: Plan })).parse(rows)
+}
+// The other orders of its kind since a price was made, whoever placed them and however they ended.
+export async function orderedSince(tx: Tx, s: Scope, { id, kind, created_at: since }: TaskRow) {
+  const { rows } = await tx.execute(sql`SELECT t.plan FROM data.discovery_task t
+    WHERE t.workspace_id=${s.site} AND t.kind=${kind} AND t.id<>${id} AND t.accepted_at>=${since}`)
+  return z
+    .array(z.object({ plan: TaskRow.shape.plan }))
+    .parse(rows)
+    .map(({ plan }) => plan)
+}
+// Orders without a research that still run or ended lately, newest first.
+export async function recent(tx: Tx, s: Scope, kinds: readonly TaskRow['kind'][], since: number) {
+  const { rows } = await tx.execute(sql`SELECT ${taskColumns} FROM data.discovery_task
+    WHERE workspace_id=${s.site} AND run_id IS NULL AND kind=ANY(${sql.param([...kinds])}::text[])
+      AND accepted_at IS NOT NULL AND (state IN ('queued','running') OR finished_at>=${since} OR held_until IS NOT NULL)
+    ORDER BY accepted_at DESC,id LIMIT 100`)
+  return z.array(TaskRow).parse(rows)
+}
+// Parts of an agreement whose purchases without a research may not leave on this way.
+export async function withheldParts(tx: Tx) {
+  const { rows } = await tx.execute(
+    sql`SELECT DISTINCT split_part(w.part,':',2) AS part FROM unnest(data.withheld_market()) w(part)`,
+  )
+  return z.array(z.object({ part: z.string() }).transform((row) => row.part)).parse(rows)
+}
+// Whether purchases of these kinds may leave in a file (market_files.sql).
+export async function released(tx: Tx, kinds: readonly TaskRow['kind'][]) {
+  const { rows } = await tx.execute(
+    sql`SELECT data.purchases_released(${sql.param([...kinds])}::text[]) AS allowed`,
+  )
+  return rows[0]?.allowed === true
 }
 export async function busy(tx: Tx, site: string, run: string) {
   const result = await tx.execute(sql`SELECT EXISTS(SELECT FROM data.discovery_task
@@ -131,7 +182,11 @@ export async function limits(tx: Tx, s: Scope) {
         period: z.enum(['daily', 'monthly', 'lifetime']),
         maximumCents: z.coerce.number().int(),
         usedCents: z.coerce.number().int(),
-        canRaise: z.boolean().default(false),
+        // Null for a program: only people raise limits.
+        canRaise: z
+          .boolean()
+          .nullish()
+          .transform((may) => may === true),
         resetsAt: z.coerce.number().nullable().default(null),
       }),
     )
@@ -195,7 +250,7 @@ export const Claimed = z.object({
   workspaceId: z.uuid(),
   organizationId: z.uuid(),
   customerId: z.uuid(),
-  runId: z.uuid(),
+  runId: z.uuid().nullable(),
   kind: TaskRow.shape.kind,
   plan: z.record(z.string(), z.unknown()),
   progress: z.record(z.string(), z.unknown()),
@@ -341,4 +396,25 @@ export async function enqueue(
     db: fromDrizzle(tx, sql),
   })
   if (queued !== message.id) throw new Error('Discovery delivery was not recorded')
+}
+// Purchases of the website that still deliver, newest first, whoever started them.
+const OpenOrder = TaskRow.pick({ id: true, kind: true, plan: true }).extend({
+  run: z.uuid(),
+  market: z.string(),
+  language: z.string(),
+})
+export type OpenOrder = z.infer<typeof OpenOrder>
+export async function openOrders(tx: Tx, site: string) {
+  const result = await tx.execute(sql`SELECT t.id,t.kind,t.plan,t.run_id AS run,r.market,r.language
+    FROM data.discovery_task t JOIN data.discovery_run r ON r.workspace_id=t.workspace_id AND r.id=t.run_id
+    WHERE t.workspace_id=${site} AND t.kind<>'collect' AND t.state IN ('queued','running','unresolved')
+    ORDER BY t.accepted_at DESC,t.id LIMIT 100`)
+  return z.array(OpenOrder).parse(result.rows)
+}
+// What the organization can still spend. Null for whoever does not see it.
+export async function balance(tx: Tx, s: Scope) {
+  const result = await tx.execute(
+    sql`SELECT (billing.available(${s.org})->>'availableCents')::bigint AS cents`,
+  )
+  return z.coerce.number().int().nullable().parse(result.rows[0]?.cents)
 }

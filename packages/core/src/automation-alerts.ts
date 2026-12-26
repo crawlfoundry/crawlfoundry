@@ -6,9 +6,12 @@ import {
 } from '@crawlfoundry/contracts/automation'
 import { levelCounts, ruleComparable, runHealth } from '@crawlfoundry/contracts/audit-stats'
 import { weightedByVolume } from '@crawlfoundry/contracts/rankings'
+import type { ActionEvent } from '@crawlfoundry/contracts/task-work'
 import type { automation } from '@crawlfoundry/database'
 import { authorityOf, thresholds } from './backlinks-analysis.ts'
 import { clickRates } from './rankings-depth.ts'
+
+export { alertText } from './automation-texts.ts'
 
 type Facts = Pick<automation.AlertFacts, 'audit' | 'rankings' | 'links' | 'index'>
 type Budget = Pick<automation.AlertFacts, 'budget' | 'month' | 'low' | 'untracked'>
@@ -23,13 +26,24 @@ export type AlertDetail = {
   now?: number
   depth?: number
   count?: number
-  keywords?: { phrase: string; before: number; now: number | null }[]
+  keywords?: {
+    phrase: string
+    before?: number
+    now?: number | null
+    // The chosen page and the one that appears instead.
+    target?: string
+    page?: string
+  }[]
   domains?: { domain: string; authority: number }[]
-  pages?: { path: string; reason: number }[]
+  pages?: { path: string; reason?: number }[]
+  // The last day of a comparison of days, which begins at.
+  until?: number
+  source?: 'search' | 'visits'
+  cause?: 'read' | 'late' | 'silent'
+  tasks?: Pick<ActionEvent, 'kind' | 'number'>[]
 }
 type Hit = Omit<AlertDetail, 'metric' | 'threshold'>
 
-const places = (value: number) => value.toLocaleString('de-DE', { maximumFractionDigits: 1 })
 const round = (value: number) => Math.round(value * 10) / 10
 
 // Findings of one kind both runs checked alike. Notices are advice and never count.
@@ -131,37 +145,6 @@ const measures: Partial<Record<Metric, (facts: Facts, limit: number) => Hit | nu
 export function evaluateAlert(facts: Facts, threshold: NotificationThreshold | null) {
   const hit = threshold && measures[threshold.metric]?.(facts, threshold.value)
   return hit ? { ...hit, metric: threshold.metric, threshold: threshold.value } : null
-}
-
-// The German text of mails and of clients that do not read the detail.
-export function alertText({ metric, before, now, count, depth, keywords, domains, pages }: AlertDetail) {
-  const change = `vorher ${places(before ?? 0)}, jetzt ${places(now ?? 0)}`
-  switch (metric) {
-    case 'errors_min':
-      return `Mehr Fehler und Warnungen als erlaubt: ${change}.`
-    case 'score_drop':
-      return `Die Bewertung des Site Audits ist gefallen: ${change}.`
-    case 'visibility_drop':
-      return `Die Sichtbarkeit ist gefallen: ${change} Prozent.`
-    case 'rank_drop': {
-      const list = keywords?.map(
-        (row) => `${row.phrase} (${row.before} → ${row.now ?? `nicht unter den ersten ${depth}`})`,
-      )
-      return `${count === 1 ? 'Ein Keyword hat' : `${count} Keywords haben`} Plätze verloren: ${list?.join(', ')}.`
-    }
-    case 'links_lost': {
-      const list = domains?.map((row) => `${row.domain} (Autorität ${row.authority})`).join(', ')
-      const more = (count ?? 0) - (domains?.length ?? 0)
-      return `${count === 1 ? 'Eine wichtige Domain verlinkt' : `${count} wichtige Domains verlinken`} nicht mehr: ${list}${more > 0 ? ` und ${more} weitere` : ''}.`
-    }
-    case 'index_dropped': {
-      const list = pages?.map(({ path }) => path).join(', ')
-      const more = (count ?? 0) - (pages?.length ?? 0)
-      return `${count === 1 ? 'Eine Seite ist' : `${count} Seiten sind`} nicht mehr im Google-Index: ${list}${more > 0 ? ` und ${more} weitere` : ''}.`
-    }
-    case 'budget_below_pct':
-      return 'Ein Schwellenwert wurde überschritten.'
-  }
 }
 
 export const lowBalanceCents = 500

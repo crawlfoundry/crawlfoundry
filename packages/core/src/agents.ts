@@ -30,14 +30,16 @@ import { Fault } from './access.ts'
 import { lastStart, nextStart } from './agent-schedule.ts'
 import * as starts from './agent-starts.ts'
 import { moduleCommand } from './modules.ts'
+import { organizationReach } from './organizations.ts'
 import { computerBlock, computerState } from './computer-state.ts'
 import { deskModels } from './agent-model-catalog.ts'
 import { connectModels, platformAvailability } from './providers/agent-models.ts'
 import type { AiProfile, ProviderHub } from './provider-settings.ts'
 
-// Agents of an organization (ADR 0012, decisions 11 to 14). Only a signed-in
-// session manages agents. SQL checks the role again on every call. API keys,
-// MCP and agents never reach these commands.
+// Agents of an organization (ADR 0012, decisions 11 to 14). SQL checks the role again
+// on every call. A connection sets up agents of its own websites, never more money,
+// another model or a start (actions_opening.sql). The place and source of the work,
+// the schedule and the limits belong to signed-in people.
 
 // Next planned start of an active agent in the time zone of its organization.
 // The worker runs the latest slot that has no run yet on its next tick, so such
@@ -56,8 +58,8 @@ export function nextStartAt(
 
 // A cadence is not a promise to start an external or manually funded job.
 export function scheduledStart(
-  team: agents.AgentRecords,
-  agent: agents.AgentRecords['agents'][number],
+  team: Pick<agents.SiteAgents, 'automaticStarts' | 'timeZone'>,
+  agent: Pick<agents.SiteAgents['agents'][number], 'pace' | 'state' | 'lastRunAt'>,
   now: number,
 ) {
   return team.automaticStarts ? nextStartAt(agent, agent.lastRunAt, now, team.timeZone) : null
@@ -75,6 +77,30 @@ export async function team(tx: Tx, actor: Principal, raw: OrganizationId) {
   if (!org) throw new Fault('not_found')
   if (org.accessRevision !== session(actor).expectedAccess || !canWork(org)) throw new Fault('forbidden')
   return id
+}
+
+// The same for what a connection may do too.
+async function reached(tx: Tx, actor: Principal, raw: OrganizationId) {
+  if (actor.kind === 'session') return team(tx, actor, raw)
+  const id = OrganizationId.parse(raw)
+  await organizationReach(tx, actor, id)
+  return id
+}
+// The team as programs read it, without the offers of the installation.
+export function agentTeam(db: Database, actor: Principal, id: OrganizationId) {
+  return db.read(actor, async (tx) => {
+    const org = await reached(tx, actor, id)
+    const records = await agents.overview(tx, org)
+    const schedule = await starts.agentSchedule(tx, org)
+    const desk = await agentModels.view(tx, org)
+    const chosen = desk?.selection.policy === 'chosen' ? desk.selection.models : null
+    const offered = desk
+      ? desk.catalog.models.filter(
+          ({ model }) => !desk.rules.blocked.includes(model) && (!chosen || chosen.includes(model)),
+        )
+      : platformAvailability().map(({ model, label }) => ({ model, name: label }))
+    return { ...records, schedule, models: offered.map(({ model, name }) => ({ model, name })) }
+  })
 }
 
 export function agentRows(
@@ -234,10 +260,9 @@ function settled(change: agents.AgentChange): AgentResult {
 }
 
 export function configureAgent(db: Database, actor: Principal, id: OrganizationId, raw: ConfigureAgent) {
-  session(actor)
   const input = ConfigureAgent.parse(raw)
   return db.write(actor, async (tx) =>
-    settled(await agents.configureAgent(tx, await team(tx, actor, id), input)),
+    settled(await agents.configureAgent(tx, await reached(tx, actor, id), input)),
   )
 }
 

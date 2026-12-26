@@ -13,6 +13,8 @@ import {
 } from '@crawlfoundry/contracts/company'
 import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
+import { Rule } from '@crawlfoundry/contracts/evidence'
+import { BrandHints } from '@crawlfoundry/contracts/shared-reports'
 import type { Scope } from './access.ts'
 import type { Lease } from './agents.ts'
 import type { Database, Tx } from './connection.ts'
@@ -48,12 +50,13 @@ export function propose(tx: Tx, lease: Lease, id: CompanyProposalId, body: Compa
     sql`data.propose_company(${lease.runId},${lease.generation}::integer,${id}::uuid,${JSON.stringify(body)}::jsonb,${at}::bigint)`,
   )
 }
+// The profile as data.company_card answers it, with the stored version that starts at 0.
+export const CompanyCard = CompanyState.shape.profile
+  .unwrap()
+  .pick({ version: true, brand: true, audience: true, offer: true, tone: true })
 // For the key of an agent outside the installation. Null without a profile.
 export function proposer(tx: Tx, site: WorkspaceId) {
-  const profile = CompanyState.shape.profile
-    .unwrap()
-    .pick({ version: true, brand: true, audience: true, offer: true, tone: true })
-  return value(tx, profile.nullable(), sql`data.proposer_company(${site})`)
+  return value(tx, CompanyCard.nullable(), sql`data.proposer_company(${site})`)
 }
 export function overview(tx: Tx, s: Scope) {
   return value(tx, CompanyOverview, sql`data.company_overview(${s.site})`)
@@ -78,30 +81,35 @@ export function decide(
 
 // The paid call for the text about a company (company_brief_money.sql). Every
 // limit, the balance in the Cloud and the operator's account count it together.
-export function briefRoom(tx: Tx, s: Scope, maximumCents: number) {
+// review: the answer to a review of Google Maps (review_answers.sql).
+export type TextSource = 'stored' | 'address' | 'document' | 'review'
+export function briefRoom(tx: Tx, s: Scope, maximumCents: number, source: TextSource) {
   return value(
     tx,
     z.enum(['ok', 'limit', 'balance', 'channel']),
-    sql`jobs.company_brief_room(${s.site},${maximumCents}::integer)`,
+    sql`jobs.company_brief_room(${s.site},${maximumCents}::integer,${source}::text)`,
   )
 }
-type BriefOrder = {
+export type BriefOrder = {
   ref: string
   automatic: boolean
-  source: string
+  source: TextSource
+  // The review that is answered.
+  review?: string
   maximumCents: number
   // What the operator's account pays at most.
   supplierCents: number
   binding: object
 }
 // known: the same call was ordered before. account: the operator's account
-// refuses. busy: too many calls without a text on this day.
+// refuses. busy: too many calls without a text on this day. open: one is written for this review.
 export function orderBrief(tx: Tx, s: Scope, o: BriefOrder) {
   return value(
     tx,
-    z.enum(['ok', 'known', 'limit', 'balance', 'channel', 'account', 'busy']),
+    z.enum(['ok', 'known', 'open', 'limit', 'balance', 'channel', 'account', 'busy']),
     sql`jobs.order_company_brief(${s.site},${o.ref}::uuid,${o.automatic}::boolean,${o.source}::text,
-      ${o.maximumCents}::integer,${o.supplierCents}::integer,${JSON.stringify(o.binding)}::jsonb)`,
+      ${o.maximumCents}::integer,${o.supplierCents}::integer,${JSON.stringify(o.binding)}::jsonb,
+      ${o.review ?? null}::uuid)`,
   )
 }
 export function briefCurrent(db: Database, ref: string) {
@@ -113,33 +121,68 @@ export async function settleBrief(
   ref: string,
   result: 'ready' | 'little' | 'failed',
   paid: { supplierCents: number; chargedCents: number; usd: string } | null,
+  // Only for a review. Null without a usable text.
+  answer?: string | null,
 ) {
+  const amounts = sql`${paid?.supplierCents ?? null}::integer,${paid?.chargedCents ?? null}::integer,${paid?.usd ?? null}::numeric`
   await db.entry((tx) =>
-    tx.execute(sql`SELECT jobs.settle_company_brief(${ref}::uuid,${result}::text,
-      ${paid?.supplierCents ?? null}::integer,${paid?.chargedCents ?? null}::integer,${paid?.usd ?? null}::numeric)`),
+    tx.execute(
+      answer === undefined
+        ? sql`SELECT jobs.settle_company_brief(${ref}::uuid,${result}::text,${amounts})`
+        : sql`SELECT jobs.settle_review_answer(${ref}::uuid,${result}::text,${amounts},${answer}::text)`,
+    ),
   )
+}
+// Whether an answer to this review is written right now, and how the order ref ended.
+export async function answerOrder(tx: Tx, s: Scope, review: string, ref: string | null) {
+  const found = await value(
+    tx,
+    z
+      .strictObject({
+        open: z.boolean(),
+        result: z.enum(['ready', 'little', 'failed']).nullable(),
+        free: z.boolean(),
+      })
+      .nullable(),
+    sql`jobs.review_answer_order(${s.site},${review}::uuid,${ref}::uuid)`,
+  )
+  // Whoever may not buy learns nothing about an order.
+  return found ?? { open: false, result: null, free: false }
 }
 // Calls that lost their server. Run by the worker.
 export async function closeBriefs(db: Database) {
   await db.process((tx) => tx.execute(sql`SELECT jobs.close_company_briefs()`))
 }
-// One page a person named (company_page.sql). The server orders it and waits for
-// its words. Only the worker talks to the fetch service.
+// One page a person named (company_page.sql, content_work.sql). The server orders it and
+// waits for its words. Only the worker talks to the fetch service. company: for the text
+// about the company, content: check of an own page, import: a source of the knowledge,
+// brand: the look of the own website (report_brands.sql).
+const PagePurpose = z.enum(['company', 'content', 'import', 'brand'])
+export type PagePurpose = z.infer<typeof PagePurpose>
 const PageWords = z.strictObject({
   url: z.string(),
   title: z.string(),
   description: z.string(),
+  // Markdown for a check and an import, one line for the company.
   text: z.string(),
+  issues: z.array(Rule).optional(),
+  brand: BrandHints.optional(),
 })
 export type PageWords = z.infer<typeof PageWords>
-export function pageReady(tx: Tx, s: Scope) {
-  return value(tx, z.boolean(), sql`jobs.company_page_ready(${s.site})`)
+export function pageReady(tx: Tx, s: Scope, purpose: PagePurpose) {
+  return value(tx, z.boolean(), sql`jobs.page_ready(${s.site},${purpose})`)
 }
-export function requestPage(tx: Tx, s: Scope, id: string, page: { origin: string; path: string }) {
+export function requestPage(
+  tx: Tx,
+  s: Scope,
+  id: string,
+  purpose: PagePurpose,
+  page: { origin: string; path: string },
+) {
   return value(
     tx,
     z.enum(['new', 'same', 'limited']),
-    sql`jobs.request_company_page(${s.site},${id}::uuid,${page.origin}::text,${page.path}::text)`,
+    sql`jobs.request_page(${s.site},${id}::uuid,${purpose},${page.origin}::text,${page.path}::text)`,
   )
 }
 export function readPage(tx: Tx, s: Scope, id: string) {
@@ -156,6 +199,7 @@ const PageJob = z.strictObject({
   organizationId: OrganizationId,
   origin: z.string(),
   path: z.string(),
+  purpose: PagePurpose,
 })
 export function claimPage(db: Database) {
   return db.process((tx) => value(tx, PageJob.nullable(), sql`jobs.claim_company_page()`))

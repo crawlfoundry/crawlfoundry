@@ -2,9 +2,10 @@ import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AuditPreferences, SaveAuditPreferences } from '@crawlfoundry/contracts/audit-preferences'
 import { auditPreferences, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault, workspaceCommand, workspaceQuery } from './access.ts'
+import { personOrGrant } from './person-or-grant.ts'
 
 export function getAuditPreferences(db: Database, actor: Principal, id: WorkspaceId) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  personOrGrant(actor)
   return workspaceQuery(db, actor, WorkspaceId.parse(id), AuditPreferences, auditPreferences.read)
 }
 
@@ -14,7 +15,7 @@ export function saveAuditPreferences(
   id: WorkspaceId,
   input: SaveAuditPreferences,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  personOrGrant(actor)
   const parsed = SaveAuditPreferences.parse(input)
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, scope) => {
     if (!(await auditPreferences.save(tx, scope, parsed))) throw new Fault('conflict')

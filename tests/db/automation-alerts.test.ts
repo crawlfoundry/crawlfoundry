@@ -4,7 +4,11 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { CreateScheduleInput, NotificationRuleInput } from '@crawlfoundry/contracts/automation'
+import type {
+  AutomationRunId,
+  CreateScheduleInput,
+  NotificationRuleInput,
+} from '@crawlfoundry/contracts/automation'
 import { OrderId } from '@crawlfoundry/contracts/keyword-orders'
 import {
   automationService,
@@ -18,9 +22,10 @@ import {
   reconcileAutomationCompletions,
   runAutomationPlannerTick,
 } from '@crawlfoundry/core/worker'
-import { automation, listScopes, type Principal } from '@crawlfoundry/database'
+import { automation, listScopes, measurementAlerts, type Principal } from '@crawlfoundry/database'
 import { sql } from 'drizzle-orm'
 import type { Transport } from '@crawlfoundry/core/providers'
+import { measurementMeasures } from '../../packages/core/src/measurement-alerts.ts'
 import { exampleRates } from '../keyword-orders.ts'
 import { rankings } from '../keyword-supplier.ts'
 import { setup } from '../setup.ts'
@@ -75,7 +80,8 @@ await test('schedule alerts', async (suite) => {
 
   // Positions the simulated supplier returns for the own website, by phrase.
   const places = new Map<string, number | null>()
-  let second = -55_000
+  let landing = 'seite'
+  let second = -58_000
   const measure = async (
     id: string,
     positions: Record<string, number | null>,
@@ -83,7 +89,7 @@ await test('schedule alerts', async (suite) => {
   ) => {
     const at = await start(id)
     for (const [phrase, position] of Object.entries(positions)) places.set(phrase, position)
-    second += 2000
+    second += 1500
     const base = rankings(second)
     const simulate: Transport = async (request) => {
       const text = await base.simulate(request)
@@ -96,7 +102,7 @@ await test('schedule alerts', async (suite) => {
       for (const item of result.items)
         item.url =
           item.rank_group === place
-            ? 'https://garten.example/seite'
+            ? `https://garten.example/${landing}`
             : `https://other.example/${item.rank_group}`
       return JSON.stringify(body)
     }
@@ -187,6 +193,61 @@ await test('schedule alerts', async (suite) => {
       assert.equal((await alerts(plan.id)).length, 1, 'an unchanged position is no new event')
     },
   )
+
+  await suite.test('another page than the chosen one is found when it appears', async () => {
+    const ids = await add(['dahlien kaufen', 'nelken kaufen'])
+    const rules = [rule('target_changed', 1), rule('top10_lost', 1)]
+    const plan = await svc.createSchedule(manager, a, tracking(ids, rules))
+    await t.admin.query('UPDATE data.keyword SET target_page=$2 WHERE id=$1', [
+      ids[0],
+      'https://www.garten.example/seite/',
+    ])
+    const found = async () => {
+      const { rows } = await t.admin.query<{ id: AutomationRunId }>(
+        'SELECT id FROM jobs.automation_run WHERE schedule_id=$1 ORDER BY slot_at DESC LIMIT 1',
+        [plan.id],
+      )
+      return worker.process((tx) => measurementAlerts.targets(tx, rows[0]!.id))
+    }
+    const run = async () => {
+      await measure(plan.id, { 'dahlien kaufen': 3, 'nelken kaufen': 3 })
+      await settle()
+    }
+    await run()
+    assert.equal(await found(), null)
+    landing = 'andere'
+    await run()
+    const facts = await found()
+    const hit = measurementMeasures.target_changed(facts, 1)
+    assert.deepEqual(hit?.keywords, [
+      {
+        phrase: 'dahlien kaufen',
+        target: 'https://www.garten.example/seite/',
+        page: 'https://garten.example/andere',
+      },
+    ])
+    assert.equal(measurementMeasures.target_changed(facts, 2), null)
+    // It is reported when it happens, not with every run.
+    await run()
+    assert.equal(await found(), null)
+    assert.deepEqual(
+      (await alerts(plan.id)).map(({ detail }) => detail.metric),
+      ['target_changed'],
+    )
+    // Of the first ten, the loss of one keyword is enough here.
+    await measure(plan.id, { 'dahlien kaufen': 3, 'nelken kaufen': null })
+    await settle()
+    const [, left] = await alerts(plan.id)
+    assert.partialDeepStrictEqual(left?.detail, {
+      ...{
+        metric: 'top10_lost',
+        count: 1,
+        keywords: [{ phrase: 'nelken kaufen', before: 3, now: null }],
+      },
+    })
+    landing = 'seite'
+    await assert.rejects(t.app.read(owner, (tx) => measurementAlerts.targets(tx, plan.id)))
+  })
 
   await suite.test('rank_drop ignores another depth and a run that did not complete', async () => {
     const ids = await add(['nelken kaufen'])

@@ -183,6 +183,8 @@ export const CompetitorDuel = z.strictObject({
   period: Period,
   a: host,
   b: host,
+  // Day of the newest result list in the period.
+  day: z.iso.date().nullable(),
   // Keywords of the newest result lists on which at least one side ranks.
   total: count,
   // The keywords with most search volume first, at most duelPointLimit.
@@ -221,6 +223,8 @@ export const CompetitorDuel = z.strictObject({
         a: rank.nullable(),
         b: rank.nullable(),
         leader: z.enum(['a', 'b']),
+        // The last result list before, when the other side led.
+        before: z.strictObject({ day: z.iso.date(), a: rank.nullable(), b: rank.nullable() }),
       }),
     )
     .max(5),

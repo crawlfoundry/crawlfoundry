@@ -6,13 +6,14 @@ import { Button, Dialog, EmptyState, GhostTable } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import type { Locale, Translate } from './messages.ts'
 import { useCommand } from './feature-state.tsx'
-import { emptyDocs } from './domain-view-data.ts'
+import { emptyDocs } from '@crawlfoundry/contracts/domain-view'
 import type { TargetLine } from './domain-view-model.ts'
 import { BuyDialog } from './domain-view-buy.tsx'
 import { checkedTable, loadedText } from './export-backlinks.ts'
 import { longDay, number, useBacklinks, type BacklinkTarget } from './backlinks-state.ts'
 import { AimState, useAimText } from './target-fetch.tsx'
 import { useTargetLists, type TargetAim } from './target-lists.ts'
+import { useBinned } from './trash-api.ts'
 
 // The link lists of one folder, page or host name: fetch, state and deletion.
 
@@ -168,6 +169,7 @@ export function TargetTools({
   const { t, locale } = usePage()
   const api = useBacklinks()
   const command = useCommand('backlinks-target-remove')
+  const binned = useBinned()
   const [asking, ask] = useState(false)
   const { part } = target
   const aim = links.aimOf(data.table)
@@ -199,7 +201,13 @@ export function TargetTools({
                 onClick={() =>
                   command.run(
                     () => api.removeCheck({ domain, date, target: part }),
-                    () => {
+                    ({ trash }) => {
+                      binned({
+                        kind: 'backlinks.snapshot',
+                        entries: trash,
+                        name: targetText(domain, part) + ', ' + longDay(date, locale),
+                        count: 1,
+                      })
                       ask(false)
                       links.refresh()
                     },

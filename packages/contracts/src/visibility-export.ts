@@ -3,6 +3,7 @@ import { WorkspaceId } from './access.ts'
 import { Answer, DocumentId } from './documents.ts'
 import { linkLimit, VisibilityProvider } from './visibility.ts'
 import { AnswerOrigin } from './visibility-summary.ts'
+export * from './visibility-results.ts'
 
 // The answers of the watched questions as rows of a file.
 export const answerExportPage = 100

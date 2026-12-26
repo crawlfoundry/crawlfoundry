@@ -131,7 +131,8 @@ function Review({
   start: (packageId: PackageId) => void
   reload: () => void
 }) {
-  const { t } = usePage()
+  const { t, site } = usePage()
+  const team = site.modules?.includes('agents')
   const commands = useCompanyCommands()
   const command = useCommand('company')
   const before = profile?.body.kind === 'profile' ? profile.body : undefined
@@ -213,7 +214,7 @@ function Review({
     return frame(
       'fpDone',
       <div className="stack">
-        <p>{t('fpDoneText')}</p>
+        <p>{t(team ? 'fpDoneText' : 'fpDoneAlone')}</p>
         <div className="actions end">
           <Button variant="primary" onClick={close}>
             {t('fpFinish')}
@@ -225,13 +226,13 @@ function Review({
     return frame(
       'fpRejected',
       <div className="stack">
-        <p>{t(profile ? 'fpRejectedKeep' : 'fpRejectedText')}</p>
+        {(profile || team) && <p>{t(profile ? 'fpRejectedKeep' : 'fpRejectedText')}</p>}
         <AgentProblem error={command.error} />
         <div className="actions end">
           <Button disabled={command.busy} onClick={close}>
             {t('fpFinish')}
           </Button>
-          {!profile && (
+          {!profile && team && (
             <Button
               variant="primary"
               icon="play"
@@ -449,7 +450,7 @@ export function CompanyHint({
   const { t } = usePage()
   const query = useCompany()
   const agents = useAgents().data?.view?.agents
-  const work = useTaskBoard().data
+  const work = useTaskBoard().data?.work
   const commands = useCompanyCommands()
   const command = useCommand('company-analysis')
   const failure = useReadFailure(query.error, () => query.refetch())
@@ -499,6 +500,29 @@ export function CompanyHint({
       )}
       {opened && <CompanyDialog company={opened} close={() => open(undefined)} start={start} />}
     </>
+  )
+}
+// Where the area Agents is off there is no plan above which a proposal could wait. An agent
+// connected from outside still sends one, so the knowledge page shows it. The dialog belongs
+// to whoever renders this, because the page loads again after a decision.
+export function CompanyProposal({ open }: { open: (company: Company) => void }) {
+  const { t } = usePage()
+  const company = useCompany().data?.company
+  if (!company?.proposal) return null
+  return (
+    <div className="panel fp-hint">
+      <Notice
+        icon="eye"
+        tone="amber"
+        title={t('fpSent')}
+        description={t(company.canManage ? 'fpSentHint' : 'fpSentOtherHint')}
+        action={
+          <Button icon="eye" onClick={() => open(company)}>
+            {t(company.canManage ? 'fpReview' : 'fpView')}
+          </Button>
+        }
+      />
+    </div>
   )
 }
 function actionLabel(t: Translate, { action, again }: Hint, { canManage }: Company) {

@@ -249,7 +249,8 @@ await test('the installation account funds workspaces only within the operator l
         fresh: false,
         targets: await t.add(['Mirabelle']),
       }),
-      503,
+      409,
+      'not_configured',
     )
   } finally {
     await db.end()

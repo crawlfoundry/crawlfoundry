@@ -1,3 +1,4 @@
+import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { normalize, RankDoubt } from '@crawlfoundry/contracts/keywords'
@@ -6,6 +7,7 @@ import type {
   KeywordTableQuery,
   Period,
   RankBand,
+  RankInterval,
   RankingFilter,
   RankingSort,
 } from '@crawlfoundry/contracts/rankings'
@@ -56,9 +58,15 @@ export async function summary(tx: Tx, s: Scope, period: Period, filter: RankingF
       (SELECT ${stateSql} FROM cur x) AS current,
       (SELECT ${stateSql} FROM prv x) AS previous,
       (SELECT count(*) FROM cur JOIN prv USING (keyword_id)) AS comparable,
+      (SELECT ${stateSql} FROM cur x WHERE x.keyword_id IN (SELECT keyword_id FROM prv)) AS compared,
       (SELECT jsonb_object_agg(st,cnt) FROM (
         SELECT ${statusSql} AS st,count(*) AS cnt
         FROM cur c LEFT JOIN baseline b ON b.keyword_id=c.keyword_id ${lossSql} GROUP BY 1) y) AS since_last,
+      (SELECT jsonb_object_agg(st,cnt) FROM (
+        SELECT ${statusSql} AS st,count(*) AS cnt
+        FROM cur c LEFT JOIN (SELECT keyword_id,day AS bday,observed_at AS bat,pos AS bpos,depth AS bdepth FROM prv) b
+          ON b.keyword_id=c.keyword_id ${lossSql} GROUP BY 1) y) AS since_start,
+      (SELECT max(bat) FROM baseline) AS compared_at,
       (SELECT max(observed_at) FROM cur) AS last_at`)
   return z
     .object({
@@ -66,14 +74,33 @@ export async function summary(tx: Tx, s: Scope, period: Period, filter: RankingF
       current: RawState,
       previous: RawState,
       comparable: n,
+      compared: RawState,
       since_last: Counts,
+      since_start: Counts,
+      compared_at: z.coerce.number().int().nullable(),
       last_at: z.coerce.number().int().nullable(),
     })
     .parse(result.rows[0])
 }
 
+// The keywords of the first measured day of a period and what became of them. Null without a
+// later day to compare.
+export async function sinceFirst(tx: Tx, s: Scope, period: Period, filter: RankingFilter) {
+  const w = span(period)
+  const first = await tx.execute(sql`WITH ${keywordCte(s, filter)}
+    SELECT min(first_day) AS day FROM lat_all WHERE first_day>=${w.from}`)
+  const day = z.coerce.number().int().nullable().parse(first.rows[0]?.day)
+  if (day === null || day >= w.to) return null
+  const result = await tx.execute(sql`WITH ${keywordCte(s, filter)},
+      ${stateCtes('cur', s, w.to)},${stateCtes('prv', s, day)}
+    SELECT (SELECT ${stateSql} FROM prv x) AS before,
+      (SELECT ${stateSql} FROM cur x WHERE x.keyword_id IN (SELECT keyword_id FROM prv)) AS now`)
+  return { day: isoDay(day), ...z.object({ before: RawState, now: RawState }).parse(result.rows[0]) }
+}
+
 const DayRow = z.object({
   day: n,
+  since: n,
   measured: n,
   ranked: n,
   not_found: n,
@@ -168,7 +195,7 @@ export async function timeline(tx: Tx, s: Scope, period: Period, filter: Ranking
       ),`
   const result = await tx.execute(sql`WITH ${points} steps AS (${steps}),
       state AS (SELECT day,${total} FROM steps)
-    SELECT g.d AS day,${listed} FROM generate_series(${w.from}::integer,${w.to}::integer) g(d)
+    SELECT g.d AS day,x.day AS since,${listed} FROM generate_series(${w.from}::integer,${w.to}::integer) g(d)
     CROSS JOIN LATERAL (SELECT * FROM state WHERE state.day<=g.d ORDER BY state.day DESC LIMIT 1) x
     WHERE x.measured>0 ORDER BY g.d`)
   const rows = z.array(DayRow).parse(result.rows)
@@ -192,8 +219,10 @@ export async function timeline(tx: Tx, s: Scope, period: Period, filter: Ranking
   )
   return {
     source: fromSums ? ('daySums' as const) : ('points' as const),
-    points: rows.map((r): { day: string; never: number } & RawState => ({
+    points: rows.map((r): { day: string; carried: boolean; never: number } & RawState => ({
       day: isoDay(r.day),
+      // Nothing was measured on this day.
+      carried: r.since < r.day,
       never: never.get(r.day) ?? 0,
       measured: r.measured,
       ranked: r.ranked,
@@ -333,13 +362,14 @@ export function facetWhere(q: RowsInput, skip?: Facet) {
 
 // The current point of every matching keyword with its baseline, status,
 // change and flags, filtered by every column filter except the facet columns.
-// Volume joins only for a volume sort or filter.
-export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean }) {
+// Volume joins only for a volume sort or filter. 'measured' takes the one stored with the point,
+// which the worker may read as well.
+export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean | 'measured' }) {
   const w = span(q.period)
   const where: SQL[] = [sql`true`]
   if (q.band) where.push(bands[q.band])
-  if (q.url) where.push(sql`strpos(lower(coalesce(r.rurl,'')),${q.url.toLowerCase()})>0`)
-  if (q.excludeUrl) where.push(sql`strpos(lower(coalesce(r.rurl,'')),${q.excludeUrl.toLowerCase()})=0`)
+  if (q.url) where.push(sql`${searchPosition(sql`coalesce(r.rurl,'')`, q.url)}>0`)
+  if (q.excludeUrl) where.push(sql`${searchPosition(sql`coalesce(r.rurl,'')`, q.excludeUrl)}=0`)
   if (q.excludePhrase) where.push(sql`strpos(r.normalized,${normalize(q.excludePhrase)})=0`)
   if (q.position?.min !== undefined) where.push(sql`r.pos>=${q.position.min}`)
   if (q.position?.max !== undefined) where.push(sql`r.pos<=${q.position.max}`)
@@ -347,7 +377,8 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean }) {
   if (q.change?.max !== undefined) where.push(sql`r.change<=${q.change.max}`)
   if (q.volume?.min !== undefined) where.push(sql`r.volume>=${q.volume.min}`)
   if (q.volume?.max !== undefined) where.push(sql`r.volume<=${q.volume.max}`)
-  const byVolume = q.withVolume || q.sort === 'volume' || q.sort === 'traffic' || q.volume !== undefined
+  const byVolume =
+    q.withVolume === true || q.sort === 'volume' || q.sort === 'traffic' || q.volume !== undefined
   const byCpc = q.sort === 'cpc'
   // An unconfirmed loss keeps the old position but is no change until it is decided.
   const undecided = sql`coalesce(d.state IN ('checking','open'),false)`
@@ -356,7 +387,7 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean }) {
       ${stateCtes('cur', s, w.to)},
       ${baselineCtes(s, q.baseline, w.from)}${metrics},${doubtCte(s, w.to)},${lostCte(s)},
       measuring AS MATERIALIZED (SELECT DISTINCT keyword_id FROM data.rank_measuring(${s.site})), r0 AS (
-      SELECT k.id,k.version,k.phrase,k.normalized,k.market,k.language,k.device,k.location,k.topic,k.lists,
+      SELECT k.id,k.version,k.phrase,k.normalized,k.market,k.language,k.device,k.location,k.topic,k.lists,k.tags,
         k.tracked,k.target_page,c.day,c.profile,c.observed_at,c.pos,c.depth,c.url AS rurl,coalesce(c.own_urls,0) AS own_urls,
         b.bday,b.bprofile,CASE WHEN b.bpos IS NULL THEN coalesce(z.before_at,b.bat) ELSE b.bat END AS bat,
         coalesce(b.bpos,z.before_position) AS bpos,b.bdepth,b.burl,z.before_position IS NOT NULL AS confirmed,
@@ -367,7 +398,7 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean }) {
         CASE WHEN ${undecided} THEN 'unconfirmed' WHEN m.keyword_id IS NOT NULL THEN 'measuring' WHEN c.keyword_id IS NOT NULL THEN 'measured' ELSE 'never' END
           AS measurement,
         CASE WHEN c.pos IS NOT NULL AND b.bpos IS NOT NULL AND NOT ${undecided} THEN b.bpos-c.pos END AS change,
-        ${byVolume ? sql`v.volume` : sql`NULL::bigint`} AS volume,
+        ${byVolume ? sql`v.volume` : q.withVolume ? sql`c.volume::bigint` : sql`NULL::bigint`} AS volume,
         ${byCpc ? sql`v.cpc_minor` : sql`NULL::integer`} AS cpc_minor
       FROM kw LEFT JOIN cur c ON c.keyword_id=kw.id
       JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=kw.id
@@ -381,7 +412,7 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean }) {
     SELECT r.* FROM r WHERE ${sql.join(where, sql` AND `)}`
 }
 // Page rows with the stored details of the current point.
-function detailed(rows: SQL, s: Scope) {
+export function detailed(rows: SQL, s: Scope) {
   return sql`SELECT r.*,p.url,p.ai,p.snippet,p.local,p.serp FROM (${rows}) r
     LEFT JOIN data.rank_point p ON p.workspace_id=${s.site} AND p.keyword_id=r.id AND p.day=r.day
       AND p.profile=r.profile`
@@ -440,14 +471,14 @@ export async function table(
     .parse(result.rows[0])
 }
 
-// The ten largest changes of each kind and the count of every status.
+// The ten largest changes of each kind and the count of every status. Same order as byMove.
 export async function movers(tx: Tx, s: Scope, q: RowsInput) {
   const top = sql`SELECT * FROM (
       SELECT a.*,row_number() OVER (PARTITION BY a.status ORDER BY
-        CASE a.status WHEN 'up' THEN -a.change WHEN 'down' THEN a.change WHEN 'new' THEN a.pos ELSE a.bpos END,
-        a.normalized,a.id) AS rn
+        abs(a.change) DESC NULLS FIRST,least(a.pos,a.bpos),a.volume DESC NULLS LAST,a.normalized,a.id) AS rn
       FROM all_rows a WHERE a.status IN ('up','down','new','lost')) t WHERE t.rn<=10`
-  const result = await tx.execute(sql`WITH all_rows AS MATERIALIZED (${rowsSql(s, q)})
+  const all = rowsSql(s, { ...q, withVolume: 'measured' })
+  const result = await tx.execute(sql`WITH all_rows AS MATERIALIZED (${all})
     SELECT (SELECT jsonb_object_agg(status,cnt) FROM (SELECT status,count(*) AS cnt FROM all_rows WHERE status IS NOT NULL GROUP BY status) c)
         AS counts,
       (SELECT coalesce(jsonb_agg(to_jsonb(d) ORDER BY d.status,d.rn),'[]') FROM (${detailed(top, s)}) d) AS rows`)
@@ -464,6 +495,48 @@ export async function selection(tx: Tx, s: Scope, q: RowsInput & { sort: Ranking
     .array(z.object({ id: z.uuid() }))
     .parse(result.rows)
     .map((r) => r.id)
+}
+
+const Course = z.object({
+  phrase: z.string(),
+  market: z.string(),
+  language: z.string(),
+  device: z.enum(['desktop', 'mobile']),
+  location: z.string().nullable(),
+  day: n,
+  measuredAt: n,
+  position: z.coerce.number().int().nullable(),
+  depth: n,
+  url: z.string().nullable(),
+})
+// The last measurement of every day, week or month of these keywords, in their order. As history.
+export async function courses(
+  tx: Tx,
+  s: Scope,
+  period: Period,
+  interval: RankInterval,
+  ids: readonly string[],
+) {
+  const w = span(period)
+  const step = {
+    day: sql`p.day`,
+    // 1970-01-05 was a Monday.
+    week: sql`(p.day-4)/7`,
+    month: sql`date_trunc('month',DATE '1970-01-01'+p.day)`,
+  }[interval]
+  const { rows } =
+    await tx.execute(sql`SELECT k.phrase,k.market,k.language,k.device,nullif(k.location,'') AS location,
+      p.day,p.observed_at AS "measuredAt",p."position",p.depth,p.url
+    FROM unnest(${sql.param(ids)}::uuid[]) WITH ORDINALITY AS chosen(id,n)
+    JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=chosen.id
+    CROSS JOIN LATERAL (SELECT DISTINCT ON (${step}) p.day,p.observed_at,p."position",p.depth,p.url FROM data.rank_point p
+      WHERE p.workspace_id=${s.site} AND p.keyword_id=k.id AND p.day BETWEEN ${w.from} AND ${w.to}
+      ORDER BY ${step},p.day DESC,p.observed_at DESC,p.profile DESC) p
+    ORDER BY chosen.n,p.day`)
+  return z
+    .array(Course)
+    .parse(rows)
+    .map((row) => ({ ...row, day: isoDay(row.day) }))
 }
 
 // Up to 30 points per keyword: the latest measurement in each of 30 equal
@@ -647,6 +720,7 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
         snippet: z.string().nullable(),
         local: z.string().nullable(),
         results: n,
+        source: z.enum(['file', 'manual', 'provider']),
         profile: z.string(),
         top10: z.array(
           z.object({
@@ -666,7 +740,7 @@ export async function history(tx: Tx, s: Scope, id: string, period: Period) {
             FROM data.rank_hit h WHERE h.workspace_id=${s.site} AND h.keyword_id=${id} AND h.day=p.day
               AND h.profile=p.profile AND h.organic<=10),'[]') AS top10
           FROM (SELECT DISTINCT ON (p.day) p.day,p.observed_at,p."position" AS pos,p.depth,p.url,p.ai,
-            p.snippet,p.local,p.results,p.profile FROM data.rank_point p
+            p.snippet,p.local,p.results,p.source,p.profile FROM data.rank_point p
           WHERE p.workspace_id=${s.site} AND p.keyword_id=${id} AND p.day BETWEEN ${w.from} AND ${w.to}
           ORDER BY p.day,p.observed_at DESC,p.profile DESC) p ORDER BY p.day`)
       ).rows,

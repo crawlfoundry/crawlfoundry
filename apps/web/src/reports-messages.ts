@@ -1,14 +1,15 @@
-import { reportSectionMessages } from '@crawlfoundry/contracts/shared-reports'
+import { reportMessages } from '@crawlfoundry/contracts/shared-reports'
+import { reportsLibraryMessages } from './reports-library-messages.ts'
 import { reportsStudioMessages } from './reports-studio-messages.ts'
 
 export const reportsMessages = {
-  ...reportSectionMessages,
+  ...reportMessages,
   ...reportsStudioMessages,
+  ...reportsLibraryMessages,
   rpAwaitFresh: [
     'Der erste Seitenaufruf kam nach dem letzten Abruf. Aktualisiere die Messwerte unter Besucher.',
     'The first page view arrived after the last fetch. Refresh measurements in Visitors.',
   ],
-  rpThrough: ['Der letzte Tag ist bis {time} UTC erfasst.', 'The last day is covered up to {time} UTC.'],
   rpReadiness: ['Messstand', 'Measurement coverage'],
   rpReadinessLead: [
     'Prüfe die gespeicherten Werte für deinen Bericht. Ein neuer Abruf startet erst auf deine Anfrage.',
@@ -44,10 +45,6 @@ export const reportsMessages = {
   rpNoDailyFetch: [
     'Beim Tagesabruf werden Messwerte aktualisiert. Der Bericht bleibt unveröffentlicht.',
     'A daily fetch updates measurements. Your report stays unpublished.',
-  ],
-  rpNoDayValues: [
-    '{available, number} von {total, number} Tagen mit vollständigen Tageswerten. Fehlende oder angebrochene Tage bleiben offen.',
-    '{available, number} of {total, number} days have full daily readings. Missing or partial days remain blank.',
   ],
   rpNeedMeasurements: [
     'Für die Auswahl fehlen Messwerte. Prüfe die Quellen oder ändere oben den Zeitraum.',
@@ -158,20 +155,11 @@ export const reportsMessages = {
     'There is no comparison period of the same length. Choose a full report or a different period.',
   ],
   rpMetric: ['Kennzahl', 'Metric'],
-  rpDaily: [
-    'Die Zahlen beruhen auf den gespeicherten Tageswerten.',
-    'Figures come from the saved daily readings.',
-  ],
-  rpDailyTraffic: [
-    'Die Zahlen beruhen auf Tageswerten. Wiederkehrende Besucher lassen sich über mehrere Tage nicht eindeutig zählen.',
-    'Figures come from daily readings. They cannot distinguish returning visitors across days.',
-  ],
   rpRival: ['Wettbewerber', 'Competitor'],
   rpRivalEmpty: [
     'Für diesen Wettbewerber liegen keine passenden Desktop-Ergebnisse vor.',
     'No matching desktop results are available for this competitor.',
   ],
-  rpMeasured: ['Messzeitraum {period}', 'Measurement period {period}'],
   rpAgent: ['Berichts-Agent', 'Reporting agent'],
   rpCreate: ['Bericht erstellen', 'Create report'],
   rpSearch: ['Bericht suchen', 'Search reports'],
@@ -188,13 +176,8 @@ export const reportsMessages = {
   ],
   rpBack: ['Alle Berichte', 'All reports'],
   rpReportTitle: ['Titel des Berichts', 'Report title'],
-  rpDefault: ['Website-Bericht', 'Website report'],
   rpLanguage: ['Berichtssprache', 'Report language'],
   rpIntro: ['Einleitung', 'Introduction'],
-  rpDefaultIntro: [
-    'Dieser Bericht fasst die Ergebnisse für {domain} zusammen. Jeder Abschnitt nennt den Stand der Daten.',
-    'This report summarises the results for {domain}. Each section shows the date of its measurements.',
-  ],
   rpChoose: ['Abschnitte auswählen', 'Select sections'],
   rpChooseHint: [
     'Der Zeitraum ergibt sich aus den ausgewählten Messungen. Jede Quelle behält ihren eigenen Zeitraum.',
@@ -218,67 +201,6 @@ export const reportsMessages = {
   ],
   rpUnavailable: ['{source} konnte nicht geladen werden.', 'Could not load {source}.'],
   rpAsOf: ['Stand vom {date}', 'As of {date}'],
-  rpSiteAudit: [
-    '{pages, plural, one {Eine Seite wurde geprüft.} other {# Seiten wurden geprüft.}} Der Site Audit ergab {errors, plural, one {einen Fehler} other {# Fehler}} und {warnings, plural, one {eine Warnung} other {# Warnungen}}.',
-    'The site audit checked {pages, plural, one {one page} other {# pages}} and found {errors, plural, one {one error} other {# errors}} and {warnings, plural, one {one warning} other {# warnings}}.',
-  ],
-  rpRenderedAudit: [
-    'Die Prüfung erfasste den Seiteninhalt nach der isolierten Ausführung von JavaScript. Externe Dienste und nachgeladene Daten waren gesperrt.',
-    'The audit covered the page after running JavaScript in isolation. External services and additional data requests were blocked.',
-  ],
-  rpFallbackAudit: [
-    'Die JavaScript-Prüfung konnte nicht abgeschlossen werden. Die Ergebnisse beruhen ausschließlich auf dem über HTTPS abgerufenen HTML.',
-    'Rendering did not finish. The results only cover the original HTML served over HTTPS.',
-  ],
-  rpPublicAudit: [
-    'Die Prüfung erfasste das über HTTPS ausgelieferte HTML der öffentlichen Website. JavaScript wurde nicht ausgeführt.',
-    'The audit covered the public HTML served over HTTPS. JavaScript was disabled.',
-  ],
-  rpNetworkAudit: [
-    'Die Prüfung lief im isolierten Netzwerk. Der Stand der veröffentlichten Website kann abweichen.',
-    'The audit ran on an isolated network. The published website may differ.',
-  ],
-  rpExportAudit: [
-    'Die Ergebnisse beziehen sich auf den geprüften HTML-Export. Der Stand der veröffentlichten Website kann abweichen.',
-    'The results apply to the HTML export. The published website may differ.',
-  ],
-  rpIncomplete: [
-    'Die Prüfung deckt nur einen Teil der Website ab.',
-    'The audit covers only part of the website.',
-  ],
-  rpIssues: [
-    'Prüfe die betroffenen URLs im Site Audit und kontrolliere die Änderungen mit einem weiteren Durchlauf.',
-    'Review the affected URLs in the site audit and run another audit to check your changes.',
-  ],
-  rpRepeat: [
-    'Wiederhole die Prüfung nach der nächsten Änderung an der Website.',
-    'Repeat the audit after the next website change.',
-  ],
-  rpPartial: [
-    'Google hat für diesen Zeitraum nur vorläufige oder unvollständige Zahlen geliefert.',
-    'Google returned preliminary or incomplete figures for this period.',
-  ],
-  rpPrior: ['Vergleich mit {period}', 'Compared with {period}'],
-  rpSearchNext: [
-    'Prüfe in der Google-Suche, welche Suchanfragen viele Impressionen und wenige Klicks erhalten.',
-    'In Google Search, check which queries receive many impressions and few clicks.',
-  ],
-  rpTrafficNext: [
-    'Vergleiche die meistbesuchten Seiten mit den Einstiegsseiten im Besucherbericht.',
-    'Compare the most viewed pages with the entry pages in the visitors report.',
-  ],
-  rpCheckSource: [
-    'Der letzte Abruf ist fehlgeschlagen. Die Zahlen stammen vom letzten erfolgreichen Abruf.',
-    'The latest fetch failed. Figures are from the last successful fetch.',
-  ],
-  rpSourcePaused: [
-    'Die Verbindung ist nach der Wiederherstellung pausiert. Die Zahlen stammen vom letzten erfolgreichen Abruf.',
-    'The connection is paused after a restore. Figures are from the last successful fetch.',
-  ],
-  rpOlder: [
-    'Die Messwerte stammen aus einem älteren Abruf.',
-    'These measurements come from an older fetch.',
-  ],
   rpSchedule: ['Zeitplan', 'Schedule'],
   rpScheduleCadence: ['Rhythmus', 'Frequency'],
   rpWeekly: ['Wöchentlich', 'Weekly'],

@@ -1,0 +1,88 @@
+/* Ratings of a business: stars, compared numbers and the course, rating-parts.tsx. */
+.stars {
+  display: inline-flex;
+  & svg {
+    width: 84px;
+    height: 16px;
+  }
+  & path {
+    fill: var(--viz-warn);
+  }
+  & .empty {
+    fill: var(--viz-unknown);
+  }
+}
+.word-bars {
+  display: grid;
+  align-content: start;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  & li > :is(.btn, div) {
+    display: grid;
+    grid-template-columns: minmax(0, 7.5rem) minmax(0, 1fr) minmax(2rem, auto);
+    gap: 14px;
+    align-items: center;
+    width: 100%;
+    min-height: 40px;
+    padding: 0 var(--pad);
+    color: var(--fg);
+    font-weight: 500;
+    text-align: start;
+  }
+  & .btn {
+    border-radius: 0;
+    &[aria-pressed='true'] {
+      background: var(--teal-bg);
+    }
+  }
+  & bdi {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & .track {
+    height: 8px;
+    border-radius: 4px;
+    background: var(--viz-neutral-soft);
+    overflow: hidden;
+  }
+  & i {
+    display: block;
+    height: 100%;
+    border-radius: inherit;
+    background: var(--viz-warn);
+  }
+  & .value {
+    font-variant-numeric: tabular-nums;
+    text-align: end;
+  }
+}
+.rating-course {
+  position: relative;
+  min-width: 0;
+  min-height: 120px;
+  overflow: hidden;
+  /* The drawing follows its frame and never holds it open. */
+  & svg {
+    position: absolute;
+    inset: 0;
+  }
+  & line {
+    stroke: var(--line);
+  }
+  & text {
+    fill: var(--sub);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+  & .line {
+    fill: none;
+    stroke: var(--viz-warn);
+    stroke-width: 2;
+    stroke-linejoin: round;
+  }
+  & circle {
+    fill: var(--viz-warn);
+  }
+}

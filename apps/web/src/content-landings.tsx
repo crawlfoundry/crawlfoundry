@@ -4,7 +4,7 @@ import { PageKnowledge } from './content-knowledge.tsx'
 import { SearchPerformance } from './content-search.tsx'
 import { Sources, useObservedPages, useSearchData } from './content-source.tsx'
 import { usePage } from './context.ts'
-import { searchValue } from './search-performance-detail.tsx'
+import { searchValue } from './search-performance-data.ts'
 
 // Keep unaudited paths in memory. An audit URL identifier may only come from
 // the same workspace's observed inventory, never from a Search Console row.

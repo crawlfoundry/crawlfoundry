@@ -21,6 +21,13 @@ export const NewPhrase = Phrase.overwrite((v) => v.normalize('NFC'))
 export const normalize = (text: string) =>
   text.normalize('NFKC').trim().replace(/\s+/gu, ' ').toLowerCase()
 export const Description = label(64)
+// What a person or an agent noted about a keyword. Line breaks stay.
+export const KeywordNote = z
+  .string()
+  .trim()
+  .min(1)
+  .max(2000)
+  .regex(/^(?:[^\p{Cc}\p{Cs}]|[\n\t])+$/u)
 export const ListId = z.uuid().toLowerCase().brand<'KeywordList'>()
 export type ListId = z.infer<typeof ListId>
 export const SavedViewId = z.uuid().toLowerCase().brand<'KeywordView'>()
@@ -377,7 +384,11 @@ export const FilterFields = z.strictObject({
   size: PageSize.optional(),
 })
 export type RangeBounds = { [K in `${RangeField}${'Min' | 'Max'}`]?: number | undefined }
-const validFilter = (
+// Figures of a town exist only for a chosen one.
+export const needsPlace = (field: string | undefined) =>
+  field === 'local' || field === 'localVolume' || field === 'localCpc'
+// Names the field to correct instead of the whole filter.
+function checkFilter(
   v: RangeBounds & {
     daily?: true | undefined
     tracked?: boolean | undefined
@@ -392,32 +403,36 @@ const validFilter = (
     localState?: LocalVolumeState | undefined
     order?: z.infer<typeof Criterion> | undefined
   },
-) =>
-  (!v.daily || v.tracked) &&
-  rangeFields.every((f) => (v[`${f}Min`] ?? -Infinity) <= (v[`${f}Max`] ?? Infinity)) &&
-  (v.place === undefined
-    ? v.localMin === undefined &&
-      v.localMax === undefined &&
-      !v.localState &&
-      v.order !== 'localVolume' &&
-      v.order !== 'localCpc'
-    : !!v.market && !!v.language) &&
-  (!v.rankDepth || v.daily) &&
-  !(v.list && v.listId) &&
-  !(v.topic && v.topicState === 'unassigned')
-export const Filter = FilterFields.refine(validFilter)
+  ctx: z.core.$RefinementCtx,
+) {
+  const wrong = (field: string) => {
+    ctx.addIssue({ code: 'custom', path: [field] })
+  }
+  if (v.daily && !v.tracked) wrong('tracked')
+  if (v.rankDepth && !v.daily) wrong('daily')
+  for (const f of rangeFields)
+    if ((v[`${f}Min`] ?? -Infinity) > (v[`${f}Max`] ?? Infinity)) wrong(`${f}Max`)
+  if (v.place !== undefined) {
+    if (!v.market) wrong('market')
+    if (!v.language) wrong('language')
+  } else if (v.localMin !== undefined || v.localMax !== undefined || v.localState || needsPlace(v.order))
+    wrong('place')
+  if (v.list && v.listId) wrong('listId')
+  if (v.topic && v.topicState === 'unassigned') wrong('topicState')
+}
+export const Filter = FilterFields.superRefine(checkFilter)
 export type Filter = z.infer<typeof Filter>
 export const BulkFilter = FilterFields.omit({
   page: true,
   order: true,
   desc: true,
   size: true,
-}).refine(validFilter)
+}).superRefine(checkFilter)
 export type BulkFilter = z.infer<typeof BulkFilter>
 // How the keywords of a filter spread over one figure: one count per step.
 export const KeywordSpreadQuery = z
   .strictObject({ filter: BulkFilter, field: z.enum(rangeFields) })
-  .refine((q) => q.field !== 'local' || q.filter.place !== undefined)
+  .refine((q) => !needsPlace(q.field) || q.filter.place !== undefined, { path: ['filter', 'place'] })
 export type KeywordSpreadQuery = z.infer<typeof KeywordSpreadQuery>
 export const KeywordSpread = z.strictObject({
   workspaceId: WorkspaceId,

@@ -1,7 +1,7 @@
 import { useState, useRef, useLayoutEffect } from 'react'
 import { Badge, Button, Dialog, Field, TextArea } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
-import { assessText, minimumWords } from './content-data.ts'
+import { assessText, minimumWords } from '@crawlfoundry/contracts/content-signals'
 
 function LocalCheck() {
   const { t, locale } = usePage()

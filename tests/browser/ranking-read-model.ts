@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import type { Route } from 'playwright'
-import { rankDepths, type KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import { batchOrders, rankDepths, type KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import type { z } from 'zod'
 import {
@@ -139,11 +139,14 @@ export function rankings(
   // Binding quotes of at most 100 keywords each, like the server split.
   function quotes(ids: string[], depth: 10 | 100 = 100) {
     const parts: string[][] = []
-    for (let i = 0; i < ids.length; i += 100) parts.push(ids.slice(i, i + 100))
+    // As the server: at most 30 orders, the rest is left for the next purchase.
+    const most = ids.slice(0, batchOrders * 300)
+    for (let i = 0; i < most.length; i += 100) parts.push(most.slice(i, i + 100))
     const list = parts.map((part) => quote(part, depth))
     return MeasureQuotes.parse({
       workspaceId,
-      keywords: ids.length,
+      keywords: most.length,
+      left: ids.length - most.length,
       maximumCents: list.reduce((n, q) => n + q.maximumCents, 0),
       operatorCost:
         list[0]?.externalUsd != null
@@ -446,6 +449,7 @@ export function rankings(
             id: r.id,
             phrase: r.phrase,
             position: r.position,
+            depth: 100,
             urls: [
               { url: r.url!, position: r.position! },
               { url: r.baseline!.url!, position: Math.min(100, r.position! + 12) },
@@ -604,6 +608,7 @@ export function rankings(
             id: r.id,
             phrase: r.phrase,
             position: r.position,
+            depth: 100,
             measuredAt: r.measuredAt,
             types: r.serp === null ? null : serpOf(r),
             volume: r.volume,
@@ -713,6 +718,9 @@ export function rankings(
           current: state(n, 0.2),
           previous: state(n, 0.05),
           comparable: n,
+          comparison: n
+            ? { day: previousPeriod.to, keywords: n, before: state(n, 0.05), now: state(n, 0.2) }
+            : null,
           sinceLast: {
             ...empty,
             up: Math.round(n * 0.2),
@@ -720,6 +728,8 @@ export function rankings(
             new: 70,
             lost: 110,
           },
+          sinceStart: empty,
+          comparedAt: null,
           basis: {
             visibility: 'ctr',
             clickRates: [0.3, 0.15, 0.1, 0.07, 0.05, 0.04, 0.03, 0.02, 0.02, 0.01],
@@ -811,6 +821,7 @@ export function rankings(
             averagePosition: 15 + k * 4 + l * 3,
             visibility: 28 - k * 6 + l * 5,
           })),
+          pendingDays: 0,
           canManage: true,
         }),
       )

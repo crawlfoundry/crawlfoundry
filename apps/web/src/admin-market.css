@@ -20,6 +20,20 @@
   font-size: 0.86rem;
   user-select: all;
 }
+/* What the administrator confirms for connected programs. The box and its line belong together. */
+.prv-programs {
+  padding: 13px 15px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+}
+.prv-programs .check-control {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 8px;
+}
+.prv-programs .check-control > .sub {
+  grid-column: 2;
+}
 dialog .ad-market {
   padding-inline: 0;
   border: 0;

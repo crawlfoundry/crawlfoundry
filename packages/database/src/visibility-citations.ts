@@ -1,3 +1,4 @@
+import { searchPosition } from './search-position.ts'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { Day } from '@crawlfoundry/contracts/analytics'
@@ -25,6 +26,7 @@ const time = z.coerce.number().int().positive()
 export type Selection = {
   origin: AnswerOrigin
   source?: string | undefined
+  mentioned?: boolean | undefined
   kind: CitationKind
   view: CitationView
   known: readonly KnownSite[]
@@ -38,7 +40,7 @@ export type Listing = Selection & {
 }
 
 const shared = (s: Scope, r: Reader, q: Selection) => sql`
-  a AS MATERIALIZED (${picked(s, r, q.origin, q.source)}),
+  a AS MATERIALIZED (${picked(s, r, q.origin, q.source, q.mentioned)}),
   link AS MATERIALIZED (SELECT DISTINCT c.answer,c.host,c.domain,${q.view === 'pages' ? sql`c.page` : sql`NULL::text`} AS page
     FROM a JOIN data.visibility_citation c ON c.workspace_id=${s.site} AND c.answer=a.answer WHERE c.kind=${q.kind}),
   website AS MATERIALIZED (${websites(q.known)}),
@@ -56,8 +58,7 @@ const comparable = sql`
       CASE WHEN b.pairs IS NULL THEN 0 WHEN a.recent THEN 1.0/b.now_n/b.pairs ELSE -1.0/b.then_n/b.pairs END::float8 AS weight
     FROM a LEFT JOIN both_times b ON b.prompt=a.prompt AND b.question=a.question AND b.who=a.who)`
 
-const matching = (text: string) =>
-  text ? sql`strpos(lower(i.item),${text.toLowerCase()})>0` : sql`true`
+const matching = (text: string) => (text ? sql`${searchPosition(sql`i.item`, text)}>0` : sql`true`)
 
 const items = (q: Listing) => sql`
   item AS MATERIALIZED (SELECT i.item,i.site,i.owner,count(*) FILTER (WHERE w.recent) AS answers,
@@ -136,7 +137,7 @@ export async function list(
   const { rows } = await tx.execute(sql`WITH ${shared(s, r, q)},${comparable},${items(q)},
     source AS (SELECT a.who AS id,(array_agg(a.provider ORDER BY a.measured_at DESC))[1] AS provider,
         (array_agg(a.model ORDER BY a.measured_at DESC))[1] AS model,count(*) AS answers
-      FROM ${q.source === undefined ? sql`a` : sql`(${picked(s, r, q.origin)}) a`} WHERE a.recent GROUP BY a.who),
+      FROM ${q.source === undefined ? sql`a` : sql`(${picked(s, r, q.origin, undefined, q.mentioned)}) a`} WHERE a.recent GROUP BY a.who),
     linked AS MATERIALIZED (SELECT DISTINCT i.answer,i.owner FROM hit i),
     grouped AS (SELECT g.owner,count(*) FILTER (WHERE w.recent) AS answers,sum(w.weight)*100 AS moved
       FROM linked g JOIN weighed w ON w.answer=g.answer GROUP BY g.owner),

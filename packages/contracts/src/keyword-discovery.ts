@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { Cents, WorkspaceId } from './access.ts'
 import { DecimalAmount } from './order-money.ts'
 import { Intent, KeywordLocal, KeywordTotals, ListName, Phrase, Statistics } from './keywords.ts'
-import { NewPhrase } from './keyword-filters.ts'
+import { Description, KeywordNote, NewPhrase } from './keyword-filters.ts'
 import { PlaceCode } from './market-places.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
@@ -12,24 +12,29 @@ import { reasonEnum } from './errors.ts'
 // free sources that start immediately and paid expansions bought one by one.
 const instant = z.int().positive()
 const count = z.int().min(0).max(10000000000)
-// kept: a workspace keeps its newest 20 runs. Older finished runs are deleted
-// when a new one starts (keyword_discovery_dispatch.sql), runs with open work stay.
+// kept: a workspace keeps its newest 100 runs, pinned ones and open work in any case
+// (discovery_shelf.sql), so pinned stays below kept.
 // expansion: keywords one purchase of related keywords expands. selection: keywords
-// a request may name. prompts: questions one AI purchase asks each model.
+// a request may name. saved: candidates one request saves. prompts: questions one AI purchase asks each model.
 export const runLimits = {
   seeds: 20,
   expansion: 100,
   selection: 500,
+  saved: 1000,
   prompts: 60,
   candidates: 5000,
   metricsPerOrder: 700,
   pageSize: 200,
-  kept: 20,
+  kept: 100,
+  pinned: 50,
+  // Topics of its own a research can have.
+  topics: 200,
 } as const
 
 export const DiscoveryRunId = z.uuid().toLowerCase().brand<'DiscoveryRun'>()
 export type DiscoveryRunId = z.infer<typeof DiscoveryRunId>
 export const RunNumber = z.int().min(1).max(2147483647)
+export const TopicId = z.string().regex(/^[0-9a-f]{16}$/)
 export const DiscoveryOrderId = z.uuid().toLowerCase().brand<'DiscoveryOrder'>()
 export type DiscoveryOrderId = z.infer<typeof DiscoveryOrderId>
 // Folded, normalized phrase. Stable identity of a candidate inside a run.
@@ -136,12 +141,10 @@ export const Candidate = z.strictObject({
   sources: z.array(DiscoverySource).min(1).max(12),
   provenance: z.array(Provenance).max(12),
   saved: z.boolean(),
+  hidden: z.literal(true).optional(),
   metrics: CandidateMetrics.nullable(),
   position: OwnPosition.nullable(),
-  topic: z
-    .string()
-    .regex(/^[0-9a-f]{16}$/)
-    .nullable(),
+  topic: TopicId.nullable(),
   // Search volume of the chosen town. Absent without one.
   local: KeywordLocal.optional(),
   createdAt: instant,
@@ -161,14 +164,29 @@ export const CreateRun = z.strictObject({
 })
 export type CreateRun = z.infer<typeof CreateRun>
 export const ExtendRun = z.strictObject({ seeds })
-export const DeletedRun = z.strictObject({ deleted: z.literal(true) })
+// trash: the entry that holds the run.
+export const DeletedRun = z.strictObject({ deleted: z.literal(true), trash: z.uuid() })
 export type DeletedRun = z.infer<typeof DeletedRun>
 export type ExtendRun = z.infer<typeof ExtendRun>
+
+export const RunName = text(80)
+// A field left out stays as it is. name null: the seeds name the run again.
+export const UpdateRun = z
+  .strictObject({
+    name: RunName.nullable().optional(),
+    pinned: z.boolean().optional(),
+    note: KeywordNote.nullable().optional(),
+  })
+  .refine((v) => Object.values(v).some((value) => value !== undefined))
+export type UpdateRun = z.infer<typeof UpdateRun>
 
 export const RunState = z.enum(['collecting', 'ready'])
 export const RunSummary = z.strictObject({
   id: DiscoveryRunId,
   number: RunNumber,
+  name: RunName.nullable(),
+  pinned: z.boolean(),
+  note: KeywordNote.nullable(),
   workspaceId: WorkspaceId,
   seeds: z.array(Phrase).max(runLimits.expansion),
   market: Preferences.shape.market,
@@ -176,6 +194,8 @@ export const RunSummary = z.strictObject({
   groups: z.array(ExpansionGroup).max(5),
   state: RunState,
   candidates: count,
+  // Left out of every count and list until somebody shows them again.
+  hidden: count,
   // Candidates looked up for metrics, also those the provider has no data for.
   measured: count,
   // Candidates with a known search volume. At most measured.
@@ -198,6 +218,8 @@ export type RunListItem = z.infer<typeof RunListItem>
 export const RunListQuery = z.strictObject({
   page: z.int().min(1).max(1000).default(1),
   pageSize: z.int().min(1).max(100).default(20),
+  // Part of the name or of a seed.
+  text: text(180).optional(),
 })
 export type RunListQuery = z.input<typeof RunListQuery>
 export const RunList = z.strictObject({
@@ -222,6 +244,7 @@ export const CandidateSort = z.enum([
   'local',
   'localCpc',
 ])
+export type CandidateSort = z.infer<typeof CandidateSort>
 // Quick filters of the one table. fanout: searches an AI model ran or named.
 // easy: difficulty below 30. volume: at least 100 searches a month.
 export const CandidateTab = z.enum(['all', 'questions', 'fanout', 'new', 'easy', 'volume'])
@@ -250,19 +273,14 @@ const CandidateFields = z.strictObject({
   // Only candidates a purchase delivered ("what this purchase added").
   order: DiscoveryOrderId.optional(),
   onlyNew: z.boolean().optional(),
+  // Only the hidden ones instead of the others.
+  hidden: z.boolean().optional(),
   onlyQuestions: z.boolean().optional(),
   // Question words such as "wie". A row matches one of them.
   questions: z.array(QuestionWord).min(1).max(20).optional(),
-  topic: z
-    .string()
-    .regex(/^[0-9a-f]{16}$/)
-    .optional(),
+  topic: TopicId.optional(),
   // Several topics. A row matches one of them.
-  topics: z
-    .array(z.string().regex(/^[0-9a-f]{16}$/))
-    .min(1)
-    .max(20)
-    .optional(),
+  topics: z.array(TopicId).min(1).max(20).optional(),
   // The phrase begins with this text, or is exactly this text.
   starts: text(180).optional(),
   exact: text(180).optional(),
@@ -274,6 +292,14 @@ export const CandidateQuery = CandidateFields.refine(
   (q) => q.place !== undefined || (!q.onlyOpen && q.sort !== 'local' && q.sort !== 'localCpc'),
 )
 export type CandidateQuery = z.input<typeof CandidateQuery>
+// Only what decides which candidates match, without order and page.
+export const CandidateFilter = CandidateFields.omit({
+  sort: true,
+  desc: true,
+  page: true,
+  pageSize: true,
+}).refine((q) => q.place !== undefined || !q.onlyOpen)
+export type CandidateFilter = z.infer<typeof CandidateFilter>
 
 // Detail of one candidate: its own position history from stored rankings at
 // no extra cost, and the candidates it relates to by origin or topic.
@@ -352,7 +378,7 @@ export const Opportunity = z.strictObject({
 })
 export type Opportunity = z.infer<typeof Opportunity>
 export const Topic = z.strictObject({
-  id: z.string().regex(/^[0-9a-f]{16}$/),
+  id: TopicId,
   name: text(120),
   count,
   volume: count.nullable(),
@@ -360,8 +386,11 @@ export const Topic = z.strictObject({
   measured: count,
   opportunity: Opportunity,
   examples: z.array(Phrase).max(5),
+  // Made by a person or a program. The others are computed.
+  own: z.literal(true).optional(),
 })
 export type Topic = z.infer<typeof Topic>
+export const OwnTopic = Topic.pick({ id: true, name: true })
 export const Topics = z.strictObject({
   run: RunNumber,
   topics: z.array(Topic).max(500),
@@ -635,7 +664,7 @@ export const DiscoveryReceipt = z.strictObject({
   acceptedAt: instant.nullable(),
   finishedAt: instant.nullable(),
   // Quoted items. Orders quoted before 17 Dec 2026 have none.
-  items: DiscoveryQuote.shape.lines,
+  items: z.array(z.strictObject({ id: text(40), quantity: z.int().min(1).max(1000000) })).max(40),
   found: count,
   currency: z.literal('EUR'),
   maximumCents: Cents,
@@ -659,24 +688,53 @@ export const LiveSuggestions = z.strictObject({
 })
 export type LiveSuggestions = z.infer<typeof LiveSuggestions>
 
-export const SaveCandidates = z.strictObject({
-  keys: z.array(CandidateKey).min(1).max(1000),
-  // An existing or a new list. Tracking adds the keywords to rankings.
-  list: ListName.nullable(),
-  tracked: z.boolean(),
-})
-export type SaveCandidates = z.infer<typeof SaveCandidates>
+// Selected candidates, or every match of a filter. A saved keyword keeps its
+// topic, target page, status and priority.
+export const SaveCandidates = z
+  .strictObject({
+    keys: z.array(CandidateKey).min(1).max(runLimits.saved).optional(),
+    filter: CandidateQuery.optional(),
+    // An existing or a new list. Tracking adds the keywords to rankings.
+    list: ListName.nullable(),
+    tracked: z.boolean(),
+  })
+  .refine((v) => (v.keys === undefined) !== (v.filter === undefined))
+export type SaveCandidates = z.input<typeof SaveCandidates>
 export const SavedCandidates = z.strictObject({
+  // New keywords and saved ones that got the list or the tracking.
   added: count,
   existing: count,
   skipped: count,
   // Saved keywords support German and English. French and Spanish runs skip
-  // every key and offer the CSV export instead.
-  reason: z.enum(['language_unsupported']).nullable(),
+  // every key and offer the CSV export instead. limit_reached: a skipped keyword
+  // already has the most lists or readings a keyword can hold.
+  reason: z.enum(['language_unsupported', 'limit_reached']).nullable(),
   // Purchased discovery metrics copied into the keywords' readings.
   measured: count,
 })
 export type SavedCandidates = z.infer<typeof SavedCandidates>
+
+// Hides found keywords or gives them a topic of its own, which is made if it is new.
+// Null: the computed topic again.
+const chosen = {
+  keys: z.array(CandidateKey).min(1).max(runLimits.saved).optional(),
+  filter: CandidateFilter.optional(),
+}
+export const EditCandidates = z
+  .strictObject({
+    ...chosen,
+    hidden: z.boolean().optional(),
+    topic: Description.nullable().optional(),
+  })
+  .refine((v) => (v.keys === undefined) !== (v.filter === undefined))
+  .refine((v) => v.hidden !== undefined || v.topic !== undefined)
+export type EditCandidates = z.input<typeof EditCandidates>
+export const EditedCandidates = z.strictObject({ changed: count, topic: OwnTopic.nullable() })
+// Without keywords the topic starts empty.
+export const AddTopic = z
+  .strictObject({ name: Description, ...chosen })
+  .refine((v) => v.keys === undefined || v.filter === undefined)
+export type AddTopic = z.input<typeof AddTopic>
 
 // Free starting points from Search Console without a seed: the queries with
 // the most clicks and the queries on positions 8 to 20 (close to page one).

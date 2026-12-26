@@ -19,20 +19,27 @@ import {
 import { usePage, displayDate } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import {
-  latestAnswers,
-  byAssistant,
-  sameModel,
-  sourceDomains,
-  type Campaign,
-} from './visibility-data.ts'
+  trackDayLimit,
+  type AnswerChanges,
+  type AnswerResults,
+} from '@crawlfoundry/contracts/visibility-export'
+import type { VisibilitySummary } from '@crawlfoundry/contracts/visibility-summary'
+import { CitationQuestions } from './citations-detail.tsx'
+import { Brands, Sources } from './overview-ai-answers.tsx'
+import { sameModel, type Campaign } from './visibility-data.ts'
 import { ReadAnswer, useAnswerReader } from './visibility-editor.tsx'
-import { modelTrends, measurements, differences } from './visibility-tracking-data.ts'
+import { modelTrends } from './visibility-tracking-data.ts'
+import { useAnswerChanges, useAnswerResults } from './visibility-results-query.ts'
+import './overview-ai.css'
+import './citations.css'
 import './visibility-tracking-report.css'
 import { VisibilitySchedule } from './visibility-schedule.tsx'
 import { useAnswerSummary } from './visibility-summary-query.tsx'
 import { LoadProblem } from './evidence.tsx'
 
-type Open = (row: Observation) => void
+type Shown = Pick<Observation, 'id' | 'prompt'>
+type Open = (row: Shown) => void
+type Cells = AnswerResults['cells']
 const terms = (value: string) =>
   [
     ...new Set(
@@ -55,7 +62,8 @@ function Bar({ hits, total }: { hits: number; total: number }) {
   )
 }
 
-function Competition({ rows, open }: { rows: Observation[]; open: Open }) {
+// Any other name, looked up in the newest answers. The browser reads their texts for it.
+function Competition({ rows, open }: { rows: Cells; open: Open }) {
   const { t } = usePage()
   const [input, set] = useState('')
   const [confirmed, confirm] = useState(false)
@@ -79,15 +87,7 @@ function Competition({ rows, open }: { rows: Observation[]; open: Open }) {
   )
 }
 
-function CompetitionResults({
-  rows,
-  names,
-  open,
-}: {
-  rows: Observation[]
-  names: string[]
-  open: Open
-}) {
+function CompetitionResults({ rows, names, open }: { rows: Cells; names: string[]; open: Open }) {
   const read = useAnswerReader()
   const query = useSiteQuery(['visibility-competition', rows.map((r) => r.id)], async (signal) => {
     const answers = []
@@ -128,22 +128,14 @@ function CompetitionResults({
 type Metric = 'mentioned' | 'cited'
 function ModelTrends({
   series,
-  data,
-  day,
+  results: { models, previous },
   metric,
-  rows,
 }: {
-  data: Visibility
-  day: string
+  results: AnswerResults
   series: ReturnType<typeof modelTrends>
   metric: Metric
-  rows: Observation[]
 }) {
   const { t, locale } = usePage()
-
-  const days = measurements(data.observations)
-  const previous = days.find((d) => d.day < (day || days[0]?.day || ''))
-  const pairs = differences(rows, previous?.latest ?? [])
   return (
     <div className="vt-trends">
       {series.map(
@@ -176,37 +168,29 @@ function ModelTrends({
                   <span>{t('vtModel')}</span>
                   <span>{t('vtHits')}</span>
                   <span>{t('vtShare')}</span>
-                  <span title={previous?.day}>{t('vtDelta')}</span>
+                  <span title={previous ?? undefined}>{t('vtDelta')}</span>
                 </div>
                 {series.slice(i, i + 6).map(({ label }, index) => {
-                  const cells = rows.filter((o) => sameModel(label, o.model))
-                  const hits = cells.filter((o) => o[metric]).length
-                  const comparable = pairs.filter((p) => sameModel(label, p.row.model))
-                  const diff = comparable.length
-                    ? Math.round(
-                        (comparable.reduce(
-                          (sum, p) => sum + Number(p.row[metric]) - Number(p.old[metric]),
-                          0,
-                        ) *
-                          100) /
-                          comparable.length,
-                      )
-                    : null
+                  const model = models.find((row) => sameModel(label, row.model))
+                  const total = model?.answers ?? 0
+                  const hits = model?.[metric] ?? 0
+                  const change = model?.change
+                  const diff = change ? Math.round((100 * change[metric]) / change.pairs) : null
                   return (
                     <div key={label} className="vt-model">
                       <span>
                         <i aria-hidden="true" className={index ? 'other-' + index : 'current'} />
                         <bdi>{label}</bdi>
                       </span>
-                      <span>{cells.length ? hits + '/' + cells.length : '–'}</span>
-                      <strong>{percent(hits, cells.length)}</strong>
+                      <span>{total ? hits + '/' + total : '–'}</span>
+                      <strong>{percent(hits, total)}</strong>
                       <span
                         className={
                           diff === null || !diff ? 'sub' : diff > 0 ? 'vt-positive' : 'vt-negative'
                         }
                         title={
                           previous
-                            ? previous.day + ' · ' + t('vtPairs') + ' ' + comparable.length
+                            ? previous + ' · ' + t('vtPairs') + ' ' + (change?.pairs ?? 0)
                             : undefined
                         }
                       >
@@ -227,7 +211,50 @@ function ModelTrends({
   )
 }
 
-// Counted on the server from every answer of the period. The lists below show the latest answers only.
+// The domains the answers link to. A domain opens the questions that lead there.
+function LinkedDomains({
+  data,
+  total,
+  campaign,
+}: {
+  data: VisibilitySummary
+  total: NonNullable<VisibilitySummary['total']>
+  campaign: Campaign | undefined
+}) {
+  const { search } = usePage()
+  const [item, open] = useState<string>()
+  return (
+    <>
+      <Sources
+        total={total}
+        scope={{ zeit: search.zeit, ztOrigin: data.origin ?? undefined }}
+        open={open}
+      />
+      {item && (
+        <CitationQuestions
+          row={{ item }}
+          query={{
+            period: data.period,
+            view: 'domains',
+            ...(data.origin && { origin: data.origin }),
+            ...(campaign && {
+              campaign: {
+                market: campaign.market,
+                language: campaign.language,
+                brand: campaign.brand,
+              },
+            }),
+          }}
+          sources={total.assistants.map((row) => ({ id: row.provider ?? row.model, ...row }))}
+          zone={data.zone}
+          close={() => open(undefined)}
+        />
+      )}
+    </>
+  )
+}
+
+// Counted on the server from every answer of the period.
 function PeriodFigures({ campaign }: { campaign: Campaign | undefined }) {
   const { t, locale } = usePage()
   const summary = useAnswerSummary(campaign)
@@ -270,28 +297,27 @@ function Overview({
   tools,
   data,
   campaign,
-  rows,
+  results,
   open,
-  day,
 }: {
   tools: ReactNode
   campaign: Campaign | undefined
-  day: string
   data: Visibility
-  rows: Observation[]
+  results: AnswerResults
   open: Open
 }) {
   const { t } = usePage()
   const [metric, switchMetric] = useState<Metric>('mentioned')
   const [lens, set] = useState('models')
   const [input, edit] = useState('')
-  const series = modelTrends(data.observations, day, metric)
-  // The lists count answers together, so they hold the chosen origin only. Without an answer in the
-  // period the newest one decides.
+  const series = modelTrends(results, metric)
+  const rows = results.cells
   const summary = useAnswerSummary(campaign)
-  const origin = summary.data && (summary.data.origin ?? rows[0]?.origin)
+  const period = summary.data
+  // Answers count together, so other names are looked up in the chosen origin only. Without an answer
+  // in the period the newest one decides.
+  const origin = period && (period.origin ?? rows[0]?.origin)
   const same = rows.filter((row) => row.origin === origin)
-  const domains = sourceDomains(same)
   const topics = terms(input)
   return (
     <>
@@ -323,26 +349,18 @@ function Overview({
               />
             )}
           </div>
-          {lens !== 'models' && !summary.data ? (
+          {lens === 'models' ? (
+            <ModelTrends series={series} results={results} metric={metric} />
+          ) : !period ? (
             // The figures above already show why.
             !summary.isError && <Loading label={t('loading')} />
           ) : lens === 'brands' ? (
-            <Competition key={same.map((r) => r.id).join()} rows={same} open={open} />
-          ) : lens === 'models' ? (
-            <ModelTrends series={series} data={data} day={day} metric={metric} rows={rows} />
-          ) : domains?.length ? (
-            domains.map((d) => (
-              <details key={d.domain}>
-                <summary>
-                  {d.domain} · {t('visCitations')} {d.citations} · {t('visSources')} {d.sources}
-                </summary>
-                {d.answers.map((o) => (
-                  <Button key={o.id} variant="link" onClick={() => open(o)}>
-                    {o.model} · {data.questions.find((q) => q.id === o.prompt)?.body.text}
-                  </Button>
-                ))}
-              </details>
-            ))
+            <div className="stack">
+              {period.total && <Brands data={period} />}
+              <Competition key={same.map((r) => r.id).join()} rows={same} open={open} />
+            </div>
+          ) : period.total ? (
+            <LinkedDomains data={period} total={period.total} campaign={campaign} />
           ) : (
             <Notice title={t('vtAbsent')} />
           )}
@@ -407,7 +425,7 @@ function Overview({
   )
 }
 
-function Cell({ row, open }: { row: Observation | undefined; open: Open }) {
+function Cell({ row, open }: { row: Cells[number] | undefined; open: Open }) {
   const { t, locale } = usePage()
   if (!row) return <span title={t('visNoReading')}>!</span>
   const label = [
@@ -436,25 +454,27 @@ function Cell({ row, open }: { row: Observation | undefined; open: Open }) {
 function Matrix({
   tools,
   data,
-  rows,
+  results,
   open,
-  day,
 }: {
   data: Visibility
-  rows: Observation[]
+  results: AnswerResults
   open: Open
-  day: string
   tools: ReactNode
 }) {
   const { t, openSite, site } = usePage()
   const [status, set] = useState('all')
-  const models = byAssistant(rows)
-  const days = measurements(data.observations)
-    .filter((d) => !day || d.day <= day)
+  const { models, day } = results
+  const rows = new Map<string, Cells>()
+  for (const row of results.cells) rows.set(row.prompt, [...(rows.get(row.prompt) ?? []), row])
+  const days = results.days
+    .filter((d) => !day || d <= day)
+    .slice(0, trackDayLimit)
     .reverse()
   const history = days.length >= 3
+  const tracks = new Map(results.tracks.map((track) => [track.prompt, track.points]))
   const questions = data.questions.filter((q) => {
-    const cells = rows.filter((o) => o.prompt === q.id)
+    const cells = rows.get(q.id) ?? []
     return (
       status === 'all' ||
       (status === 'missing'
@@ -513,27 +533,27 @@ function Matrix({
                       display: (q: Question) => (
                         <div className="vt-track">
                           {days.map((d) => {
-                            const cells = d.latest.filter((o) => o.prompt === q.id)
-                            const hits = cells.filter((o) => o.mentioned)
-                            const first = hits[0] ?? cells[0]
+                            const point = tracks.get(q.id)?.find((row) => row.day === d)
                             const label =
-                              d.day +
+                              d +
                               ' · ' +
-                              (first
-                                ? t('visMentions') + ' ' + hits.length + ' / ' + cells.length
+                              (point
+                                ? t('visMentions') + ' ' + point.mentioned + ' / ' + point.answers
                                 : t('visNoReading'))
                             return (
                               <Button
-                                key={d.day}
+                                key={d}
                                 title={label}
                                 aria-label={label}
-                                disabled={!first}
-                                onClick={() => first && open(first)}
+                                disabled={!point}
+                                onClick={() => point && open({ id: point.answer, prompt: q.id })}
                               >
                                 <svg width="10" height="26" aria-hidden="true">
                                   <rect
                                     width="10"
-                                    height={first ? Math.max(2, (26 * hits.length) / cells.length) : 0}
+                                    height={
+                                      point ? Math.max(2, (26 * point.mentioned) / point.answers) : 0
+                                    }
                                     fill="currentColor"
                                     transform="translate(0 26) scale(1 -1)"
                                   />
@@ -548,13 +568,10 @@ function Matrix({
                 : []),
               ...models.map((m, i) => ({
                 id: 'm' + i,
-                title: m.name,
+                title: m.model,
                 mobile: true,
                 display: (q: Question) => (
-                  <Cell
-                    row={rows.find((o) => o.prompt === q.id && sameModel(o.model, m.name))}
-                    open={open}
-                  />
+                  <Cell row={rows.get(q.id)?.find((o) => sameModel(o.model, m.model))} open={open} />
                 ),
               })),
             ]}
@@ -571,18 +588,41 @@ function Changes({
   open,
   tools,
 }: {
-  tools: ReactNode
+  tools: (days: string[], day: string) => ReactNode
   data: Visibility
   day: string
   open: Open
 }) {
+  const [base, set] = useState('')
+  const query = useAnswerChanges(data.questions, day, base)
+  return (
+    <ResultPanel query={query}>
+      {(changes) => (
+        <ChangeList
+          changes={changes}
+          tools={tools(changes.days, changes.day ?? '')}
+          choose={set}
+          open={open}
+        />
+      )}
+    </ResultPanel>
+  )
+}
+
+function ChangeList({
+  changes,
+  tools,
+  choose,
+  open,
+}: {
+  changes: AnswerChanges
+  tools: ReactNode
+  choose: (day: string) => void
+  open: Open
+}) {
   const { t } = usePage()
-  const [selected, set] = useState('')
-  const days = measurements(data.observations)
-  const current = days.find((d) => d.day === day) ?? days[0]
-  const earlier = days.filter((d) => current && d.day < current.day)
-  const base = earlier.find((d) => d.day === selected) ?? earlier[0]
-  if (!current || !base)
+  const { day, base } = changes
+  if (!day || !base)
     return (
       <Panel>
         <div className="feature-pad feature-row">
@@ -591,7 +631,6 @@ function Changes({
         </div>
       </Panel>
     )
-  const pairs = differences(current.latest, base.latest)
   return (
     <Panel>
       <div className="feature-pad stack">
@@ -599,43 +638,40 @@ function Changes({
           {tools}
           <Select
             label={t('vtBase')}
-            value={base.day}
-            change={set}
-            options={earlier.map((d) => ({ label: d.day, value: d.day }))}
+            value={base}
+            change={choose}
+            options={changes.days.filter((d) => d < day).map((d) => ({ label: d, value: d }))}
           />
         </div>
         <span className="sub">
-          {t('vtCompare')} {t('vtPairs')} · {pairs.length}
+          {t('vtCompare')} {t('vtPairs')} · {changes.pairs}
         </span>
-        {(['mention', 'citation', 'rank'] as const).map((key) => {
-          const losses = pairs.filter((p) => p[key] < 0).length
-          const wins = pairs.filter((p) => p[key] > 0).length
+        {(['mentioned', 'cited', 'rank'] as const).map((key) => {
+          const { lost, won } = changes[key]
           return (
             <div key={key} className="vt-line">
               <b>
-                {t(key === 'mention' ? 'visMentions' : key === 'citation' ? 'visCitations' : 'visPlace')}
+                {t(key === 'mentioned' ? 'visMentions' : key === 'cited' ? 'visCitations' : 'visPlace')}
               </b>
               <span className="vt-negative">
-                {t('vtLosses')} <Bar hits={losses} total={pairs.length} />
+                {t('vtLosses')} <Bar hits={lost} total={changes.pairs} />
               </span>
               <span className="vt-positive">
-                {t('vtWins')} <Bar hits={wins} total={pairs.length} />
+                {t('vtWins')} <Bar hits={won} total={changes.pairs} />
               </span>
             </div>
           )
         })}
-        {pairs
-          .filter((p) => p.mention || p.citation || p.rank)
-          .map(({ old, row }) => (
-            <div key={row.id} className="feature-row split">
-              <bdi>
-                {data.questions.find((q) => q.id === row.prompt)?.body.text} · {row.model}
-              </bdi>
-              <span>
-                <Cell row={old} open={open} /> → <Cell row={row} open={open} />
-              </span>
-            </div>
-          ))}
+        {changes.rows.map(({ question, now, before }) => (
+          <div key={now.id} className="feature-row split">
+            <bdi>
+              {question} · {now.model}
+            </bdi>
+            <span>
+              <Cell row={before} open={open} /> → <Cell row={now} open={open} />
+            </span>
+          </div>
+        ))}
       </div>
     </Panel>
   )
@@ -660,26 +696,24 @@ export function Tracking({
 }) {
   const { t } = usePage()
   const [selected, set] = useState('')
-  const [pick, open] = useState<Observation>()
-  const days = measurements(data.observations)
-  const day = days.find((d) => d.day === selected)
-  const rows = day?.latest ?? latestAnswers(data.observations)
+  const [pick, open] = useState<Shown>()
+  const query = useAnswerResults(data.questions, selected)
   const question = data.questions.find((q) => q.id === pick?.prompt)
   const show = (value: string, next: string) => {
     set(value)
     change(next)
   }
-  const tools = (
+  const tools = (days: string[], day: string) => (
     <>
       {controls}
-      {!!days.length && view !== 'runs' && (
+      {!!days.length && (
         <Select
           label={t('vtDay')}
-          value={day?.day ?? (view === 'changes' ? (days[0]?.day ?? '') : '')}
+          value={day}
           change={set}
           options={[
             ...(view === 'changes' ? [] : [{ value: '', label: t('vtLatest') }]),
-            ...days.map((d) => ({ value: d.day, label: d.day })),
+            ...days.map((d) => ({ value: d, label: d })),
           ]}
         />
       )}
@@ -691,46 +725,53 @@ export function Tracking({
         children
       ) : (
         <>
-          {view === 'overview' &&
-            (rows.length ? (
-              <Overview
-                tools={tools}
-                rows={rows}
-                data={data}
-                campaign={campaign}
-                open={open}
-                day={day?.day ?? ''}
-              />
-            ) : (
-              <>
-                {controls}
-                <Notice
-                  title={t('visEmptyAnswers')}
-                  description={t('visMissing')}
-                  action={<Button onClick={() => change('matrix')}>{t('vtSetup')}</Button>}
-                />
-              </>
-            ))}
-          {view === 'matrix' && (
-            <Matrix
-              tools={
-                <>
-                  {search}
-                  {tools}
-                </>
+          {view === 'overview' && (
+            <ResultPanel query={query}>
+              {(results) =>
+                results.cells.length ? (
+                  <Overview
+                    tools={tools(results.days, results.day ?? '')}
+                    results={results}
+                    data={data}
+                    campaign={campaign}
+                    open={open}
+                  />
+                ) : (
+                  <>
+                    {controls}
+                    <Notice
+                      title={t('visEmptyAnswers')}
+                      description={t('visMissing')}
+                      action={<Button onClick={() => change('matrix')}>{t('vtSetup')}</Button>}
+                    />
+                  </>
+                )
               }
-              rows={rows}
-              data={data}
-              open={open}
-              day={day?.day ?? ''}
-            />
+            </ResultPanel>
           )}
-          {view === 'changes' && <Changes tools={tools} data={data} day={day?.day ?? ''} open={open} />}
+          {view === 'matrix' && (
+            <ResultPanel query={query}>
+              {(results) => (
+                <Matrix
+                  tools={
+                    <>
+                      {search}
+                      {tools(results.days, results.day ?? '')}
+                    </>
+                  }
+                  results={results}
+                  data={data}
+                  open={open}
+                />
+              )}
+            </ResultPanel>
+          )}
+          {view === 'changes' && <Changes tools={tools} data={data} day={selected} open={open} />}
           {view === 'runs' && (
             <>
               <VisibilitySchedule
                 setup={() => show('', 'matrix')}
-                answers={(day) => show(days.some((d) => d.day === day) ? day : '', 'matrix')}
+                answers={(day) => show(query.data?.days.includes(day) ? day : '', 'matrix')}
               />
               {!!data.observations.length && (
                 <>
@@ -742,14 +783,7 @@ export function Tracking({
           )}
         </>
       )}
-      {pick && question && (
-        <ReadAnswer
-          question={question}
-          id={pick.id}
-          localRun={pick.localRun}
-          close={() => open(undefined)}
-        />
-      )}
+      {pick && question && <ReadAnswer question={question} id={pick.id} close={() => open(undefined)} />}
     </div>
   )
 }

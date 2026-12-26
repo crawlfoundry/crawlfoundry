@@ -1,25 +1,25 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { useQueryClient } from '@tanstack/react-query'
 import type { Cents, WorkspaceId } from '@crawlfoundry/contracts/access'
-import type {
-  AutomationSchedule,
-  AutomationToolKind,
-  NotificationBundling,
-  NotificationChannel,
-  NotificationEvent,
-  NotificationRuleInput,
-  NotificationThreshold,
-  ScheduleFrequency,
-  ScheduleRhythm,
-  ScheduleScope,
-  WeekdayNumber,
+import {
+  type AutomationSchedule,
+  type AutomationToolKind,
+  type MeasuredMetric,
+  type NotificationBundling,
+  type NotificationChannel,
+  type NotificationEvent,
+  type ScheduleFrequency,
+  type ScheduleRhythm,
+  type ScheduleScope,
+  type WeekdayNumber,
 } from '@crawlfoundry/contracts/automation'
 import { RankDepth, rankDepths } from '@crawlfoundry/contracts/keyword-orders'
+import { type AlertInput, NewTool } from '@crawlfoundry/contracts/schedules'
 import { Button, Check, Dialog, Field, Icon, Notice, Segments, Select } from '@crawlfoundry/ui'
 import { auditPageLimit } from '@crawlfoundry/contracts/fetch'
 import { RequestError, errorLabel } from './api.ts'
-import { alertMetrics, fittingMetric, metricHints, metricLabels } from './automation-alert-text.ts'
+import { alertMetrics, metricHints, metricLabels, usualValues } from './automation-alert-text.ts'
 import { automationApi, managesSite, plansTool, useAutomationMembers } from './automation-api.ts'
 import { ScheduleCosts, useScheduleCosts } from './automation-costs.tsx'
 import { formatRhythm, toolLabel } from './automation-helpers.tsx'
@@ -31,7 +31,7 @@ type Props = {
   toolKind: AutomationToolKind
   existing?: AutomationSchedule | null
   close: () => void
-  saved?: (schedule: AutomationSchedule) => void
+  saved?: () => void
   // Offered when the dialog opens outside a website, such as in "Planned".
   choices?: Array<{ workspaceId: WorkspaceId; domain: string; label: string }>
   // A scheduled report issues editions of this report.
@@ -72,14 +72,14 @@ function defaultScope(toolKind: AutomationToolKind, domain?: string): ScheduleSc
   }
   // Its own dialog opens on the page for AI answers and chooses the providers there.
   if (toolKind === 'visibility') return { kind: 'visibility', prompts: 'tracked', providers: [] }
-  if (toolKind === 'index') return { kind: 'index' }
+  if (toolKind === 'index' || toolKind === 'watch') return { kind: toolKind }
+  if (toolKind === 'local' || toolKind === 'metrics')
+    throw new Error('This kind describes its scope itself')
   return { kind: toolKind, ...(domain ? { domain } : {}) }
 }
 
-function formatEurInput(cents: number | null): string {
-  if (cents === null || cents === undefined) return ''
-  return (cents / 100).toFixed(2).replace('.', ',')
-}
+// Local rankings and domain data have their own dialogs.
+const newTool = (tool: AutomationToolKind) => (tool === 'links' ? 'backlinks' : NewTool.parse(tool))
 
 function timeOptions(current: string): string[] {
   const steps = Array.from(
@@ -89,6 +89,22 @@ function timeOptions(current: string): string[] {
   return steps.includes(current) ? steps : [...steps, current].sort()
 }
 
+type Limits = Partial<Record<MeasuredMetric, { on: boolean; value: string }>>
+const usualWatch: MeasuredMetric[] = ['clicks_drop', 'visits_drop', 'measurement_stopped']
+// A share is never more than everything.
+const highest = (metric: MeasuredMetric) =>
+  [
+    'errors_min',
+    'links_lost',
+    'index_dropped',
+    'citations_lost',
+    'top10_lost',
+    'target_changed',
+  ].includes(metric)
+    ? 99_999
+    : metric === 'measurement_stopped'
+      ? 28
+      : 100
 function defaultNotifications(existing: Props['existing'], tool: AutomationToolKind) {
   // These checks exist to report losses, not to tell that they ran.
   const reportsLosses = tool === 'links' || tool === 'index'
@@ -96,16 +112,30 @@ function defaultNotifications(existing: Props['existing'], tool: AutomationToolK
     const r = existing?.rules.find((x) => x.event === ev)
     return r ? r.enabled : fallbackOn
   }
-  const threshold = existing?.rules.find((x) => x.event === 'threshold_reached')?.threshold
+  const limits: Limits = {}
+  for (const metric of alertMetrics(tool)) {
+    const rule = existing?.rules.find((x) => x.threshold?.metric === metric)
+    limits[metric] = {
+      on: rule ? rule.enabled : !existing && (reportsLosses || usualWatch.includes(metric)),
+      value: String(rule?.threshold?.value ?? usualValues[metric] ?? 5),
+    }
+  }
+  // Further limits, such as a second value of the same metric, stay as they are.
+  const others = (existing?.rules ?? []).filter(
+    (rule, i, all) =>
+      rule.event === 'threshold_reached' &&
+      (!rule.threshold ||
+        !((rule.threshold.metric as MeasuredMetric) in limits) ||
+        all.findIndex((x) => x.threshold?.metric === rule.threshold?.metric) !== i),
+  )
   const enabled = existing?.rules.find((x) => x.enabled)
   const channels = enabled?.channels ?? ['in_app']
   return {
-    evFinished: initRule('finished', !reportsLosses),
+    evFinished: initRule('finished', !reportsLosses && tool !== 'watch'),
     evFailed: initRule('failed', true),
-    evThreshold: initRule('threshold_reached', reportsLosses),
     evBudgetLow: initRule('budget_low', tool !== 'audit'),
-    threshMetric: threshold?.metric,
-    threshValue: threshold?.value ?? (reportsLosses ? 1 : 5),
+    limits,
+    others,
     chInApp: channels.includes('in_app'),
     chEmail: channels.includes('email'),
     bundling: enabled?.bundling ?? 'immediate',
@@ -126,29 +156,27 @@ function scopeDefaults(existing: Props['existing'], preset: Props['preset']) {
     existing?.scope.kind === 'tracking' ? existing.scope.keywordIds : preset?.keywordIds
   const freshChecks = existing?.scope.kind === 'tracking' ? existing.scope.fresh : preset && true
   const trackingTag = existing?.scope.kind === 'tracking' ? (existing.scope.tag ?? '') : ''
+  const metricsAge = existing?.scope.kind === 'metrics' ? existing.scope.olderThanDays : 27
 
-  // A priced check suggests its maximum per run and room for a daily run all month.
-  const capPerRunRaw = existing
-    ? formatEurInput(existing.capPerRunCents)
-    : preset
-      ? formatEurInput(preset.capPerRunCents)
-      : '5,00'
-  const capPerMonthRaw = existing
-    ? formatEurInput(existing.capPerMonthCents)
-    : preset
-      ? formatEurInput(preset.capPerRunCents * 31)
-      : '50,00'
   return {
+    metricsAge,
     maxPages,
     trackingDepth,
     trackingFilter,
     trackingTag,
-    capPerRunRaw,
-    capPerMonthRaw,
     auditMode,
     chosenKeywords,
     freshChecks,
   } as const
+}
+
+// Figures stay current for about a month, so no shorter age is offered.
+const metricsAges = [27, 90, 180, 365]
+// Watching costs nothing and notices a silent source only on the day it looks. Figures of keywords
+// change once a month.
+const usualFrequency: Partial<Record<AutomationToolKind, ScheduleFrequency>> = {
+  watch: 'daily',
+  metrics: 'monthly',
 }
 
 // Reports and backlink checks run weekly on one day or monthly on a day every month has.
@@ -163,8 +191,7 @@ function defaultRhythm(existing: Props['existing'], toolKind: AutomationToolKind
   const timeOfDay = existing?.rhythm.timeOfDay ?? '06:00'
   const timezone = existing?.rhythm.timezone ?? 'Europe/Berlin'
   const startDate = existing?.rhythm.startDate ?? todayIso()
-  const endDate = existing?.rhythm.endDate ?? ''
-  return { frequency, weekdays, monthDay, timeOfDay, timezone, startDate, endDate } as const
+  return { frequency, weekdays, monthDay, timeOfDay, timezone, startDate } as const
 }
 
 export function AutomationModal({
@@ -200,7 +227,9 @@ export function AutomationModal({
   // Report editions are composed from stored data. They cost nothing and need no ceilings.
   const isReport = effectiveTool === 'reports'
   const isIndex = effectiveTool === 'index'
-  const hasBudget = !isReport && !isIndex
+  const isWatch = effectiveTool === 'watch'
+  const hasBudget = !isReport && !isIndex && !isWatch
+  const isFree = !hasBudget || effectiveTool === 'audit'
   const scheduledReport =
     existing?.scope.kind === 'reports' && 'reportId' in existing.scope
       ? existing.scope.reportId
@@ -210,13 +239,16 @@ export function AutomationModal({
   const name = customName || `${toolLabel(effectiveTool, t)} · ${domain ?? site.domain}`
   const setName = setCustomName
   const initialRhythm = defaultRhythm(existing, toolKind)
-  const [frequency, setFrequency] = useState<ScheduleFrequency>(initialRhythm.frequency)
+  const [chosenFrequency, setFrequency] = useState<ScheduleFrequency | null>(null)
+  const usual = existing ? undefined : usualFrequency[effectiveTool]
+  const frequency = chosenFrequency ?? usual ?? initialRhythm.frequency
   const [weekdays, setWeekdays] = useState<WeekdayNumber[]>(initialRhythm.weekdays)
   const [monthDay, setMonthDay] = useState<number>(initialRhythm.monthDay)
   const [timeOfDay, setTimeOfDay] = useState(initialRhythm.timeOfDay)
   const [timezone, setTimezone] = useState(initialRhythm.timezone)
   const [startDate, setStartDate] = useState(initialRhythm.startDate)
-  const [endDate, setEndDate] = useState(initialRhythm.endDate)
+  // Null: as stored, or for a paid schedule as the preview chooses it.
+  const [endDate, setEndDate] = useState<string | null>(null)
 
   const initialScope = scopeDefaults(existing, preset)
   const [maxPages, setMaxPages] = useState<number>(initialScope.maxPages)
@@ -225,20 +257,26 @@ export function AutomationModal({
     initialScope.trackingFilter,
   )
   const [trackingTag, setTrackingTag] = useState(initialScope.trackingTag)
+  const [metricsAge, setMetricsAge] = useState(initialScope.metricsAge)
   const { auditMode, chosenKeywords, freshChecks } = initialScope
 
-  const initialNotifications = defaultNotifications(existing, effectiveTool)
+  // A new list on every render would ask for the price again and again.
+  const initialNotifications = useMemo(
+    () => defaultNotifications(existing, effectiveTool),
+    [existing, effectiveTool],
+  )
   const [evFinished, setEvFinished] = useState(initialNotifications.evFinished)
   const [evFailed, setEvFailed] = useState(initialNotifications.evFailed)
-  const [evThreshold, setEvThreshold] = useState(initialNotifications.evThreshold)
   const [evBudgetLow, setEvBudgetLow] = useState(initialNotifications.evBudgetLow)
-  const [chosenMetric, setChosenMetric] = useState<NotificationThreshold['metric'] | undefined>(
-    initialNotifications.threshMetric,
-  )
   // Follows the tool, also when it changes in the open dialog. Reports measure nothing and
   // cost nothing, so they offer neither a limit nor a budget warning.
-  const threshMetric = fittingMetric(effectiveTool, chosenMetric)
-  const [threshValue, setThreshValue] = useState<number>(initialNotifications.threshValue)
+  const [changed, setChanged] = useState<Limits>({})
+  const limits = useMemo<Limits>(
+    () => ({ ...initialNotifications.limits, ...changed }),
+    [initialNotifications, changed],
+  )
+  const metrics = alertMetrics(effectiveTool)
+  const { others } = initialNotifications
   const [chInApp, setChInApp] = useState(initialNotifications.chInApp)
   const [chEmail, setChEmail] = useState(initialNotifications.chEmail)
   const [bundling, setBundling] = useState<NotificationBundling>(initialNotifications.bundling)
@@ -254,7 +292,7 @@ export function AutomationModal({
     }
   }, [members, recipients.length, existing, data.identity.subject])
 
-  const rhythm: ScheduleRhythm = useMemo(
+  const rhythm = useMemo<ScheduleRhythm>(
     () => ({
       frequency,
       ...(frequency === 'weekly'
@@ -264,11 +302,12 @@ export function AutomationModal({
       timeOfDay,
       timezone,
       startDate,
-      ...(endDate.trim() ? { endDate: endDate.trim() } : { endDate: null }),
+      ...(endDate !== null && { endDate: endDate || null }),
     }),
     [frequency, weekdays, monthDay, timeOfDay, timezone, startDate, endDate],
   )
 
+  const stored = existing?.scope
   const scope: ScheduleScope = useMemo(() => {
     if (effectiveTool === 'audit') {
       return {
@@ -289,11 +328,16 @@ export function AutomationModal({
         ...(freshChecks ? { fresh: true } : {}),
       }
     }
+    if (effectiveTool === 'metrics') {
+      const kept = stored?.kind === 'metrics' ? stored : { kind: 'metrics' as const }
+      return { ...kept, olderThanDays: metricsAge }
+    }
     if (effectiveTool === 'reports') {
       return { kind: 'reports', ...(scheduledReport ? { reportId: scheduledReport } : {}) }
     }
     return defaultScope(effectiveTool, domain ?? site.domain)
   }, [
+    stored,
     scheduledReport,
     effectiveTool,
     auditMode,
@@ -301,66 +345,97 @@ export function AutomationModal({
     trackingDepth,
     trackingFilter,
     trackingTag,
+    metricsAge,
     chosenKeywords,
     freshChecks,
     domain,
     site.domain,
   ])
 
-  const costs = useScheduleCosts(workspaceId, scope, rhythm, existing?.id, initialScope)
-  const { access, capPerRunCents, capPerMonthCents, nextRun } = costs
-  const canSave = () => !saving && !!name.trim() && costs.current()
-
-  function buildRules(): NotificationRuleInput[] {
+  const alerts = useMemo(() => {
     const channels: NotificationChannel[] = []
     if (chInApp) channels.push('in_app')
     if (chEmail) channels.push('email')
     const chosenRecipients =
       recipients.length > 0 ? recipients : data.identity.subject ? [data.identity.subject] : []
 
-    const entries: Array<{ ev: NotificationEvent; on: boolean }> = [
-      { ev: 'finished', on: evFinished },
-      { ev: 'failed', on: evFailed },
-      { ev: 'threshold_reached', on: evThreshold && !!threshMetric },
-      { ev: 'budget_low', on: evBudgetLow && hasBudget },
-    ]
-    return entries.map(({ ev, on }) => ({
-      event: ev,
-      enabled: on,
-      threshold:
-        ev === 'threshold_reached' && on && threshMetric
-          ? { metric: threshMetric, value: threshValue }
-          : null,
-      channels: channels.length > 0 ? channels : ['in_app'],
+    const shared = {
+      channels: channels.length > 0 ? channels : (['in_app'] as NotificationChannel[]),
       recipients: chosenRecipients,
       bundling,
-    }))
-  }
+    }
+    const plain = (event: NotificationEvent, enabled: boolean): AlertInput => ({
+      ...{ event, enabled, threshold: null, ...shared },
+    })
+    return [
+      // It only has something to say when a limit is crossed.
+      ...(isWatch ? [] : [plain('finished', evFinished)]),
+      plain('failed', evFailed),
+      ...alertMetrics(effectiveTool).flatMap((metric): AlertInput[] => {
+        const { on = false, value = '' } = limits[metric] ?? {}
+        const stored = existing?.rules.some((rule) => rule.threshold?.metric === metric)
+        if (!on && !stored) return []
+        const number = Math.min(highest(metric), Math.max(1, Number.parseInt(value, 10) || 1))
+        return [
+          {
+            ...{ event: 'threshold_reached', enabled: on, threshold: { metric, value: number } },
+            ...shared,
+          },
+        ]
+      }),
+      ...others.flatMap(({ threshold, event, enabled, channels, recipients, bundling }): AlertInput[] =>
+        threshold && threshold.metric !== 'budget_below_pct'
+          ? [
+              {
+                ...{ event, enabled, channels, recipients, bundling },
+                threshold: { ...threshold, metric: threshold.metric },
+              },
+            ]
+          : [],
+      ),
+      ...(hasBudget ? [plain('budget_low', evBudgetLow)] : []),
+    ]
+  }, [
+    chInApp,
+    chEmail,
+    recipients,
+    data.identity.subject,
+    evFinished,
+    evFailed,
+    evBudgetLow,
+    hasBudget,
+    isWatch,
+    effectiveTool,
+    limits,
+    others,
+    existing,
+    bundling,
+  ])
+  const settings = useMemo(
+    () => ({ ...(name.trim() && { name: name.trim() }), scope, rhythm, alerts }),
+    [name, scope, rhythm, alerts],
+  )
+  const costs = useScheduleCosts(
+    workspaceId,
+    newTool(effectiveTool),
+    settings,
+    existing,
+    preset?.capPerRunCents,
+  )
+  const { access, nextRun, shown } = costs
+  const consent = () => (saving || !name.trim() ? undefined : costs.consent())
 
   async function handleSubmit() {
-    if (!canSave()) return
+    const input = consent()
+    if (!input) return
     setSaving(true)
     setSaveError(null)
     try {
-      const input = {
-        name: name.trim(),
-        scope,
-        rhythm,
-        capPerRunCents,
-        capPerMonthCents,
-        rules: buildRules(),
-      }
-      const res = existing
-        ? await automationApi.update(data.identity.session, access, workspaceId, existing.id, input)
-        : await automationApi.create(data.identity.session, access, workspaceId, {
-            ...input,
-            toolKind: effectiveTool,
-            state: 'active',
-          })
+      await automationApi.save(data.identity.session, access, workspaceId, input)
       await qc.invalidateQueries({ queryKey: ['automation-schedules'] })
       await qc.invalidateQueries({ queryKey: ['automation-org-schedules'] })
       await qc.invalidateQueries({ queryKey: ['automation-calendar'] })
-      saved?.(res)
+      saved?.()
       close()
     } catch (err) {
       setSaveError(err instanceof RequestError ? t(errorLabel(err)) : t('unavailable'))
@@ -388,9 +463,9 @@ export function AutomationModal({
   }
 
   const ruleStates = [
-    evFinished,
+    ...(isWatch ? [] : [evFinished]),
     evFailed,
-    ...(threshMetric ? [evThreshold] : []),
+    ...metrics.map((metric) => limits[metric]?.on ?? false),
     ...(hasBudget ? [evBudgetLow] : []),
   ]
   const activeRules = ruleStates.filter(Boolean).length
@@ -401,55 +476,9 @@ export function AutomationModal({
     </div>
   )
 
-  function notificationFields() {
+  function deliveryFields() {
     return (
-      <section className="auto-modal-sec">
-        <h3>
-          <Icon name="mail" />
-          {t('autoSectionNotify')}
-          <small className="sub">
-            {t('autoRulesActive', { count: activeRules, total: ruleStates.length })}
-          </small>
-        </h3>
-        <div className="auto-toggles">
-          {ruleRow(t('autoEventFinished'), evFinished, setEvFinished)}
-          {ruleRow(t('autoEventFailed'), evFailed, setEvFailed)}
-          {threshMetric &&
-            ruleRow(
-              t('autoEventThreshold'),
-              evThreshold,
-              setEvThreshold,
-              evThreshold && (
-                <span className="auto-form-pair">
-                  <Select
-                    label={t('autoThresholdMetric')}
-                    value={threshMetric}
-                    options={alertMetrics(effectiveTool).map((m) => ({
-                      value: m,
-                      label: t(metricLabels[m]),
-                    }))}
-                    change={setChosenMetric}
-                  />
-                  <span className="auto-field-tiny">
-                    <Field
-                      type="text"
-                      label={t('autoThresholdValue')}
-                      value={String(threshValue)}
-                      maxLength={5}
-                      change={(v) => setThreshValue(Math.max(1, Number.parseInt(v || '1', 10) || 1))}
-                    />
-                  </span>
-                </span>
-              ),
-            )}
-          {threshMetric && evThreshold && (
-            <small className="sub">
-              {t(metricHints[threshMetric])}
-              {isIndex ? '' : ` ${t('autoThresholdCompares')}`}
-            </small>
-          )}
-          {hasBudget && ruleRow(t('autoEventBudgetLow'), evBudgetLow, setEvBudgetLow)}
-        </div>
+      <>
         <div className="auto-field-block">
           <span className="sub">{t('autoChannels')}</span>
           <div className="auto-channels">
@@ -508,6 +537,55 @@ export function AutomationModal({
             change={setBundling}
           />
         </div>
+      </>
+    )
+  }
+
+  function notificationFields() {
+    return (
+      <section className="auto-modal-sec">
+        <h3>
+          <Icon name="mail" />
+          {t('autoSectionNotify')}
+          <small className="sub">
+            {t('autoRulesActive', { count: activeRules, total: ruleStates.length })}
+          </small>
+        </h3>
+        <div className="auto-toggles">
+          {!isWatch && ruleRow(t('autoEventFinished'), evFinished, setEvFinished)}
+          {ruleRow(t('autoEventFailed'), evFailed, setEvFailed)}
+          {metrics.map((metric) => {
+            const { on = false, value = '' } = limits[metric] ?? {}
+            const set = (next: Partial<{ on: boolean; value: string }>) =>
+              setChanged((before) => ({ ...before, [metric]: { on, value, ...next } }))
+            return (
+              <Fragment key={metric}>
+                {ruleRow(
+                  t(metricLabels[metric]),
+                  on,
+                  (next) => set({ on: next }),
+                  on && (
+                    <span className="auto-field-tiny">
+                      <Field
+                        type="text"
+                        label={`${t(metricLabels[metric])} ${t('autoThresholdValue')}`}
+                        value={value}
+                        maxLength={5}
+                        change={(next) => set({ value: next.replace(/\D/g, '') })}
+                      />
+                    </span>
+                  ),
+                )}
+                {on && <small className="sub">{t(metricHints[metric])}</small>}
+              </Fragment>
+            )
+          })}
+          {!isIndex && !isWatch && metrics.some((metric) => limits[metric]?.on) && (
+            <small className="sub">{t('autoThresholdCompares')}</small>
+          )}
+          {hasBudget && ruleRow(t('autoEventBudgetLow'), evBudgetLow, setEvBudgetLow)}
+        </div>
+        {!isWatch && deliveryFields()}
       </section>
     )
   }
@@ -546,6 +624,10 @@ export function AutomationModal({
                   ...(plans('tracking')
                     ? [{ value: 'tracking' as const, label: t('autoToolTracking') }]
                     : []),
+                  ...(plans('metrics')
+                    ? [{ value: 'metrics' as const, label: t('autoToolMetrics') }]
+                    : []),
+                  { value: 'watch', label: t('autoToolWatch') },
                 ]}
                 change={setTool}
               />
@@ -638,26 +720,43 @@ export function AutomationModal({
           <span>{t('autoRuntime')}</span>
           <div className="auto-form-pair">
             <Field type="date" label={t('autoStartDate')} value={startDate} change={setStartDate} />
-            <Field type="date" optional label={t('autoEndDate')} value={endDate} change={setEndDate} />
+            <Field
+              type="date"
+              optional={isFree}
+              label={t('autoEndDate')}
+              value={endDate ?? (shown?.rhythm ?? existing?.rhythm)?.endDate ?? ''}
+              change={(day) => setEndDate(day || (isFree ? '' : null))}
+            />
           </div>
         </div>
 
-        <h3 className="auto-sec-split">
-          <Icon
-            name={
-              effectiveTool === 'audit'
-                ? 'audit'
-                : isReport
-                  ? 'chart'
-                  : effectiveTool === 'links'
-                    ? 'link'
-                    : isIndex
-                      ? 'search'
-                      : 'trend'
-            }
-          />
-          {t('autoSectionScope')}
-        </h3>
+        {/* It looks at everything that is stored, so there is nothing to choose. */}
+        {isWatch ? (
+          <>
+            <h3 className="auto-sec-split">
+              <Icon name="mail" />
+              {t('autoSectionDelivery')}
+            </h3>
+            {deliveryFields()}
+          </>
+        ) : (
+          <h3 className="auto-sec-split">
+            <Icon
+              name={
+                effectiveTool === 'audit'
+                  ? 'audit'
+                  : isReport
+                    ? 'chart'
+                    : effectiveTool === 'links'
+                      ? 'link'
+                      : isIndex
+                        ? 'search'
+                        : 'trend'
+              }
+            />
+            {t('autoSectionScope')}
+          </h3>
+        )}
         {effectiveTool === 'audit' && (
           <>
             <div className="auto-form-row">
@@ -699,6 +798,30 @@ export function AutomationModal({
             <span>{t('autoLinksScope')}</span>
             <span>{t('autoLinksScopeAll', { domain: domain ?? site.domain })}</span>
           </div>
+        )}
+        {effectiveTool === 'metrics' && (
+          <>
+            <div className="auto-form-row">
+              <span>{t('autoTrackingTarget')}</span>
+              <span>{t('autoMetricsScope')}</span>
+            </div>
+            <div className="auto-form-row">
+              <span>{t('autoMetricsAge')}</span>
+              <Select
+                label={t('autoMetricsAge')}
+                value={String(metricsAge)}
+                options={[...new Set([...metricsAges, initialScope.metricsAge])]
+                  .sort((a, b) => a - b)
+                  .map((days) => ({
+                    value: String(days),
+                    label: metricsAges.includes(days)
+                      ? t('autoMonthsCount', { count: Math.round(days / 30) })
+                      : t('autoDaysCount', { count: days }),
+                  }))}
+                change={(days) => setMetricsAge(Number(days))}
+              />
+            </div>
+          </>
         )}
         {effectiveTool === 'tracking' && (
           <>
@@ -772,7 +895,9 @@ export function AutomationModal({
           <span className="sub auto-inline-gap">
             <Icon name="clock" />
             {formatRhythm(rhythm, locale)}
-            {nextRun !== null && <> · {t('autoNextShort', { date: displayDate(nextRun, locale) })}</>}
+            {nextRun !== null && (
+              <> · {t('autoNextShort', { date: displayDate(nextRun, locale, timezone) })}</>
+            )}
           </span>
           <div className="actions">
             <Button variant="plain" onClick={close}>
@@ -780,7 +905,7 @@ export function AutomationModal({
             </Button>
             <Button
               variant="primary"
-              disabled={!canSave()}
+              disabled={!consent()}
               onClick={() => {
                 handleSubmit().catch(() => undefined)
               }}

@@ -23,6 +23,40 @@ export const keywordOrderMessages = {
     'Für diese Website gibt es noch keine Datenabrufe.',
     'No data has been requested for this site yet.',
   ],
+  // More than 100 keywords at once: several orders with one confirmation.
+  kbLine: [
+    '{count, plural, one {# Keyword} other {# Keywords}} abrufen',
+    'Get data for {count, plural, one {# keyword} other {# keywords}}',
+  ],
+  kbOrders: [
+    '{count, plural, one {Ein Auftrag} other {# Aufträge}} zu höchstens 100 Keywords',
+    '{count, plural, one {One order} other {# orders}} of up to 100 keywords',
+  ],
+  kbUnits: [
+    'Je Auftrag {base} Grundgebühr und je Keyword {unit}. Jeder Auftrag wird auf volle Cent aufgerundet.',
+    'Each order has a base fee of {base} plus {unit} per keyword. Each order is rounded up to the next cent.',
+  ],
+  kbUnsuited: [
+    '{count, number} nicht abrufbar, zum Beispiel wegen eines Orts',
+    '{count, number} cannot be requested, for example because of a place',
+  ],
+  kbLeft: [
+    '{count, number} bleiben für den nächsten Abruf',
+    '{count, number} remain for the next request',
+  ],
+  kbNothing: [
+    'Für diese Auswahl gibt es nichts zu kaufen.',
+    'There is nothing to buy for this selection.',
+  ],
+  kbPartial: [
+    '{done, number} von {total, number} Aufträgen sind angenommen. Die übrigen sind nicht berechnet.',
+    '{done, number} of {total, number} orders were accepted. The others are not charged.',
+  ],
+  kbRest: ['Rest neu prüfen', 'Check the rest'],
+  kbStarted: [
+    'Abruf für {count, plural, one {# Keyword} other {# Keywords}} gestartet',
+    'Request for {count, plural, one {# keyword} other {# keywords}} started',
+  ],
   koReview: ['Preis prüfen', 'Check price'],
   koCount: [
     '{count, plural, one {# Keyword} other {# Keywords}}',

@@ -1,68 +1,26 @@
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { Button, Check, Icon, Loading, Notice } from '@crawlfoundry/ui'
-import { importLimit, type Market } from '@crawlfoundry/contracts/keywords'
-import { marketKey } from '@crawlfoundry/contracts/domain-profile'
+import type { Market } from '@crawlfoundry/contracts/keywords'
+import type { Suggestion } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
-import { useProfileApi } from './domain-profile-api.ts'
 import type { Rankings } from './rankings-data.ts'
-import { suggestionsOf, type Suggestion } from './rankings-suggestions-data.ts'
 
 // Keywords the website already ranks for, from the saved domain profile. Reading
 // them is free and buys nothing.
-const limit = 200
 const preselected = 20
 
 export function useSuggestions(r: Rankings, markets: Market[] | undefined) {
-  const { client, site } = usePage()
-  const api = useProfileApi()
-  const market = markets?.[0]
-  const key = market && marketKey({ ...market, device: 'desktop', location: null })
+  const { site } = usePage()
   const list = useQuery({
-    queryKey: [...r.scope, 'suggestions', site.domain, key],
-    queryFn: ({ signal }) =>
-      api.entities(
-        {
-          domain: site.domain,
-          kind: 'keyword',
-          ...(key && { market: key }),
-          sort: 'traffic',
-          state: 'current',
-          pageSize: limit,
-        },
-        signal,
-      ),
-    enabled: key !== undefined,
+    queryKey: [...r.scope, 'suggestions', site.domain, site.revision, markets],
+    queryFn: ({ signal }) => r.api.suggestions({ markets: markets! }, signal),
+    enabled: !!markets?.length,
     retry: false,
   })
-  const found = useMemo(() => suggestionsOf(list.data?.rows ?? []), [list.data])
-  // Observed only when every chosen device is observed at this place.
-  const marks = useQuery({
-    queryKey: [...r.scope, 'suggestions-tracked', site.revision, markets, found.map((s) => s.key)],
-    queryFn: async ({ signal }) => {
-      const parts: string[][] = []
-      for (let i = 0; i < found.length; i += importLimit)
-        parts.push(found.slice(i, i + importLimit).map((s) => s.phrase))
-      const each = await Promise.all(
-        (markets ?? []).map(async (target) => {
-          const answers = await Promise.all(
-            parts.map((phrases) => client.lookupKeywords({ ...target, phrases }, signal)),
-          )
-          return answers.flatMap((a) => a.ids.map((id, i) => id !== null && a.tracked?.[i] === true))
-        }),
-      )
-      return found.map((_, i) => each.every((tracked) => tracked[i] === true))
-    },
-    enabled: found.length > 0 && !!markets?.length,
-    retry: false,
-  })
-  const items = useMemo(() => {
-    if (!marks.data) return found.length ? undefined : []
-    const all = found.map((s, i) => ({ ...s, tracked: marks.data[i] ?? false }))
-    return [...all.filter((s) => !s.tracked), ...all.filter((s) => s.tracked)]
-  }, [found, marks.data])
+  const items = list.data?.items
   return {
-    items: list.data ? items : undefined,
+    items,
     defaults: useMemo(
       () =>
         new Set(
@@ -73,11 +31,10 @@ export function useSuggestions(r: Rankings, markets: Market[] | undefined) {
         ),
       [items],
     ),
-    asOf:
-      list.data?.rows.reduce((day, row) => (row.lastSeen > day ? row.lastSeen : day), '') || undefined,
-    error: list.error ?? marks.error,
+    asOf: list.data?.asOf ?? undefined,
+    error: list.error,
     again: () => {
-      ;(list.isError ? list : marks).refetch().catch(() => undefined)
+      list.refetch().catch(() => undefined)
     },
   }
 }

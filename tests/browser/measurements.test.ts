@@ -26,7 +26,7 @@ await test('connected reports show the stored report and never ingest visitor or
   await visible('21.480')
   await visible('58.920')
   await visible('2:14')
-  await page.getByRole('img', { name: 'Besucher je Tag' }).waitFor()
+  await page.getByRole('img', { name: 'Besuche je Tag' }).waitFor()
   assert.equal(await page.getByText(/daten importieren/i).count(), 0)
   await screens('monitoring')
   await page

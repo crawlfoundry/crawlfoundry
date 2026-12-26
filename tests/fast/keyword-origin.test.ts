@@ -13,7 +13,7 @@ import {
   Reading,
   ReadingInput,
 } from '@crawlfoundry/contracts/keywords'
-import { previousRank } from '../../apps/web/src/content-signals.ts'
+import { previousRank } from '@crawlfoundry/contracts/content-signals'
 import { comparable } from '../../apps/web/src/domains-data.ts'
 import {
   comparableRanks,

@@ -3,11 +3,6 @@ import { fromDrizzle } from 'pg-boss'
 import { z } from 'zod'
 import type { OrganizationId } from '@crawlfoundry/contracts/access'
 import type { DocumentId, Report } from '@crawlfoundry/contracts/documents'
-import { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
-import { Day, Window } from '@crawlfoundry/contracts/analytics'
-import { ImpactMeasurement } from '@crawlfoundry/contracts/agents'
-import { AuditSummary } from '@crawlfoundry/contracts/audit'
-import { Vitals } from '@crawlfoundry/contracts/monitoring'
 import {
   ReleaseState,
   ReportPreview,
@@ -60,197 +55,6 @@ export async function changeSchedule(tx: Tx, s: Scope, command: ScheduleCommand)
   return z.enum(['ok', 'not_found', 'conflict', 'invalid_request']).parse(result.rows[0]?.result)
 }
 
-// Aggregate daily values and audit totals only. Values are checked again when composed.
-export const EditionInput = z.strictObject({
-  delivery: z.uuid(),
-  cadence: z.enum(['weekly', 'monthly']),
-  domain: z.string().min(1).max(253),
-  title: z.string().min(1).max(200),
-  language: z.enum(['de', 'en']),
-  layout: z.enum(['letter', 'ledger', 'cards']).nullable(),
-  intro: z.string().max(2000),
-  period: Window,
-  measurements: z
-    .array(
-      z.strictObject({
-        feature: z.enum(['monitoring', 'googleSearch']),
-        fetchedAt: z.int().positive(),
-        kind: z.enum(['traffic', 'search']),
-        measuredThrough: z.int().positive().nullable(),
-        currentTo: Day.nullable(),
-        days: z.array(z.record(z.string(), z.unknown())).max(1100),
-      }),
-    )
-    .max(2),
-  audit: z
-    .strictObject({
-      checkedAt: z.int().positive(),
-      pagesChecked: z.int().nonnegative(),
-      findingCount: z.int().nonnegative(),
-      warningCount: z.int().nonnegative(),
-      coverage: z.enum(['partial', 'complete']),
-      nextAction: z.enum(['review_findings', 'repeat_audit']),
-    })
-    .nullable(),
-})
-export type EditionInput = z.infer<typeof EditionInput>
-
-// Aggregates for the other report sections. A null value means the module is
-// off or nothing is stored. Answers carry only what the brand-mention rule needs.
-const count = z.int().nonnegative()
-const time = z.int().positive()
-const expired = z.object({ state: z.literal('expired'), evidenceId: z.uuid() })
-const decision = {
-  decision: z.enum(['applied', 'declined']).nullable(),
-  decidedAt: time.nullable(),
-}
-export const EditionParts = z.strictObject({
-  modules: z.array(z.string().max(40)).max(20),
-  template: z.array(z.string().max(200)).max(20),
-  keywords: z
-    .strictObject({
-      tracked: count,
-      measured: count,
-      top: count,
-      unconfirmed: count,
-      from: time.nullable(),
-      to: time.nullable(),
-    })
-    .nullable(),
-  competition: z
-    .strictObject({
-      domain: z.string().min(1).max(253),
-      market: z.string().regex(/^[A-Z]{2}$/),
-      language: z.enum(['de', 'en']),
-      count,
-      shown: count,
-      total: count,
-      shared: count,
-      ahead: count,
-      behind: count,
-      onlyRival: count,
-      from: time.nullable(),
-      to: time.nullable(),
-    })
-    .nullable(),
-  backlinks: z
-    .strictObject({
-      date: Day,
-      partial: z.boolean(),
-      domains: count,
-      active: count,
-      recent: count,
-      lost: count,
-    })
-    .nullable(),
-  visibility: z
-    .strictObject({
-      total: count,
-      domain: z.string().min(1).max(253),
-      // Counted answers of each origin, most answers first (visibility_reading.sql).
-      origins: z
-        .array(
-          z.strictObject({
-            origin: AnswerOrigin,
-            answers: count,
-            mentioned: count,
-            cited: count,
-            waiting: count,
-            first: time,
-            last: time,
-          }),
-        )
-        .max(4)
-        .optional(),
-      answers: z
-        .array(
-          z.strictObject({
-            observedAt: time,
-            response: z.string().max(48000),
-            citations: z.array(z.string().max(2048)).max(50),
-            brand: z.string().max(120),
-          }),
-        )
-        .max(200),
-    })
-    .nullable(),
-  work: z
-    .array(
-      z.discriminatedUnion('kind', [
-        z.strictObject({
-          kind: z.literal('audit'),
-          ...decision,
-          before: z.discriminatedUnion('state', [
-            expired,
-            z.object({
-              state: z.literal('retained'),
-              evidenceId: z.uuid(),
-              auditId: z.uuid(),
-              checkedAt: time,
-              outcome: z.string(),
-              snapshot: z.object({ domain: z.string(), source: AuditSummary.shape.source }).nullable(),
-            }),
-          ]),
-          after: z
-            .discriminatedUnion('state', [
-              expired,
-              z.object({
-                state: z.literal('retained'),
-                evidenceId: z.uuid(),
-                auditId: z.uuid(),
-                checkedAt: time,
-                outcome: z.string(),
-                snapshot: z.object({ domain: z.string(), source: AuditSummary.shape.source }).nullable(),
-              }),
-            ])
-            .nullable(),
-        }),
-        z.strictObject({
-          kind: z.literal('search'),
-          ...decision,
-          before: z.discriminatedUnion('state', [
-            expired,
-            z.object({
-              state: z.literal('retained'),
-              evidenceId: z.uuid(),
-              checkedAt: time,
-              outcome: z.string(),
-              snapshot: z.object({
-                url: z.string(),
-                query: z.string().nullable(),
-                criterion: z.string(),
-                span: z.number(),
-              }),
-            }),
-          ]),
-          after: z
-            .discriminatedUnion('state', [
-              expired,
-              z.object({
-                state: z.literal('retained'),
-                evidenceId: z.uuid(),
-                checkedAt: time,
-                outcome: z.string(),
-                snapshot: z.object({
-                  url: z.string(),
-                  query: z.string().nullable(),
-                  criterion: z.string(),
-                  span: z.number(),
-                }),
-              }),
-            ])
-            .nullable(),
-        }),
-      ]),
-    )
-    .max(100),
-  impact: z.array(
-    ImpactMeasurement.pick({ state: true, readAt: true, before: true, after: true }).strict(),
-  ),
-  vitals: z.strictObject({ fetchedAt: time, period: Window, vitals: Vitals }).nullable(),
-})
-export type EditionParts = z.infer<typeof EditionParts>
-
 const Delivery = z.strictObject({ v: z.literal(1), id: z.uuid() })
 // The job of one edition, sent in the transaction that created the edition.
 export async function enqueueEdition(tx: Tx, queue: Database['queue'], id: string) {
@@ -287,37 +91,18 @@ export async function consumeEditions(
   )
 }
 
-// Reading and storing share one transaction. A paused or ended schedule yields null.
-// Theme, depth and branding of the template (report_plan.sql). The composer validates them.
-export const EditionStyle = z.strictObject({
-  theme: z.unknown().optional(),
-  depth: z.unknown().optional(),
-  brand: z.unknown().optional(),
-})
-export type EditionStyle = z.infer<typeof EditionStyle>
+// Reading and storing share one transaction. A paused or ended schedule yields undefined, a period
+// without data null.
 export function issueEdition(
   db: Database,
   delivery: string,
-  compose: (
-    input: EditionInput,
-    parts: EditionParts | null,
-    style: EditionStyle,
-  ) => { title: string; body: Report } | null,
+  compose: (tx: Tx) => Promise<{ title: string; body: Report } | null | undefined>,
   // Sends a ready edition to the recipients of its schedule in the same transaction.
   deliver?: (tx: Tx) => Promise<unknown>,
 ) {
   return db.process(async (tx) => {
-    const result = await tx.execute(sql`SELECT app.report_edition_input(${delivery}) AS value`)
-    const value = result.rows[0]?.value
-    if (value === null || value === undefined) return 'same' as const
-    const extra = await tx.execute(sql`SELECT app.report_edition_parts(${delivery}) AS value`)
-    const parts = extra.rows[0]?.value
-    const look = await tx.execute(sql`SELECT app.report_edition_style(${delivery}) AS value`)
-    const edition = compose(
-      EditionInput.parse(value),
-      parts === null || parts === undefined ? null : EditionParts.parse(parts),
-      EditionStyle.parse(look.rows[0]?.value ?? {}),
-    )
+    const edition = await compose(tx)
+    if (edition === undefined) return 'same' as const
     const stored = await tx.execute(
       sql`SELECT app.finish_report_edition(${delivery},${edition?.title ?? null},${edition ? JSON.stringify(edition.body) : null}::jsonb) AS result`,
     )

@@ -1,60 +1,20 @@
-import type { Observation, Question } from '@crawlfoundry/contracts/visibility'
+import {
+  answerSummary as summary,
+  grouped,
+  latestAnswers,
+  pairs,
+  type Observation,
+  type Question,
+} from '@crawlfoundry/contracts/visibility'
 import type { Prompt } from '@crawlfoundry/contracts/documents'
+import { historyDayLimit, type AnswerHistory } from '@crawlfoundry/contracts/visibility-export'
 
+export { latestAnswers, summary }
 export type Campaign = Pick<Prompt, 'market' | 'language' | 'brand'>
 const normalize = (text: string) => text.trim().toLowerCase()
 export const campaignKey = ({ market, language, brand }: Campaign) =>
   JSON.stringify([market, language, normalize(brand)])
 export const sameModel = (a: string, b: string) => normalize(a) === normalize(b)
-
-function grouped(entries: Observation[], key: (entry: Observation) => string) {
-  const groups = new Map<string, Observation[]>()
-  for (const item of entries) {
-    const id = key(item)
-    const group = groups.get(id) ?? []
-    group.push(item)
-    groups.set(id, group)
-  }
-  return [...groups.values()]
-}
-function pairs(entries: Observation[]) {
-  return grouped(entries, (entry) => JSON.stringify([entry.prompt, normalize(entry.model)])).map(
-    (group) => group.sort((a, b) => b.observedAt - a.observedAt || a.id.localeCompare(b.id)),
-  )
-}
-export function latestAnswers(entries: Observation[]) {
-  return pairs(entries).flatMap((group) => group.slice(0, 1))
-}
-
-// Origins are never added up, so a report counts the one with the most answers, like the server.
-export function strongestOrigin(entries: Observation[]) {
-  const [first] = grouped(entries, (entry) => entry.origin).sort(
-    (a, b) => b.length - a.length || (a[0]?.origin ?? '').localeCompare(b[0]?.origin ?? ''),
-  )
-  return first ?? []
-}
-
-export function summary(entries: Observation[]) {
-  const groups = pairs(entries)
-  let mentions = 0,
-    cited = 0,
-    comparisons = 0,
-    change = 0,
-    latest = 0,
-    citations = 0
-  for (const [current, previous] of groups) {
-    if (!current) continue
-    latest = Math.max(latest, current.observedAt)
-    mentions += Number(current.mentioned)
-    cited += Number(current.cited)
-    citations += current.citations
-    if (previous && current.observedAt !== previous.observedAt) {
-      comparisons++
-      change += Number(current.mentioned) - Number(previous.mentioned)
-    }
-  }
-  return { total: groups.length, mentions, cited, citations, comparisons, change, latest }
-}
 
 const day = 86_400_000
 const utcDay = (timestamp: number) => Math.floor(timestamp / day)
@@ -119,43 +79,14 @@ function hasLinks(entry: Observation) {
   )
 }
 
-export function sourceDomains(entries: Observation[]) {
-  const latest = latestAnswers(entries)
-  if (!latest.every(hasLinks)) return null
-  const domains = new Map<
-    string,
-    { domain: string; citations: number; sources: number; answers: Observation[] }
-  >()
-  for (const entry of latest) {
-    const hosts = (urls?: string[]) => new Set(urls?.map((url) => new URL(url).hostname))
-    const cited = hosts(entry.citationUrls)
-    const extra = hosts(entry.sourceUrls)
-    for (const domain of new Set([...cited, ...extra])) {
-      const row = domains.get(domain) ?? { domain, citations: 0, sources: 0, answers: [] }
-      row.citations += Number(cited.has(domain))
-      row.sources += Number(extra.has(domain))
-      row.answers.push(entry)
-      domains.set(domain, row)
-    }
-  }
-  return [...domains.values()].sort(
-    (a, b) => b.citations - a.citations || b.sources - a.sources || a.domain.localeCompare(b.domain),
-  )
-}
-
-// Use the last response as the right edge. A missing day is a gap and a
-// measured day with no mention is zero. Count one answer per pair and day.
-export function dailyMentions(entries: Observation[]) {
-  if (!entries.length) return []
-  const days = entries.map((entry) => utcDay(entry.observedAt))
-  const last = Math.max(...days)
-  const first = Math.max(Math.min(...days), last - 27)
-  return Array.from({ length: last - first + 1 }, (_, offset) => {
-    const current = offset + first
-    const responses = entries.filter((entry) => utcDay(entry.observedAt) === current)
-    return {
-      date: new Date(current * day).toISOString().slice(0, 10),
-      value: responses.length ? summary(responses).mentions : null,
-    }
-  })
+// Use the last measured day as the right edge. A missing day is a gap and a measured day with no
+// mention is zero.
+export function dailyMentions(measured: AnswerHistory['days']) {
+  const times = measured.map((row) => utcDay(Date.parse(row.day)))
+  const last = Math.max(...times)
+  const first = Math.max(Math.min(...times), last - historyDayLimit + 1)
+  return Array.from({ length: last - first + 1 }, (_, offset) => ({
+    date: new Date((offset + first) * day).toISOString().slice(0, 10),
+    value: measured[times.indexOf(offset + first)]?.mentioned ?? null,
+  }))
 }

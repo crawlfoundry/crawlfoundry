@@ -1,5 +1,6 @@
 import type {
   AutomationRunRecord,
+  AutomationSchedule,
   AutomationToolKind,
   CalendarDay,
   ScheduleRhythm,
@@ -35,6 +36,8 @@ export function toolLabel(tool: AutomationToolKind, t: Translate): string {
       return t('autoToolAudit')
     case 'tracking':
       return t('autoToolTracking')
+    case 'metrics':
+      return t('autoToolMetrics')
     case 'visibility':
       return t('autoToolVisibility')
     case 'market':
@@ -47,28 +50,38 @@ export function toolLabel(tool: AutomationToolKind, t: Translate): string {
       return t('autoToolReports')
     case 'index':
       return t('autoToolIndex')
+    case 'watch':
+      return t('autoToolWatch')
+    case 'local':
+      return t('autoToolLocal')
   }
 }
 
 const toolIcons: Record<AutomationToolKind, SymbolName> = {
   audit: 'audit',
   tracking: 'trend',
+  metrics: 'chart',
   visibility: 'bot',
   market: 'globe',
   links: 'link',
   competitors: 'team',
   reports: 'chart',
   index: 'search',
+  watch: 'eye',
+  local: 'place',
 }
 const toolTones: Record<AutomationToolKind, string> = {
   audit: 'audit',
   tracking: 'rankings',
+  metrics: 'rankings',
   visibility: 'ai',
   market: 'neutral',
   links: 'backlinks',
   competitors: 'neutral',
   reports: 'neutral',
   index: 'audit',
+  watch: 'neutral',
+  local: 'rankings',
 }
 export const toolIcon = (tool: AutomationToolKind) => toolIcons[tool]
 export const toolTone = (tool: AutomationToolKind) => toolTones[tool]
@@ -92,6 +105,8 @@ const reasons = {
   site_busy: 'autoReasonSiteBusy',
   missed: 'autoReasonMissed',
   creator_permission: 'autoReasonCreatorPermission',
+  agent_access: 'autoReasonAgentAccess',
+  agent_budget: 'autoReasonAgentBudget',
   crawl_limit: 'autoReasonCrawlLimit',
   crawler_offline: 'autoReasonCrawlerOffline',
   site_unavailable: 'autoReasonSiteUnavailable',
@@ -151,6 +166,17 @@ export function formatRhythm(rhythm: ScheduleRhythm, locale: Locale): string {
   return locale === 'de' ? `Monatl. ${day}. · ${t}` : `Monthly ${day} · ${t}`
 }
 
+// What a paid schedule may still cost. One from before has no total.
+export function formatTotal(schedule: AutomationSchedule, t: Translate, locale: Locale): string {
+  const { capTotalCents, totalLeftCents } = schedule
+  return capTotalCents == null
+    ? t('autoNoTotal')
+    : t('autoTotalLeftOf', {
+        left: euroCents(totalLeftCents ?? 0, locale),
+        total: euroCents(capTotalCents, locale),
+      })
+}
+
 export function formatScope(scope: ScheduleScope, locale: Locale): string {
   if (scope.kind === 'audit') {
     const m =
@@ -182,6 +208,10 @@ export function formatScope(scope: ScheduleScope, locale: Locale): string {
             : `${scope.keywordIds?.length ?? 0} Keywords`
     return `${src} · Top ${scope.depth}`
   }
+  if (scope.kind === 'metrics')
+    return locale === 'de'
+      ? `Älter als ${scope.olderThanDays} Tage`
+      : `Older than ${scope.olderThanDays} days`
   if (scope.kind === 'visibility') {
     const de = locale === 'de'
     const questions =
@@ -195,6 +225,7 @@ export function formatScope(scope: ScheduleScope, locale: Locale): string {
   if (scope.kind === 'links') return locale === 'de' ? 'Verweisende Domains' : 'Referring domains'
   if (scope.kind === 'reports') return locale === 'de' ? 'Berichtsausgabe' : 'Report edition'
   if (scope.kind === 'index') return locale === 'de' ? 'Geprüfte Seiten' : 'Checked pages'
+  if (scope.kind === 'watch') return locale === 'de' ? 'Vorhandene Messwerte' : 'Stored measurements'
   return scope.label || scope.domain || scope.reportType || scope.kind
 }
 

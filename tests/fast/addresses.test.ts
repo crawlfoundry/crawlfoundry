@@ -18,6 +18,7 @@ import {
   type AddressBook,
   type NumberKind,
 } from '../../apps/web/src/paths.ts'
+import { queryNames } from '../../apps/web/src/path-words.ts'
 
 const org = '11111111-1111-4111-8111-111111111111'
 const site = '22222222-2222-4222-8222-222222222222'
@@ -95,9 +96,15 @@ const samples: [Route, Search][] = [
   ['/org/guthaben', { org }],
   ['/org/rechnungen', { org }],
   ['/org/berichte', { org }],
+  ['/org/papierkorb', { org }],
+  ['/org/papierkorb', { org, filter: 'reports', binWho: 'people' }],
   ['/org/einstellungen', { org }],
   ['/org/einstellungen', { org, s: 'connections' }],
   ['/org/einstellungen', { org, s: 'connect' }],
+  ['/org/einstellungen', { org, s: 'agents' }],
+  ['/org/einstellungen', { org, s: 'agents', agent: 3 }],
+  ['/org/einstellungen', { org, s: 'agents', guide: 'claude-code' }],
+  ['/org/einstellungen', { org, s: 'agents', guide: 'own' }],
   ['/lauf', { site, job }],
   ['/audit', { site, ansicht: 'automation' }],
   ['/uebersicht', { site }],
@@ -113,8 +120,14 @@ const samples: [Route, Search][] = [
   ['/audit', { site, ansicht: 'leistung' }],
   ['/action', { site }],
   ['/action', { site, action: 'wirkung' }],
+  ['/action', { site, action: 'meldungen' }],
   ['/action', { site, task: work }],
   ['/keywords', { site }],
+  ['/keywords', { site, kwView: 'trends' }],
+  ['/keywords', { site, kwView: 'trends', trShow: 'soon', trSort: '-average', trLayout: 'schedule' }],
+  ['/domain', { site, doTab: 'checks' }],
+  ['/domain', { site, doTab: 'checks', dcList: '#7', dcSort: '-authority', dcLayout: 'cloud' }],
+  ['/domain', { site, doTab: 'checks', dcKind: 'page', dcAuthority: 40, dcTraffic: 5000, dcSpam: 39 }],
   ['/keywords', { site, kwRun: 7 }],
   [
     '/keywords',
@@ -127,6 +140,14 @@ const samples: [Route, Search][] = [
   ],
   ['/datenbank', { site }],
   ['/keyword', { site, term: 'gartenbau hamburg' }],
+  ['/ergebnisse', { site }],
+  ['/ergebnisse', { site, kwText: 'hecke', page: 2 }],
+  [
+    '/ergebnisse',
+    { site, term: 'hecke schneiden', kwMarket: 'DE', kwLanguage: 'de', kwDevice: 'desktop' },
+  ],
+  ['/ergebnisse', { site, term: 'hecke', rsView: 'history', kwMarket: 'DE' }],
+  ['/ergebnisse', { site, term: '24/7 gärtner?', rsView: 'compare', kwLocation: 'Berlin,Germany' }],
   ['/rankings', { site }],
   [
     '/rankings',
@@ -155,10 +176,28 @@ const samples: [Route, Search][] = [
   ],
   ['/rankings', { site, ansicht: 'wettbewerber', rkShow: 'flagged' }],
   ['/rankings', { site, ansicht: 'messungen' }],
+  ['/rankings', { site, ansicht: 'rueckgaenge' }],
+  [
+    '/rankings',
+    { site, ansicht: 'rueckgaenge', rkLoss: 'gärtnerei & café / hamburg', device: 'mobile' },
+  ],
+  [
+    '/rankings',
+    {
+      site,
+      ansicht: 'rueckgaenge',
+      rkLoss: 'rosen',
+      rkLossAt: 'DE-de~Berlin, Mitte',
+      rkLossSort: 'volume',
+    },
+  ],
   ['/gebiet', { site }],
   ['/gebiet', { site, areaDoc: doc }],
   ['/gebiet', { site, arSurface: 'maps' }],
   ['/gebiet', { site, arSurface: 'maps', areaDoc: doc }],
+  ['/gebiet', { site, arSurface: 'profiles' }],
+  ['/gebiet', { site, arSurface: 'profiles', lpBusiness: 'c1001', lpAgainst: 'c1002,c1003' }],
+  ['/gebiet', { site, arSurface: 'profiles', lpShow: 'low', lpText: 'Beratung', page: 2 }],
   ['/backlinks', { site }],
   ['/backlinks', { site, linkDoc: doc }],
   [
@@ -167,6 +206,10 @@ const samples: [Route, Search][] = [
   ],
   ['/domain', { site, term: 'example.com', tgScope: 'folder', tgPath: '/blog' }],
   ['/domain', { site, term: 'example.com', tgScope: 'host' }],
+  ['/freigaben', { site }],
+  ['/freigaben', { site, entry: '12' }],
+  ['/papierkorb', { site }],
+  ['/papierkorb', { site, filter: 'keywords', binWho: 'program-0123456789ab' }],
   ['/wissen', { site }],
   ['/wissen', { site, entry: doc }],
   ['/wissen', { site, entry: 'new' }],
@@ -188,6 +231,9 @@ const samples: [Route, Search][] = [
   ['/ki/checker', { site }],
   ['/ki/zitate', { site }],
   ['/ki/zitate', { site, ztView: 'domains' }],
+  ['/ki/tracking', { site, kiView: 'topics', kiTopic: 'Hochbeete' }],
+  ['/ki/tracking', { site, kiView: 'topics', kiWithout: 'topic' }],
+  ['/ki/tracking', { site, kiView: 'topics', kiMark: 'important', kiSort: 'important' }],
   ['/ki/tracking', { site }],
   ['/einstellungen', { site }],
   ['/einstellungen', { site, s: 'crawler' }],
@@ -260,6 +306,16 @@ await test('an address without a view has no screen either', () => {
   ]) {
     assert.equal(routeAt(path), undefined, path)
     assert.equal(fromPath(path, new URLSearchParams(), book()).state, undefined, path)
+  }
+  // Only the programs of the settings have a guide.
+  for (const place of [
+    'agents/connect',
+    'agents/connect/nirgends',
+    'agents/connect/codex/3',
+    'github/connect/codex',
+  ]) {
+    const { state } = fromPath('/o/agentur/settings/' + place, new URLSearchParams(), book())
+    assert.equal(state, undefined, place)
   }
 })
 
@@ -394,6 +450,16 @@ await test('the reserved slugs are the same in SQL and TypeScript', () => {
   assert.deepEqual([...words].sort(), [...reservedSlugs].sort())
 })
 
+await test('no address name takes the place of another query value', () => {
+  // A value without a word of its own stands in the address under its internal name.
+  const own = Object.keys(searchSchema.shape).filter((key) => !queryNames.to(key))
+  assert.ok(own.includes('from'))
+  assert.deepEqual(
+    own.filter((key) => queryNames.from(key)),
+    [],
+  )
+})
+
 await test('nobody builds app addresses by hand', () => {
   const offenders: string[] = []
   const scan = (dir: string, allowed: string[]) => {
@@ -406,7 +472,7 @@ await test('nobody builds app addresses by hand', () => {
     }
   }
   const root = join(import.meta.dirname, '../..')
-  scan(join(root, 'apps/web/src'), ['paths.ts'])
+  scan(join(root, 'apps/web/src'), ['paths.ts', 'old-addresses.ts'])
   scan(join(root, 'apps/server/src'), [])
   scan(join(root, 'packages/core/src'), ['addresses.ts'])
   assert.deepEqual(offenders, [])

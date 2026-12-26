@@ -1,11 +1,6 @@
-import {
-  VisitorEvents,
-  VisitorLive,
-  VisitorPages,
-  VisitorShares,
-  VisitorStand,
-} from './visitor-breakdown.tsx'
+import { VisitorLive, VisitorShares, VisitorStand } from './visitor-breakdown.tsx'
 import { useVisitorLive } from './visitor-live.ts'
+import { VisitorTables } from './visitor-tables.tsx'
 import { Notice } from '@crawlfoundry/ui'
 import type { ReportData, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import { usePage } from './context.ts'
@@ -69,24 +64,19 @@ export function MonitorReport({
       ) : (
         <>
           {!Object.keys(data.groups).length && <Notice title={t('msNoBreakdowns')} />}
-          <VisitorPages key={'pages' + scope} data={data} />
+          <VisitorTables key={'tables' + scope} data={data} google={source?.provider === 'ga4'} />
           <VisitorShares key={'shares' + scope} data={data} />
-          {(current || traffic?.events?.length) && (
-            <div className="mv-grid mv-rows">
-              {current && (
-                <VisitorLive
-                  key={'live' + scope}
-                  live={current}
-                  utcDay={
-                    source?.provider === 'tracking' || source?.provider === 'umami'
-                      ? data.current.period.to
-                      : undefined
-                  }
-                  reading={reading}
-                />
-              )}
-              {traffic && <VisitorEvents key={'events' + scope} data={traffic} />}
-            </div>
+          {current && (
+            <VisitorLive
+              key={'live' + scope}
+              live={current}
+              utcDay={
+                source?.provider === 'tracking' || source?.provider === 'umami'
+                  ? data.current.period.to
+                  : undefined
+              }
+              reading={reading}
+            />
           )}
           {!current && reading?.status === 'error' && <Notice title={t('vsFailed')} />}
           {traffic && (!alternate || partial) && (

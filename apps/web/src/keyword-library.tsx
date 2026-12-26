@@ -75,6 +75,7 @@ import {
   writeColumns,
   writeRange,
 } from './keyword-library-state.ts'
+import { useBinned } from './trash-api.ts'
 
 export { Intent, MarketInfo, positionText } from './keyword-library-view.tsx'
 
@@ -164,6 +165,7 @@ function Contents({ base }: { base: Library }) {
   const viewsQuery = useKeywordViews(true)
   const inline = useCommand('kw-inline')
   const views = useCommand('kw-views')
+  const binned = useBinned()
   const [toast, inform] = useState('')
   const [dialog, open] = useState<Dialogs>()
   const [picked, select] = useState<Selected>({ scope: '', rows: [], all: false, except: [] })
@@ -239,7 +241,7 @@ function Contents({ base }: { base: Library }) {
     if (event.kind === 'updated' && filter.list === event.previousName)
       navigate({ kbList: event.list.name })
     if (event.kind === 'deleted' && filter.list === event.name) navigate({ kbList: undefined })
-    inform(t(event.kind === 'deleted' ? 'klListDeleted' : 'klListSaved'))
+    if (event.kind !== 'deleted') inform(t('klListSaved'))
   }
   const browse = (row: KeywordRow) => openSite(site, '/keyword', { term: row.id, origin: 'database' })
   const quadrant: Quadrant | undefined = (() => {
@@ -621,7 +623,7 @@ function Contents({ base }: { base: Library }) {
           clear={() => select(none)}
           done={(message) => {
             select(none)
-            inform(message)
+            if (message) inform(message)
           }}
         />
       )
@@ -686,6 +688,16 @@ function Contents({ base }: { base: Library }) {
               },
             )
           }}
+          remove={(view) =>
+            views.run(
+              () => client.deleteKeywordView(view.id),
+              () => {
+                // The rows stay as they are, only the name of the view goes.
+                if (search.kbView === view.name) navigate({ kbView: undefined })
+                binned({ kind: 'keywords.view', items: [view.id], name: view.name })
+              },
+            )
+          }
         />
       )}
       <TownDialogs
@@ -702,7 +714,12 @@ function Contents({ base }: { base: Library }) {
         }}
       />
       {dialog?.kind === 'tags' && (
-        <TagsDialog tags={tags} canEdit={canEdit} close={() => open(undefined)} done={inform} />
+        <TagsDialog
+          tags={tags}
+          canEdit={canEdit}
+          close={() => open(undefined)}
+          done={(message) => message && inform(message)}
+        />
       )}
       {dialog?.kind === 'list' && (
         <ListDialog

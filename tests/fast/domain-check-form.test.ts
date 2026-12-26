@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
+import { WorkspaceId } from '../../packages/contracts/src/access.ts'
 import {
   aiModules,
   CheckEntry,
@@ -71,6 +72,28 @@ await test('nothing can be bought before the entry is complete', () => {
     'links',
   ])
   assert.equal(links?.place, undefined)
+})
+
+await test('a check names a client only when somebody chose one', () => {
+  const customer = 'b0000000-0000-4000-8000-000000000001'
+  const named = requestOf('brand', draft({ lead: 'Dr. Oetker', customer }), 'de', own)
+  assert.equal(named?.customer, customer)
+  const plain = requestOf('brand', draft({ lead: 'Dr. Oetker' }), 'de', own)
+  assert.ok(plain && !('customer' in plain))
+  // A question of one website belongs to its client already.
+  const site = WorkspaceId.parse('a0000000-0000-4000-8000-000000000001')
+  const asked = requestOf(
+    'prompt',
+    draft({ lead: 'Wer baut Gärten?', brand: 'Gartenwerk', customer }),
+    'de',
+    own,
+    site,
+  )
+  assert.ok(asked && !('customer' in asked))
+  assert.equal(
+    draftOf(entry({ customer: CheckEntry.shape.customer.parse(customer) })).customer,
+    customer,
+  )
 })
 
 await test('one field names the brand and its website', () => {

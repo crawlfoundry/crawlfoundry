@@ -88,8 +88,8 @@ function notice(meta) {
     '',
     `Knowledge version: ${meta.version}`,
     '',
-    'The code in src/ and tools/sync-seo-evidence.mjs belongs to Crawl Foundry and is',
-    'licensed under AGPL-3.0-only, see LICENSE in the repository root.',
+    'The code in src/, the guides in plugin/ and tools/sync-seo-evidence.mjs belong to',
+    'Crawl Foundry and are licensed under AGPL-3.0-only, see LICENSE in the repository root.',
     '',
   ].join('\n')
 }

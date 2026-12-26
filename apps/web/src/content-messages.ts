@@ -1,3 +1,5 @@
+import { careTexts } from '@crawlfoundry/contracts/content-signals'
+
 export const contentMessages = {
   ctTitle: ['Content', 'Content'],
   ctSubtitle: [
@@ -87,7 +89,7 @@ export const contentMessages = {
     'The crawl checks HTML. It cannot assess the accuracy of claims or search intent.',
   ],
   ctLinkSource: ['Verlinkende Seite prüfen', 'Inspect linking page'],
-  ctRefresh: ['Auffrischen', 'Refresh'],
+  ctRefresh: careTexts.refresh,
   ctCompare: ['Seiten vergleichen', 'Compare pages'],
   ctShareBasis: [
     'Die Anteile beziehen sich auf die Impressionen der hier erfassten Seiten für diese Suchanfrage. Eine Suche kann mehrere Seiten zeigen.',
@@ -109,11 +111,8 @@ export const contentMessages = {
     'Vergleiche, welche Frage die einzelnen Seiten beantworten. Verschiedene Ziele für denselben Suchbegriff können sinnvoll sein.',
     'Compare the questions each page answers. Different pages can serve different needs for the same query.',
   ],
-  ctLeave: ['In Ruhe lassen', 'Leave as is'],
-  ctCompareHint: [
-    'Vergleiche Suchanfragen und Impressionen beider Zeiträume, bevor du den Inhalt änderst.',
-    'Compare queries and impressions in both periods before changing the page.',
-  ],
+  ctLeave: careTexts.leave,
+  ctCompareHint: careTexts.fewer_clicks,
   ctCheck: ['Text prüfen', 'Check text'],
   ctPrivate: [
     'Die Prüfung läuft kostenlos in deinem Browser. Beim Schließen wird der Text verworfen.',
@@ -149,18 +148,9 @@ export const contentMessages = {
   ctTermTitle: ['Suchbegriff im Titel', 'Search term in title'],
   ctTermIntro: ['Suchbegriff im ersten Absatz', 'Search term in first paragraph'],
   ctLinks: ['Markdown-Links mit Linktext', 'Markdown links with anchor text'],
-  ctShorten: [
-    'Teile lange Sätze an Stellen, an denen ein neuer Gedanke beginnt.',
-    'Split long sentences where a new idea begins.',
-  ],
-  ctSplit: [
-    'Gib jedem Abschnitt mit einem neuen Thema einen eigenen Absatz.',
-    'Start a new paragraph when the subject changes.',
-  ],
-  ctHeadings: [
-    'Gliedere längere Passagen mit aussagekräftigen Zwischenüberschriften.',
-    'Break up longer passages with descriptive subheadings.',
-  ],
+  ctShorten: careTexts.long_sentences,
+  ctSplit: careTexts.long_paragraphs,
+  ctHeadings: careTexts.no_subheadings,
   ctTitleHint: [
     'Prüfe, ob der Titel das gesuchte Thema direkt benennt.',
     'Check whether the title names the topic directly.',
@@ -375,33 +365,15 @@ export const contentMessages = {
   ctContact: ['Kontakt', 'Contact'],
   ctAbout: ['Über uns', 'About us'],
   ctURL: ['URL', 'URL'],
-  ctRemove: ['Links entfernen', 'Remove links'],
-  ctGone: [
-    'Die Seite meldet HTTP 410. Prüfe die eingehenden Links und entferne veraltete Verweise.',
-    'This page returned HTTP 410. Review the incoming links and remove outdated references.',
-  ],
-  ctRedirect: ['Weiterleitung prüfen', 'Check redirect'],
-  ctMissingTarget: [
-    'Diese Seite hatte Suchklicks und meldet HTTP 404. Prüfe, ob es ein passendes Ersatzziel gibt.',
-    'This page received search clicks and returned HTTP 404. Check for a relevant replacement page.',
-  ],
-  ctMerge: ['Zusammenlegung prüfen', 'Consider merging'],
-  ctOverlapReview: [
-    'Die Suchleistung sinkt und mehrere Seiten erscheinen für dieselbe Suchanfrage. Vergleiche ihre Suchabsicht. Eine Überschneidung allein belegt keinen Verlust.',
-    'Search performance declined and multiple pages appear for the same query. Compare their intent. Overlap alone does not establish a loss.',
-  ],
-  ctPositionDown: [
-    'Die durchschnittliche Position ist gesunken. Vergleiche die Suchanfragen und Impressionen beider Zeiträume.',
-    'The average position dropped. Compare the queries and impressions in both periods.',
-  ],
-  ctIsolated: [
-    'Von den geprüften Seiten führt kein interner Link hierher. Suche einen passenden Einstieg.',
-    'None of the audited pages links here. Look for a relevant page that can link to this one.',
-  ],
-  ctNoChanges: [
-    'Die vorliegenden Messwerte zeigen keinen konkreten Änderungsbedarf.',
-    'The available measurements suggest no specific change.',
-  ],
+  ctRemove: careTexts.remove,
+  ctGone: careTexts.gone_but_linked,
+  ctRedirect: careTexts.redirect,
+  ctMissingTarget: careTexts.missing_with_clicks,
+  ctMerge: careTexts.merge,
+  ctOverlapReview: careTexts.shared_queries,
+  ctPositionDown: careTexts.lower_position,
+  ctIsolated: careTexts.no_internal_links,
+  ctNoChanges: careTexts.nothing_found,
   ctFetched: ['Zuletzt abgerufen am {date}.', 'Last retrieved on {date}.'],
   ctDetails: ['Messwerte anzeigen', 'Show measurements'],
   ctShortParagraphs: ['Absätze unter 100 Wörtern', 'Paragraphs under 100 words'],

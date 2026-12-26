@@ -210,7 +210,8 @@ export function Coverage({ terms, scheduled = false }: { terms: Pricing; schedul
   const { t, locale } = usePage()
   if (!terms.availability) return null
   const { availableCents, giftCents, reason, checkedAt } = terms.availability
-  const external = terms.channel === 'selfhost'
+  // Both count against the daily budget of this installation.
+  const daily = terms.channel === 'selfhost' || terms.channel === 'connect'
   return (
     <div className="stack compact">
       <div className="feature-row split">
@@ -224,7 +225,7 @@ export function Coverage({ terms, scheduled = false }: { terms: Pricing; schedul
       )}
       {availableCents !== null && (
         <div className="feature-row split">
-          <span>{t(external ? 'koDailyRemaining' : 'koAvailable')}</span>
+          <span>{t(daily ? 'koDailyRemaining' : 'koAvailable')}</span>
           <strong>{euro(availableCents, locale)}</strong>
         </div>
       )}
@@ -253,11 +254,7 @@ export function PriceDetails({ terms, units }: { terms: Pricing; units: number }
   const { t, locale, site, linked } = usePage()
   const { breakdown, channel, maximumCents } = terms
   const external = channel === 'selfhost'
-  const payer = external
-    ? t(linked ? 'cnBalanceAt' : 'koOwn')
-    : channel === 'connect'
-      ? t('koConnectedPayer')
-      : site.organization
+  const payer = channel === 'connect' ? t('cnBalanceAt') : external ? t('koOwn') : site.organization
   const price = (value: string) => unitPrice(value, locale, external ? 'USD' : '€')
   return (
     <>
@@ -311,7 +308,9 @@ export function PriceDetails({ terms, units }: { terms: Pricing; units: number }
         </>
       )}
       {external && terms.depth !== null && <div className="sub">{t('koPageBilling')}</div>}
-      {maximumCents > 0 && !terms.availability?.giftCents && <div className="sub">{t('koFunding')}</div>}
+      {maximumCents > 0 && channel !== 'connect' && !terms.availability?.giftCents && (
+        <div className="sub">{t('koFunding')}</div>
+      )}
     </>
   )
 }
@@ -323,9 +322,8 @@ export function Bounds({
   quote: KeywordQuote
   counts: ReturnType<typeof quoteCounts>
 }) {
-  const { t, locale, linked } = usePage()
+  const { t, locale } = usePage()
   const { units, cached, pending } = counts
-  const held = linked ? quote.availability?.budget?.maximumCents : undefined
   const external = quote.externalUsd
   return (
     <>
@@ -344,18 +342,14 @@ export function Bounds({
         <div className="ko-price">
           <PriceDetails terms={quote} units={units} />
           <div className="feature-row split">
-            <strong>
-              {t(quote.channel === 'selfhost' && held === undefined ? 'koPlatformPrice' : 'koPrice')}
-            </strong>
-            <strong className="ko-amount">{euro(held ?? quote.maximumCents, locale)}</strong>
+            <strong>{t(quote.channel === 'selfhost' ? 'koPlatformPrice' : 'koPrice')}</strong>
+            <strong className="ko-amount">{euro(quote.maximumCents, locale)}</strong>
           </div>
           {external !== null && (
-            <>
-              {held === undefined && (
-                <strong>{t('koExternal', { cost: usdCeiling(external, locale) })}</strong>
-              )}
-              <div className="sub">{t('koOwnBilling')}</div>
-            </>
+            <strong>{t('koExternal', { cost: usdCeiling(external, locale) })}</strong>
+          )}
+          {(external !== null || quote.channel === 'connect') && (
+            <div className="sub">{t('koOwnBilling')}</div>
           )}
           <Coverage terms={quote} />
           <div className="feature-row split sub">

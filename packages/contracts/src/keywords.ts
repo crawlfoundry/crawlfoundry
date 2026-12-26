@@ -23,6 +23,7 @@ import {
   Phrase,
   normalize,
   Description,
+  KeywordNote,
   ListId,
   SavedViewId,
   ListName,
@@ -63,11 +64,13 @@ import {
   LocalVolumeState,
 } from './keyword-filters.ts'
 import { Place } from './market-places.ts'
+export * from './rival-standing.ts'
 export {
   KeywordId,
   Phrase,
   normalize,
   Description,
+  KeywordNote,
   ListId,
   SavedViewId,
   ListName,
@@ -112,6 +115,7 @@ export {
   type RangeField,
   type RangeBounds,
   rangeSteps,
+  needsPlace,
   topClickRate,
   KeywordSpread,
   KeywordSpreadQuery,
@@ -152,6 +156,7 @@ export const PublicPage = z
     const url = URL.parse(value)
     return (
       !!url &&
+      url.href.length <= 1024 &&
       !url.username &&
       !url.password &&
       !url.port &&
@@ -162,6 +167,7 @@ export const PublicPage = z
       !/%(?:00|0a|0d)/i.test(value)
     )
   })
+  .overwrite((value) => URL.parse(value)?.href ?? value)
 export const Result = z.strictObject({
   absolute: z.int().min(1).max(250),
   organic: z.int().min(1).max(100).nullable(),
@@ -278,6 +284,7 @@ export const Keyword = Market.extend({
   topic: Description.nullable(),
   targetPage: PublicPage.nullable().optional(),
   priority: Priority.nullable().optional(),
+  note: KeywordNote.nullable().optional(),
   source: Origin,
   // Rows saved before origins were dated carry null.
   adoptedAt: time.nullable().optional(),
@@ -298,6 +305,17 @@ export const KeywordChange = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('targetPage'), targetPage: PublicPage.nullable() }),
   z.strictObject({ type: z.literal('priority'), priority: Priority.nullable() }),
   z.strictObject({ type: z.literal('status'), status: KeywordStatus }),
+  // Several plan fields in one step. A field left out stays as it is.
+  z
+    .strictObject({
+      type: z.literal('plan'),
+      topic: Description.nullable().optional(),
+      targetPage: PublicPage.nullable().optional(),
+      priority: Priority.nullable().optional(),
+      status: KeywordStatus.optional(),
+      note: KeywordNote.nullable().optional(),
+    })
+    .refine((v) => [v.topic, v.targetPage, v.priority, v.status, v.note].some((x) => x !== undefined)),
   z.strictObject({ type: z.literal('tag'), tag: TagName }),
   z.strictObject({ type: z.literal('untag'), tag: TagName }),
   z.strictObject({ type: z.literal('track'), enabled: z.boolean() }),
@@ -314,43 +332,45 @@ export const ModifyKeywords = z
   })
   .refine((v) => new Set(v.targets.map((t) => t.id)).size === v.targets.length)
 export type ModifyKeywords = z.infer<typeof ModifyKeywords>
-export const BulkKeywords = z.strictObject({
-  selection: z.discriminatedUnion('kind', [
-    z.strictObject({
-      kind: z.literal('ids'),
-      ids: z
-        .array(KeywordId)
-        .min(1)
-        .max(bulkLimit)
-        .refine((ids) => new Set(ids).size === ids.length),
-    }),
-    // Every match of the filter across all pages, minus the keywords a person
-    // unticked afterwards.
-    z.strictObject({
-      kind: z.literal('filter'),
-      filter: BulkFilter,
-      except: z
-        .array(KeywordId)
-        .max(bulkLimit)
-        .refine((ids) => new Set(ids).size === ids.length)
-        .optional(),
-    }),
-  ]),
-  change: KeywordChange,
-})
+export const KeywordSelection = z.discriminatedUnion('kind', [
+  z.strictObject({
+    kind: z.literal('ids'),
+    ids: z
+      .array(KeywordId)
+      .min(1)
+      .max(bulkLimit)
+      .refine((ids) => new Set(ids).size === ids.length),
+  }),
+  // Every match of the filter across all pages, minus the keywords a person
+  // unticked afterwards.
+  z.strictObject({
+    kind: z.literal('filter'),
+    filter: BulkFilter,
+    except: z
+      .array(KeywordId)
+      .max(bulkLimit)
+      .refine((ids) => new Set(ids).size === ids.length)
+      .optional(),
+  }),
+])
+export type KeywordSelection = z.infer<typeof KeywordSelection>
+export const BulkKeywords = z.strictObject({ selection: KeywordSelection, change: KeywordChange })
 export type BulkKeywords = z.infer<typeof BulkKeywords>
 export const BulkResult = z.strictObject({
   workspaceId: WorkspaceId,
   ids: z.array(KeywordId).max(importLimit),
   changed: z.int().min(0).max(bulkLimit),
   costCents: z.literal(0),
+  // After deleting: the entry of the trash that holds all of them.
+  trash: z.uuid().optional(),
 })
 export type BulkResult = z.infer<typeof BulkResult>
 // Figures of one list. Most keywords arrive without metrics, so coverage
 // (withVolume of count) comes with every sum.
 export const ListFigures = z.strictObject({
   withVolume: z.int().nonnegative(),
-  volume: count,
+  // A sum, so it exceeds what one keyword can hold.
+  volume: z.int().nonnegative(),
   difficulty: z.number().min(0).max(100).nullable(),
   topTen: z.int().nonnegative(),
 })
@@ -712,6 +732,8 @@ export const MutationResult = z.strictObject({
   ids: z.array(KeywordId).max(importLimit),
   changed: z.int().min(0).max(importLimit),
   costCents: z.literal(0),
+  // After deleting: the entry of the trash that holds all of them.
+  trash: z.uuid().optional(),
 })
 export type MutationResult = z.infer<typeof MutationResult>
 // conflict: other metrics are stored for that date, or newer ones fill the history.
@@ -726,6 +748,11 @@ export type RefusedEntry = z.infer<typeof RefusedEntry>
 // ids holds the saved entries in their order, without the refused ones.
 export const ImportResult = MutationResult.extend({
   refused: z.array(RefusedEntry).max(importLimit).optional(),
+  // Keywords that came back from the trash, with their version. New ones start at 0.
+  recalled: z
+    .array(z.strictObject({ id: KeywordId, version: z.int().positive() }))
+    .max(importLimit)
+    .optional(),
 })
 export type ImportResult = z.infer<typeof ImportResult>
 export const Position = z.strictObject({
@@ -912,7 +939,7 @@ export const ComparisonQuery = Market.pick({
   domains: z
     .array(WebsiteDomain)
     .max(rivalLimit)
-    .refine((rows) => new Set(rows).size === rows.length),
+    .overwrite((rows) => [...new Set(rows)]),
   since: time.optional(),
   tracking: z.strictObject({ depth: rankDepth.optional() }).optional(),
   page: z.int().min(1).max(5000),

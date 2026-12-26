@@ -2,18 +2,20 @@ import { useMemo, useState } from 'react'
 import { Button, DataTable, Loading, Notice, Panel, type Column } from '@crawlfoundry/ui'
 import type { Window } from '@crawlfoundry/contracts/analytics'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
+import {
+  pickLatestMarketLinks,
+  searchGapRows,
+  sortSearchGapRows,
+  type SearchGapRow,
+  type SearchGapSort,
+  type SearchGapSortColumn,
+} from '@crawlfoundry/contracts/link-gaps'
 import { useLinkExport, type LinkSource } from './backlinks-proof.tsx'
 import { useLatestBacklinks } from './backlinks-source.ts'
 import {
   gapCsvRows,
-  pickLatestMarketLinks,
   resolveSearchPeriod,
-  searchGapRows,
-  sortSearchGapRows,
   storedSearchPeriodRequest,
-  type SearchGapRow,
-  type SearchGapSort,
-  type SearchGapSortColumn,
 } from './backlinks-search-gap-data.ts'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'

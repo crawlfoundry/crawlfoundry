@@ -55,10 +55,10 @@ export const backlinksMessages = {
   b3RemoveCheck: ['Prüfung von {domain} am {date} löschen', 'Delete the check of {domain} on {date}'],
   b3RemoveTitle: ['Prüfung löschen', 'Delete check'],
   b3RemoveText: [
-    'Der gespeicherte Stand von {domain} am {date} wird endgültig gelöscht. Bezahlte Abrufe werden nicht erstattet.',
-    'The saved data of {domain} on {date} is deleted for good. Paid fetches are not refunded.',
+    'Der gespeicherte Stand von {domain} am {date} liegt danach 30 Tage im Papierkorb und wird dann endgültig gelöscht. Bezahlte Abrufe werden nicht erstattet.',
+    'The saved data of {domain} on {date} stays in the trash for 30 days and is then deleted for good. Paid fetches are not refunded.',
   ],
-  b3RemoveConfirm: ['Endgültig löschen', 'Delete for good'],
+  b3RemoveConfirm: ['In den Papierkorb', 'Move to trash'],
   b3NoCheck: ['Noch keine Prüfung', 'No check yet'],
   b3NoCheckNote: [
     'Nach dem ersten Abruf steht hier das Lagebild deiner Backlinks.',

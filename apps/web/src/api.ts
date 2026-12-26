@@ -76,9 +76,6 @@ import {
 import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { hc } from 'hono/client'
 import {
-  AreaQuote,
-  AreaSchedulePage,
-  AreaScheduleResult,
   AreaRunReport,
   LocalBusinessPage,
   type LocalBusinessCommand,
@@ -87,8 +84,6 @@ import {
   Index,
   Stored,
   Removed,
-  type AreaQuoteRequest,
-  type AreaScheduleCommand,
   type Kind,
   type Browse,
   type DocumentId,
@@ -143,12 +138,10 @@ import type { AuditApi } from '@crawlfoundry/server/audit'
 import {
   Settings,
   Readers,
-  Issued,
   Revoked,
   type Preferences,
   type RegisterSite,
   RegisteredSite,
-  type AccessRequest,
 } from '@crawlfoundry/contracts/settings'
 import {
   ArrangedOverview,
@@ -204,13 +197,7 @@ import {
   TagMutationResult,
   type UpdateTagInput,
 } from '@crawlfoundry/contracts/keywords'
-import {
-  KeywordQuote,
-  KeywordOrder,
-  KeywordOrders,
-  type ConfirmOrder,
-  type QuoteRequest,
-} from '@crawlfoundry/contracts/keyword-orders'
+import { KeywordOrder, type ConfirmOrder } from '@crawlfoundry/contracts/keyword-orders'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
 import type { PlaceApi } from '@crawlfoundry/server/places'
 import type { BusinessApi } from '@crawlfoundry/server/businesses'
@@ -275,13 +262,18 @@ import {
   type AccountChange,
 } from '@crawlfoundry/contracts/account'
 import { read, RequestError } from './api-response.ts'
+import { keywordOrderClient } from './keyword-order-client.ts'
 import { visibilityClient } from './visibility-client.ts'
+import { webmasterClient } from './webmaster-client.ts'
+import { areaClient } from './area-client.ts'
+import { goalsClient } from './goals-client.ts'
 export {
   read,
   RequestError,
   retryOf,
   recentProblems,
   errorLabel,
+  missingSource,
   type RecentProblem,
 } from './api-response.ts'
 
@@ -421,27 +413,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       readSeries(records['preview-market-series'].$post({ param, json })),
     changeMarketSeries: (json: MarketSeriesCommand) =>
       readSeries(records['change-market-series'].$post({ param, json }), json.id),
-    areaSchedules: async (page: number, signal: AbortSignal) => {
-      const result = await read(
-        records['area-schedules'].$post({ param, json: { page } }, { init: { signal } }),
-        AreaSchedulePage,
-      )
-      if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
-      return result
-    },
-    previewAreaSchedule: async (json: AreaQuoteRequest) => {
-      const result = await read(records['preview-area-schedule'].$post({ param, json }), AreaQuote)
-      if (result.workspaceId !== workspaceId) throw new RequestError('proxy')
-      return result
-    },
-    changeAreaSchedule: async (json: AreaScheduleCommand) => {
-      const result = await read(
-        records['change-area-schedule'].$post({ param, json }),
-        AreaScheduleResult,
-      )
-      if (result.item && result.item.workspaceId !== workspaceId) throw new RequestError('proxy')
-      return result
-    },
+    ...areaClient(headers, param),
     localVolumeQuote: (json: AskLocalVolume, signal: AbortSignal) =>
       read(
         volumes.quotes.$post({ param, json: QuoteLocalVolume.parse(json) }, { init: { signal } }),
@@ -623,6 +595,8 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
     visibility: (json: VisibilityQuery, signal: AbortSignal) =>
       read(records.visibility.$post({ param, json }, { init: { signal } }), Visibility),
     ...visibilityClient(records, param),
+    ...webmasterClient(headers, param),
+    ...goalsClient(headers, param),
     visibilityRuns: (json: VisibilityAction, signal?: AbortSignal) =>
       read(
         records['visibility-runs'].$post({ param, json }, signal ? { init: { signal } } : {}),
@@ -682,12 +656,7 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ),
         ContentRankings,
       ),
-    keywordOrders: (signal: AbortSignal) =>
-      read(terms.orders.$get({ param }, { init: { signal } }), KeywordOrders),
-    // Stops a keyword or ranking order before its request went to the supplier.
-    cancelKeywordOrder: (orderId: string) =>
-      read(terms.orders[':orderId'].cancel.$post({ param: { ...param, orderId } }), Cancellation),
-    keywordQuote: (json: QuoteRequest) => read(terms.quotes.$post({ param, json }), KeywordQuote),
+    ...keywordOrderClient(terms, param),
     confirmKeywordOrder: (json: ConfirmOrder, key: string, quietCents?: number) =>
       read(
         terms.orders.$post(
@@ -765,7 +734,6 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
         ),
         OAuthConnections,
       ),
-    issueReader: (json: AccessRequest) => read(settings.readers.$post({ param, json }), Issued),
     revokeReader: (id: string) => read(settings.readers.revoke.$post({ param, json: { id } }), Revoked),
     cancelAudit: (operationId: OperationId) =>
       read(
@@ -828,9 +796,8 @@ export function workspaceApi(session: string, { workspaceId, accessRevision }: S
       ),
     // Streamed file of one run: the whole audit or one rule, as CSV or an agent brief.
     exportAudit: async (auditId: AuditId, query: ExportQuery, signal: AbortSignal) => {
-      const params = new URLSearchParams()
-      if (query.format) params.set('format', query.format)
-      if (query.rule) params.set('rule', query.rule)
+      const named = Object.entries(query).flatMap(([key, value]) => (value ? [[key, value]] : []))
+      const params = new URLSearchParams(named)
       const response = await fetch(
         `/api/v1/workspaces/${workspaceId}/audits/${auditId}/export?${params}`,
         { headers, signal },

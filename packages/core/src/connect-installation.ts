@@ -7,7 +7,7 @@ import {
   type ConnectIssue,
   type ConnectView,
 } from '@crawlfoundry/contracts/connect-installation'
-import type { LinkStatus } from '@crawlfoundry/contracts/connect-link'
+import type { LinkStatus, LinkUses } from '@crawlfoundry/contracts/connect-link'
 import { connectInstallation as store, type Database, type Principal } from '@crawlfoundry/database'
 import { sellsConnect } from './connect-cloud.ts'
 import { linkClient, pairing, RelayUnavailable, type Post } from './connect-relay/client.ts'
@@ -49,9 +49,25 @@ function checked({ keys, cloud }: RelayAccess, link: string, status: LinkStatus)
     ),
   }
 }
+const checkedUses = ({ keys }: RelayAccess, link: string, { uses }: LinkUses): LinkUses => ({
+  uses: uses.filter(
+    ({ use, signature }) =>
+      use.link === link && keys.some((key) => verified(key, contexts.use, use, signature)),
+  ),
+})
 async function refresh(db: Database, key: Buffer, access: RelayAccess, runtime: store.Runtime) {
-  const status = await linkOf(key, access, runtime).status(runtime.confirmed)
-  await store.storeStatus(db, runtime.link, checked(access, runtime.link, status))
+  const { link } = runtime
+  const relay = linkOf(key, access, runtime)
+  const status = await relay.status(runtime.confirmed)
+  await store.storeStatus(db, link, checked(access, link, status))
+  if (status.state === 'ended') return
+  // A relay from before does not know this call. Programs then see what the last
+  // statement allows, without any statement nothing. The link itself goes on.
+  try {
+    await store.storeUses(db, link, checkedUses(access, link, await relay.uses()))
+  } catch (error) {
+    if (!(error instanceof RelayUnavailable)) logError('connect.uses_failed', error)
+  }
 }
 
 // One pass in the supplier worker: the state of the link, a renewed key and the

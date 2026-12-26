@@ -410,6 +410,8 @@
 
 /* Tables with selection, row icons and an expandable row (final-6.png, final-7.png) */
 .auto-table-wrap {
+  /* Hidden labels are absolute. Without this they scroll the page instead of the table. */
+  position: relative;
   border: 1px solid var(--line);
   border-radius: 10px;
   background: var(--surface);
@@ -671,6 +673,7 @@
 }
 .auto-form-row .field > span:first-child,
 .auto-form-pair .field > span:first-child,
+.auto-toggle-row .field > span:first-child,
 .auto-cost-box .field > span:first-child {
   position: absolute;
   width: 1px;
@@ -680,7 +683,8 @@
   white-space: nowrap;
 }
 .auto-form-row .field input,
-.auto-form-pair .field input {
+.auto-form-pair .field input,
+.auto-toggle-row .field input {
   width: 100%;
   min-height: 34px;
   box-shadow: none;

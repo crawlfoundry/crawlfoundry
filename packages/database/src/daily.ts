@@ -12,11 +12,13 @@ import {
   type SourceFailure,
 } from '@crawlfoundry/contracts/sources'
 import { Day } from '@crawlfoundry/contracts/analytics'
-import type { DashboardSpan, PeriodSeries, ReportData } from '@crawlfoundry/contracts/monitoring'
+import type { DashboardSpan, ReportData } from '@crawlfoundry/contracts/monitoring'
+import { GoalChoice } from '@crawlfoundry/contracts/visitor-goals'
 import { identifier, type Database, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { dailyQueue } from './queue.ts'
 import { files } from './history.ts'
+import { periodDocument, type ReceivedPeriod } from './sources.ts'
 
 export const supported = files.includes('daily_execution.sql')
 export async function status(tx: Tx, s: Scope, q: Disconnect) {
@@ -105,7 +107,12 @@ export function finish(db: Database, ticket: Ticket, outcome: ReportData | Sourc
 }
 
 // After its report a visitor source also stores one period, for members who may not load any.
-const PeriodLease = z.strictObject({ lease: z.uuid(), through: Day, measuredAt: z.int().positive() })
+const PeriodLease = z.strictObject({
+  lease: z.uuid(),
+  through: Day,
+  measuredAt: z.int().positive(),
+  goals: GoalChoice.nullish(),
+})
 export async function takePeriod(db: Database, ticket: Ticket, span: DashboardSpan) {
   if (!files.includes('daily_periods.sql')) return null
   return db.entry(async (tx) => {
@@ -127,12 +134,12 @@ export function finishPeriod(
   db: Database,
   ticket: Ticket,
   lease: string,
-  received: PeriodSeries | SourceFailure,
+  received: ReceivedPeriod | SourceFailure,
 ) {
   return db.entry(async (tx) => {
     const r =
       await tx.execute(sql`SELECT data.finish_daily_period(${ticket.id},${ticket.version},${lease},
-   ${typeof received === 'string' ? null : JSON.stringify(received)}::jsonb,${typeof received === 'string' ? received : null}) AS ok`)
+   ${typeof received === 'string' ? null : periodDocument(received)}::jsonb,${typeof received === 'string' ? received : null}) AS ok`)
     return r.rows[0]?.ok === true
   })
 }

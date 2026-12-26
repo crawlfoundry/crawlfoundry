@@ -1,11 +1,11 @@
 // The regular backlink check is set up from the head of the Backlinks page: weekly or monthly,
-// with a price, two limits and the alert for lost domains already switched on.
+// with a price, three limits, an end and the alert for lost domains already switched on.
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import type { Locator } from 'playwright'
-import { CreateScheduleInput } from '@crawlfoundry/contracts/automation'
+import { SaveSchedule, SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
 
@@ -62,10 +62,12 @@ await test('a backlink check is set up, run and opened from its page', async () 
     }
     await target.waitFor()
   }
-  let sent: CreateScheduleInput | undefined
+  let priced: SchedulePreviewInput | undefined
+  let sent: SaveSchedule | undefined
   page.on('request', (request) => {
-    if (request.method() === 'POST' && request.url().endsWith('/automation/schedules'))
-      sent = CreateScheduleInput.parse(request.postDataJSON())
+    if (request.url().endsWith('/automation/preview'))
+      priced = SchedulePreviewInput.parse(request.postDataJSON())
+    if (request.url().endsWith('/automation/save')) sent = SaveSchedule.parse(request.postDataJSON())
   })
   await page.goto(site.origin + '/#/backlinks?site=' + site.fixture.a)
   const control = page.locator('.auto-ctl')
@@ -78,18 +80,22 @@ await test('a backlink check is set up, run and opened from its page', async () 
   await dialog.getByText('bis zu 1.000').waitFor()
   await dialog.getByText('Autorität ab 30', { exact: false }).waitFor()
   // Each limit shows its name once. The field keeps it for screen readers.
-  for (const name of ['Max. pro Monat (EUR)', 'Max. pro Lauf (EUR)']) {
+  for (const name of ['Max. pro Lauf (EUR)', 'Max. pro Monat (EUR)', 'Max. insgesamt (EUR)']) {
     const label = dialog.getByRole('textbox', { name }).locator('xpath=preceding-sibling::span')
     assert.ok((await label.boundingBox())!.width <= 1)
   }
-  const hint = dialog.locator('.auto-toggles > small')
-  assert.equal(await hint.evaluate((el) => getComputedStyle(el).paddingTop), '10px')
+  // What the limit means, and what it is compared with.
+  const hints = dialog.locator('.auto-toggles > small')
+  const gaps = await hints.evaluateAll((all) => all.map((el) => getComputedStyle(el).paddingTop))
+  assert.deepEqual(gaps, ['10px', '10px'])
   await shot('backlinks-dialog')
   await dialog.getByRole('button', { name: /^Kostenpflichtig aktivieren/ }).click()
   await dialog.waitFor({ state: 'detached' })
-  assert.equal(sent?.toolKind, 'links')
-  assert.partialDeepStrictEqual(sent.rhythm, { frequency: 'weekly', weekdays: [1] })
-  const rules = Object.fromEntries((sent.rules ?? []).map((rule) => [rule.event, rule]))
+  // What is saved is the priced draft. Nobody typed an amount or an end.
+  assert.deepEqual(Object.keys(sent!), ['previewId'])
+  assert.deepEqual([priced?.tool, priced?.limits], ['backlinks', undefined])
+  assert.partialDeepStrictEqual(priced?.rhythm, { frequency: 'weekly', weekdays: [1] })
+  const rules = Object.fromEntries((priced?.alerts ?? []).map((rule) => [rule.event, rule]))
   assert.partialDeepStrictEqual(rules.threshold_reached, {
     enabled: true,
     threshold: { metric: 'links_lost', value: 1 },
@@ -146,10 +152,8 @@ await test('without an own supplier account the dialog says so and saves nothing
   await dialog
     .getByText(/^Regelmäßige Backlink-Prüfungen brauchen ein eigenes DataForSEO-Konto/)
     .waitFor()
-  assert.equal(
-    await dialog.getByRole('button', { name: /^Kostenpflichtig aktivieren/ }).isDisabled(),
-    true,
-  )
+  // Without a price there is no amount to agree to.
+  assert.ok(await dialog.getByRole('button', { name: 'Zeitplan aktivieren', exact: true }).isDisabled())
   if (shots) await page.screenshot({ path: `${shots}/backlinks-ohne-konto.png` })
   clean()
 })

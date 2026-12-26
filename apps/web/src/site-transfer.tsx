@@ -18,7 +18,7 @@ import { orgApi } from './organization-api.ts'
 import { TransferBlocks, TransferReview, type Review } from './site-transfer-review.tsx'
 import { currentAddress } from './paths.ts'
 
-type Props = { org: Organization; site?: Site; dialogActive: (open: boolean) => void }
+type Props = { org: Organization; site?: Site }
 type Issued = Extract<SiteTransferResult, { action: 'issue' }>
 type Modal =
   | Review
@@ -68,21 +68,14 @@ function TransferList({
   site,
   value,
   refresh,
-  dialogActive,
 }: {
   org: Organization
   site: Site | undefined
   value: SiteTransfers
   refresh: () => void
-  dialogActive: Props['dialogActive']
 }) {
   const { t, locale, data, feed, generation, go } = useSessionPage()
   const [modal, open] = useState<Modal>()
-  useEffect(() => {
-    if (!modal) return
-    dialogActive(true)
-    return () => dialogActive(false)
-  }, [modal, dialogActive])
   const [code, setCode] = useState('')
   const [error, warn] = useState<Label>()
   const [busy, working] = useState(false)
@@ -316,7 +309,7 @@ function TransferList({
   )
 }
 
-export function TransferPanel({ org, site, dialogActive }: Props) {
+export function TransferPanel({ org, site }: Props) {
   const { data, t, generation } = useSessionPage()
   const key = [generation, org.organizationId, org.accessRevision, org.revision, site?.workspaceId]
   const query = useQuery({
@@ -335,14 +328,7 @@ export function TransferPanel({ org, site, dialogActive }: Props) {
     <Panel title={t(site ? 'stSend' : 'stReceive')}>
       <ResultPanel query={query}>
         {(value) => (
-          <TransferList
-            key={key.join('/')}
-            org={org}
-            site={site}
-            value={value}
-            refresh={refresh}
-            dialogActive={dialogActive}
-          />
+          <TransferList key={key.join('/')} org={org} site={site} value={value} refresh={refresh} />
         )}
       </ResultPanel>
     </Panel>

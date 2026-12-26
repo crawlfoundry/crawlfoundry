@@ -21,6 +21,12 @@ export function relayError(error: unknown): never {
   throw error
 }
 
+// Assigned to this organization, whether or not its rights can be confirmed right now.
+export async function assigned(tx: Tx, team: OrganizationId, grant: string) {
+  const result = await tx.execute(sql`SELECT billing.connect_enabled(${team},${grant}) AS ok`)
+  return result.rows[0]?.ok === true
+}
+
 export async function active(tx: Tx, team: OrganizationId, grant: string) {
   const result = await tx.execute(sql`SELECT billing.connect_enabled(${team},${grant})
     AND billing.connect_access(${grant},true) AS ok`)

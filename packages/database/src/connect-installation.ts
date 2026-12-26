@@ -4,7 +4,7 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { Cents, type OrganizationId } from '@crawlfoundry/contracts/access'
 import { ConnectOrders, ConnectOverview } from '@crawlfoundry/contracts/connect-installation'
-import type { LinkStatus } from '@crawlfoundry/contracts/connect-link'
+import type { LinkStatus, LinkUses } from '@crawlfoundry/contracts/connect-link'
 import { StorageError, type Database, type Principal, type Tx } from './connection.ts'
 
 type Reader = Pick<Tx, 'execute'>
@@ -49,6 +49,8 @@ export const balance = async (tx: Tx, organization: OrganizationId) =>
   Balance.nullable().parse(await value(tx, sql`billing.connect_local_balance(${organization}::uuid)`))
 export const storeStatus = (db: Database, link: string, status: LinkStatus) =>
   system(db, (tx) => value(tx, sql`billing.connect_local_status(${link}::uuid,${json(status)})`))
+export const storeUses = (db: Database, link: string, { uses }: LinkUses) =>
+  system(db, (tx) => value(tx, sql`billing.connect_local_uses(${link}::uuid,${json(uses)})`))
 export const left = (db: Database, link: string) =>
   system(db, async (tx) => {
     await value(tx, sql`billing.connect_local_left(${link}::uuid)`)

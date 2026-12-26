@@ -18,12 +18,19 @@ import {
   SerpKeywordsQuery,
   SerpOverview,
   SerpPage,
+  SerpPageQuery,
   SerpQuery,
   OverlapQuery,
   type Owner,
 } from '@crawlfoundry/contracts/rankings'
 import { RankDepth } from '@crawlfoundry/contracts/keyword-orders'
 import { rankingDepth, rankings, type Principal, type Scope, type Tx } from '@crawlfoundry/database'
+
+async function depths(tx: Tx, s: Scope, q: rankings.RowsInput, rows: { id: string }[]) {
+  const ids = rows.map((row) => KeywordId.parse(row.id))
+  const points = ids.length ? await rankingDepth.scatter(tx, s, { ...q, filter: { ids } }) : []
+  return new Map(points.map(({ id, depth }) => [id, depth]))
+}
 
 // Data depth of the rankings read model (docs/rankings-read.md, "Data depth").
 
@@ -127,7 +134,37 @@ function positionBucket(position: number | null) {
 
 const share = (part: number, whole: number) => (whole ? Math.round((part / whole) * 10000) / 100 : 0)
 
-type Query = <S extends z.ZodType>(
+type Overview = Awaited<ReturnType<typeof rankingDepth.serpOverview>>
+// Elements of the result pages with their share. The rankings page and reports show the same ones.
+export function serpFeatures(data: Overview) {
+  const counts = new Map(data.types)
+  type Feature = z.input<typeof SerpOverview>['features'][number]
+  const features = SerpType.options.flatMap((type, i): Feature[] => {
+    const legacy = rankingDepth.legacy.find(([, name]) => name === type)
+    if (legacy) {
+      const f = data.legacy[legacy[0]]!
+      if (!f.keywords) return []
+      return [
+        {
+          type,
+          keywords: f.keywords,
+          share: share(f.keywords, f.known),
+          owners: { own: f.own, competitor: f.competitor, other: f.other, unknown: f.unknown },
+          hosts: data.hosts
+            .filter(([feature]) => feature === legacy[0])
+            .map(([, host, keywords, owner]) => ({ host, keywords, owner })),
+        },
+      ]
+    }
+    const keywords = counts.get(i) ?? 0
+    return keywords
+      ? [{ type, keywords, share: share(keywords, data.analyzed), owners: null, hosts: null }]
+      : []
+  })
+  return features.sort((a, b) => b.keywords - a.keywords)
+}
+
+export type Query = <S extends z.ZodType>(
   actor: Principal,
   id: WorkspaceId,
   schema: S,
@@ -315,6 +352,7 @@ export function depthQueries(query: Query) {
       const q = CannibalQuery.parse(input)
       return query(actor, id, RankingCannibalization, async (tx, s) => {
         const data = await rankingDepth.cannibalization(tx, s, q)
+        const measured = await depths(tx, s, q, data.items)
         return {
           workspaceId: s.site,
           period: q.period,
@@ -330,6 +368,7 @@ export function depthQueries(query: Query) {
             id: KeywordId.parse(k.id),
             phrase: k.phrase,
             position: k.pos,
+            depth: measured.get(k.id)!,
             urls: k.urls,
             switches: k.switches.map((w) => ({ day: rankings.isoDay(w.day), from: w.from, to: w.to })),
             band: urlBand(
@@ -413,30 +452,6 @@ export function depthQueries(query: Query) {
       const q = SerpQuery.parse(input)
       return query(actor, id, SerpOverview, async (tx, s) => {
         const data = await rankingDepth.serpOverview(tx, s, q)
-        const counts = new Map(data.types)
-        type Feature = z.input<typeof SerpOverview>['features'][number]
-        const features = SerpType.options.flatMap((type, i): Feature[] => {
-          const legacy = rankingDepth.legacy.find(([, name]) => name === type)
-          if (legacy) {
-            const f = data.legacy[legacy[0]]!
-            if (!f.keywords) return []
-            return [
-              {
-                type,
-                keywords: f.keywords,
-                share: share(f.keywords, f.known),
-                owners: { own: f.own, competitor: f.competitor, other: f.other, unknown: f.unknown },
-                hosts: data.hosts
-                  .filter(([feature]) => feature === legacy[0])
-                  .map(([, host, keywords, owner]) => ({ host, keywords, owner })),
-              },
-            ]
-          }
-          const keywords = counts.get(i) ?? 0
-          return keywords
-            ? [{ type, keywords, share: share(keywords, data.analyzed), owners: null, hosts: null }]
-            : []
-        })
         return {
           workspaceId: s.site,
           period: q.period,
@@ -445,7 +460,7 @@ export function depthQueries(query: Query) {
           ownAiCitations: data.own_ai,
           ownSnippets: data.own_snippets,
           changes: data.changes,
-          features: features.sort((a, b) => b.keywords - a.keywords),
+          features: serpFeatures(data),
         }
       })
     },
@@ -455,6 +470,7 @@ export function depthQueries(query: Query) {
       return query(actor, id, SerpKeywords, async (tx, s) => {
         const bit = q.type === undefined ? undefined : SerpType.options.indexOf(q.type)
         const data = await rankingDepth.serpKeywords(tx, s, { ...q, bit })
+        const measured = await depths(tx, s, q, data.rows)
         const changes = new Map<string, { day: string; type: SerpType; change: 'added' | 'removed' }[]>()
         const span = new Map<string, { start: bigint; end: bigint }>()
         for (const [keyword, day, now, before] of data.changes) {
@@ -488,6 +504,7 @@ export function depthQueries(query: Query) {
             id: KeywordId.parse(r.id),
             phrase: r.phrase,
             position: r.pos,
+            depth: measured.get(r.id)!,
             measuredAt: r.measuredAt,
             types: serpTypes(r.serp),
             volume: r.volume,
@@ -505,9 +522,11 @@ export function depthQueries(query: Query) {
       })
     },
 
-    serpPage(actor: Principal, id: WorkspaceId, keyword: KeywordId) {
+    serpPage(actor: Principal, id: WorkspaceId, keyword: KeywordId, input: SerpPageQuery = {}) {
+      const { day } = SerpPageQuery.parse(input)
       return query(actor, id, SerpPage, async (tx, s) => {
-        const data = await rankingDepth.serpPage(tx, s, keyword)
+        const until = day === undefined ? undefined : Date.parse(day) / 86400000
+        const data = await rankingDepth.serpPage(tx, s, keyword, until)
         if (!data) return undefined
         const own = rankings.ownHost(s.domain)
         const fixed = new Set(data.fixed)
@@ -520,12 +539,22 @@ export function depthQueries(query: Query) {
         const items = z
           .array(SerpPage.shape.items.element.omit({ owner: true }))
           .safeParse(data.items ?? [])
+        const results = (data.results ?? []).map(({ absolute, organic, title, url }) => ({
+          ...{ type: 'organic', absolute, organic, title, url, text: null },
+          host: new URL(url).hostname.replace(/^www\./, ''),
+        }))
+        const page = items.data?.length ? items.data : results
+        const detail: SerpPage['detail'] = items.data?.length ? 'page' : page.length ? 'results' : 'none'
         return {
           workspaceId: s.site,
           keywordId: keyword,
           measuredAt: data.observed_at,
-          source: 'provider' as const,
-          items: (items.data ?? []).map((item) => ({ ...item, owner: owner(item.host) })),
+          source: data.source,
+          position: data.pos,
+          depth: data.depth,
+          types: serpTypes(data.serp),
+          detail,
+          items: page.map((item) => ({ ...item, owner: owner(item.host) })),
         }
       })
     },

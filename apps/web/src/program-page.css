@@ -1,0 +1,240 @@
+/* One connection */
+.va-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space);
+}
+.va-cols.money {
+  grid-template-columns: minmax(0, 1.7fr) minmax(0, 1fr);
+}
+/* What needs a person now, over the whole width */
+.panel.va-attention {
+  border-color: var(--viz-warn);
+  background: var(--viz-warn-soft);
+}
+.va-attention > .notice {
+  padding-block: 14px;
+}
+.va-cols > .panel {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  gap: 14px;
+  align-content: start;
+  padding: 18px;
+  min-width: 0;
+}
+.va-cols h2 {
+  margin: 0;
+  font-size: 15px;
+}
+.va-cols .state-text {
+  white-space: normal;
+}
+.va-facts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0;
+  align-content: start;
+  margin: 0;
+}
+.va-facts > div {
+  display: grid;
+  grid-template-columns: 116px minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 0;
+  border-top: 1px solid var(--line);
+}
+.va-facts dt {
+  color: var(--sub);
+}
+.va-facts dd {
+  display: grid;
+  gap: 2px;
+  margin: 0;
+  font-weight: 520;
+  overflow-wrap: anywhere;
+}
+.va-acts {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+.va-acts h3 {
+  margin: 0 0 4px;
+  font-size: 13px;
+  font-weight: 600;
+}
+.va-acts ul {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.va-acts li {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  gap: 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  line-height: 1.45;
+}
+.va-acts li > svg {
+  width: 16px;
+  margin-top: 2px;
+  color: var(--sub);
+}
+.va-acts li .cell-label {
+  gap: 0;
+  white-space: normal;
+}
+.va-acts time,
+.va-buys time {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Budget and purchases */
+.va-purse {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+}
+.va-purse p {
+  margin: 0;
+  line-height: 1.55;
+}
+.va-purse > p:first-child:has(strong) {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.va-purse > p:first-child strong {
+  color: var(--fg);
+  font-size: 24px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+}
+.va-purse > .va-bar {
+  height: 8px;
+  border-radius: 4px;
+}
+.va-days {
+  margin: 6px 0 0;
+}
+.va-days svg {
+  display: block;
+  width: 100%;
+  height: 74px;
+  border-bottom: 1px solid var(--strong);
+  fill: var(--primary);
+}
+.va-days figcaption {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 6px;
+  color: var(--sub);
+  font-size: 12.5px;
+}
+.va-buys {
+  display: grid;
+  align-content: start;
+}
+.va-buys details {
+  border-top: 1px solid var(--line);
+}
+.va-buys summary {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr) auto 16px;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  margin-inline: -10px;
+  padding: 7px 10px;
+  cursor: pointer;
+  list-style: none;
+}
+.va-buys summary::before,
+.va-buys summary::-webkit-details-marker {
+  display: none;
+}
+.va-buys summary > svg {
+  width: 15px;
+  color: var(--sub);
+}
+.va-buys details[open] summary > svg {
+  transform: rotate(180deg);
+}
+.va-buys summary .cell-label {
+  gap: 0;
+  white-space: normal;
+}
+.va-buys summary > strong {
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.va-buys details > dl {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 18px;
+  margin: 0 0 12px;
+  padding: 12px 14px;
+  border-radius: var(--control);
+  background: var(--inset);
+}
+.va-buys dt {
+  color: var(--sub);
+  font-size: 13px;
+}
+.va-buys dd {
+  margin: 0;
+  font-weight: 520;
+}
+.va-buys details > .btn {
+  margin-bottom: 14px;
+}
+
+/* A program asks before it buys */
+.va-order {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 32px;
+  padding: var(--pad);
+}
+.va-order > div {
+  display: grid;
+  align-content: start;
+  gap: 18px;
+  min-width: 0;
+}
+.va-order p {
+  margin: 0;
+}
+.va-order blockquote {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 14px 14px 14px 4px;
+  background: var(--teal-bg);
+  line-height: 1.55;
+  overflow-wrap: anywhere;
+}
+.va-order blockquote footer {
+  margin-top: 8px;
+  color: var(--sub);
+  font-size: 13px;
+}
+.va-choose {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+}
+.va-choose .btn {
+  min-height: 44px;
+}
+
+@container (max-width: 690px) {
+  .va-cols,
+  .va-cols.money,
+  .va-order {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

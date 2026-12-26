@@ -171,6 +171,9 @@ export const taskSteps = data
       toActor: text('to_actor'),
       briefVersion: integer('brief_version').notNull(),
       costCents: integer('cost_cents'),
+      // The question an answer belongs to, and the choices of a question.
+      replyTo: integer('reply_to'),
+      options: jsonb(),
     },
     (t) => [
       primaryKey({ columns: [t.workspaceId, t.packageId, t.seq] }),
@@ -181,7 +184,33 @@ export const taskSteps = data
       }).onDelete('cascade'),
       check(
         'task_step_bound',
-        sql`${t.seq} between 1 and 200 and ${t.kind} in ('created','decided','worked','handedBack','checked','waitingForUser','planned','instructed','woken','removed','fallback') and length(${t.summary}) between 1 and 500 and length(${t.result})<=300 and ${t.briefVersion}>=0 and ${t.costCents}>=0 and ${actorRef(t.actor)} and (${t.toActor} is null or ${actorRef(t.toActor)}) and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100`,
+        sql`${t.seq} between 1 and 200 and ${t.kind} in ('created','decided','worked','handedBack','checked','waitingForUser','planned','instructed','woken','removed','fallback','claimed','noted','asked','answered','submitted','withdrawn','linked','restored') and length(${t.summary}) between 1 and 500 and length(${t.result})<=300 and ${t.briefVersion}>=0 and ${t.costCents}>=0 and ${actorRef(t.actor)} and (${t.toActor} is null or ${actorRef(t.toActor)}) and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100 and (${t.replyTo} is null or (${t.kind}='answered' and ${t.replyTo}<${t.seq})) and (${t.options} is null or (${t.kind}='asked' and jsonb_typeof(${t.options})='array' and jsonb_array_length(${t.options}) between 2 and 6))`,
+      ),
+    ],
+  )
+  .enableRLS()
+export const taskLinks = data
+  .table(
+    'task_link',
+    {
+      id: uuid().primaryKey().defaultRandom(),
+      workspaceId: workspace(),
+      packageId: uuid('package_id').$type<PackageId>().notNull(),
+      kind: text().notNull(),
+      target: uuid().notNull(),
+      actor: text().notNull(),
+      createdAt: millis('created_at').notNull(),
+    },
+    (t) => [
+      foreignKey({
+        name: 'task_link_package',
+        columns: [t.workspaceId, t.packageId],
+        foreignColumns: [packages.workspaceId, packages.id],
+      }).onDelete('cascade'),
+      unique('task_link_once').on(t.workspaceId, t.packageId, t.kind, t.target),
+      check(
+        'task_link_bound',
+        sql`${t.kind} in ('list','report','document','order') and ${actorRef(t.actor)}`,
       ),
     ],
   )
@@ -194,9 +223,8 @@ export const agentRuns = jobs
       organizationId: organization(),
       workspaceId: workspace(),
       customerId: uuid('customer_id').notNull(),
-      agentId: uuid('agent_id')
-        .notNull()
-        .references(() => agents.id),
+      // Null for a connection, which works without an agent of the team.
+      agentId: uuid('agent_id').references(() => agents.id),
       packageId: uuid('package_id').$type<PackageId>(),
       wakeId: uuid('wake_id'),
       environment: text().notNull(),
@@ -241,7 +269,7 @@ export const agentRuns = jobs
         .where(sql`${t.state} in ('queued','running')`),
       check(
         'agent_run_kind',
-        sql`${t.environment} in ('crawlfoundry','own_computer','own_server') and ${t.runner} in ('platform','external_mcp') and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100 and ${t.chosenBy} in ('strategist','user','fixed','fallback') and ${t.inputDigest} ~ '^[0-9a-f]{64}$' and length(${t.playbookVersion}) between 1 and 80 and length(${t.knowledgeVersion}) between 1 and 80 and length(${t.failure})<=80`,
+        sql`${t.environment} in ('crawlfoundry','own_computer','own_server') and ${t.runner} in ('platform','external_mcp','connection') and (${t.runner}='connection')=(${t.agentId} is null) and ${t.provider} in ('crawlfoundry','anthropic','openai','google') and length(${t.model}) between 1 and 100 and ${t.chosenBy} in ('strategist','user','fixed','fallback') and ${t.inputDigest} ~ '^[0-9a-f]{64}$' and length(${t.playbookVersion}) between 1 and 80 and length(${t.knowledgeVersion}) between 1 and 80 and length(${t.failure})<=80`,
       ),
       check(
         'agent_run_state',
@@ -382,7 +410,7 @@ export const changeProposals = data
         .where(sql`${t.state} in ('ready','approved')`),
       check(
         'change_proposal_bound',
-        sql`${t.source} in ('instruction') and ${t.state} in ('ready','approved','superseded','withdrawn') and jsonb_typeof(${t.instruction})='object' and octet_length(${t.instruction}::text)<=32768 and length(${t.summary})<=4000 and (${t.approvedBy} is null)=(${t.approvedAt} is null) and (${t.state}<>'approved' or ${t.approvedAt} is not null) and (${t.state}='superseded')=(${t.supersededBy} is not null) and ${t.briefVersion}>0 and ${actorRef(t.actor)}`,
+        sql`${t.source} in ('instruction','research','artifact','pull_request','implemented') and ${t.state} in ('ready','approved','superseded','withdrawn') and jsonb_typeof(${t.instruction})='object' and octet_length(${t.instruction}::text)<=32768 and length(${t.summary})<=4000 and (${t.approvedBy} is null)=(${t.approvedAt} is null) and (${t.state}<>'approved' or ${t.approvedAt} is not null) and (${t.state}='superseded')=(${t.supersededBy} is not null) and ${t.briefVersion}>0 and ${actorRef(t.actor)}`,
       ),
       check('change_proposal_grant', grantBound(t.grantId, t.grantClient, t.grantKind)),
     ],
@@ -396,9 +424,8 @@ export const companyProposals = data
     {
       id: uuid().primaryKey(),
       workspaceId: workspace(),
-      runId: uuid('run_id')
-        .notNull()
-        .references(() => agentRuns.id, { onDelete: 'cascade' }),
+      // Null: from a person or their own agent, not from a run here.
+      runId: uuid('run_id').references(() => agentRuns.id, { onDelete: 'cascade' }),
       packageId: uuid('package_id').$type<PackageId>(),
       baseStamp: text('base_stamp'),
       body: jsonb().notNull(),

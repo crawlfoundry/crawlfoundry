@@ -13,6 +13,7 @@ import { productionSupplier } from '@crawlfoundry/core/market-supplier-secret'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
 import { processAreaSchedule } from '@crawlfoundry/core/worker'
 import { readSpendingJobs, type Database } from '@crawlfoundry/database'
+import type { SupplierAgreement } from '../../packages/database/src/purchase-channel.ts'
 import { clockOf, tomorrow } from '../area-clock.ts'
 import { agreedCloud } from '../cloud-purchase.ts'
 import { priceReply } from '../dataforseo-rates.ts'
@@ -285,6 +286,8 @@ export async function selfhost(resources: AsyncDisposableStack) {
   let account: typeof source | undefined = source
   return {
     ...t.fixture,
+    fixture: t.fixture,
+    epoch: t.epoch,
     ...reader(t.admin),
     admin: t.admin,
     app: t.app,
@@ -324,10 +327,13 @@ export async function areaSpending(t: Awaited<ReturnType<typeof selfhost>>) {
   return t.app.read(t.owner, (tx) => readSpendingJobs(tx, t.org, request))
 }
 
-export async function hosted(resources: AsyncDisposableStack) {
+export async function hosted(
+  resources: AsyncDisposableStack,
+  agreement: Partial<SupplierAgreement> = {},
+) {
   const cloud = await agreedCloud(resources)
   await cloud.sell(true)
-  await cloud.agree()
+  await cloud.agree(agreement)
   const remote = supplier()
   const card = { ...cloud.secret.card, validUntil }
   const rates = cloudCard(card, cloud.origin, cloud.epoch)
@@ -338,6 +344,8 @@ export async function hosted(resources: AsyncDisposableStack) {
   return {
     ...cloud,
     ...reader(cloud.cash),
+    // The tariff of the simulated day, for a server that sells at it.
+    tariff: rates,
     service,
     setClock,
     supplier: remote.state,

@@ -18,8 +18,8 @@ import {
   type LinkGraph,
   type LinkMetricsDoc,
 } from '@crawlfoundry/database'
-import type { AuditId } from '@crawlfoundry/contracts/access'
-import { workspaceQuery, Fault } from './access.ts'
+import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
+import { workspaceQuery, Fault, requireAccess } from './access.ts'
 import { internalAuthority } from './internal-authority.ts'
 
 // A click path starts at the actual entry page, which may have redirected.
@@ -100,7 +100,7 @@ export function deriveLinks(graph: LinkGraph | null): LinkMetricsDoc {
 type Topology = NonNullable<ReturnType<typeof reachability>>
 // The stored metrics of a run with the interface of reachability(). Older runs
 // without stored metrics read the network once for this request.
-async function topology(
+export async function topology(
   tx: Tx,
   s: Scope,
   auditId: AuditId,
@@ -145,11 +145,12 @@ function depthBucket(depth: number | null): DepthBucket {
 // reachable URLs, including the entry. A missing path is not a depth of zero.
 // Orphan candidates need a complete, unrestricted run that evaluated a sitemap.
 // Otherwise a page without sources may only lack an unvisited referring page.
-function depthWindow(
+export function depthWindow(
   topology: Pick<Topology, 'sitemap' | 'graph'>,
   checked: number,
-  query: Extract<AuditInsightQuery, { part: 'depth' }>,
+  query: Omit<Extract<AuditInsightQuery, { part: 'depth' }>, 'part'>,
   complete: boolean,
+  size = 20,
 ) {
   const buckets = { zero: 0, one: 0, two: 0, three: 0, fourFive: 0, sixPlus: 0, unreachable: 0 }
   const ordered = Array.from({ length: checked }, (_, ordinal) => ({
@@ -194,7 +195,7 @@ function depthWindow(
       (a, b) => sign * ((a.graph.authority ?? 0) - (b.graph.authority ?? 0)) || a.ordinal - b.ordinal,
     )
   }
-  const from = (Number(query.page ?? 1) - 1) * 20
+  const from = (Number(query.page ?? 1) - 1) * size
   return {
     checked,
     noSources,
@@ -205,11 +206,17 @@ function depthWindow(
     p90: percentile(0.9),
     max: percentile(1),
     total: selected.length,
-    rows: selected.slice(from, from + 20),
+    rows: selected.slice(from, from + size),
   }
 }
 
-type Run = Awaited<ReturnType<typeof auditQueries.runIndex>>[number]
+export type Run = Awaited<ReturnType<typeof auditQueries.runIndex>>[number]
+export const isWhole = ({ coverage, crawlLimits, interrupted }: Run['summary']) =>
+  coverage === 'complete' && !crawlLimits && !interrupted
+// At most three earlier runs a change may be measured against, newest first.
+export async function comparableRuns(tx: Tx, s: Scope, run: Run) {
+  return priorRuns(run, await auditQueries.runIndex(tx, s, undefined, run.summary.coverage))
+}
 function priorRuns(run: Run, recent: Run[]) {
   const current = run.summary
   return recent
@@ -232,13 +239,38 @@ function priorRuns(run: Run, recent: Run[]) {
     .slice(0, 3)
 }
 
+type StoredPage = NonNullable<Awaited<ReturnType<typeof auditInsights.inventory>>>['rows'][number]
+type Network = Awaited<ReturnType<typeof topology>>
+export function project({ ordinal, ...row }: StoredPage, network: Pick<Topology, 'graph'> | null) {
+  return { ...row, graph: network?.graph(ordinal) ?? null }
+}
+// One page with its click path and the same address in the comparable earlier runs.
+export async function readPage(tx: Tx, s: Scope, run: Run, focus: UrlId) {
+  const query = { part: 'page' as const, focus }
+  const { auditId } = run.summary
+  const stored = (await auditInsights.inventory(tx, s, auditId, query))?.rows[0]
+  if (!stored) return undefined
+  const network: Network = await topology(tx, s, auditId, [stored.ordinal], stored.ordinal)
+  const route = await auditInsights.route(tx, s, auditId, network?.route(stored.ordinal) ?? [])
+  const prior = []
+  let expiresAt = run.expiresAt
+  for (const old of await comparableRuns(tx, s, run)) {
+    const earlier = await auditInsights.inventory(tx, s, old.summary.auditId, query)
+    if (!earlier) continue
+    const previous = earlier.rows[0]
+    prior.push({ run: old.summary, page: previous ? project(previous, null) : null })
+    expiresAt = Math.min(expiresAt, old.expiresAt)
+  }
+  return { expiresAt, page: project(stored, network), route, prior }
+}
+
 export async function getAuditInsights(
   db: Database,
   actor: Principal,
   target: AuditInput,
   params: AuditInsightQuery,
 ) {
-  if (actor.kind !== 'session' || !actor.expectedAccess) throw new Fault('forbidden')
+  requireAccess(actor)
   const { workspaceId, auditId } = AuditInput.parse(target)
   const query = AuditInsightQuery.parse(params)
   const result = await workspaceQuery(db, actor, workspaceId, AuditInsights, async (tx, s) => {
@@ -251,9 +283,7 @@ export async function getAuditInsights(
       const checked = run.summary.pagesChecked
       const network = checked && checked <= 10000 ? await topology(tx, s, auditId, null) : null
       if (!network) return { ...base, part: query.part, distribution: null }
-      const { coverage, crawlLimits, interrupted } = run.summary
-      const complete = coverage === 'complete' && !crawlLimits && !interrupted
-      const { rows, ...stats } = depthWindow(network, checked, query, complete)
+      const { rows, ...stats } = depthWindow(network, checked, query, isWhole(run.summary))
       if (!rows.length && Number(query.page ?? 1) > 1) return undefined
       const paths = rows.length
         ? await auditInsights.route(
@@ -327,53 +357,25 @@ export async function getAuditInsights(
       }
     }
 
-    const inventory = async (query: Extract<AuditInsightQuery, { part: 'page' | 'inventory' }>) => {
+    const inventory = async (query: Extract<AuditInsightQuery, { part: 'inventory' }>) => {
       // Pages without linking or linked pages need the single links.
       if (
         run.retention === 'reduced' &&
-        query.part === 'inventory' &&
         (query.criterion === 'no_sources' || query.criterion === 'no_targets')
       )
         throw new Fault('detail_expired')
       const window = await auditInsights.inventory(tx, s, auditId, query)
-      if (!window || (query.part === 'inventory' && !window.rows.length && Number(query.page ?? 1) > 1))
-        return undefined
-      const focus = query.part === 'page' ? (window.rows[0]?.ordinal ?? null) : null
+      if (!window || (!window.rows.length && Number(query.page ?? 1) > 1)) return undefined
       const network =
-        query.part === 'page' || query.graph === 'yes'
+        query.graph === 'yes'
           ? await topology(
               tx,
               s,
               auditId,
               window.rows.map((row) => row.ordinal),
-              focus,
             )
           : null
-      function project(
-        { ordinal, ...row }: NonNullable<typeof window>['rows'][number],
-        reach: typeof network,
-      ) {
-        return { ...row, graph: reach?.graph(ordinal) ?? null }
-      }
       const rows = window.rows.map((row) => project(row, network))
-      if (query.part === 'page') {
-        const selected = window.rows[0]
-        if (!selected || !rows[0]) return undefined
-        const route = await auditInsights.route(tx, s, auditId, network?.route(selected.ordinal) ?? [])
-        const prior = []
-        let expiresAt = run.expiresAt
-        for (const old of priorRuns(
-          run,
-          await auditQueries.runIndex(tx, s, undefined, run.summary.coverage),
-        )) {
-          const earlier = await auditInsights.inventory(tx, s, old.summary.auditId, query)
-          if (!earlier) continue
-          const previous = earlier.rows[0]
-          prior.push({ run: old.summary, page: previous ? project(previous, null) : null })
-          expiresAt = Math.min(expiresAt, old.expiresAt)
-        }
-        return { ...base, expiresAt, part: query.part, page: rows[0], route, prior }
-      }
       return { ...base, part: query.part, total: window.total, stats: window.stats, rows }
     }
 
@@ -395,10 +397,7 @@ export async function getAuditInsights(
       case 'overview': {
         const totals = await auditInsights.overview(tx, s, auditId)
         if (!totals) return undefined
-        const prior = priorRuns(
-          run,
-          await auditQueries.runIndex(tx, s, undefined, run.summary.coverage),
-        ).map((r) => r.summary)
+        const prior = (await comparableRuns(tx, s, run)).map((r) => r.summary)
         return { ...base, part: query.part, totals, prior }
       }
       case 'depth':
@@ -423,7 +422,10 @@ export async function getAuditInsights(
         if (!window || (!window.rows.length && Number(query.page ?? 1) > 1)) return undefined
         return { ...base, part: query.part, ...window }
       }
-      case 'page':
+      case 'page': {
+        const page = await readPage(tx, s, run, query.focus)
+        return page && { ...base, part: query.part, ...page }
+      }
       case 'inventory':
         return inventory(query)
     }

@@ -4,7 +4,7 @@ import type { AnalyticsValues, Rankings, TrafficReport } from '@crawlfoundry/con
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import { sameWebsite, type Destination, type Login } from '@crawlfoundry/contracts/sources'
 import { ProviderError } from '../sources.ts'
-import { aiDays, aiHosts, aiRowLimit, aiVisits, optionalAiVisits } from './ai-visits.ts'
+import { aiDays, aiHosts, aiRowLimit, aiVisits, optional } from './ai-visits.ts'
 import { breakdown, label, periodDays, type Breakdown } from './external-analytics.ts'
 import {
   dayName,
@@ -218,7 +218,7 @@ export function cloudflare(login: Extract<Login, { provider: 'cloudflare' }>, se
     const { current, previous, account, windowFilter } = await summaries(target, domain, now, periods)
     // A Cloudflare visit is a page view opened from elsewhere, so the path of one
     // with this referrer is the page the visit started on.
-    const ai = await optionalAiVisits(async () => {
+    const ai = await optional(async () => {
       const list = (limit: number, order: string, criteria: string, dimension: string) =>
         `(limit:${limit},filter:${criteria},orderBy:[${order}]){count sum{visits} dimensions{value:${dimension}}}`
       async function reading(period: Window) {

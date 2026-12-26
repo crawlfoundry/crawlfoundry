@@ -59,9 +59,9 @@ In a self-hosted installation the operator pays the model provider directly. The
 
 Open a task and check model, token prices, exchange rate and maximum amount before you select **Start now**. The offer is valid for five minutes and for one start. A changed task, model, key or price needs a new offer. If the provider's answer is unclear, the amount stays reserved. [Check it with the original receipt](invoice-check.md) instead of starting again.
 
-Agents start on a schedule only after the operator has confirmed it once. `GET /api/v1/organizations/{org}/agents/schedule` shows the pace, the payer and the sum of the monthly limits. Confirm exactly this state with `PUT` and `{"active":true,"revision":0,"stamp":"…"}`. Each planned time is then a run of its own with its own maximum. A faster pace, a higher limit or another payer needs a new confirmation. Of several missed times at most one is made up. `{"active":false,"revision":1}` turns the schedule off.
+Agents start on a schedule only after the operator has confirmed it once. In the Action Center, **Agents** → **Schedule of the agents** shows the pace, the payer and the sum of the monthly limits. Check them and choose **Confirm schedule**. Through the API, `GET /api/v1/organizations/{org}/agents/schedule` returns the same state. Confirm exactly this state with `PUT` and `{"active":true,"revision":0,"stamp":"…"}`. Each planned time is then a run of its own with its own maximum. A faster pace, a higher limit or another payer needs a new confirmation. Of several missed times at most one is made up. **Turn schedule off** or `{"active":false,"revision":1}` ends it.
 
-`POST /api/v1/workspaces/{workspace}/tasks/{task}/stop` ends a run. A model call already sent is still paid, no further calls follow.
+**Stop run** on the page of the task or `POST /api/v1/workspaces/{workspace}/tasks/{task}/stop` ends a run. A model call already sent is still paid, no further calls follow.
 
 ## Password change, updates and restore
 

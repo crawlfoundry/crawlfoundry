@@ -34,6 +34,16 @@ export type Draft = {
   // Empty follows the suggestion, an own amount stays as typed.
   runCap: string
   monthCap: string
+  totalCap: string
+}
+
+// The most the stored limits allow until the end. A smaller total was somebody's own choice.
+function ownTotal({ schedule }: VisibilitySchedulePage) {
+  const total = schedule?.capTotalCents
+  if (total == null || schedule?.state === 'ended') return ''
+  const { rhythm, capPerRunCents, capPerMonthCents } = schedule!
+  const most = visibilityTotal(rhythm, capPerRunCents ?? 0, capPerMonthCents ?? 0, Date.now())
+  return most && total < most.cents ? amountText(total) : ''
 }
 
 export const amountText = (cents: number) => (cents / 100).toFixed(2).replace('.', ',')
@@ -43,10 +53,8 @@ export function visibilityScope(schedule: AutomationSchedule | null) {
 
 // Opened from one question, the window starts with it. Agreeing ends all single plans of the website,
 // so their questions stay chosen as well.
-export function startDraft(
-  { schedule, offers, questions, plans, locked }: VisibilitySchedulePage,
-  prompt?: string,
-): Draft {
+export function startDraft(page: VisibilitySchedulePage, prompt?: string): Draft {
+  const { schedule, offers, questions, plans, locked } = page
   const scope = visibilityScope(schedule)
   const rhythm = schedule?.rhythm
   const open = (p: VisibilityProvider) => !locked.some((app) => app === p)
@@ -70,6 +78,7 @@ export function startDraft(
     endDate: schedule?.state === 'ended' ? null : (rhythm?.endDate ?? null),
     runCap: schedule?.capPerRunCents == null ? '' : amountText(schedule.capPerRunCents),
     monthCap: schedule?.capPerMonthCents == null ? '' : amountText(schedule.capPerMonthCents),
+    totalCap: ownTotal(page),
   }
 }
 
@@ -117,15 +126,18 @@ export function price(
   const endDate = draft.endDate ?? (cost.whole ? inTwelveMonths(today) : '')
   const rhythm = toRhythm(draft, existing, today, endDate)
   const total = visibilityTotal(rhythm, runCents ?? 0, monthCents ?? 0, now)
+  const totalCents =
+    draft.totalCap === '' ? (total?.cents ?? 0) : parseEurCents(draft.totalCap, 2_147_483_647)
   function problem(): Problem | null {
     if (unpriced) return { label: 'vsNeedPrice' }
     if (!lines.length) return { label: 'vsNeedProvider' }
     if (!questions) return { label: 'vsNeedQuestion' }
-    if (runCents === null || monthCents === null) return { label: 'vsNeedAmount' }
+    if (runCents === null || monthCents === null || totalCents === null) return { label: 'vsNeedAmount' }
     if (runCents < cost.need) return { label: 'vsNeedMore', cents: cost.need }
     if (monthCents < runCents) return { label: 'vsNeedMonth' }
     if (cost.whole && !total) return { label: 'vsNeedEnd' }
     if (total && !total.runs) return { label: 'vsNeedLater' }
+    if (cost.whole && totalCents < runCents) return { label: 'vsNeedTotal' }
     return null
   }
   return {
@@ -140,7 +152,7 @@ export function price(
     endDate,
     rhythm,
     // The most until the end date, null without a price or an end date.
-    totalCents: cost.whole ? (total?.cents ?? null) : null,
+    totalCents: cost.whole && total ? Cents.parse(Math.min(totalCents ?? 0, total.cents)) : null,
     // Expected runs of one month before the monthly amount is used up.
     covered: cost.estimated ? Math.min(runs, Math.floor((monthCents ?? 0) / cost.estimated)) : runs,
     room: runCents === null ? 0 : Math.max(0, questionsWithin(lines, runCents) - questions),

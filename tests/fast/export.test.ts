@@ -13,7 +13,8 @@ import {
   type ExportColumn,
   type PageRow,
 } from '../../apps/web/src/export-data.ts'
-import { columnName, xlsx } from '../../apps/web/src/export-xlsx.ts'
+import { xlsx } from '../../apps/web/src/export-xlsx.ts'
+import { columnName, xlsxFile } from '../../packages/contracts/src/spreadsheet.ts'
 import { exportMessages } from '../../apps/web/src/export-messages.ts'
 import { keywordArea } from '../../apps/web/src/export-keywords.ts'
 import { toEntry } from '../../apps/web/src/keyword-library-data.ts'
@@ -100,6 +101,36 @@ await test('the workbook keeps unusual texts readable and columns past Z address
   assert.ok(sheet.includes('ab &lt;&amp;&gt; &quot;Größe&quot; 🌿 x<'))
   assert.ok(sheet.includes('>' + 'x'.repeat(32767) + '<'))
   assert.equal(parts.has('xl/worksheets/sheet2.xml'), true)
+})
+
+await test('a workbook is written page by page and an empty list keeps its header', async () => {
+  let open = 0
+  async function* pages() {
+    for (let page = 0; page < 40; page++) {
+      open = page + 1
+      yield Array.from({ length: 1000 }, (_, i) => [`Zeile ${page * 1000 + i} ${Math.random()}`])
+      // As a query would, this lets the compressor work in between.
+      await new Promise((done) => setImmediate(done))
+    }
+  }
+  const column = { label: 'Wert', kind: 'text' as const, width: 10 }
+  const chunks: Uint8Array[] = []
+  let early = 0
+  for await (const chunk of xlsxFile([
+    { name: 'Lang', columns: [column], pages: pages() },
+    { name: 'Leer', columns: [column], pages: [] },
+  ])) {
+    if (open < 40) early += chunk.length
+    chunks.push(chunk)
+  }
+  // Something is written before the last page is read.
+  assert.ok(early > 1000)
+  const parts = unzip(Buffer.concat(chunks))
+  const long = parts.get('xl/worksheets/sheet1.xml') ?? ''
+  assert.equal(long.match(/<row /g)?.length, 40001)
+  assert.ok(long.includes('<c r="A40001"') && long.includes('<autoFilter ref="A1:A40001"/>'))
+  assert.ok(parts.get('xl/worksheets/sheet2.xml')?.includes('<autoFilter ref="A1:A1"/>'))
+  assert.ok(parts.get('xl/workbook.xml')?.includes("'Lang'!$A$1:$A$40001"))
 })
 
 await test('rows fill pages without splitting a row or leaving a heading alone', () => {

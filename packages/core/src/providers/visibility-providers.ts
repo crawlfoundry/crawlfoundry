@@ -368,13 +368,12 @@ export function createVisibilityRegistry(
     return offers
   }
 
-  // The account that orders answers from the apps. An installation needs its own one, the Cloud its
-  // hosted one. Data bought through Crawl Foundry has no such product.
-  function appAccount(
-    scope: Pick<Scope, 'site' | 'org' | 'customer'>,
-    now: number,
+  // The account that fetches the answers of Google and orders those of the apps. An installation has
+  // its own one, the Cloud its hosted one.
+  function googleAccount(
+    scope?: Pick<Scope, 'site' | 'org' | 'customer'>,
+    now = Date.now(),
   ): Omit<AppAccount, 'login' | 'password'> | undefined {
-    if (channel === 'connect' || !apps || linked?.google) return undefined
     if (channel === 'selfhost') {
       const account = normalized.dataforseo && dataForSeoFor(scope, now)
       if (!account) return undefined
@@ -388,7 +387,7 @@ export function createVisibilityRegistry(
         ...(operator.dataforseo && { binding }),
       }
     }
-    const source = typeof supplier === 'function' ? supplier(scope) : supplier
+    const source = typeof supplier === 'function' ? scope && supplier(scope) : supplier
     const account = supplierToDataForSeo(source, scope, now)
     if (!source || !account) return undefined
     return {
@@ -399,6 +398,9 @@ export function createVisibilityRegistry(
       simulated: source.simulated,
     }
   }
+  // Data bought through Crawl Foundry has no answers from the apps.
+  const appAccount = (scope: Pick<Scope, 'site' | 'org' | 'customer'>, now: number) =>
+    channel === 'connect' || !apps || linked?.google ? undefined : googleAccount(scope, now)
   // Only for runs of many questions. Every other way uses offersForScope, which has no apps.
   function appOffers(
     scope: Pick<Scope, 'site' | 'org' | 'customer'>,
@@ -802,6 +804,7 @@ export function createVisibilityRegistry(
     configure,
     offersForScope,
     appOffers,
+    googleAccount,
     available,
     ask,
     reconcile,

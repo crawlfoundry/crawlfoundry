@@ -1,0 +1,54 @@
+# Domains through MCP and API
+
+A [connected program](mcp.md) reads what a domain ranks for, how it develops and where its chances are. That works for your website and for every other domain with saved data. Reading uses stored data and is free.
+
+Traffic and its value are estimates. An answer names the day of its data and every part it leaves out, with the reason.
+
+## Ask like this
+
+- "How does our domain stand, and what should we do first?"
+- "Why did our traffic drop since September?"
+- "What does example.com rank for in the top 10? Save the ten best keywords in the list Ideas."
+
+## Tools
+
+| Tool               | What it does                                                                                                                                                                                                                                                                                 | Right   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `domains_get`      | `summary` for the start, `overview` for figures with their change, `opportunities`, `rankings` by position, `market` for topics and search intent, `history` by month, `status` for missing or outdated data. `pages` lists the strongest pages, `rivals` the domains with the same keywords | `read`  |
+| `domains_keywords` | `list` with filters for position, volume, movement and page, `page` for one page, `history` for one keyword                                                                                                                                                                                  | `read`  |
+| `domains_history`  | `trends` as series, `changes` between two days, `timeline` of earlier fetches, `snapshots` and `snapshot` for saved lists                                                                                                                                                                    | `read`  |
+| `domains_compare`  | `figures` puts domains side by side, `saved` lists the domains with data                                                                                                                                                                                                                     | `read`  |
+| `domains_save`     | `keywords` takes keywords over, by name or as every match of a filter. `check` stores a [bulk check](mcp-evaluations.md) from figures that are there                                                                                                                                         | `write` |
+| `domains_preview`  | `data` shows what fresh figures, keywords, history, pages and rivals of a domain cost, `check` the price of a [bulk check](mcp-evaluations.md). Buys nothing                                                                                                                                 | `buy`   |
+
+Use `domains_get` with `history` for year-on-year comparisons and `domains_history` with `changes` for changes between two days.
+
+Without `domain` a tool means the website itself. Without `market` and `language` it takes those of the website. Name both or none.
+
+## Different figures for the same thing
+
+Every saved list keeps the figures of its own day. Volume, difficulty and intent in `domains_keywords` can therefore differ from `research_metrics`, which names the newest saved ones. The traffic of single pages comes from a list of its own and does not have to add up to the traffic of the domain. `domains_compare` also takes a domain of which only a keyword or page list is saved, and `missing` names the fields it cannot fill.
+
+## New and lost keywords
+
+A keyword counts as new or lost only if both lists are complete. `proof` says so. With `earlier_partial` or `later_partial` one of them is an excerpt, so a missing keyword proves nothing.
+
+## Bought data
+
+Bought lists reach a program only where the agreement with the data supplier covers it. Otherwise the answer says `not_shared`, and the list stays visible in the app. `domains_preview` shows the price of new data item by item. `purchases_confirm` buys exactly that within [the budget](mcp.md#budget-and-purchases) or asks you. Figures for up to 1,000 domains and pages at once come from the [bulk check](mcp-evaluations.md#bulk-checks).
+
+## REST paths
+
+All paths are below `/api/v1/sites/{siteId}`.
+
+| Path                                                                                      | Content                                                       |
+| ----------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `GET /domains`, `/domains/compare`                                                        | Domains with data, several domains side by side               |
+| `GET /domains/{domain}`, and below it `/overview`, `/status`, `/opportunities`            | Start, figures, state of the data, chances                    |
+| `GET /domains/{domain}/rankings`, `/market`, `/history`, `/trends`, `/timeline`           | Positions, topics, months, series, fetches                    |
+| `GET /domains/{domain}/keywords`, `/keywords/{phrase}`, `/pages`, `/pages/keywords`       | Keywords, one keyword over time, pages                        |
+| `GET /domains/{domain}/rivals`, `/changes`                                                | Domains with the same keywords, what changed                  |
+| `POST /domains/{domain}/keywords/bulk`                                                    | Save keywords                                                 |
+| `GET /domains/{domain}/export`                                                            | Keywords, chances, pages, rivals, months or changes as a file |
+| `POST /domains/{domain}/previews`                                                         | Price of fresh data                                           |
+| `GET /domain-snapshots`, `GET` and `DELETE /domain-snapshots/{id}`, `POST …/{id}/restore` | Saved lists, trash for 30 days and back                       |

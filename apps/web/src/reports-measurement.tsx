@@ -8,8 +8,13 @@ import { useDailyState } from './source-daily.tsx'
 import { ReportsBack } from './reports-editor.tsx'
 import { useReportSource } from './reports-range.tsx'
 import { measuredWindow } from './monitor-report-data.ts'
-import { measuredPeriod } from './reports-period.ts'
-import { awaitingTracking, periodLabel, reportMeasurement, type Part } from './reports-data.ts'
+import { measuredPeriod } from '@crawlfoundry/contracts/monitoring'
+import {
+  awaitingTracking,
+  periodLabel,
+  reportMeasurement,
+  type ReportPart,
+} from '@crawlfoundry/contracts/shared-reports'
 
 function Schedule({ source, feature }: { source: Connection; feature: SourceFeature }) {
   const { t, locale } = usePage()
@@ -29,7 +34,15 @@ function Schedule({ source, feature }: { source: Connection; feature: SourceFeat
   )
 }
 type Range = ReturnType<typeof useReportSource>
-function Reading({ state, part, range }: { state: SourceState; part: Part | undefined; range: Range }) {
+function Reading({
+  state,
+  part,
+  range,
+}: {
+  state: SourceState
+  part: ReportPart | undefined
+  range: Range
+}) {
   const { site, t, openSite, locale } = usePage()
   const { feature, source } = state
   const selected = range.reading?.source

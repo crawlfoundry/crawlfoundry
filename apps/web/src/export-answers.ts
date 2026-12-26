@@ -21,6 +21,7 @@ const reasons: Record<VisibilityGap, Label> = {
   module: 'vsGapModule',
   permission: 'vsGapPermission',
   schedule: 'vsGapSchedule',
+  cancelled: 'vsGapCancelled',
   prompt: 'vsGapPrompt',
   invalid: 'vsGapInvalid',
   interrupted: 'vsGapInterrupted',

@@ -13,6 +13,7 @@ import { intervals, utc } from './series-cadence.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { gridLabel } from './area-setup.tsx'
 import type { Translate } from './messages.ts'
+import { useBinned } from './trash-api.ts'
 
 const stateBadge = {
   draft: ['arStateDraft', 'neutral'],
@@ -171,6 +172,7 @@ function ResumeAreaDialog({
 
 export function AreaSchedules({ onEdit }: { onEdit: (schedule: AreaSchedule) => void }) {
   const { t, locale, site, client, generation } = usePage()
+  const binned = useBinned()
   const options = useSiteOptions()
   const canManage =
     site.canStart &&
@@ -206,7 +208,9 @@ export function AreaSchedules({ onEdit }: { onEdit: (schedule: AreaSchedule) => 
         invalidate()
         return row.id
       },
-      () => undefined,
+      () => {
+        if (action === 'delete') binned({ kind: 'local.grid', items: [row.id] })
+      },
     )
   }
 

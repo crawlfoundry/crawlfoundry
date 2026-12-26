@@ -1,7 +1,8 @@
 import { and, asc, eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { Day, Window } from '@crawlfoundry/contracts/analytics'
-import { Answer, Competitor, DocumentId, Prompt } from '@crawlfoundry/contracts/documents'
+import { Revision } from '@crawlfoundry/contracts/access'
+import { Answer, Competitor, DocumentId, DocumentTitle, Prompt } from '@crawlfoundry/contracts/documents'
 import { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import {
   AnswerOrigin,
@@ -39,6 +40,16 @@ export async function reader(tx: Tx, s: Scope, period: AnswerPeriod) {
   return Reader.parse(rows[0]?.value)
 }
 
+// The last day with an answer, today without any. Both in the time zone of the organization, in
+// which the reader above counts too. UTC would leave out the hours in which the two days differ.
+export async function lastDay(tx: Tx, s: Scope) {
+  const { zone, period } = await reader(tx, s, { days: 1 })
+  const { rows } = await tx.execute(sql`SELECT least((to_timestamp(max(measured_at)/1000.0)
+      AT TIME ZONE ${zone}::text)::date,${period.to}::date)::text AS day
+    FROM data.visibility_answer WHERE workspace_id=${s.site}`)
+  return Day.parse(rows[0]?.day)
+}
+
 // Which modules around the visibility a person may read. An approved agent has none of them.
 export async function around(tx: Tx, s: Scope) {
   const { rows } = await tx.execute(
@@ -59,11 +70,17 @@ const assistant = sql`CASE WHEN a.provider IS NULL OR a.provider IN ('openrouter
   THEN lower(btrim(a.model)) ELSE a.provider END`
 
 // The answers of one origin in both periods. An unreadable or not yet counted one is left out.
-export const picked = (s: Scope, r: Reader, origin: AnswerOrigin, source?: string) => sql`
+export const picked = (
+  s: Scope,
+  r: Reader,
+  origin: AnswerOrigin,
+  source?: string,
+  mentioned?: boolean,
+) => sql`
   SELECT a.answer,a.prompt,a.question,${assistant} AS who,a.provider,a.model,a.measured_at,a.run,a.mentioned,a.cited,
     a.measured_at>=${r.since} AS recent
   FROM data.visibility_answer a WHERE ${inside(s, r)} AND a.measured_at>=${r.before} AND a.measured_at<${r.until}
-    AND a.origin=${origin} AND a.mentioned IS NOT NULL ${source === undefined ? sql`` : sql`AND ${assistant}=${source}`}`
+    AND a.origin=${origin} AND a.mentioned ${mentioned === undefined ? sql`IS NOT NULL` : sql`=${mentioned}`} ${source === undefined ? sql`` : sql`AND ${assistant}=${source}`}`
 
 const Origin = z.object({ origin: AnswerOrigin, recent: n, answers: n, waiting: n, before: n })
 // The answers of the period, and how many of it and of the period before are not counted yet.
@@ -79,7 +96,7 @@ export async function origins(tx: Tx, s: Scope, r: Reader) {
   return z.array(Origin).parse(rows)
 }
 
-const Pair = z.object({
+export const Pair = z.object({
   prompt: DocumentId,
   question: z.string().nullable(),
   who: z.string(),
@@ -106,7 +123,7 @@ export async function pairs(tx: Tx, s: Scope, r: Reader, origin: AnswerOrigin) {
   return z.array(Pair).parse(rows)
 }
 
-const Voice = z.object({
+export const Voice = z.object({
   prompt: DocumentId,
   question: z.string().nullable(),
   who: z.string(),
@@ -197,4 +214,19 @@ export async function competitors(tx: Tx, s: Scope) {
     if (!before || (!before.body.brand && rival.body.brand)) found.set(rival.body.domain, rival)
   }
   return [...found.values()]
+}
+
+const RivalDocument = z.object({
+  id: DocumentId,
+  version: Revision,
+  title: DocumentTitle,
+  body: Competitor,
+})
+// Every stored entry of one competitor, one for each market.
+export async function rivalDocuments(tx: Tx, s: Scope, domain: string) {
+  const rows = await tx
+    .select({ id: d.id, version: d.version, title: d.title, body: d.body })
+    .from(d)
+    .where(and(eq(d.workspaceId, s.site), eq(d.kind, 'competitor'), sql`${d.body}->>'domain'=${domain}`))
+  return z.array(RivalDocument).parse(rows)
 }

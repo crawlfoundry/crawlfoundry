@@ -3,6 +3,8 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Stored } from '@crawlfoundry/contracts/documents'
 import { MutationResult } from '@crawlfoundry/contracts/keywords'
+import { Client } from 'pg'
+import { buy, linking } from '../db/market-lists-fixture.ts'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 import { periodPicker } from './period.ts'
@@ -130,10 +132,56 @@ await test('rankings, competitor and backlink sections include aggregates only a
   assert.equal(saved.body.sections[0]?.date, first)
   assert.equal(saved.body.sections[2]?.date, date)
   assert.doesNotMatch(JSON.stringify(saved.body), /private|alpenrad|https?:|€/i)
-  assert.equal(saved.body.sections[1]?.metrics?.find((r) => r.label === 'Wettbewerber vorn')?.value, '1')
+  assert.equal(
+    saved.body.sections[1]?.metrics?.find((r) => r.label === 'Keywords hinter dem Wettbewerber')?.value,
+    '1',
+  )
   assert.equal(
     saved.body.sections[2]?.metrics?.find((r) => r.label === 'Verweisende Domains')?.value,
     '1',
   )
+  p.clean()
+})
+
+await test('the dialog says why bought links stay out, and shows them once they may go in', async () => {
+  await using p = await product(undefined, undefined, undefined, { open: false })
+  const { site, page, click, screens } = p
+  const admin = new Client({ connectionString: site.urls.migrate })
+  await admin.connect()
+  const lists = async (simulated: boolean) => {
+    const day = 86400000
+    const row = (domain: string, rank: number) => ({
+      ...{ domain, links: 2, rank },
+      first: new Date(Date.now() - 400 * day).toISOString().slice(0, 10),
+    })
+    const [stays, leaves] = [row('zeitung.example', 300), row('gartenmagazin.example', 640)]
+    await buy({ admin }, site.fixture.a, 'linkReport', 32, linking([stays, leaves]), { simulated })
+    await buy({ admin }, site.fixture.a, 'linkReport', 1, linking([stays]), { simulated })
+  }
+  try {
+    await lists(false)
+    await page.goto(site.origin + '/#/berichte?site=' + site.fixture.a)
+    const dialog = page.getByRole('dialog')
+    const open = () =>
+      page.getByRole('button', { name: 'Bericht erstellen', exact: true }).first().click()
+    await open()
+    const row = dialog
+      .getByRole('listitem')
+      .filter({ hasText: 'Gekaufte Backlinks sind in Berichten noch nicht verfügbar.' })
+    await row.waitFor()
+    // Another purchase would change nothing.
+    assert.doesNotMatch(await row.innerText(), /Messung fehlt|Messen|Preis im Werkzeug/)
+    await screens('reports-links-held')
+    await dialog.getByRole('button', { name: 'Abbrechen', exact: true }).click()
+
+    await lists(true)
+    await page.reload()
+    await click('Entwurf erstellen')
+    const article = page.getByRole('main').getByRole('article')
+    await article.getByText(/Größter Verlust ist gartenmagazin\.example/).waitFor()
+    await screens('reports-links-bought')
+  } finally {
+    await admin.end()
+  }
   p.clean()
 })

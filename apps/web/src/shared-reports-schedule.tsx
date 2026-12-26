@@ -8,7 +8,7 @@ import type {
 } from '@crawlfoundry/contracts/shared-reports'
 import { displayDate, usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
-import { periodLabel } from './reports-data.ts'
+import { periodLabel } from '@crawlfoundry/contracts/shared-reports'
 import { scheduleApi } from './shared-reports-api.ts'
 
 type Plan = NonNullable<ReportSchedule['schedule']>

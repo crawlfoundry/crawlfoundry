@@ -3,9 +3,11 @@ import { chromium, type Browser, type BrowserContext, type LaunchOptions } from 
 import {
   diagnosticLimit,
   documentBytes,
+  pdfBytes,
   renderQuietMs,
   renderSoftDeadlineMs,
   renderTimeoutMs,
+  type PrintResult,
   type RenderDiagnostics,
   type RenderResult,
 } from '@crawlfoundry/contracts/render'
@@ -294,6 +296,53 @@ export async function renderPage(
     await context.close().catch(() => undefined)
   }
   return { ...result, diagnostics }
+}
+
+// Prints one page of this installation. It holds figures of a client, so it never shares a
+// browser with crawled websites: it gets its own, without script and network, that closes with it.
+const printPolicy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; font-src data:"
+const printOrigin = 'https://page.print/'
+export async function printPage(
+  launch: () => Promise<Browser>,
+  html: Buffer,
+  signal: AbortSignal,
+): Promise<PrintResult> {
+  let browser: Browser | undefined
+  const cancel = () => {
+    browser?.close().catch(() => undefined)
+  }
+  signal.addEventListener('abort', cancel, { once: true })
+  try {
+    browser = await launch()
+    signal.throwIfAborted()
+    const context = await browser.newContext({
+      serviceWorkers: 'block',
+      acceptDownloads: false,
+      permissions: [],
+      offline: true,
+      javaScriptEnabled: false,
+    })
+    await context.route('**/*', (route) =>
+      route.request().url() === printOrigin && route.request().isNavigationRequest()
+        ? route.fulfill({
+            status: 200,
+            body: html,
+            contentType: 'text/html; charset=utf-8',
+            headers: { 'content-security-policy': printPolicy },
+          })
+        : route.abort(),
+    )
+    const page = await context.newPage()
+    await page.goto(printOrigin, { waitUntil: 'load', timeout: 9500 })
+    const pdf = await page.pdf({ preferCSSPageSize: true, printBackground: true, tagged: true })
+    return pdf.length <= pdfBytes ? { ok: true, pdf } : { ok: false, reason: 'oversize' }
+  } catch (error) {
+    const late = signal.aborted || (error instanceof Error && error.name === 'TimeoutError')
+    return { ok: false, reason: late ? 'timeout' : 'unavailable' }
+  } finally {
+    signal.removeEventListener('abort', cancel)
+    await browser?.close().catch(() => undefined)
+  }
 }
 
 // The marker only exists after the replayed script measured layout and changed the DOM.

@@ -7,16 +7,23 @@ import {
   McpServer,
 } from '@modelcontextprotocol/server'
 import { z } from 'zod'
-import { Fault, readerAccess } from '@crawlfoundry/core'
+import { agentRequestBytes } from '@crawlfoundry/contracts/agent/common'
+import { Fault, readerAccess, type PurchaseService } from '@crawlfoundry/core'
 import { proposerAccess } from '@crawlfoundry/core/tasks'
 import { readerTools } from './reader-tools.ts'
 import { repositoryTools } from './repository-tools.ts'
 import { writerTools } from './writer-tools.ts'
-import type { Principal } from '@crawlfoundry/database'
+import type { Database, Principal } from '@crawlfoundry/database'
+import { closest } from './field-issues.ts'
+import { openCaller, wrong, type Caller } from './capabilities/execute.ts'
+import { capabilities } from './capabilities/index.ts'
+import { agentTools, instructions, registerOffer, type ToolMode } from './capabilities/tools.ts'
+import { registerDisplays, type Display } from './displays.ts'
+import { guideSkills } from './guides.ts'
 import type { McpTool } from './mcp-tool.ts'
 import type { Services } from './services.ts'
 import { resolveMcpActor } from './auth.ts'
-import { HeaderMismatch, input, protocolProblem } from './transport.ts'
+import { HeaderMismatch, programInput, protocolProblem } from './transport.ts'
 
 export const legacy = '2025-11-25'
 export const modern = '2026-07-28'
@@ -41,22 +48,28 @@ async function toolsFor(services: Services, actor: Principal): Promise<McpTool[]
   return [...reader, ...writerTools(access.workspaceId), ...source]
 }
 
-// Only the legacy handshake can supply the version in place of its header.
+// Only the legacy handshake works without the version header.
 function checkVersion(body: Rpc, version: string | null, claim: unknown, isModern: boolean) {
   if (isModern) {
     if (version !== modern || claim !== modern) throw new Fault('unsupported_version')
     return
   }
-  const requested = body.method === 'initialize' ? body.params?.protocolVersion : version
+  // The handshake may name any version. The answer names the one this server speaks, and the client
+  // decides. Codex starts with an older one.
+  const opens = body.method === 'initialize' && typeof body.params?.protocolVersion === 'string'
   if (
-    requested !== legacy ||
-    (version !== null && version !== legacy) ||
+    (version === null ? !opens : version !== legacy) ||
     claim !== undefined ||
     body.method === 'server/discover'
   )
     throw new Fault('unsupported_version')
 }
 
+// The field that Mcp-Name repeats.
+const nameFields: Record<string, string | undefined> = {
+  'tools/call': 'name',
+  'resources/read': 'uri',
+}
 function checkRouting(request: Request, body: Rpc, claim: unknown) {
   const version = request.headers.get('mcp-protocol-version')
   const method = request.headers.get('mcp-method')
@@ -74,11 +87,11 @@ function checkRouting(request: Request, body: Rpc, claim: unknown) {
     throw new Fault(route.code === -32022 ? 'unsupported_version' : 'invalid_request')
   }
   const isModern = route.kind === 'modern'
-  const call = body.method === 'tools/call'
-  if (isModern && (version === null || method === null || (call && name === null)))
+  const named = nameFields[body.method]
+  if (isModern && (version === null || method === null || (named && name === null)))
     throw new HeaderMismatch()
   checkVersion(body, version, claim, isModern)
-  const expectedName = call ? body.params?.name : undefined
+  const expectedName = named && body.params?.[named]
   if ((method !== null && method !== body.method) || (name !== null && name !== expectedName)) {
     if (isModern) throw new HeaderMismatch()
     throw new Fault('invalid_request')
@@ -93,55 +106,155 @@ const methods = new Set([
   'tools/call',
   'ping',
 ])
-function validate(request: Request, raw: unknown, tools: McpTool[], isOAuth: boolean) {
-  const body = input(Rpc, raw)
+// A connection also gets displays for its tools and guides for its work.
+const connectedMethods = new Set([
+  ...methods,
+  'resources/list',
+  'resources/templates/list',
+  'resources/read',
+  'resources/directory/read',
+  'skills/list',
+  'skills/get',
+])
+function checkBody(request: Request, raw: unknown, allowed = methods) {
+  const body = programInput(Rpc, raw)
   const meta = Params.safeParse(body.params?._meta).data
   checkRouting(request, body, meta?.[PROTOCOL_VERSION_META_KEY])
-  const client = body.method === 'initialize' ? body.params?.clientInfo : meta?.[CLIENT_INFO_META_KEY]
-  if (
-    !isOAuth &&
-    client !== undefined &&
-    input(Client, client).name !== request.headers.get('x-crawl-client')
-  )
-    throw new Fault('invalid_request')
-  if (!methods.has(body.method)) throw new Fault('not_found')
-  if (body.method === 'tools/call') {
-    const tool = tools.find((t) => t.name === body.params?.name)
-    if (!tool) throw new Fault('invalid_request')
-    tool.validate(body.params?.arguments)
+  if (!allowed.has(body.method)) {
+    if (body.id === undefined) return null
+    throw new Fault('not_found')
   }
-  return body
+  const client = body.method === 'initialize' ? body.params?.clientInfo : meta?.[CLIENT_INFO_META_KEY]
+  return { body, client }
+}
+// What one request offers. A server lives for a single request.
+type Session = { instructions?: string; resources?: boolean; register: (server: McpServer) => void }
+type Accepted = { body: Rpc; session: Session } | null
+
+function unknownTool(name: unknown, tools: readonly { name: string }[]) {
+  if (typeof name !== 'string') return wrong('name', 'invalid_type')
+  return wrong(
+    'name',
+    'invalid_value',
+    closest(
+      name,
+      tools.map((tool) => tool.name),
+    ),
+  )
 }
 
+// A key of one website keeps its tools and its header with the name of the client.
+async function websiteKey(services: Services, actor: Principal, request: Request, raw: unknown) {
+  const tools = await toolsFor(services, actor)
+  return (): Accepted => {
+    const checked = checkBody(request, raw)
+    if (!checked) return null
+    const { body, client } = checked
+    const isOAuth = actor.kind !== 'session' && actor.digest.startsWith('oauth:')
+    if (
+      !isOAuth &&
+      client !== undefined &&
+      programInput(Client, client).name !== request.headers.get('x-crawl-client')
+    )
+      throw new Fault('invalid_request')
+    if (body.method === 'tools/call') {
+      const tool = tools.find((t) => t.name === body.params?.name)
+      if (!tool) throw unknownTool(body.params?.name, tools)
+      tool.validate(body.params?.arguments)
+    }
+    return {
+      body,
+      session: {
+        register(server) {
+          for (const tool of tools) tool.register(server, services.db, actor)
+        },
+      },
+    }
+  }
+}
+
+// ?tools=compact in the address of the connection, for programs without a search of their own.
+function modeOf(request: Request): ToolMode {
+  const mode = new URL(request.url).searchParams.get('tools') ?? 'full'
+  if (mode !== 'full' && mode !== 'compact') throw wrong('tools', 'invalid_value')
+  return mode
+}
+type Offered = { offers: ReturnType<typeof agentTools>; displays: Display[] }
+function connected(
+  { offers, displays }: Offered,
+  caller: Caller,
+  request: Request,
+  raw: unknown,
+): Accepted {
+  const checked = checkBody(request, raw, connectedMethods)
+  if (!checked) return null
+  const { body } = checked
+  const mode = modeOf(request)
+  let tools = offers.listed(caller, mode)
+  if (body.method === 'tools/call') {
+    // Its arguments are checked where the tool runs, so that the answer names the fields.
+    const tool = offers.named(caller, mode, body.params?.name)
+    if (!tool) throw unknownTool(body.params?.name, tools)
+    tools = [tool]
+  }
+  return {
+    body,
+    session: {
+      instructions: instructions(caller, mode),
+      resources: true,
+      register(server) {
+        for (const tool of tools) registerOffer(server, caller, tool, offers.beside(caller, mode, tool))
+        registerDisplays(server, displays)
+        guideSkills.attach(server)
+      },
+    },
+  }
+}
+
+// bound.db binds the sources that may leave the app, see createApp.
 export function mcp(
   services: Services,
+  bound: { db: Database; purchases: PurchaseService },
   origin: string,
   release: string,
   guard: (actor: Principal) => Promise<Principal>,
+  displays: Display[] = [],
 ) {
-  const caller = new AsyncLocalStorage<{ actor: Principal; tools: McpTool[] }>()
+  const offered = { offers: agentTools(capabilities, displays), displays }
+  const running = new AsyncLocalStorage<Session>()
   const handler = createMcpHandler(
     () => {
-      const current = caller.getStore()
-      if (!current) throw new Fault('unauthorized')
+      const session = running.getStore()
+      if (!session) throw new Fault('unauthorized')
       const server = new McpServer(
         { name: 'crawl-foundry', version: release },
-        { supportedProtocolVersions: supported, capabilities: { tools: { listChanged: false } } },
+        {
+          supportedProtocolVersions: supported,
+          capabilities: {
+            tools: { listChanged: false },
+            ...(session.resources && { resources: { listChanged: false } }),
+          },
+          ...(session.instructions && { instructions: session.instructions }),
+        },
       )
-      for (const tool of current.tools) tool.register(server, services.db, current.actor)
+      session.register(server)
       return server
     },
-    { legacy: 'stateless', responseMode: 'auto', maxRequestBodySize: 65536 },
+    { legacy: 'stateless', responseMode: 'auto', maxRequestBodySize: agentRequestBytes },
   )
   return {
     close: () => handler.close(),
     async post(request: Request, raw: unknown) {
       const actor = await guard(await resolveMcpActor(services.db, request, origin))
-      const tools = await toolsFor(services, actor)
+      const caller = await openCaller(bound, actor, origin)
+      const accept = caller
+        ? () => connected(offered, caller, request, raw)
+        : await websiteKey(services, actor, request, raw)
       try {
-        const isOAuth = actor.kind !== 'session' && actor.digest.startsWith('oauth:')
-        const parsedBody = validate(request, raw, tools, isOAuth)
-        return await caller.run({ actor, tools }, () => handler.fetch(request, { parsedBody }))
+        const accepted = accept()
+        if (!accepted) return new Response(null, { status: 202 })
+        const { body, session } = accepted
+        return await running.run(session, () => handler.fetch(request, { parsedBody: body }))
       } catch (error) {
         return protocolProblem(raw, request.headers.get('mcp-protocol-version'), error, supported)
       }

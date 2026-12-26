@@ -1,0 +1,903 @@
+/* Result pages (result-pages.tsx). Choosing a phrase never moves anything: both panels
+   have the height of the window, their columns are fixed, and every list that can get
+   longer scrolls inside with the room for its bar always kept free. */
+.srp-room {
+  container: srp / inline-size;
+}
+.srp-read {
+  --srp-list: 22.5rem;
+  display: grid;
+  grid-template-columns: var(--srp-list) minmax(0, 1fr);
+  gap: var(--gap);
+  block-size: max(34rem, calc(100svh - 13rem));
+}
+@container srp (max-width: 1080px) {
+  .srp-read {
+    --srp-list: 19rem;
+  }
+}
+.srp-read > .panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.srp-read > .panel > .panel-title {
+  flex: none;
+  flex-wrap: nowrap;
+  min-height: 4.4rem;
+  padding-block: 10px;
+}
+.srp-num,
+.srp-rank,
+.srp-place-number {
+  font-variant-numeric: tabular-nums;
+}
+.srp-find {
+  flex: none;
+  margin: 10px var(--pad) 6px;
+}
+.srp-rows,
+.srp-hits,
+.srp-chips,
+.srp-asks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.srp-rows,
+.srp-hits-column,
+.srp-more {
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.srp-rows {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 8px;
+}
+.srp-list > .pager {
+  flex: none;
+  border-top: 1px solid var(--line);
+}
+/* Two lines of one height. The whole row opens the phrase, its other controls stand above. */
+.srp-row {
+  position: relative;
+  display: grid;
+  grid-template:
+    'pick name rank' 1.7rem
+    'pick place course' 1.7rem / 1.5rem minmax(0, 1fr) auto;
+  column-gap: 8px;
+  align-items: center;
+  padding: 7px 6px 7px var(--pad);
+  border-top: 1px solid var(--line);
+}
+.srp-row:hover {
+  background: var(--hover);
+}
+.srp-row.on {
+  background: var(--teal-bg);
+}
+.srp-row > .check-control {
+  grid-area: pick;
+  z-index: 1;
+}
+.srp-open {
+  grid-area: name;
+  overflow: hidden;
+  color: var(--fg);
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-row.on .srp-open {
+  color: var(--teal);
+}
+.srp-open::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.srp-open:not(:hover) {
+  text-decoration: none;
+}
+.srp-open:focus-visible {
+  outline: none;
+}
+.srp-open:focus-visible::after {
+  outline: 2px solid var(--focus, var(--primary));
+  outline-offset: -3px;
+  border-radius: 6px;
+}
+.srp-place {
+  grid-area: place;
+  overflow: hidden;
+  color: var(--sub);
+  font-size: 0.88rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-rank {
+  grid-area: rank;
+  justify-self: end;
+  white-space: nowrap;
+}
+.btn.link.srp-course {
+  grid-area: course;
+  justify-self: end;
+  z-index: 1;
+  min-height: 24px;
+  padding: 0;
+  gap: 5px;
+  font-size: 0.88rem;
+}
+.srp-course svg {
+  width: 14px;
+  height: 14px;
+}
+.srp-none {
+  padding: 18px var(--pad);
+  color: var(--sub);
+}
+
+/* The page of one phrase. */
+.srp-name {
+  flex: 1;
+  min-width: 0;
+}
+.srp-name h2,
+.srp-name .sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-name .sub {
+  font-size: 0.88rem;
+  line-height: 1.4;
+}
+.srp-page > .panel-title > .btn {
+  flex: none;
+}
+.btn.srp-back {
+  display: none;
+}
+.srp-body {
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1.5fr) minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr);
+  min-height: 0;
+}
+.srp-hits-column {
+  min-width: 0;
+  padding: 12px 6px 14px var(--pad);
+}
+.srp-beside {
+  display: grid;
+  grid-template-rows: minmax(0, 1fr) auto;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+}
+.srp-more {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+  min-width: 0;
+  padding: 12px 6px 14px var(--pad);
+}
+.srp-year {
+  height: 12.2rem;
+  padding: 12px var(--pad) 10px;
+  border-top: 1px solid var(--line);
+}
+.srp-year > .empty-state.es-card {
+  min-height: 0;
+  margin: 0;
+  overflow: hidden;
+  height: 112px;
+}
+.srp-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  margin: 0 0 8px;
+  font-size: 0.93rem;
+  font-weight: 600;
+}
+.srp-head > span {
+  color: var(--sub);
+  font-weight: 450;
+  white-space: nowrap;
+}
+.srp-hits > li {
+  display: grid;
+  grid-template-columns: 1.9rem minmax(0, 1fr);
+  gap: 1px 8px;
+  padding: 7px 10px;
+}
+.srp-hits > li:not(.own) + li:not(.own) {
+  box-shadow: 0 -1px var(--line);
+}
+.srp-hits > li.own {
+  border-radius: 8px;
+  background: var(--teal-bg);
+}
+.srp-place-number {
+  color: var(--sub);
+  font-weight: 640;
+}
+.srp-hits b {
+  overflow: hidden;
+  font-weight: 560;
+  line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-hits li.own :is(b, .srp-place-number) {
+  color: var(--teal);
+}
+.srp-hits > li > :is(.url-link, .sub) {
+  grid-column: 2;
+  justify-self: start;
+  max-width: 100%;
+  font-size: 0.88rem;
+}
+.srp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.srp-chips li:not(:has(.btn)) {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  max-width: 100%;
+  min-height: 28px;
+  padding: 3px 9px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 0.88rem;
+}
+.srp-chips .btn {
+  height: auto;
+  min-height: 28px;
+  padding: 3px 9px;
+  font-size: 0.88rem;
+  font-weight: 450;
+  text-align: left;
+  white-space: normal;
+}
+.srp-chips svg,
+.srp-asks svg {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--sub);
+}
+.srp-asks {
+  display: grid;
+  gap: 7px;
+  font-size: 0.93rem;
+}
+.srp-asks li {
+  display: grid;
+  grid-template-columns: 15px minmax(0, 1fr);
+  gap: 8px;
+}
+.srp-asks svg {
+  margin-top: 3px;
+}
+.srp-nothing {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 14px;
+  height: 100%;
+  min-height: 14rem;
+  text-align: center;
+}
+.srp-nothing p {
+  max-width: 26rem;
+  margin: 0;
+}
+.srp-foot {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 0 18px;
+  height: 3.4rem;
+  padding: 0 var(--pad);
+  border-top: 1px solid var(--line);
+}
+.srp-foot > .page-stand {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-foot > .btn {
+  flex: none;
+}
+
+/* The course of a phrase. Three rows of websites always have their room, more scroll inside,
+   and every website is as wide switched on as off. */
+.srp-sites {
+  display: flex;
+  flex-wrap: wrap;
+  align-content: flex-start;
+  gap: 6px;
+  height: calc(3 * 30px + 2 * 6px + 14px);
+  margin: 0;
+  padding: 14px var(--pad) 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.btn.srp-site {
+  gap: 7px;
+  max-width: 100%;
+  min-height: 30px;
+  height: 30px;
+  padding: 0 11px;
+  color: var(--sub);
+  font-size: 0.93rem;
+  font-weight: 450;
+}
+.btn.srp-site.on {
+  border-color: var(--strong);
+  color: var(--fg);
+}
+.srp-site > i {
+  width: 10px;
+  height: 10px;
+  border: 1.5px solid var(--strong);
+  border-radius: 50%;
+}
+.srp-course-chart {
+  min-height: 380px;
+  padding: 14px var(--pad) 12px;
+}
+.srp-onway,
+.srp-together {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 6px;
+  color: var(--sub);
+  font-size: 0.93rem;
+  white-space: nowrap;
+}
+.srp-together {
+  gap: 2px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The comparison. A scale has one end for every choice of pages, texts keep the room of their
+   longest form, and the words and outlines scroll inside. */
+.srp-compared {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--gap);
+}
+.srp-compared .panel-title > .segment {
+  flex: none;
+}
+.srp-compared .srp-name .btn.link {
+  min-height: 0;
+  height: auto;
+  margin-left: 12px;
+  padding: 0;
+  font-size: inherit;
+}
+.srp-lead {
+  margin: 0;
+  padding: 16px var(--pad) 0;
+  color: var(--fg);
+  font-size: 1.07rem;
+  line-height: 1.45;
+}
+.srp-compared .panel > .notice {
+  margin: 14px var(--pad) 0;
+}
+.srp-scales {
+  padding: 8px var(--pad) 6px;
+}
+.srp-scale {
+  display: grid;
+  grid-template-columns: 9.5rem 5.2rem minmax(0, 1fr);
+  gap: 0 18px;
+  align-items: center;
+  min-height: 78px;
+  padding: 8px 0;
+}
+.srp-scale + .srp-scale {
+  border-top: 1px solid var(--line);
+}
+.srp-scale > .dv-num {
+  text-align: right;
+}
+.srp-scale > p {
+  margin: 0;
+}
+.srp-scale svg {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.srp-axis {
+  stroke: var(--strong);
+  stroke-width: 2;
+  stroke-linecap: round;
+}
+.srp-mark path {
+  fill: none;
+  stroke: var(--strong);
+  stroke-width: 1;
+}
+.srp-mark circle {
+  fill: var(--surface);
+  stroke: var(--strong);
+  stroke-width: 1.25;
+}
+.srp-mark text {
+  fill: var(--fg);
+  font-size: 11px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-anchor: middle;
+}
+.srp-mark.out :is(path, circle) {
+  stroke: var(--line);
+}
+.srp-mark.out text {
+  fill: var(--sub);
+  font-weight: 450;
+}
+.srp-mark.over circle {
+  fill: var(--fg);
+  stroke: var(--fg);
+}
+.srp-mark.over path {
+  stroke: var(--fg);
+}
+.srp-mark.over text {
+  fill: var(--surface);
+}
+.srp-usual {
+  fill: var(--fg);
+}
+.srp-usual-text,
+.srp-end {
+  fill: var(--sub);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.srp-usual-text {
+  fill: var(--fg);
+  font-weight: 560;
+  text-anchor: middle;
+}
+.srp-end.high {
+  text-anchor: end;
+}
+.srp-own-mark {
+  fill: var(--teal);
+  stroke: var(--surface);
+  stroke-width: 2;
+}
+.srp-topics {
+  padding: 14px var(--pad) 16px;
+  border-top: 1px solid var(--line);
+}
+.srp-topics > .srp-chips {
+  align-content: flex-start;
+  height: calc(3 * 28px + 2 * 6px);
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+.srp-topics .srp-chips .sub {
+  font-size: inherit;
+}
+.srp-topics > .srp-chips > .srp-plain {
+  padding-inline: 2px;
+  border-color: transparent;
+  color: var(--sub);
+}
+.srp-topics > p,
+.srp-legend {
+  margin: 10px 0 0;
+  font-size: 0.93rem;
+}
+.srp-kept {
+  visibility: hidden;
+}
+.srp-legend {
+  margin: 0;
+  padding: 12px var(--pad);
+  border-top: 1px solid var(--line);
+  color: var(--sub);
+  line-height: 1.45;
+}
+.srp-outlines {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.srp-outlines > div {
+  min-width: 0;
+}
+.srp-outlines > div + div {
+  border-left: 1px solid var(--line);
+}
+.srp-outlines h2 {
+  margin: 0;
+  font-size: 1.07rem;
+}
+.srp-outlines > div > h2,
+.srp-outlines header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  height: 4rem;
+  padding: 0 var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.srp-outlines header > h2 {
+  flex: none;
+}
+.srp-outlines .select {
+  min-width: 0;
+  max-width: 18rem;
+}
+.srp-outlines .select select {
+  width: 100%;
+  text-overflow: ellipsis;
+}
+.srp-outlines ol {
+  height: 19rem;
+  margin: 0;
+  padding: 10px var(--pad) 12px;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.srp-outlines li {
+  padding: 4px 0;
+  line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+.srp-outlines li[data-level='1'] {
+  font-weight: 620;
+}
+.srp-outlines li[data-level='2'] {
+  padding-left: 14px;
+}
+.srp-outlines li[data-level='3'] {
+  padding-left: 32px;
+  color: var(--sub);
+}
+.srp-outlines li[data-level='4'] {
+  padding-left: 48px;
+  color: var(--sub);
+}
+.srp-table > div {
+  overflow-x: auto;
+  border-radius: 0 0 var(--radius) var(--radius);
+}
+/* The names take what the figures leave, and stay in view while a narrow table is scrolled. */
+.srp-table table {
+  width: 100%;
+  min-width: 67rem;
+}
+.srp-table .col-place {
+  width: 5rem;
+}
+.srp-table .col-kind {
+  width: 12.4rem;
+}
+.srp-table .col-words {
+  width: 5.8rem;
+}
+.srp-table .col-headings {
+  width: 8.6rem;
+}
+.srp-table :is(.col-internalLinks, .col-externalLinks) {
+  width: 8.4rem;
+}
+.srp-table .col-authority {
+  width: 6.9rem;
+}
+.srp-table .col-missing {
+  width: 9.5rem;
+}
+.srp-table .col-page {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--surface);
+}
+.srp-table tr.row-marked > td {
+  background: var(--inset);
+}
+.srp-table tr.row-marked > td:first-child {
+  box-shadow: inset 3px 0 0 var(--teal);
+}
+.srp-table tr.row-marked .srp-place-number,
+.srp-table tr.row-marked .srp-site-cell bdi:first-child {
+  color: var(--teal);
+}
+.srp-table tfoot td {
+  border-top: 1px solid var(--strong);
+  border-bottom: 0;
+  font-weight: 600;
+}
+.srp-table tfoot .col-page {
+  white-space: nowrap;
+}
+.srp-table tfoot :is(td, .col-page) {
+  background: var(--inset);
+}
+.srp-site-cell {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+.srp-site-cell > span:last-child {
+  display: grid;
+  min-width: 0;
+}
+.srp-site-cell > span:last-child > bdi {
+  overflow: hidden;
+  font-weight: 560;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-site-cell :is(.url-link, .sub) {
+  justify-self: start;
+  max-width: 100%;
+  font-size: 0.88rem;
+}
+.srp-kind > .sub {
+  display: block;
+  font-size: 0.88rem;
+}
+
+/* The pages while they are read, each in a row of its own from the start. */
+.srp-reading ul {
+  margin: 0;
+  padding: 6px 0;
+  list-style: none;
+}
+.srp-reading li {
+  display: grid;
+  grid-template-columns: 17px auto minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: center;
+  min-height: 40px;
+  padding: 0 var(--pad);
+}
+.srp-reading li.own bdi {
+  color: var(--teal);
+  font-weight: 600;
+}
+.srp-reading li bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-reading li > svg {
+  color: var(--sub);
+}
+/* Suggestions change with every letter, their room does not. */
+.srp-own-pages {
+  height: 21rem;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+  list-style: none;
+}
+.srp-own-pages > li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  min-height: 3.7rem;
+  border-top: 1px solid var(--line);
+}
+.srp-own-pages > li > span {
+  min-width: 0;
+}
+.srp-own-pages b,
+.srp-own-pages .sub {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.srp-own-pages .btn {
+  flex: none;
+}
+
+/* The purchase dialog keeps one height from the first field to the price. */
+.srp-order {
+  display: flex;
+  flex-direction: column;
+  min-height: 33.5rem;
+}
+.srp-order > * {
+  flex: none;
+}
+.srp-order > .actions.end {
+  margin-top: auto;
+}
+.srp-choices {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+}
+
+/* Too narrow for three columns: the parts of a page stand below each other, each with a
+   height of its own, so no number of results moves the next one. */
+@container srp (max-width: 1080px) {
+  .srp-table th .btn {
+    white-space: normal;
+  }
+  .srp-table :is(th, td) {
+    padding-inline: 8px;
+  }
+  .srp-table .col-place {
+    width: 4.6rem;
+  }
+  .srp-table .col-kind {
+    width: 10.6rem;
+  }
+  .srp-table .col-words {
+    width: 5.4rem;
+  }
+  .srp-table .col-headings {
+    width: 8.2rem;
+  }
+  .srp-table .col-authority {
+    width: 7rem;
+  }
+  .srp-table :is(.col-internalLinks, .col-externalLinks, .col-missing) {
+    width: 6.3rem;
+  }
+}
+@container srp (max-width: 900px) {
+  .srp-read {
+    --srp-list: 19rem;
+    block-size: 68rem;
+  }
+  .srp-body {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(0, 1fr) auto;
+  }
+  .srp-foot {
+    flex-wrap: wrap;
+    align-content: center;
+    height: 5rem;
+  }
+  .srp-foot > .page-stand {
+    flex-basis: 100%;
+  }
+  .srp-beside {
+    grid-template-rows: 17rem auto;
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .srp-lead {
+    min-height: calc(16px + 2 * 1.45em);
+  }
+  .srp-scale {
+    grid-template-columns: minmax(0, 1fr) auto;
+    min-height: 104px;
+  }
+  .srp-scale > :last-child {
+    grid-column: 1 / -1;
+  }
+}
+/* A phone shows the phrases or one page. A page below the list would change unseen. */
+@container srp (max-width: 620px) {
+  .srp-read {
+    grid-template-columns: minmax(0, 1fr);
+    block-size: auto;
+  }
+  .srp-read.open > .srp-list,
+  .srp-read:not(.open) > .srp-page {
+    display: none;
+  }
+  .srp-read:not(.open) .srp-row.on {
+    background: none;
+  }
+  .btn.srp-back {
+    display: inline-flex;
+  }
+  .srp-read > .panel > .panel-title {
+    flex-wrap: wrap;
+  }
+  .srp-page > .panel-title > .srp-name {
+    flex-basis: calc(100% - 4rem);
+  }
+  .srp-page > .panel-title > .btn:not(.srp-back) {
+    flex: 1 1 auto;
+  }
+  .srp-hits b {
+    white-space: normal;
+  }
+  .srp-body {
+    display: block;
+  }
+  .srp-beside {
+    display: block;
+  }
+  .srp-hits-column,
+  .srp-more,
+  .srp-rows {
+    overflow: visible;
+  }
+  .srp-foot {
+    height: auto;
+    padding-block: 10px;
+  }
+  .srp-foot > .page-stand {
+    white-space: normal;
+  }
+  .srp-sites {
+    height: calc(6 * 30px + 5 * 6px + 14px);
+  }
+  .srp-site-cell {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .srp-site-cell > :first-child {
+    display: none;
+  }
+  .srp-compared .panel-title > .segment {
+    display: flex;
+    flex: 1 1 100%;
+  }
+  .srp-compared .segment > .btn {
+    flex: 1;
+  }
+  .srp-compared .srp-name {
+    flex-basis: 100%;
+  }
+  .srp-lead {
+    min-height: calc(16px + 4 * 1.45em);
+  }
+  .srp-topics > .srp-chips {
+    height: calc(5 * 28px + 4 * 6px);
+  }
+  .srp-outlines {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .srp-outlines > div + div {
+    border-top: 1px solid var(--line);
+    border-left: 0;
+  }
+  .srp-outlines header {
+    flex-wrap: wrap;
+    align-content: center;
+    gap: 4px 12px;
+    height: 6.6rem;
+  }
+  .srp-outlines .select {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+}
+@media (max-width: 620px) {
+  .srp-choices {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

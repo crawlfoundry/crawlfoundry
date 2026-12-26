@@ -28,6 +28,8 @@ import { AreaSchedules } from './area-schedules.tsx'
 import { AreaSetupDialog } from './area-setup.tsx'
 import { useAreaTabs } from './area-tabs.ts'
 import { AreaTimeline, dayLabel } from './area-timeline.tsx'
+import { MeasureBar } from './area-now.tsx'
+import type { MeasureMemory } from './area-now-data.ts'
 import { usePage } from './context.ts'
 import { Pages, RemoveDocument } from './documents.tsx'
 import { useLocked } from './empty-state-owner.tsx'
@@ -54,7 +56,8 @@ function useMapsIndex(range: Range, page: number, series?: MapsRecord, text = ''
       : { latestPerArea: true as const, ...(text.trim() ? { text: text.trim() } : {}) }),
   } as const
   return useSiteQuery(
-    ['documents', input],
+    // The same question keeps its rows while the website has a newer revision.
+    ['documents', { part: JSON.stringify(input) }],
     async (signal) => {
       const index = await client.browse(input, signal)
       if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
@@ -118,7 +121,7 @@ function Devices({
   )
 }
 
-type Filters = { rival: string; point: string; band: Band; page: number }
+type Filters = { rival: string; point: string; band: Band; page: number; measure: MeasureMemory }
 type View = {
   current: MapsRecord
   body: MapsMeasurement
@@ -213,19 +216,47 @@ function Measurement({ current, body, entries, range, choose, filters, update, o
         </div>
         {point ? (
           <>
-            <ResultPanel query={series}>
-              {({ entries: dates, total }) => (
-                <AreaTimeline
-                  dates={dates.map((row) => ({ id: row.id, observedAt: row.maps.observedAt }))}
-                  selected={current.id}
-                  choose={chooseDate}
-                  page={page}
-                  total={total}
-                  change={(value) => update({ page: value })}
-                />
-              )}
-            </ResultPanel>
+            {series.isPending ? (
+              // The open measurement is known before its series, so the row keeps its height.
+              <AreaTimeline
+                dates={[{ id: current.id, observedAt: maps.observedAt }]}
+                selected={current.id}
+                choose={chooseDate}
+                page={1}
+                total={1}
+                change={() => undefined}
+              />
+            ) : (
+              <ResultPanel query={series}>
+                {({ entries: dates, total }) => (
+                  <AreaTimeline
+                    dates={dates.map((row) => ({ id: row.id, observedAt: row.maps.observedAt }))}
+                    selected={current.id}
+                    choose={chooseDate}
+                    page={page}
+                    total={total}
+                    change={(value) => update({ page: value })}
+                  />
+                )}
+              </ResultPanel>
+            )}
             <MapsMap
+              measure={
+                onSchedule && (
+                  <MeasureBar
+                    shown={{
+                      id: current.id,
+                      observedAt: maps.observedAt,
+                      device: maps.market.device,
+                    }}
+                    series={series.data?.entries.map((row) => row.id)}
+                    memory={filters.measure}
+                    remember={(measure) => update({ measure })}
+                    setup={onSchedule}
+                    choose={chooseDate}
+                  />
+                )
+              }
               delta={delta}
               previous={baseline}
               comparison={comparison}
@@ -302,12 +333,15 @@ export function MapsCatalog({ range }: { range: Range }) {
     options.data.canManage
   const [page, show] = useState(1)
   const [setup, setSetup] = useState<SetupModal | null>(null)
-  const [filters, setFilters] = useState<Filters>({ rival: '', point: '', band: 'all', page: 1 })
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...{ rival: '', point: '', band: 'all', page: 1 },
+    measure: { since: Date.now() },
+  }))
   const [text, searchTerms] = useState('')
   const query = useMapsIndex(range, page, undefined, text)
   const id = search.areaDoc ?? query.data?.entries[0]?.id
   const record = useSiteQuery(
-    ['maps', id, range],
+    ['maps', id, { part: JSON.stringify(range) }],
     async (signal) => {
       const key = DocumentId.safeParse(id)
       if (!key.success) return null
@@ -331,11 +365,10 @@ export function MapsCatalog({ range }: { range: Range }) {
       if (item && item.version !== doc.version) throw new RequestError('conflict')
       return { current: { ...doc, maps }, body: doc.body }
     },
-    Boolean(id && query.isSuccess),
+    Boolean(id && query.isSuccess && !query.isPlaceholderData),
   )
   // Without a term in the period there is nothing to choose or search.
   const bare = query.data?.total === 0 && !text.trim() && page === 1 && !id
-  const vacant = query.isSuccess && !id && !text.trim()
   const choose: PickRecord = (areaDoc) => go(path, { ...search, areaDoc })
   const tabs = useAreaTabs()
   const plan = () => setSetup({ kind: 'new' })
@@ -347,12 +380,7 @@ export function MapsCatalog({ range }: { range: Range }) {
         tabs={tabs}
         actions={
           canManage && (
-            <Button
-              variant={vacant ? 'plain' : 'primary'}
-              icon="clock"
-              title={t('arSetupNew')}
-              onClick={plan}
-            >
+            <Button icon="clock" title={t('arSetupNew')} onClick={plan}>
               {t('arPlan')}
             </Button>
           )

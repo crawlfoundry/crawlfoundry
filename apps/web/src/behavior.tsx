@@ -5,7 +5,15 @@ import { usePage } from './context.ts'
 import { useSiteQuery, ResultPanel } from './feature-state.tsx'
 import { RequestError } from './api.ts'
 import { range } from './analytics-labels.ts'
-import { reachLabel, review, share, total, visibleLink, type MapLayer } from './behavior-data.ts'
+import {
+  pageActivity,
+  reachLabel,
+  review,
+  share,
+  total,
+  visibleLink,
+  type MapLayer,
+} from './behavior-data.ts'
 import { BehaviorPages } from './behavior-pages.tsx'
 
 export function BehaviorPanel({ id }: { id: string }) {
@@ -135,10 +143,8 @@ function PageEvents({
     clicks = total(events, 'cell'),
     dead = total(events, 'dead'),
     rage = total(events, 'rage')
-  const hint =
-    page && views
-      ? review({ path: page, views, clicks, dead, rage, scroll75: total(events, '75') })
-      : null
+  const activity = page ? pageActivity(page, events) : null
+  const hint = activity && review(activity)
   const actions = {
     dead: 'bhDeadAction',
     rage: 'bhRageAction',

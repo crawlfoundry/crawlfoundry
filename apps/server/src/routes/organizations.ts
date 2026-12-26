@@ -45,8 +45,20 @@ import {
 } from '@crawlfoundry/contracts/checkout'
 import { Fault, organizationService, type headerBalanceService } from '@crawlfoundry/core'
 import { hashPassword, type Sessions } from '../auth.ts'
+import { titleOf } from '../capabilities/index.ts'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
+
+// What a connected program did in the words of its capability.
+const titled = ({ days, ...rest }: ActivityDays): ActivityDays => ({
+  ...rest,
+  days: days.map((day) => ({
+    ...day,
+    changes: day.changes.map((change) =>
+      change.action === 'program' ? { ...change, title: titleOf(change.target ?? '') } : change,
+    ),
+  })),
+})
 
 export function organizationRoutes(
   { db, actor }: Services,
@@ -270,10 +282,12 @@ export function organizationRoutes(
         respond(
           c,
           ActivityDays,
-          await org.activityDays(
-            await session(c.req.raw),
-            id(c.req.param('organizationId')),
-            c.req.valid('json'),
+          titled(
+            await org.activityDays(
+              await session(c.req.raw),
+              id(c.req.param('organizationId')),
+              c.req.valid('json'),
+            ),
           ),
           200,
         ),

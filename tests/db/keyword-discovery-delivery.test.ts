@@ -241,8 +241,8 @@ await test('a competitor purchase offers what the operator allows and names a mi
   // Only an explicit wish above the allowance is refused. The web app sends none.
   for (const [limit, answer] of [
     [100, undefined],
-    [101, 'unavailable'],
-    [500, 'unavailable'],
+    [101, 'not_configured'],
+    [500, 'not_configured'],
   ] as const) {
     const price = () => w.discovery.price(owner, a, 1, { kind: 'competitor', limit })
     if (answer) assert.equal(await code(price), answer)
@@ -253,7 +253,7 @@ await test('a competitor purchase offers what the operator allows and names a mi
   for (const rows of [null, 9]) {
     await allow(rows)
     assert.deepEqual(await prices(), [0, 'unavailable'])
-    assert.equal(await code(() => w.discovery.quote(owner, a, 1, request)), 'unavailable')
+    assert.equal(await code(() => w.discovery.quote(owner, a, 1, request)), 'not_configured')
   }
   await allow(10)
   assert.deepEqual(await prices(), [10, null])

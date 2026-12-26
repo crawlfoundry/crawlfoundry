@@ -59,7 +59,10 @@ export const visibilityScheduleMessages = {
   vsRunCap: ['Höchstens je Lauf', 'At most per run'],
   vsMonthCap: ['Höchstens im Monat', 'At most per month'],
   vsEnd: ['Endet am', 'Ends on'],
-  vsTotalCap: ['Insgesamt höchstens {amount} bis {date}', 'At most {amount} in total until {date}'],
+  vsTotalLeft: [
+    'Insgesamt noch {left} von {total} bis {date}',
+    'In total {left} of {total} left until {date}',
+  ],
   vsTotalUntil: ['Insgesamt höchstens bis {date}', 'At most in total until {date}'],
   vsPayer: ['Zahlt', 'Paid by'],
   vsWallet: ['Guthaben, {amount} frei', 'Balance, {amount} available'],
@@ -80,6 +83,10 @@ export const visibilityScheduleMessages = {
   vsNeedMonth: [
     'Der Monatsbetrag muss für mindestens einen Lauf reichen.',
     'The monthly amount must cover at least one run.',
+  ],
+  vsNeedTotal: [
+    'Der Betrag insgesamt muss für mindestens einen Lauf reichen.',
+    'The amount in total must cover at least one run.',
   ],
   vsNeedEnd: [
     'Wähle, wann der Zeitplan endet. Verlängern kannst du jederzeit.',
@@ -260,6 +267,7 @@ export const visibilityScheduleMessages = {
   vsGapModule: ['Der Bereich war ausgeschaltet.', 'The area was switched off.'],
   vsGapPermission: ['Die Berechtigung fehlte.', 'The permission was missing.'],
   vsGapSchedule: ['Der Zeitplan wurde angehalten.', 'The schedule was stopped.'],
+  vsGapCancelled: ['Der Lauf wurde abgebrochen.', 'The run was stopped.'],
   vsGapPrompt: ['Die Frage wurde geändert oder entfernt.', 'The question was changed or removed.'],
   vsGapInvalid: [
     'Der Anbieter hat keine verwertbare Antwort geliefert.',

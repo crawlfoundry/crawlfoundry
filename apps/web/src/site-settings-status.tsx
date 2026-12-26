@@ -1,6 +1,7 @@
 import type { Reader } from '@crawlfoundry/contracts/settings'
+import { deadline } from '@crawlfoundry/contracts/task-work'
 import { Button } from '@crawlfoundry/ui'
-import { deadline, visibleWork } from './action-data.ts'
+import { visibleWork } from './action-data.ts'
 import { RequestError } from './api.ts'
 import { usePackages } from './use-packages.ts'
 import { displayDate, jobCount, usePage } from './context.ts'
@@ -107,7 +108,8 @@ function ActiveKeys({ readers }: { readers: Reader[] }) {
 }
 
 export function AgentPermissions({ owner }: { owner: boolean }) {
-  const { t, site, client } = usePage()
+  const { t, site, client, go, href } = usePage()
+  const agents = { org: site.organizationId, s: 'agents' as const }
   const query = useSiteQuery(
     ['readers'],
     async (signal) => {
@@ -133,6 +135,20 @@ export function AgentPermissions({ owner }: { owner: boolean }) {
         <p className="site-setting-note">{t('ssNoActions')}</p>
         {owner && (
           <ResultPanel query={query}>{(readers) => <ActiveKeys readers={readers} />}</ResultPanel>
+        )}
+        {owner && (
+          <div className="setting-item">
+            <div>
+              <strong>{t('vaTitle')}</strong>
+              <p className="sub">{t('vaElsewhere')}</p>
+            </div>
+            <Button
+              href={href('/org/einstellungen', agents)}
+              onClick={() => go('/org/einstellungen', agents)}
+            >
+              {t('ssManage')}
+            </Button>
+          </div>
         )}
       </SettingsSection>
     </>

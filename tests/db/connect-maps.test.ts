@@ -73,7 +73,7 @@ await test('a connected installation buys no Google Maps rankings from Crawl Fou
           firstAt: morning,
         }),
       ),
-      { code: 'unavailable' },
+      { code: 'not_configured' },
     )
   }
   await tick()

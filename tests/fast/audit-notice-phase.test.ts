@@ -98,7 +98,7 @@ await test('the external link check reports its own progress after the crawl', a
     } as Fetched)
   }
   const steps: [number, number][] = []
-  const checked = await externalStatus(
+  const { details: checked } = await externalStatus(
     randomUUID(),
     crawled.details,
     crawled.external,

@@ -3,7 +3,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Check, Notice, PageHeader, Panel, State } from '@crawlfoundry/ui'
 import { backupOf } from './admin-checks.ts'
 import { AdminModules } from './admin-modules.tsx'
-import { Fold, Refresh, Row, Stamp, StateText } from './admin-parts.tsx'
+import { Fold, Refresh, Row, Stamp, StateText, useEventText } from './admin-parts.tsx'
 import type { Admin } from './admin-state.ts'
 import { api, errorLabel } from './api.ts'
 import { displayDate, PageContext, useSessionPage } from './context.ts'
@@ -158,6 +158,7 @@ export function AdminSystem({ admin }: { admin: Admin }) {
   const { t, locale } = useSessionPage()
   const website = useContext(PageContext)
   const { status } = admin
+  const named = useEventText()
   const capabilities = useQuery({
     queryKey: ['capabilities'],
     queryFn: api.capabilities,
@@ -186,12 +187,12 @@ export function AdminSystem({ admin }: { admin: Admin }) {
           {latest && (
             <Fold
               top={t('adEvents')}
-              sub={t('adLatestEvent', { event: t(latest.event), at: displayDate(latest.at, locale) })}
+              sub={t('adLatestEvent', { event: named(latest), at: displayDate(latest.at, locale) })}
             >
               <ul className="ad-rows">
                 {status.events.map((record, index) => (
                   <li key={index}>
-                    <span>{t(record.event)}</span>
+                    <span>{named(record)}</span>
                     <span className="ad-end sub">
                       <Stamp at={record.at} />
                     </span>

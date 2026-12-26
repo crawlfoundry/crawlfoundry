@@ -203,7 +203,7 @@ export function DomainEditor({
           const unchanged = record?.body.domain === domain && record.body.market === market
           save(
             unchanged ? record.title : title,
-            competitorBody(domain, brand, market, note),
+            competitorBody(domain, brand, market, note, record?.body),
             (saved) => (finished ? finished() : show(saved.id)),
             record,
           )

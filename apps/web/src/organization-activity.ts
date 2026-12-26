@@ -39,6 +39,7 @@ const closing = {
 const closes = (action: string): action is keyof typeof closing => action in closing
 const names = {
   ...closing,
+  program: 'actvProgram',
   dailyLimit: 'brLimitEvent',
   monthlyLimit: 'brMonthlyLimitEvent',
   created: 'orgEventCreated',
@@ -72,15 +73,17 @@ const names = {
   operatorIssue: 'orgEventOperatorIssue',
 } as const satisfies Record<ActivityChange['action'], Label>
 
-type Topic = 'sites' | 'team' | 'money' | 'reports' | 'organization'
+type Topic = 'sites' | 'team' | 'money' | 'reports' | 'organization' | 'programs'
 export const topicLook = {
   sites: ['actvTopicSites', 'globe'],
   team: ['actvTopicTeam', 'team'],
   money: ['actvTopicMoney', 'wallet'],
   reports: ['actvTopicReports', 'chart'],
   organization: ['actvTopicOrganization', 'org'],
+  programs: ['actvTopicPrograms', 'plug'],
 } as const satisfies Record<Topic, [Label, SymbolName]>
 export const topics = {
+  program: 'programs',
   created: 'organization',
   rename: 'organization',
   pdfStyle: 'organization',
@@ -179,7 +182,11 @@ function access({ t, view }: Words, text: string) {
   return [accessText(t, role, scope, level, billing === 'true'), ...named].join(' · ')
 }
 
-export const changeName = (t: Translate, { action }: ActivityChange) => t(names[action])
+// What a connected program did carries the title of its capability.
+export const changeName = (
+  { t, locale }: Pick<Words, 't' | 'locale'>,
+  { action, title }: ActivityChange,
+) => title?.[locale === 'de' ? 'de' : 'en'] ?? t(names[action])
 
 // The website has its own column, so its domain is not repeated here.
 function changeTarget({ sites }: Words['view'], { target, workspaceId }: ActivityChange) {
@@ -190,7 +197,7 @@ function changeTarget({ sites }: Words['view'], { target, workspaceId }: Activit
 export function changeText(page: Words, change: ActivityChange) {
   const { t, locale, view } = page
   const { action, before, after } = change
-  const target = changeTarget(view, change)
+  const target = changeTarget(view, change) ?? ''
   const join = (...parts: (string | null | undefined)[]) => parts.filter(Boolean).join(', ')
   const arrow = (a: string, b: string) => a + ' → ' + b
   const name = (text: string | null) => text ?? '–'
@@ -206,7 +213,7 @@ export function changeText(page: Words, change: ActivityChange) {
     const name = text ? pdfStyleName(text) : undefined
     return name ? t(name) : (text ?? '–')
   }
-  if (closes(action)) return target ?? ''
+  if (closes(action)) return target
   switch (action) {
     case 'dailyLimit':
     case 'monthlyLimit':
@@ -257,7 +264,8 @@ export function changeText(page: Words, change: ActivityChange) {
     case 'created':
     case 'addCustomer':
     case 'removeGithub':
-      return target ?? ''
+    case 'program':
+      return target
   }
 }
 
@@ -290,6 +298,7 @@ export const jobLook = {
   marketLinks: ['actvLinks', 'link'],
   visibility: ['actvQuery', 'bot'],
   companyBrief: ['odBrief', 'bot'],
+  reviewAnswer: ['odReviewAnswer', 'edit'],
   domainCheck: ['actvCheck', 'tools'],
   localVolume: ['actvVolume', 'place'],
   discovery: ['actvDiscovery', 'search'],
@@ -497,7 +506,7 @@ export function exportActivity(page: Words, days: ActivityDay[]) {
                 [
                   time(item.change.at),
                   t('actvChanges'),
-                  changeName(t, item.change),
+                  changeName(page, item.change),
                   changeText(page, item.change) || null,
                   domain(item.change.workspaceId),
                   triggerName(t, item.change.trigger),

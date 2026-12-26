@@ -14,8 +14,31 @@ Rankings, Marktdaten und KI-Antworten kommen von externen Anbietern. Der Betreib
 | Autovervollständigung                        | Keyword-Vorschläge                                                                                |
 | OpenAI, Google Gemini, Anthropic, Perplexity | KI-Sichtbarkeit                                                                                   |
 | OpenRouter                                   | KI-Sichtbarkeit und Agenten                                                                       |
+| Chrome UX Report                             | Echte Ladezeiten bei Chrome-Nutzern, kostenlos                                                    |
+| Bing Webmaster Tools                         | Suche, Index und Links bei Bing, kostenlos                                                        |
 
 Änderungen gelten sofort, für geplante Prüfungen innerhalb von 15 Sekunden. Nur die Autovervollständigung braucht einen Neustart. Schlüssel werden verschlüsselt gespeichert und nie wieder angezeigt. Die Seite zeigt höchstens die letzten vier Zeichen. Mitglieder, Inhaber von Organisationen und API-Schlüssel können Anbieter weder lesen noch ändern. Änderst du einen Login oder eine Gateway-Adresse, gib auch das Geheimnis erneut ein.
+
+## Verbundene Programme
+
+Programme, die über [MCP](mcp.md) oder die [REST-API](rest-api.md) verbunden sind, kaufen erst dann über dein eigenes Konto bei DataForSEO und lesen erst dann, was es gekauft hat, wenn du bestätigst, dass dein Vertrag das erlaubt. Öffne DataForSEO unter **Admin-Bereich** → **Anbieter**, setze den Haken **Verbundene Programme dürfen gekaufte Daten lesen und einkaufen** und speichere. Das geht jederzeit, den Zugang trägst du dafür nicht neu ein. Fehlt der Haken noch, wenn du ein Programm verbindest, das kaufen darf, sagt die Seite das und öffnet dasselbe Fenster direkt dort.
+
+- Nur der Admin der Installation kann ihn setzen oder entfernen, angemeldet in der App. Die Ereignisse im Admin-Bereich nennen, wer es wann getan hat.
+- Mit Haken lesen Programme auch, was dieses Konto früher gekauft hat. Die Rechte jeder Verbindung gelten weiter.
+- Ohne Haken lesen Programme nichts davon und kaufen nichts, auch nicht aus einer Vorschau, die sie schon haben. Ihre Zeitpläne pausieren beim nächsten Lauf, und nur eine Person kann sie fortsetzen. Schon gesendete Aufträge werden wie gewohnt geliefert und abgerechnet.
+- Er gehört zu diesem Konto. Ein neuer Login, das Entfernen des Anbieters oder das Wiederherstellen einer Sicherung entfernt ihn, ein neues Passwort nicht.
+- Berichte, geteilte Links und Exporte von Personen bleiben, wie sie sind.
+
+Solange die Installation SEO-Daten über [Connect](connect.md) kauft, gibt es diesen Haken nicht. Dann entscheidet die Vereinbarung von Crawl Foundry.
+
+## Kostenlose Zugänge
+
+Diese beiden Zugänge kosten nichts und haben deshalb kein Limit in Euro. Ohne sie sind die Funktionen aus, und die App sagt, was fehlt.
+
+- **Chrome-Ladezeiten:** Aktiviere in der Google Cloud Console die **Chrome UX Report API** und lege unter **APIs & Services → Credentials** einen API-Schlüssel an. Beschränke ihn auf diese API. Google erlaubt 150 Anfragen je Minute und Projekt, Crawl Foundry bleibt bei höchstens 120. [Google beschreibt die Schritte](https://developer.chrome.com/docs/crux/api). Was die Werte bedeuten, steht unter [Echte Ladezeiten bei Chrome-Nutzern](site-audit.md#echte-ladezeiten-bei-chrome-nutzern).
+- **Bing Webmaster Tools:** Lege dort einen OAuth-Client an und trage Client-ID und Client-Schlüssel ein. [So geht es](bing.md#für-betreiber).
+
+[IndexNow](index-now.md) braucht keinen Zugang vom Betreiber. Der Nachweis ist eine Datei auf der jeweiligen Website.
 
 ## Limits
 

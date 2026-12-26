@@ -7,10 +7,10 @@ import {
   type Decision,
   type ProofValue,
 } from '@crawlfoundry/contracts/evidence'
+import { deadline } from '@crawlfoundry/contracts/task-work'
 import { Badge, Button, Dialog, Field, Notice, Panel, Icon } from '@crawlfoundry/ui'
 import { errorLabel } from './api.ts'
 import { displayDate, usePage } from './context.ts'
-import { deadline } from './action-data.ts'
 import { discard, useDraftValue, remember } from './draft.ts'
 import { advice, instructions, Measurement, tones, useCommand, useExpired } from './evidence.tsx'
 import type { Label } from './messages.ts'

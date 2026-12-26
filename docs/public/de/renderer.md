@@ -2,6 +2,8 @@
 
 Ein Crawl liest das ursprüngliche HTML. Erzeugt eine Website Titel, Überschriften oder Links erst im Browser, kann der Betreiber einen lokalen Chromium-Dienst ergänzen. Crawls vergleichen dann das Original mit der gerenderten Seite. Der Dienst hat keine Netzverbindung. Der Abrufdienst liefert Seiten und Skripte, Chromium spielt sie nur ab. Es gibt kein externes Konto und keinen Preis je Seite, nur die Last auf deinem eigenen Server.
 
+Derselbe Dienst druckt Kundenberichte als PDF. Jeder Bericht bekommt einen eigenen Browser, der keine Netzverbindung hat, keine Skripte ausführt und danach schließt. Während des Drucks rendert der Dienst eine Seite weniger gleichzeitig. Ohne den Dienst gibt es Berichte als HTML, CSV, Excel und JSON.
+
 ## Bauen und einschalten
 
 Du brauchst den Quellcode deiner installierten Version, einen Linux-x64-Rechner mit Docker Compose und funktionierende User-Namespaces ohne Root-Rechte für Chromium. Reserviere zwei CPUs und 1 GiB Arbeitsspeicher zusätzlich zur Grundinstallation. Der Dienst rendert dann zwei Seiten gleichzeitig. Der Installer verwendet immer diese Größe.

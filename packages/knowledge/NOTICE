@@ -13,5 +13,5 @@ knowledge/. src/corpus.json bundles the same texts unchanged for offline use.
 
 Knowledge version: 2.2.1+c8f965f
 
-The code in src/ and tools/sync-seo-evidence.mjs belongs to Crawl Foundry and is
-licensed under AGPL-3.0-only, see LICENSE in the repository root.
+The code in src/, the guides in plugin/ and tools/sync-seo-evidence.mjs belong to
+Crawl Foundry and are licensed under AGPL-3.0-only, see LICENSE in the repository root.

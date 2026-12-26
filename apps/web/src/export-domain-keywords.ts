@@ -1,7 +1,7 @@
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { targetText, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import { intentKey } from './keyword-library-data.ts'
-import type { Ranked } from './domain-view-data.ts'
+import type { Ranked } from '@crawlfoundry/contracts/domain-view'
 import type {
   Chart,
   ExportArea,

@@ -166,6 +166,13 @@ export async function measured(
     .parse(result.rows[0]?.pending)
   return { measured: new Map(items.map((item) => [item.id, item.at])), pending: new Set(pending) }
 }
+// The orders behind keyword_pending, so that somebody who waits can follow them.
+export async function pendingOrders(tx: Tx, s: Scope, scope: string, metrics: boolean, keys: string[]) {
+  const result = await tx.execute(
+    sql`SELECT jobs.keyword_pending_orders(${s.site},${scope},${metrics},${sql.param(keys)}::text[]) AS ids`,
+  )
+  return z.array(OrderId).max(50).parse(result.rows[0]?.ids)
+}
 // Keywords whose known position a measurement of this depth could miss. Only
 // these can cause a second measurement. A keyword with an open doubt cannot.
 export async function vulnerable(

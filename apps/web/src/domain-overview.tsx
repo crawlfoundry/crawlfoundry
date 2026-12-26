@@ -24,6 +24,7 @@ import { TargetChip, TargetField, Whole } from './target-field.tsx'
 import { TargetFetch } from './target-fetch.tsx'
 import { readAgain, searchTarget, targetSearch, type TargetEntry } from './target-search.ts'
 import { candidate } from './domains-data.ts'
+import { BulkChecks } from './bulk-checks.tsx'
 import { DomainWindow } from './domain-view-window.tsx'
 import { MarketPicker } from './market-picker.tsx'
 import { RivalGroup } from './domains-rival-group.tsx'
@@ -34,7 +35,7 @@ import { regionParams } from './keyword-region.ts'
 import { alreadySent, stoppedText } from './order-cancel.tsx'
 import { euro } from './order-money.tsx'
 import { useShared, type Shared } from './domain-view-model.ts'
-import { blockNames, blocks, type PartSource } from './domain-view-data.ts'
+import { blockNames, blocks, type PartSource } from '@crawlfoundry/contracts/domain-view'
 import type { ModuleReason } from '@crawlfoundry/contracts/domain-profile'
 import type { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { freeLabel } from './failure-reasons.ts'
@@ -57,7 +58,7 @@ import { HistoryTab } from './domain-view-history.tsx'
 // or foreign. Tabs are addresses, the period comes from the head and every
 // purchase is confirmed with its itemized price first.
 
-type Tab = 'overview' | 'opportunities' | 'rankings' | 'market' | 'history'
+type Tab = 'overview' | NonNullable<Search['doTab']>
 const spans: Record<string, number> = { '7': 7, '30': 30, '90': 90, '180': 180, '365': 365, '480': 480 }
 
 function DomainDialog({
@@ -152,6 +153,8 @@ function useHead() {
     ...search,
     marketDoc: undefined,
     doTab: id === 'overview' ? undefined : id,
+    // The checks have pages of their own.
+    ...((id === 'checks') !== (tab === 'checks') && { page: undefined }),
   })
   return {
     tab,
@@ -164,6 +167,7 @@ function useHead() {
         { id: 'rankings', label: t('dvTabRankings') },
         { id: 'market', label: t('dvTabMarket') },
         { id: 'history', label: t('dvTabHistory') },
+        { id: 'checks', label: t('dcTab') },
       ] satisfies { id: Tab; label: string }[],
       selected: tab,
       change: (id: Tab) => go(path, tabSearch(id)),
@@ -205,6 +209,7 @@ function View({ settings }: { settings: Settings }) {
         </MarketPicker>
       </div>
     )
+  if (search.doTab === 'checks') return <BulkChecks title={head.title} tabs={head.tabs} />
   return <Profile target={target} market={market} />
 }
 
@@ -243,7 +248,6 @@ function Profile({ target, market }: { target: string; market: Market }) {
         actions={
           <>
             <Button
-              icon="globe"
               className="dv-domain"
               title={[target, market.market, market.language].join(' · ') + ' · ' + t('dvOtherDomain')}
               onClick={() => ask(true)}
@@ -272,12 +276,14 @@ function Profile({ target, market }: { target: string; market: Market }) {
                       : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
                   }
                   aria-label={
-                    shared.busy ? t('dvRunning') : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
+                    shared.busy
+                      ? t('dvRunningFetch')
+                      : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
                   }
                   onClick={shared.buyAll}
                 >
-                  {/* The price alone keeps every tab and the title in the row. */}
-                  {shared.busy ? t('dvRunning') : euro(shared.dueCents, locale)}
+                  {/* Short, so every tab and the title stay in the row. */}
+                  {shared.busy ? t('dvRunningShort') : euro(shared.dueCents, locale)}
                 </Button>
               )}
             {!empty &&

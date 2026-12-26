@@ -137,6 +137,11 @@ export const RenderResult = z.discriminatedUnion('ok', [
   }),
 ])
 export type RenderResult = z.infer<typeof RenderResult>
+// POST /pdf: one finished page of this installation, printed without network and script. It
+// carries its styles, fonts and pictures itself. The answer is the PDF.
+export const printBytes = 4 * 1024 * 1024
+export const pdfBytes = 20 * 1024 * 1024
+export type PrintResult = { ok: true; pdf: Uint8Array } | { ok: false; reason: RenderFailure }
 // Every instance stayed busy for the caller's patience. Never stored, only a signal to
 // take back parallel pages and ask again after retryAfter seconds.
 export type RenderBusy = { ok: false; reason: 'busy'; retryAfter: number }
@@ -149,6 +154,7 @@ export type Renderer = {
     (input: RenderInput, signal: AbortSignal, patience: number): Promise<RenderResult | RenderBusy>
   }
 }
+export type Printer = { print(page: Uint8Array, signal: AbortSignal): Promise<PrintResult> }
 export const renderSocket = '/srv/crawl/render/render.sock'
 // CF_RENDER_SOCKETS lists the sockets of several renderer instances, separated by commas.
 export function renderSockets(value: string | undefined) {

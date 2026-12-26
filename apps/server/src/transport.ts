@@ -3,9 +3,16 @@ import type { Context, MiddlewareHandler, TypedResponse } from 'hono'
 import { HTTPException } from 'hono/http-exception'
 import { routePath } from 'hono/route'
 import { z } from 'zod'
-import { Problem, errorRules, problemBody, type ErrorCode } from '@crawlfoundry/contracts/errors'
+import {
+  FieldIssue,
+  Problem,
+  errorRules,
+  problemBody,
+  type ErrorCode,
+} from '@crawlfoundry/contracts/errors'
 import { imagePreviewBytes, sniffImage, type ImageType } from '@crawlfoundry/contracts/fetch'
 import { Fault } from '@crawlfoundry/core'
+import { fieldIssues } from './field-issues.ts'
 import type { Services } from './services.ts'
 import { logContext, logError, logEvent, withLogContext, type LogFields } from '@crawlfoundry/core/log'
 import { StorageError } from '@crawlfoundry/database'
@@ -14,6 +21,14 @@ export type { FailureStatus } from '@crawlfoundry/contracts/errors'
 export function input<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
   const result = schema.safeParse(raw)
   if (!result.success) throw new Fault('invalid_request')
+  return result.data
+}
+// The same for programs. They learn which field to correct and what it takes, the app marks its
+// fields itself.
+export function programInput<S extends z.ZodType>(schema: S, raw: unknown): z.output<S> {
+  const result = schema.safeParse(raw)
+  if (!result.success)
+    throw new Fault('invalid_request', { fields: fieldIssues(schema, result.error, raw) })
   return result.data
 }
 // The first middleware: one ID per request, sent back as X-Request-Id on every
@@ -73,7 +88,7 @@ export function respondImage(c: Context, type: ImageType, bytes: Uint8Array, max
 // only IDs, rule codes and an extension.
 export function respondDownload(
   c: Context,
-  file: { name: string; type: string; body: AsyncIterable<string> },
+  file: { name: string; type: string; body: AsyncIterable<string | Uint8Array> },
 ) {
   if (!/^[a-z0-9_.-]{1,120}$/.test(file.name)) throw new Fault('internal_error')
   // Pulls the next parts only when the client reads, so a slow reader holds one batch.
@@ -81,17 +96,20 @@ export function respondDownload(
   const encoder = new TextEncoder()
   const body = new ReadableStream<Uint8Array>({
     async pull(controller) {
-      let text = ''
-      while (text.length < 65536) {
+      const chunks: Uint8Array[] = []
+      let size = 0
+      while (size < 65536) {
         const next = await parts.next()
         if (next.done) {
-          if (text) controller.enqueue(encoder.encode(text))
+          if (size) controller.enqueue(Buffer.concat(chunks))
           controller.close()
           return
         }
-        text += next.value
+        const chunk = typeof next.value === 'string' ? encoder.encode(next.value) : next.value
+        chunks.push(chunk)
+        size += chunk.length
       }
-      controller.enqueue(encoder.encode(text))
+      controller.enqueue(Buffer.concat(chunks))
     },
     async cancel() {
       await parts.return?.()
@@ -120,7 +138,12 @@ const rpcError = z.strictObject({
   error: z.strictObject({
     code: z.int(),
     message: z.string(),
-    data: z.strictObject({ supported: z.array(version), requested: version }).optional(),
+    data: z
+      .union([
+        z.strictObject({ supported: z.array(version), requested: version }),
+        z.strictObject({ fields: z.array(FieldIssue) }),
+      ])
+      .optional(),
   }),
 })
 export class HeaderMismatch extends Fault {
@@ -156,6 +179,9 @@ export function protocolProblem(
     error: {
       code,
       message,
+      ...(code === -32602 && cause instanceof Fault && cause.details.fields
+        ? { data: { fields: cause.details.fields } }
+        : {}),
       ...(code === -32022 && requested.success
         ? { data: { supported, requested: requested.data } }
         : {}),

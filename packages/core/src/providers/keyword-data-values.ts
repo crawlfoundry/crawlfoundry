@@ -398,7 +398,8 @@ function readOrganic(data: z.infer<typeof search>) {
   return { results, unknown, verified, reduced, lastPage, pages }
 }
 
-export function readResults(result: unknown, target: Target, depth: number, domain?: string | null) {
+type Asked = Omit<Target, 'id' | 'language'> & { language: string }
+export function readResults(result: unknown, target: Asked, depth: number, domain?: string | null) {
   const group = search.safeParse(result)
   if (!group.success) return reject('invalid_response', 0, 'failed')
   const data = group.data

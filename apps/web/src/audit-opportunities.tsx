@@ -4,7 +4,7 @@ import { Button, Panel } from '@crawlfoundry/ui'
 import { useId, useState } from 'react'
 import { useInsights } from './audit-state.tsx'
 import { Suggestions, sameEndpoint } from './content-links.tsx'
-import { linkTitle } from './content-signals.ts'
+import { linkTitle } from '@crawlfoundry/contracts/content-signals'
 import { usePage } from './context.ts'
 
 type Context = { page: PageInsight; summary: AuditSummary }

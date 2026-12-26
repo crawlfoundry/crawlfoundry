@@ -22,12 +22,19 @@ import {
 } from '@crawlfoundry/contracts/domain-checks'
 import { aiEngines } from '@crawlfoundry/contracts/ai-tools'
 import { reportRowLimit } from '@crawlfoundry/contracts/market-reports'
-import { domainChecks, type Database, type Principal, type Tx } from '@crawlfoundry/database'
+import {
+  domainChecks,
+  trash,
+  visibilityQuestions,
+  type Database,
+  type Principal,
+  type Tx,
+} from '@crawlfoundry/database'
 import { aiScope, aiSteps, aiUnitUsd } from './ai-check-plan.ts'
 import { checkLines, unitUsd, type HeldModules } from './domain-check-plan.ts'
 import { Fault } from './fault.ts'
 import { moduleCommand } from './modules.ts'
-import { organizationAccess } from './organizations.ts'
+import { organizationReach } from './organizations.ts'
 import { limitCode } from './spending.ts'
 import { markupPercent, purchaseOffer } from './wallet-purchase.ts'
 import type { CheckAccount } from './providers/check-account.ts'
@@ -37,6 +44,7 @@ import type { CheckAccount } from './providers/check-account.ts'
 export type CheckAccounts = (team: string) => CheckAccount | undefined
 type Line = { id: string; rows: number; lines: { id: string; quantity: number; unitPrice: string }[] }
 type AiRequest = CheckRequest & { check: AiCheck }
+const [Current, Offer] = CheckOffer.options
 
 const sizeOf = (account: CheckAccount) => account.config.marketLinks?.rows ?? 1000
 const ready = (account: CheckAccount | undefined, kind: CheckKind): account is CheckAccount =>
@@ -84,19 +92,19 @@ function done(number: number, changed: boolean | null) {
 export function domainCheckService(db: Database, accounts: CheckAccounts) {
   const read = <T>(actor: Principal, team: OrganizationId, load: (tx: Tx) => Promise<T>) =>
     db.read(actor, async (tx) => {
-      await organizationAccess(tx, actor, team)
+      await organizationReach(tx, actor, team)
       return load(tx)
     })
   const write = <T>(actor: Principal, team: OrganizationId, run: (tx: Tx) => Promise<T>) =>
     db.write(actor, async (tx) => {
-      await organizationAccess(tx, actor, team)
+      await organizationReach(tx, actor, team)
       return run(tx)
     })
   const one = async (tx: Tx, team: OrganizationId, number: number, site: string | null = null) =>
     (await domainChecks.list(tx, team, 1, { number, site, size: 1 }))?.items[0]
 
   async function links(tx: Tx, team: OrganizationId, request: CheckRequest, account: CheckAccount) {
-    const { check, fresh } = request
+    const { check, fresh, site, customer } = request
     if (check.kind !== 'links') throw new Fault('invalid_request')
     // The supplier knows link months since 2019. More cannot be asked for.
     const months = reportRowLimit('linkHistory', 1000, new Date().toISOString().slice(0, 10))
@@ -110,6 +118,8 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
       market: 'global',
       scope: { modules: wanted },
       simulated: account.simulated,
+      ...(site && { site }),
+      ...(customer && { customer }),
     }
     const stock = await domainChecks.stock(tx, team, subject)
     if (number === undefined && !fresh && stock.current) {
@@ -157,7 +167,7 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
   }
 
   async function ai(tx: Tx, team: OrganizationId, request: AiRequest, account: CheckAccount) {
-    const { check, place, fresh, site } = request
+    const { check, place, fresh, site, customer } = request
     if (!place) throw new Fault('invalid_request')
     const steps = aiSteps(check, place, 'price')
     const subject: domainChecks.Subject = {
@@ -167,6 +177,7 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
       scope: aiScope(check, steps),
       simulated: account.simulated,
       ...(site && { site }),
+      ...(customer && { customer }),
     }
     const { current } = fresh ? { current: null } : await domainChecks.stock(tx, team, subject)
     // A check with missing answers is no reason to open it instead of asking again.
@@ -190,12 +201,18 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     return { subject, parts: [...parts.values()], free: [], reuse: [], number: undefined }
   }
 
-  async function terms(actor: Principal, team: OrganizationId, kind: CheckKind): Promise<CheckTerms> {
+  async function terms(
+    actor: Principal,
+    team: OrganizationId,
+    kind: CheckKind,
+    site?: WorkspaceId,
+  ): Promise<CheckTerms> {
     const account = accounts(team)
     return read(actor, team, async (tx) => {
       const open = ready(account, kind)
       const channel = account?.channel ?? 'selfhost'
-      const found = await domainChecks.terms(tx, team, kind, channel, account?.scope ?? '0'.repeat(64))
+      const scope = account?.scope ?? '0'.repeat(64)
+      const found = await domainChecks.terms(tx, team, kind, channel, scope, site)
       return CheckTerms.parse({
         organizationId: team,
         blocked: open ? found.blocked : 'offline',
@@ -208,65 +225,73 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     })
   }
 
+  // Freezes one price for five minutes. Nothing is reserved before the confirmation. The units
+  // behind it are for programs (purchases/checks.ts), a person sees the parts.
+  async function offered(actor: Principal, team: OrganizationId, input: CheckRequest) {
+    const request = CheckRequest.parse(input)
+    const account = accounts(team)
+    if (!ready(account, request.check.kind)) {
+      const { mayBuy } = await terms(actor, team, request.check.kind, request.site)
+      throw new Fault(mayBuy ? 'not_configured' : 'forbidden')
+    }
+    return write(actor, team, async (tx) => {
+      const plan =
+        request.check.kind === 'links'
+          ? await links(tx, team, request, account)
+          : await ai(tx, team, request as AiRequest, account)
+      if (plan.current)
+        return { offer: Current.parse({ state: 'current', ...plan.current }), units: null }
+      const { subject, parts, free, reuse, number } = plan
+      // Everything asked for is already there or the supplier has nothing more.
+      if (!parts.length) throw new Fault('conflict')
+      const offer = purchaseOffer({
+        channel: account.channel,
+        payer: account.channel === 'selfhost' ? 'operator' : 'wallet',
+        priceVersion: account.config.priceVersion,
+        eurPerUsd: rateOf(account),
+        lines: parts.flatMap((part) => part.lines),
+        funds: null,
+        blocked: null,
+        validUntil: account.config.validUntil,
+      })
+      const quote = await domainChecks.quote(tx, team, subject, {
+        payer: offer.payer === 'wallet' ? 'wallet' : 'operator',
+        channel: account.channel,
+        scope: account.scope,
+        priceVersion: offer.priceVersion,
+        eurPerUsd: offer.eurPerUsd,
+        externalUsd: offer.externalUsd,
+        maximumCents: offer.maximumCents,
+        ...(offer.payer !== 'wallet' &&
+          !account.simulated && { dailyCents: account.config.dailyBudgetCents }),
+        expiresAt: offer.expiresAt,
+        ...(number !== undefined && { extends: number }),
+        reuse,
+      })
+      const cents = (part: Line) =>
+        roundUp(
+          part.lines.reduce((sum, item) => sum + Number(item.unitPrice) * item.quantity, 0) *
+            factor(account),
+        )
+      const shown = Offer.parse({
+        state: 'offer',
+        quote,
+        cents: offer.payer === 'wallet' ? offer.maximumCents : offer.externalMaximumCents,
+        payer: offer.payer,
+        lines: parts.map((part) => ({ id: part.id, rows: part.rows, cents: cents(part) })),
+        free,
+        extends: number ?? null,
+      })
+      const { externalUsd, eurPerUsd } = offer
+      return { offer: shown, units: { externalUsd, eurPerUsd, parts } }
+    })
+  }
+
   return {
     terms,
-    // Freezes one price for five minutes. Nothing is reserved before the confirmation.
-    async quote(actor: Principal, team: OrganizationId, input: CheckRequest): Promise<CheckOffer> {
-      const request = CheckRequest.parse(input)
-      const account = accounts(team)
-      if (!ready(account, request.check.kind)) {
-        const { mayBuy } = await terms(actor, team, request.check.kind)
-        throw new Fault(mayBuy ? 'unavailable' : 'forbidden')
-      }
-      return write(actor, team, async (tx) => {
-        const plan =
-          request.check.kind === 'links'
-            ? await links(tx, team, request, account)
-            : await ai(tx, team, request as AiRequest, account)
-        if (plan.current) return CheckOffer.parse({ state: 'current', ...plan.current })
-        const { subject, parts, free, reuse, number } = plan
-        // Everything asked for is already there or the supplier has nothing more.
-        if (!parts.length) throw new Fault('conflict')
-        const offer = purchaseOffer({
-          channel: account.channel,
-          payer: account.channel === 'selfhost' ? 'operator' : 'wallet',
-          priceVersion: account.config.priceVersion,
-          eurPerUsd: rateOf(account),
-          lines: parts.flatMap((part) => part.lines),
-          funds: null,
-          blocked: null,
-          validUntil: account.config.validUntil,
-        })
-        const quote = await domainChecks.quote(tx, team, subject, {
-          payer: offer.payer === 'wallet' ? 'wallet' : 'operator',
-          channel: account.channel,
-          scope: account.scope,
-          priceVersion: offer.priceVersion,
-          eurPerUsd: offer.eurPerUsd,
-          externalUsd: offer.externalUsd,
-          maximumCents: offer.maximumCents,
-          ...(offer.payer !== 'wallet' &&
-            !account.simulated && { dailyCents: account.config.dailyBudgetCents }),
-          expiresAt: offer.expiresAt,
-          ...(number !== undefined && { extends: number }),
-          reuse,
-        })
-        const cents = (part: Line) =>
-          roundUp(
-            part.lines.reduce((sum, item) => sum + Number(item.unitPrice) * item.quantity, 0) *
-              factor(account),
-          )
-        return CheckOffer.parse({
-          state: 'offer',
-          quote,
-          cents: offer.payer === 'wallet' ? offer.maximumCents : offer.externalMaximumCents,
-          payer: offer.payer,
-          lines: parts.map((part) => ({ id: part.id, rows: part.rows, cents: cents(part) })),
-          free,
-          extends: number ?? null,
-        })
-      })
-    },
+    offered,
+    quote: async (...asked: Parameters<typeof offered>): Promise<CheckOffer> =>
+      (await offered(...asked)).offer,
 
     async buy(actor: Principal, team: OrganizationId, input: CheckPurchase): Promise<CheckStarted> {
       const { id, maximumCents, priceVersion } = CheckPurchase.parse(input)
@@ -275,7 +300,7 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
         const answer = await domainChecks.accept(tx, team, id, maximumCents, priceVersion, scope)
         if (answer.state === 'ok') return CheckStarted.parse({ number: answer.number })
         if (answer.state === 'conflict') throw new Fault('conflict')
-        if (answer.state === 'blocked') throw new Fault('unavailable')
+        if (answer.state === 'blocked') throw new Fault('not_configured')
         throw new Fault(await limitCode(tx, maximumCents))
       })
     },
@@ -294,18 +319,32 @@ export function domainCheckService(db: Database, accounts: CheckAccounts) {
     },
     async page(actor: Principal, team: OrganizationId, input: CheckPageQuery): Promise<CheckPage> {
       const { number, module, page } = CheckPageQuery.parse(input)
-      const found = await read(actor, team, (tx) =>
-        domainChecks.readPage(tx, team, number, module, page),
-      )
-      if (!found) throw new Fault('not_found')
-      return found
+      return read(actor, team, async (tx) => {
+        const found = await domainChecks.readPage(tx, team, number, module, page)
+        if (found) return found
+        // A program sees that the check exists, not what was bought for the app.
+        const { modules } = (await one(tx, team, number)) ?? {}
+        const held = actor.kind !== 'session' && page <= (modules?.[module]?.pages ?? 0)
+        throw new Fault(held ? 'not_shared' : 'not_found')
+      })
     },
     // A request that already left is still stored and paid.
     async stop(actor: Principal, team: OrganizationId, number: number) {
       return done(number, await write(actor, team, (tx) => domainChecks.stop(tx, team, number)))
     },
+    // A check goes into the trash with everything it found.
     async remove(actor: Principal, team: OrganizationId, number: number) {
-      return done(number, await write(actor, team, (tx) => domainChecks.remove(tx, team, number)))
+      const removed = await write(actor, team, async (tx) => {
+        // A check of one website is only found there.
+        const home = await visibilityQuestions.checkHome(tx, team, number)
+        const kind = (await one(tx, team, number, home))?.kind
+        if (!kind) return null
+        const area = kind === 'links' ? 'backlinks.check' : 'ai_visibility.check'
+        const gone = await trash.put(tx, { org: team }, area, String(number))
+        if ('error' in gone) throw new Fault(gone.error)
+        return true
+      })
+      return done(number, removed)
     },
     // Copies the paid lists to a website of the same organization, for its own links or
     // those of a competitor. Nothing is bought again.

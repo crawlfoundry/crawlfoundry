@@ -8,8 +8,9 @@ import {
   extractedCompetitors,
   formatAverage,
   parseAreaKeywords,
+  areaCsvFileName,
+  areaCsvRows,
 } from '../../apps/web/src/area-data.ts'
-import { areaCsvFileName, areaCsvRows } from '../../apps/web/src/area-export-data.ts'
 import { csvCell } from '../../apps/web/src/delimited.ts'
 import { areaFixture } from '../area-fixture.ts'
 

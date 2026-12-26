@@ -6,7 +6,8 @@ import { euro } from './order-money.tsx'
 type Page = Pick<ReturnType<typeof usePage>, 't' | 'locale'>
 type Kind = DiscoveryOrder['kind']
 
-export const active = (order: DiscoveryOrder) => order.state === 'queued' || order.state === 'running'
+export const active = (order: Pick<DiscoveryOrder, 'state'>) =>
+  order.state === 'queued' || order.state === 'running'
 
 const running: Record<Kind, Label> = {
   metrics: 'kdRunsMetrics',
@@ -65,7 +66,8 @@ export function reasonOf(order: DiscoveryOrder, { t }: Pick<Page, 't' | 'locale'
 }
 
 // "Nothing charged" needs a settled zero without a reservation.
-export function chargeOf(order: DiscoveryOrder, { t, locale }: Page) {
+type Charge = Pick<DiscoveryOrder, 'chargedCents' | 'heldCents' | 'heldUntil'>
+export function chargeOf(order: Charge, { t, locale }: Page) {
   const parts: string[] = []
   if (order.chargedCents) parts.push(t('koChargedAmount', { amount: euro(order.chargedCents, locale) }))
   else if (order.chargedCents === 0 && order.heldCents === 0) parts.push(t('koNothingCharged'))

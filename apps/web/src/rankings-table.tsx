@@ -46,8 +46,10 @@ import {
 } from './rankings-data.ts'
 import { rangeAddress, readRange } from './keyword-discovery-view.ts'
 import type { Label } from './messages.ts'
+import { placeAddress } from './rankings-losses-data.ts'
 import { priceText, type Price } from './rankings-measure.tsx'
 import { serpLabel } from './rankings-serp-types.ts'
+import { subjectSearch } from './result-pages-data.ts'
 
 const features: [keyof RankingRow['features'], SymbolName, Label][] = [
   ['ai', 'bot', 'rkFeatureAi'],
@@ -134,6 +136,7 @@ export function RankingsTable({
   stamp,
   exportSelection,
   bulk,
+  courses,
   views,
   full = false,
   layout,
@@ -154,6 +157,8 @@ export function RankingsTable({
   stamp: string | undefined
   exportSelection: () => void
   bulk: (change: { type: 'tag'; list: string } | { type: 'untrack' }) => void
+  // Opens where every website stood for the ticked keywords.
+  courses: () => void
   views: {
     items: SavedFilterView[]
     apply: (id: string) => void
@@ -169,7 +174,7 @@ export function RankingsTable({
   // The card that fills the window with its rows.
   fit?: ((node: HTMLElement | null) => void) | undefined
 }) {
-  const { t, locale, search, go, path, site } = usePage()
+  const { t, locale, search, go, path, href, site } = usePage()
   const rows = table.items
   const [tagging, setTagging] = useState(false)
   const n = (v: number) => v.toLocaleString(locale)
@@ -299,28 +304,65 @@ export function RankingsTable({
       mobile: true,
       sort: sortable,
       sortLabel: sortLabel(t('rkChange')),
-      display: (row) => <RowChange row={row} />,
+      // A loss opens what may be behind it.
+      display: (row) => {
+        if (row.doubt || (row.status !== 'down' && row.status !== 'lost')) return <RowChange row={row} />
+        const next: Search = {
+          ...resetFilters(search),
+          ...{
+            ansicht: 'rueckgaenge',
+            rkLoss: row.phrase,
+            rkLossAt: placeAddress(row),
+            rkSize: undefined,
+          },
+        }
+        return (
+          <Button
+            variant="link"
+            href={href(path, next)}
+            title={t('rlOpen', { keyword: row.phrase })}
+            onClick={() => go(path, next)}
+          >
+            <RowChange row={row} />
+          </Button>
+        )
+      },
     },
     {
       id: 'history',
       title: t('rkHistory'),
-      display: (row) =>
-        charted(row) ? (
-          <span
-            className={
-              'rk-spark' +
-              (row.change === null ? '' : row.change > 0 ? ' up' : row.change < 0 ? ' down' : '')
-            }
-          >
-            <Trend
-              label={t('rkHistoryOf', { keyword: row.phrase })}
-              values={row.sparkline.map((p) => p.position ?? p.depth + 1)}
-              reverse
-            />
+      display: (row) => {
+        const target = { site: site.workspaceId, ...subjectSearch(row, 'history') }
+        return (
+          <span className="rk-course">
+            {charted(row) ? (
+              <span
+                className={
+                  'rk-spark' +
+                  (row.change === null ? '' : row.change > 0 ? ' up' : row.change < 0 ? ' down' : '')
+                }
+              >
+                <Trend
+                  label={t('rkHistoryOf', { keyword: row.phrase })}
+                  values={row.sparkline.map((p) => p.position ?? p.depth + 1)}
+                  reverse
+                />
+              </span>
+            ) : (
+              <span className="rk-nil">–</span>
+            )}
+            <Button
+              variant="link"
+              aria-label={t('srpCourseOf', { phrase: row.phrase })}
+              title={t('rkCourseHint')}
+              href={href('/ergebnisse', target)}
+              onClick={() => go('/ergebnisse', target)}
+            >
+              {t('srpCourse')}
+            </Button>
           </span>
-        ) : (
-          <span className="rk-nil">–</span>
-        ),
+        )
+      },
     },
     {
       id: 'url',
@@ -511,17 +553,25 @@ export function RankingsTable({
                     label: t('rkListAction'),
                     short: t('rkListShort'),
                     icon: 'list' as const,
-                    priority: 1,
+                    priority: 2,
                     run: () => setTagging(true),
                   },
                 ]
               : []),
             {
+              id: 'course',
+              label: t('rkCourseHint'),
+              short: t('srpCourse'),
+              icon: 'trend' as const,
+              priority: 1,
+              run: courses,
+            },
+            {
               id: 'export',
               label: t('klExportSelected'),
               short: t('klExport'),
               icon: 'download' as const,
-              priority: 2,
+              priority: 3,
               run: exportSelection,
             },
             ...(canEdit
@@ -531,7 +581,7 @@ export function RankingsTable({
                     label: t('rkUntrack'),
                     short: t('rkUntrackShort'),
                     icon: 'unwatch' as const,
-                    priority: 3,
+                    priority: 4,
                     run: () => bulk({ type: 'untrack' }),
                   },
                 ]

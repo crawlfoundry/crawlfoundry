@@ -1,0 +1,79 @@
+/* A report on its sheet, in its three looks. */
+.sheet {
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+.cover {
+  display: grid;
+  gap: 6px;
+  padding: 18px 16px 16px;
+  border-bottom: 2px solid var(--primary);
+}
+.cover h2 {
+  font-size: 1.3rem;
+  line-height: 1.3;
+  letter-spacing: -0.018em;
+}
+.cards .cover {
+  color: var(--primary-text);
+  background: var(--primary);
+}
+[data-theme='dark'] .cards .cover {
+  color: inherit;
+  background: var(--teal-bg);
+}
+.branded .cover {
+  border-color: var(--own-line);
+}
+.branded.cards .cover {
+  color: #fff;
+  background: var(--own);
+}
+.branded blockquote {
+  border-color: var(--own-line);
+}
+.branded .place {
+  color: var(--own-text);
+}
+/* Dark enough for white paper is too dark here. */
+[data-theme='dark'] .branded .place {
+  color: color-mix(in srgb, var(--own-text) 40%, #fff);
+}
+.font-classic {
+  font-family: Georgia, 'Times New Roman', serif;
+}
+.font-technical {
+  font-family: ui-monospace, Consolas, monospace;
+}
+.chapter {
+  gap: 10px;
+  padding: 16px;
+}
+.chapter + .chapter {
+  border-top: 1px solid var(--line);
+}
+.cards .chapter {
+  margin: 12px;
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.place {
+  margin-right: 8px;
+  color: var(--primary);
+  font-variant-numeric: tabular-nums;
+}
+@container (max-width: 479px) {
+  .cards .chapter {
+    margin: 0;
+    border-width: 1px 0 0;
+    border-radius: 0;
+  }
+  .chapter .lead {
+    min-width: 96px;
+  }
+  .chapter :is(td, th):not(:first-child) {
+    padding-left: 8px;
+  }
+}

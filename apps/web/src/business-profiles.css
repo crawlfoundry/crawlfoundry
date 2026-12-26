@@ -1,0 +1,488 @@
+/* A listing on Google Maps beside the neighbours, business-profiles.tsx. */
+.lp-top,
+.lp-middle {
+  display: grid;
+  gap: 20px;
+}
+.lp-top {
+  grid-template-columns: 300px minmax(0, 1fr);
+}
+.lp-middle {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+}
+.lp-business {
+  max-width: 240px;
+}
+.lp .panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+/* Cards side by side have heads of one height, with and without a button. */
+.lp .panel > .panel-title {
+  box-sizing: border-box;
+  height: 56px;
+  padding-block: 0;
+}
+.lp-card {
+  & h2 {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & .word-bars li > :is(.btn, div) {
+    grid-template-columns: 10px minmax(0, 1fr) minmax(34px, auto);
+    min-height: 24px;
+    color: var(--sub);
+    font-size: 13px;
+    font-weight: 400;
+  }
+  & h3 {
+    margin: 18px var(--pad) 6px;
+    font-size: 14px;
+  }
+  & .rating-course {
+    flex: 1;
+    height: 140px;
+    margin: 0 var(--pad) var(--pad);
+  }
+}
+.lp-rating {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  padding: 18px var(--pad) 12px;
+  & > span {
+    display: grid;
+    gap: 3px;
+  }
+}
+.lp-score {
+  font-size: 42px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+/* As much room as the course itself. */
+.lp-course-none {
+  flex: 1;
+  min-height: 140px;
+  margin: 0 var(--pad) var(--pad);
+  /* One rating stands in the same room as many, below this line. */
+  &:has(+ .rating-course) {
+    flex: none;
+    height: 20px;
+    min-height: 0;
+    margin-bottom: 0;
+  }
+  & + .rating-course {
+    height: 120px;
+  }
+}
+.lp-scroll {
+  overflow-x: auto;
+  scrollbar-width: thin;
+}
+.lp-compare table {
+  table-layout: fixed;
+  min-width: 100%;
+  & th,
+  & td {
+    height: 56px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & th {
+    height: 40px;
+  }
+  & .col-property {
+    width: 170px;
+  }
+  & td.col-own,
+  & th.col-own {
+    /* Light enough for red figures in both themes. */
+    background: color-mix(in srgb, var(--teal-bg) 50%, var(--surface));
+  }
+  & td.col-own {
+    font-weight: 600;
+  }
+}
+.lp-value {
+  &.good,
+  &.warn,
+  &.bad {
+    font-weight: 600;
+  }
+  &.good {
+    color: var(--viz-good-text);
+  }
+  &.warn {
+    color: var(--viz-warn-text);
+  }
+  &.bad {
+    color: var(--viz-bad-text);
+  }
+}
+/* Both cards of this row keep one height, whatever a business needs. Fewer lines share it. */
+.lp-steps ol,
+.lp-topics .word-bars,
+.lp-steps .lp-none,
+.lp-topics .lp-none {
+  height: 344px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.lp-steps ol {
+  display: grid;
+  grid-auto-rows: minmax(68px, 1fr);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  & li {
+    display: flex;
+    gap: 14px;
+    align-items: center;
+    padding: 10px var(--pad);
+    & + li {
+      border-top: 1px solid var(--line);
+    }
+  }
+  & div {
+    display: grid;
+    flex: 1;
+    gap: 3px;
+    min-width: 0;
+  }
+  & strong {
+    font-weight: 600;
+  }
+  & .btn {
+    flex: none;
+  }
+}
+.lp-step {
+  display: inline-flex;
+  flex: none;
+  &.bad {
+    color: var(--viz-bad-text);
+  }
+  &.warn {
+    color: var(--viz-warn-text);
+  }
+}
+.lp-topics .word-bars {
+  grid-auto-rows: minmax(43px, 1fr);
+  & li {
+    display: grid;
+  }
+}
+.lp-none.lp-none {
+  display: grid;
+  place-items: center;
+  margin: 0;
+  padding: var(--pad);
+  text-align: center;
+}
+.lp-reviews {
+  & .lp-none {
+    min-height: 180px;
+  }
+}
+.lp-reviews-none {
+  display: grid;
+  gap: 14px;
+  place-content: center;
+  justify-items: center;
+  min-height: 220px;
+  padding: var(--pad);
+  text-align: center;
+}
+.lp-filters {
+  /* Holds the hidden text of its buttons while it scrolls. */
+  position: relative;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 12px var(--pad);
+  border-bottom: 1px solid var(--line);
+}
+.lp-word bdi {
+  overflow: hidden;
+  max-width: 18rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lp-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  & > li {
+    display: grid;
+    grid-template-columns: 116px minmax(0, 1fr) auto;
+    gap: 20px;
+    align-items: start;
+    padding: 14px var(--pad);
+    border-bottom: 1px solid var(--line);
+  }
+  & p {
+    margin: 0;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+    &:not(.sub) {
+      color: var(--fg);
+    }
+  }
+  & blockquote {
+    display: grid;
+    gap: 4px;
+    margin: 10px 0 0;
+    padding-inline-start: 14px;
+    border-inline-start: 3px solid var(--line);
+  }
+}
+.lp-when {
+  display: grid;
+  gap: 3px;
+}
+.lp-as-of {
+  margin: 0;
+}
+dialog:has(.lp-answer) {
+  width: min(660px, calc(100vw - 28px));
+}
+.lp-answer {
+  display: grid;
+  gap: 16px;
+  & > section {
+    display: grid;
+    gap: 10px;
+    max-height: 200px;
+    overflow-y: auto;
+    padding: 14px;
+    border: 1px solid var(--line);
+    border-radius: var(--control);
+    background: var(--subtle, var(--teal-bg));
+    & > header {
+      display: flex;
+      gap: 12px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    & > p {
+      margin: 0;
+      line-height: 1.55;
+      overflow-wrap: anywhere;
+      &:not(.sub) {
+        color: var(--fg);
+      }
+    }
+  }
+  & > p {
+    margin: 0;
+  }
+}
+/* The way back on the left, the number of characters on the right. */
+.lp-under {
+  display: flex;
+  gap: 16px;
+  align-items: center;
+  min-height: 34px;
+  & > .sub {
+    margin-inline-start: auto;
+    white-space: nowrap;
+  }
+}
+/* One line for the price and two for what happens, whatever the state. */
+.lp-suggest {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 8px 16px;
+  align-items: center;
+  min-height: 62px;
+  & > .btn {
+    justify-content: center;
+    /* Room for the longer of the two labels. */
+    min-width: 196px;
+  }
+}
+.lp-suggest-terms {
+  display: grid;
+  line-height: 20px;
+  & > strong {
+    overflow: hidden;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  & > div {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    justify-content: space-between;
+  }
+  & p {
+    margin: 0;
+    font-size: 13px;
+  }
+  & .bad {
+    color: var(--viz-bad-text);
+  }
+  & .btn {
+    flex: none;
+  }
+  /* The reference of an error stands in the line, not as a row of its own. */
+  & p .btn {
+    display: inline;
+    min-height: 0;
+    padding: 0;
+    line-height: inherit;
+  }
+}
+.lp-answer-end {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 16px;
+  align-items: center;
+  /* What copying led to has two lines at most. */
+  & > div:first-child {
+    display: grid;
+    align-content: center;
+    min-height: 44px;
+  }
+  & .bad {
+    color: var(--viz-bad-text);
+  }
+  /* Room for the longer of the two labels. */
+  & .actions > .btn {
+    justify-content: center;
+    min-width: 250px;
+  }
+}
+.lp-amount,
+.lp-buy-list {
+  display: grid;
+  gap: 8px;
+  align-content: start;
+  & > span:first-child {
+    color: var(--sub);
+    font-weight: 600;
+  }
+  & .table-quick {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+}
+.lp-buy-list {
+  flex: 1;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  min-height: 0;
+}
+.lp-buy-list ul,
+.lp-choose ul {
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  list-style: none;
+  & li {
+    display: grid;
+    gap: 2px;
+    padding: 10px 14px;
+    border-bottom: 1px solid var(--line);
+    & > .sub {
+      padding-inline-start: 24px;
+    }
+  }
+}
+.lp-choose {
+  & ul,
+  & .lp-none {
+    height: 320px;
+  }
+  & p {
+    margin: 0;
+  }
+}
+.lp-choose-end {
+  justify-content: space-between;
+  padding-top: 8px;
+}
+@media (max-width: 1100px) {
+  .lp-top,
+  .lp-middle {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lp-card .rating-course {
+    flex: none;
+  }
+}
+@media (max-width: 760px) {
+  .lp-compare table {
+    width: max-content;
+    & .col-property {
+      position: sticky;
+      z-index: 1;
+      inset-inline-start: 0;
+      width: 116px;
+      background: var(--surface);
+      white-space: normal;
+    }
+    & .col-own,
+    & .col-other {
+      width: 116px;
+    }
+  }
+  .lp-steps ol {
+    grid-auto-rows: auto;
+    height: auto;
+    & li {
+      flex-wrap: wrap;
+    }
+    & div {
+      flex: 1 1 70%;
+    }
+    & .btn {
+      margin-inline-start: 31px;
+    }
+  }
+  .lp-list > li {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 8px;
+    justify-items: start;
+  }
+  .lp-when {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+  }
+  .lp-filters {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    & .btn {
+      flex: none;
+    }
+    /* In sight without scrolling. */
+    & .lp-word {
+      order: -1;
+    }
+  }
+  .lp-choose-end {
+    display: grid;
+    justify-content: stretch;
+  }
+  .lp-suggest {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  /* Four lines: the price and the longest reason. */
+  .lp-suggest-terms {
+    align-content: start;
+    min-height: 80px;
+  }
+  .lp-answer-end {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

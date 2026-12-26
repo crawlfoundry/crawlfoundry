@@ -22,7 +22,10 @@ const uses: Record<ProviderKind, Label> = {
   anthropic: 'adUseVisibility',
   perplexity: 'adUseVisibility',
   openrouter: 'adUseMany',
+  crux: 'adUseSpeed',
+  bing: 'adUseBing',
 }
+const unpriced = new Set<string>(['autocomplete', 'crux', 'bing'] satisfies ProviderKind[])
 // `answers`: replies of AI models bought from the balance or with the own keys below.
 type Line = { kind: ProviderKind | 'answers'; item: ProviderSetting | undefined }
 const limitOf = ({ item }: Line, key: string) => {
@@ -117,6 +120,7 @@ export function AdminProviders({ admin }: { admin: Admin }) {
         ) : (
           <>
             <MarketNotice
+              t={t}
               market={market}
               busy={admin.busy}
               refresh={() => {
@@ -152,7 +156,7 @@ export function AdminProviders({ admin }: { admin: Admin }) {
                           }),
                         })}
                       />
-                    ) : line.item && line.kind !== 'autocomplete' ? (
+                    ) : line.item && !unpriced.has(line.kind) ? (
                       <Two
                         top={euro(line.item.usage.monthCents, locale)}
                         sub={t('adOfLimit', { limit: euro(limitOf(line, 'monthlyLimitCents'), locale) })}

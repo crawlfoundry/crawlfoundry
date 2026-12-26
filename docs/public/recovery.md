@@ -22,7 +22,7 @@ After `resume`, configure mail again and select recipients for scheduled reports
 
 A backup never contains the keys of the GitHub app. If the source used GitHub, [set it up again](repository-read.md#set-up-github-on-your-installation) on the recovered instance, connect the websites again and delete the old app on GitHub.
 
-All shared schedules, for example audits, rankings, backlinks and reports, are paused after a restore. Nothing is bought on its own. Anyone who may edit a schedule switches it on again and becomes its author. Paid schedules also need permission to spend.
+All shared schedules, for example audits, rankings, backlinks and reports, are paused after a restore. Nothing is bought on its own. Anyone who may edit a schedule switches it on again and becomes its author. Paid schedules also need permission to spend. If programs were allowed to use bought data, [tick the box again](providers.md#connected-programs).
 
 ## Different owners or multiple organizations
 

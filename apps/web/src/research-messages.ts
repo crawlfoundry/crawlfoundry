@@ -163,19 +163,19 @@ export const researchMessages = {
     'Enter whole numbers. Blank fields stay unknown. Difficulty and ad competition range from 0 to 100.',
   ],
   kwWhen: ['Zeitpunkt der Messung', 'Measurement time'],
-  kwCsv: ['CSV auswählen', 'Choose CSV'],
+  kwCsv: ['CSV oder Excel auswählen', 'Choose CSV or Excel'],
   kwPaste: ['Begriffe einfügen', 'Paste keywords'],
   kwCsvHelp: [
-    'Bis zu {max} Zeilen. Welche Spalte was enthält, legst du unten fest.',
-    'Up to {max} rows. Choose below what each column contains.',
+    'Bis zu {max} Zeilen, bei Excel vom ersten sichtbaren Blatt. Welche Spalte was enthält, legst du unten fest.',
+    'Up to {max} rows, from the first visible sheet in Excel. Choose below what each column contains.',
   ],
   kwInputHelp: [
     'Bis zu {max} Keywords, eins je Zeile. Zellen aus Excel oder Google Tabellen kannst du direkt einfügen.',
     'Up to {max} keywords, one per line. You can paste cells from Excel or Google Sheets.',
   ],
   kwFileProblem: [
-    'Diese Datei lässt sich nicht lesen. Möglich sind CSV und TSV bis {size} KB.',
-    'This file cannot be read. Use CSV or TSV up to {size} KB.',
+    'Diese Datei lässt sich nicht lesen. Möglich sind CSV, TSV und Excel (.xlsx) bis {size} KB.',
+    'This file cannot be read. Use CSV, TSV or Excel (.xlsx) up to {size} KB.',
   ],
   kwTooMany: [
     'Ein Import fasst {max} Keywords, hier sind es {count}. Teile die Liste auf.',

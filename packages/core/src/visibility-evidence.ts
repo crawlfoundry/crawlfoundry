@@ -10,8 +10,8 @@ const resetBlock = 2000
 const refused = (error: unknown) => /^2[23]/.test(sqlState(error) ?? '')
 type Site = Awaited<ReturnType<typeof visibilityEvidence.uncounted>>[number]
 
-// Counts the names and links of new answers, and of all others after a change of the competitors
-// or of the rule. It only reads stored answers and never asks a provider.
+// Counts the names and links of new answers, and of all others after a change of the competitors,
+// of the spellings or of the rule. It only reads stored answers and never asks a provider.
 export async function countAnswers(db: Database, signal: AbortSignal) {
   while (!signal.aborted) {
     const more = await db.entry((tx) => visibilityEvidence.reset(tx, resetBlock))
@@ -34,7 +34,7 @@ export async function countAnswers(db: Database, signal: AbortSignal) {
 }
 
 async function countSite(db: Database, site: Site) {
-  const rivals = site.rivals.map(({ domain, brand }) => ({ domain, brand: brand ?? undefined }))
+  const rivals = site.rivals.map((rival) => ({ ...rival, brand: rival.brand ?? undefined }))
   const unreadable = ({ id, version }: Pick<Site['answers'][number], 'id' | 'version'>) => {
     logEvent('warn', 'visibility.answer_unreadable', { operationId: id })
     return { id, version, unreadable: true as const }
@@ -42,7 +42,11 @@ async function countSite(db: Database, site: Site) {
   const counts = site.answers.map(({ id, version, body, brand }) => {
     const answer = Answer.safeParse(body)
     return answer.success && brand !== null
-      ? { id, version, ...answerFindings(answer.data, { domain: site.domain, brand }, rivals) }
+      ? {
+          id,
+          version,
+          ...answerFindings(answer.data, { domain: site.domain, brand, spelling: site.own }, rivals),
+        }
       : unreadable({ id, version })
   })
   const record = (items: typeof counts) =>

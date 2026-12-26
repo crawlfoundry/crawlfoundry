@@ -4,9 +4,10 @@ import { setTimeout as wait } from 'node:timers/promises'
 import { sql } from 'drizzle-orm'
 import { Client } from 'pg'
 import { changeModule, importKeywords, keyword, modifyKeywords, digest } from '@crawlfoundry/core'
-import { bind, listScopes } from '@crawlfoundry/database'
+import { bind, listScopes, trash } from '@crawlfoundry/database'
 import type { ImportKeywords } from '@crawlfoundry/contracts/keywords'
 import { setup } from '../setup.ts'
+import { eraseTrash } from './keyword-discovery-fixture.ts'
 
 const body = {
   entries: [
@@ -147,6 +148,17 @@ await test('keyword writes, consent and withdrawal remain scoped during database
         ...deletion,
         targets: refreshed.ids.map((id) => ({ id, version: 0 })),
       })
+      const receipts = () => t.admin.query('SELECT FROM app.erasure')
+      const before = (await receipts()).rowCount
+      const worker = await t.worker()
+      try {
+        // Until the 30 days are over nothing is final.
+        assert.deepEqual(await trash.empty(worker), { erased: 0, failed: [] })
+        assert.equal((await receipts()).rowCount, before)
+        await eraseTrash(t, worker)
+      } finally {
+        await worker.close()
+      }
       for (const id of refreshed.ids) {
         assert.equal(
           (

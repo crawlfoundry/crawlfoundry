@@ -3,13 +3,13 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import type { Cents, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
-  CostPreviewRequest,
   CreateScheduleInput,
   NotificationRuleInput,
   ScheduleRhythm,
   ScheduleScope,
   type UnifiedScheduleRow,
 } from '@crawlfoundry/contracts/automation'
+import { SchedulePreviewInput } from '@crawlfoundry/contracts/schedules'
 import {
   buildCalendarData,
   computeNextRunAt,
@@ -97,8 +97,8 @@ await test('strict Zod contracts validate per-tool scopes and caps', () => {
   )
 
   assert.equal(
-    CostPreviewRequest.safeParse({
-      toolKind: 'tracking',
+    SchedulePreviewInput.safeParse({
+      tool: 'tracking',
       scope: { kind: 'tracking', depth: 100, filter: 'starred' },
       rhythm: {
         frequency: 'daily',
@@ -255,6 +255,7 @@ await test('4-week calendar aggregation computes day totals, ISO weeks, website 
       runCount: 0,
       recentRuns: [],
       rules: [],
+      version: 1,
       createdBy: 'u1',
       createdByName: 'Tester',
       createdAt: Date.UTC(2026, 2, 1),

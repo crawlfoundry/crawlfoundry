@@ -206,6 +206,8 @@ export const InvitationPreview = z.strictObject({
 })
 export const InvitationSignup = InvitationTicket.extend({ name: Name, password: Setup.shape.password })
 export const activityKinds = [
+  // Something a connected program changed. target: the capability it used.
+  'program',
   'dailyLimit',
   'monthlyLimit',
   'created',

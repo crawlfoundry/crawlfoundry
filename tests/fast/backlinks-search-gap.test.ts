@@ -6,13 +6,15 @@ import { DocumentInfo, LinkList, MarketLinks } from '@crawlfoundry/contracts/doc
 import { GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import { PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
 import {
-  gapCsvRows,
   normalizeGapUrl,
   pickLatestMarketLinks,
   referringDomainsByPage,
-  resolveSearchPeriod,
   searchGapRows,
   sortSearchGapRows,
+} from '@crawlfoundry/contracts/link-gaps'
+import {
+  gapCsvRows,
+  resolveSearchPeriod,
   storedSearchPeriodRequest,
 } from '../../apps/web/src/backlinks-search-gap-data.ts'
 import { csvCell } from '../../apps/web/src/delimited.ts'

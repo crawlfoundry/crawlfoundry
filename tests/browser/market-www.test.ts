@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { Client } from 'pg'
 import { BacklinkPrices } from '@crawlfoundry/contracts/backlinks'
-import { CostPreviewResponse } from '@crawlfoundry/contracts/automation'
+import { SchedulePreview } from '@crawlfoundry/contracts/schedules'
 import { DomainStatus } from '@crawlfoundry/contracts/domain-profile'
 import { verifyLayout } from './checks.ts'
 import { product } from './product.ts'
@@ -92,14 +92,8 @@ await test('a www website gets the real reason on every page', async () => {
     // Without a price the dialog names the missing account, not the website name.
     await page.route('**/automation/preview', async (route) => {
       const answer = await route.fetch()
-      const value = CostPreviewResponse.parse(await answer.json())
-      const json = {
-        ...value,
-        pricePerRunCents: 0,
-        itemCount: 0,
-        priceValidUntil: null,
-        rateVersion: null,
-      }
+      const value = SchedulePreview.parse(await answer.json())
+      const json = { ...value, previewId: null, expiresAt: null, problems: ['no_price'] }
       return route.fulfill({ response: answer, json })
     })
     await open('/backlinks?site=' + ws)

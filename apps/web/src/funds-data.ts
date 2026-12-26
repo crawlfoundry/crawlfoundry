@@ -38,6 +38,7 @@ const tools: Record<SpendTool, Label> = {
   area: 'fundsArea',
   agent: 'fundsAgent',
   companyBrief: 'odBrief',
+  reviewAnswer: 'odReviewAnswer',
   localVolume: 'odVolume',
   connect: 'koConnect',
 }

@@ -2,8 +2,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { AutomationSchedule, CostPreviewResponse } from '@crawlfoundry/contracts/automation'
+import { AutomationSchedule } from '@crawlfoundry/contracts/automation'
 import { KeywordId, MutationResult } from '@crawlfoundry/contracts/keywords'
+import { SchedulePreview } from '@crawlfoundry/contracts/schedules'
 import { addReading, automationService, importKeywords } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { bind, keywordOrders, listScopes, type Principal } from '@crawlfoundry/database'
@@ -64,22 +65,15 @@ for (const channel of ['cloud', 'selfhost'] as const)
     const manual = await t.schedule([first], 100)
     const planned = await t.schedule([second], 100)
     assert.ok(manual.estimatedRunCents > without.estimatedRunCents)
-    const preview = CostPreviewResponse.parse(
-      await ok(
-        await t.user.call('automation/preview', {
-          toolKind: 'tracking',
-          scope: manual.scope,
-          rhythm: manual.rhythm,
-          capPerRunCents: 100,
-          capPerMonthCents: 500,
-        }),
-      ),
+    const { scope, rhythm } = manual
+    const { expected: price } = SchedulePreview.parse(
+      await ok(await t.user.call('automation/preview', { tool: 'tracking', scope, rhythm })),
     )
-    assert.equal(preview.pricePerRunCents, manual.estimatedRunCents)
+    assert.equal(price.perRunCents, manual.estimatedRunCents)
     // Every item is named and they add up to the price of the run.
-    assert.ok(preview.mode === 'cents' && preview.lines)
+    assert.ok(price.lines)
     assert.deepEqual(
-      preview.lines.map((line) => [line.id, line.quantity]),
+      price.lines.map((line) => [line.id, line.quantity]),
       [
         ['measurement', 1],
         ['protection', 1],
@@ -87,8 +81,8 @@ for (const channel of ['cloud', 'selfhost'] as const)
       ],
     )
     assert.equal(
-      preview.lines.reduce((sum, line) => sum + line.cents, 0),
-      preview.pricePerRunCents,
+      price.lines.reduce((sum, line) => sum + line.cents, 0),
+      price.perRunCents,
     )
     const stored = async (schedule: string) =>
       (
@@ -227,17 +221,21 @@ for (const sent of [true, false])
     },
   )
 
-await test('pausing a schedule stops its second measurement, ended sessions do not', async (suites) => {
-  for (const [name, paused] of [
-    ['paused', true],
+await test('only deleting a schedule stops its second measurement', async (suites) => {
+  for (const [name, deleted] of [
+    ['deleted', true],
+    ['paused', false],
     ['ended sessions', false],
   ] as const)
     await suites.test(name, async () => {
       await using t = await doubtSuite(exampleRates({ channel: 'cloud' }))
       const { term, plan, first } = await lost(t)
       await t.send(first)
-      if (paused)
-        await t.db.query("UPDATE jobs.automation_schedule SET state='paused' WHERE id=$1", [plan.id])
+      if (name !== 'ended sessions')
+        await t.db.query(
+          "UPDATE jobs.automation_schedule SET state='paused',deleted_at=CASE WHEN $2 THEN 1 END WHERE id=$1",
+          [plan.id, deleted],
+        )
       else {
         const { subject } = t.site.fixture.owner
         await t.db.query('DELETE FROM auth.session WHERE "userId"=$1', [subject])
@@ -248,10 +246,30 @@ await test('pausing a schedule stops its second measurement, ended sessions do n
       const posts = () => t.source.calls.filter((method) => method === 'POST').length
       const before = posts()
       if (recheck) await t.run(recheck.id)
-      assert.equal(posts(), before + (paused ? 0 : 1))
-      assert.deepEqual(await t.doubts(term), [[paused ? 'open' : 'confirmed', 3]])
+      assert.equal(posts(), before + (deleted ? 0 : 1))
+      assert.deepEqual(await t.doubts(term), [[deleted ? 'open' : 'confirmed', 3]])
       assert.equal((await t.wallet()).reserved, 0)
     })
+})
+
+// What runs_get and the list of schedules say after an order was stopped before it was sent.
+await test('a run that was stopped costs nothing and makes room for the next one', async () => {
+  await using t = await doubtSuite(exampleRates({ channel: 'cloud' }))
+  const { plan, first } = await lost(t)
+  const reach = (level: string) =>
+    t.db.query('UPDATE jobs.automation_schedule SET created_by=$2 WHERE id=$1', [plan.id, level])
+  const { subject } = t.site.fixture.owner
+  await reach(t.site.fixture.editor.subject)
+  assert.equal(await t.send(first), 'blocked')
+  await reach(subject)
+  assert.equal((await t.wallet()).reserved, 0)
+  await reconcileAutomationCompletions(await t.worker())
+  const { rows } = await t.db.query(
+    'SELECT status,cost_cents::int AS cents FROM jobs.automation_run WHERE schedule_id=$1',
+    [plan.id],
+  )
+  assert.deepEqual(rows, [{ status: 'failed', cents: 0 }])
+  assert.equal((await t.runSchedule(plan.id)).status, 'started')
 })
 
 await test('the limits of a schedule leave out the second measurement before the run itself', async () => {

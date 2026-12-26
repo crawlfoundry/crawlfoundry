@@ -2,11 +2,11 @@ import type { OrganizationId, PackageId, WorkspaceId } from '@crawlfoundry/contr
 import {
   AgentSchedule,
   SetAgentSchedule,
-  StopResult,
   type AgentId,
   type StartOutcome,
   type WakeId,
 } from '@crawlfoundry/contracts/agents'
+import { StopResult } from '@crawlfoundry/contracts/task-work'
 import { agentModels, agents, type Database, type Principal, type Tx } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { orderModel, type ModelDesk } from './agent-model-catalog.ts'

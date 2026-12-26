@@ -179,7 +179,7 @@ export async function requireWallet() {
   await using w = await world(t, { channel: 'cloud' })
   const { a, owner } = t.fixture
   await w.start()
-  assert.equal(await code(() => w.discovery.quote(owner, a, 1, { kind: 'metrics' })), 'unavailable')
+  assert.equal(await code(() => w.discovery.quote(owner, a, 1, { kind: 'metrics' })), 'not_configured')
   // A quote stored for a cloud channel is refused at confirmation as well.
   await t.admin.query(
     `INSERT INTO data.discovery_task(id,workspace_id,organization_id,customer_id,run_id,kind,state,plan,
@@ -210,7 +210,7 @@ export async function requireWallet() {
         confirmed: true,
       }),
     ),
-    'unavailable',
+    'not_configured',
   )
   assert.equal(w.posts(), 0)
 }

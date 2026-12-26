@@ -1,3 +1,4 @@
+import { z } from 'zod'
 import { Hono, type Context } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
@@ -12,6 +13,7 @@ import {
   PublicLinks,
   PublicReportResult,
   BrandState,
+  BrandSuggestion,
   SaveBrand,
   SendReport,
   SentReport,
@@ -21,9 +23,10 @@ import {
   ReportPlan,
   SaveReportPlan,
 } from '@crawlfoundry/contracts/shared-reports'
-import { reportDelivery, reportLinks } from '@crawlfoundry/core'
+import { reportBrand, reportDelivery, reportLinks } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
+import { reportBrandRoutes, reportRoutes, reportTemplateRoutes } from './reports.ts'
 
 // The connecting address only feeds the in-memory rate limit. It is never stored.
 export function address(c: Context) {
@@ -37,7 +40,8 @@ export function publicHeaders(c: Context) {
   c.header('Referrer-Policy', 'no-referrer')
 }
 
-export function publicReportRoutes({ db, actor }: Services, origin: string) {
+export function publicReportRoutes(services: Services, origin: string) {
+  const { db, actor } = services
   const manage = new Hono()
     .basePath('/api/v1/workspaces/:workspaceId/report-links')
     .get('/:id', async (c) =>
@@ -109,6 +113,22 @@ export function publicReportRoutes({ db, actor }: Services, origin: string) {
             await actor(c.req.raw),
             input(WorkspaceId, c.req.param('workspaceId')),
             c.req.valid('json'),
+          ),
+          200,
+        ),
+    )
+    // Colors, type and logo of the own website, for the form of the brand. Nothing is stored.
+    .post(
+      '/brand/suggestions',
+      validator('json', (raw) => input(z.strictObject({}), raw)),
+      async (c) =>
+        respond(
+          c,
+          BrandSuggestion,
+          await reportBrand.suggestBrand(
+            db,
+            await actor(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
           ),
           200,
         ),
@@ -205,7 +225,13 @@ export function publicReportRoutes({ db, actor }: Services, origin: string) {
         200,
       ),
   )
-  return new Hono().route('/', manage).route('/', deliver).route('/', open)
+  return new Hono()
+    .route('/', manage)
+    .route('/', deliver)
+    .route('/', open)
+    .route('/', reportRoutes(services, origin))
+    .route('/', reportTemplateRoutes(services))
+    .route('/', reportBrandRoutes(services))
 }
 export type PublicReportApi = ApplyGlobalResponse<
   ReturnType<typeof publicReportRoutes>,

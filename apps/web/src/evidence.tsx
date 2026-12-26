@@ -352,18 +352,19 @@ export function ProblemReference({ error }: { error: unknown }) {
   if (!(error instanceof RequestError) || !error.id) return null
   const value = shortReference(error.id)
   const copy = t('fvCopyReference')
+  const shown = t('fvReference', { id: value })
   return (
     <span className="es-fine es-code">
       <Button
         variant="link"
         title={copy}
-        aria-label={copy + ': ' + value}
+        aria-label={shown + ', ' + copy}
         onClick={() => {
           // Copying is a convenience: the reference stays visible either way.
           navigator.clipboard?.writeText(value).catch(() => undefined)
         }}
       >
-        <code>{t('fvReference', { id: value })}</code>
+        <code>{shown}</code>
       </Button>
     </span>
   )

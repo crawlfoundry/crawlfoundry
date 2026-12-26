@@ -9,12 +9,11 @@ import { displayDate, usePage } from './context.ts'
 import { LoadProblem, useExpired } from './evidence.tsx'
 import { useSiteQuery } from './feature-state.tsx'
 import { measuredWindow } from './monitor-report-data.ts'
-import { dayCoverage } from './reports-period.ts'
+import { dayCoverage } from '@crawlfoundry/contracts/monitoring'
 import { useSearchWorkExpired } from './search-work.tsx'
 import { previousAccount, searchSnapshot } from './source-measurement.ts'
 import { useSourceWindow } from './window-report.tsx'
-import { comparableClicks } from './content-data.ts'
-import { searchIndex } from './content-signals.ts'
+import { comparableClicks, searchIndex } from '@crawlfoundry/contracts/content-signals'
 
 export function verifyRun(run: RunInfo, auditId: string, site: WorkspaceOverview) {
   const { summary } = run

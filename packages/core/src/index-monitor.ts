@@ -18,7 +18,7 @@ import type { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { google as accounts, indexMonitor, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import type { GoogleAccounts } from './google.ts'
-import { indexStatus } from './index-status.ts'
+import { indexObservation, indexStatus } from './index-status.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { problem } from './sources.ts'
 
@@ -115,8 +115,8 @@ export function indexMonitors(
         : []
     })
     await moduleCommand('googleSearch', db, actor, site, async (tx, s) => {
-      const readings = items.map(({ path, state, crawledAt, canonical }) => ({
-        ...{ path, state, crawledAt, canonical },
+      const readings = items.map(({ path, state, crawledAt, canonical, inspection }) => ({
+        ...{ path, state, crawledAt, canonical, observation: indexObservation(inspection) },
       }))
       const live = readings.length
         ? await indexMonitor.save(tx, s, source, before.stamp, readings)

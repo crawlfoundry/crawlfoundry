@@ -1,8 +1,9 @@
+import { defaultReportSettings } from '@crawlfoundry/contracts/shared-reports'
 import assert from 'node:assert/strict'
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import type { AuditId, OperationId, UrlId, WorkspaceId } from '@crawlfoundry/contracts/access'
-import { countAnswers } from '@crawlfoundry/core'
+import { countAnswers, exportService, exportSources } from '@crawlfoundry/core'
 import { processAudit } from '@crawlfoundry/core/worker'
 import { platformModels } from '../../packages/core/src/providers/agent-models.ts'
 import { buildCatalog, type CatalogData } from '@crawlfoundry/core/agent-model-catalog-source'
@@ -12,10 +13,13 @@ import { samples } from '@crawlfoundry/worker/sample'
 import { agent, day, fixed, site, task } from './action-agent-fixture.ts'
 import { watchPages } from './index-fixture.ts'
 import { googleFixture } from '../analytics-fixture.ts'
+import { connectionObjects } from './route-access-connections.ts'
+import { evaluationObjects } from './route-access-evaluations.ts'
+import { resultObjects } from './route-access-results.ts'
 import type { Session } from './route-access-fixture.ts'
 import type { TestSystem } from '../setup.ts'
 
-type Json = Record<string, unknown>
+export type Json = Record<string, unknown>
 type Answer = { status: number; text: string; location: string | null }
 // Sends a request as a signed-in person. The path starts with `site/` or `team/` like in
 // the table, or with a slash.
@@ -29,11 +33,11 @@ export type Send = (
 export type RouteObjects = Awaited<ReturnType<typeof routeObjects>>
 
 // Every value has to exist. A missing one would only show up as a wrong refusal.
-const text = (value: unknown) => {
+export const text = (value: unknown) => {
   assert.ok(typeof value === 'string' && value, 'a prepared object is missing')
   return value
 }
-const part = (value: unknown) => (value ?? {}) as Json
+export const part = (value: unknown) => (value ?? {}) as Json
 const first = (value: unknown) => ((value ?? []) as Json[])[0] ?? {}
 const date = (offset: number) => new Date(Date.now() + offset * day).toISOString().slice(0, 10)
 const models = JSON.parse(
@@ -103,6 +107,9 @@ export async function routeObjects(
       return { auditId: audit.auditId, urlId: found.urlId, rule: found.rule }
     })()
     const finding = await post('site/work-packages', issue)
+    const exception = await post('site/audit-exceptions', {
+      exceptions: [{ rule: issue.rule, scope: 'page', path: '/', reason: 'So gewollt' }],
+    })
     // Documents
     const document = async (title: string, body: Json) => {
       const id = randomUUID()
@@ -123,6 +130,14 @@ export async function routeObjects(
       market: 'DE',
       language: 'de',
       tracked: true,
+    })
+    await post('site/documents/visibility-topic-assign', { prompts: [promptId], topic: 'Beete' })
+    const competitorId = await document('Beetwerk', {
+      kind: 'competitor',
+      domain: 'beetwerk.example',
+      market: 'DE',
+      note: null,
+      brand: 'Beetwerk',
     })
     const report = {
       kind: 'report',
@@ -219,7 +234,11 @@ export async function routeObjects(
 
     // A finished keyword search with one candidate and one confirmed purchase.
     const runId = randomUUID()
-    const purchase = async (state: 'quoted' | 'queued', who = owner) => {
+    const resultPlan = {
+      place: { market: 'DE', language: 'de', device: 'desktop', location: '' },
+      ...{ asked: 10, keys: ['hecke'], domain: 'garten.example', requests: [] },
+    }
+    const purchase = async (state: 'quoted' | 'queued', who = owner, kind = 'metrics') => {
       const id = randomUUID()
       await t.admin.query(
         `INSERT INTO pgboss.job(id,name,data) VALUES($1,'keyword-discovery-v1',
@@ -229,20 +248,25 @@ export async function routeObjects(
       await t.admin.query(
         `INSERT INTO data.discovery_task(id,workspace_id,organization_id,customer_id,run_id,kind,state,plan,
          maximum_cents,actor,idempotency,created_at,expires_at,accepted_at,attempts)
-         VALUES ($1,$2,$3,$4,$5,'metrics',$6,'{"meter":"dataforseo","eurPerUsd":"1","maximumUsd":["0.01","0.01","0.01"]}',
-         3,$7,$8,$9,$10,$11,0)`,
+         VALUES ($1,$2,$3,$4,$5,$12,$6,$13,3,$7,$8,$9,$10,$11,0)`,
         [
           id,
           a,
           org,
           customerA,
-          runId,
+          // Result pages belong to no research.
+          kind === 'serps' ? null : runId,
           state,
           who.subject,
           state === 'queued' ? randomUUID() : null,
           at,
           at + 600_000,
           state === 'queued' ? at : null,
+          kind,
+          {
+            ...{ meter: 'dataforseo', eurPerUsd: '1', maximumUsd: ['0.01', '0.01', '0.01'] },
+            ...(kind === 'serps' && resultPlan),
+          },
         ],
       )
       return id
@@ -262,6 +286,8 @@ export async function routeObjects(
     })()
     const discoveryQuoteId = await purchase('quoted')
     const editorDiscoveryOrderId = await purchase('queued', people.editor)
+    const evaluations = await evaluationObjects(t, { post, purchase }, at)
+    const results = await resultObjects(t, { post, purchase, row }, at, owner)
 
     // Agents, a task with a brief, an open start and a proposal that waits for approval.
     const lead = agent('strategist', 500, a)
@@ -583,6 +609,22 @@ export async function routeObjects(
       [mapsScheduleId, 'a'.repeat(64), at],
     )
 
+    // A stored grid nobody has measured yet.
+    const grid = await post('site/documents/change-area-schedule', {
+      action: 'save',
+      config: {
+        ...{ location: 'Köln', market: 'DE', language: 'de', engine: 'google', depth: 10 },
+        ...{ center: { lat: 50.9, lon: 6.9 }, radiusM: 1000, grid: '3x3' },
+        ...{ keywords: ['hochbeet'], devices: ['mobile'] },
+      },
+      cadence: 'weekly',
+      maximumRuns: 2,
+      firstAt: null,
+      capPerRunCents: null,
+      capTotalCents: null,
+    })
+    const areaGridId = text(part(grid.item).id)
+
     const binding = async (id: string) =>
       (
         await row<{ key: string }>(
@@ -606,7 +648,11 @@ export async function routeObjects(
             {
               depth: 100,
               ended: true,
-              results: [{ absolute: 1, organic: 1, url: 'https://garten.example/', title: null }],
+              results: [
+                { absolute: 1, organic: 1, url: 'https://garten.example/', title: null },
+                // A page to compare with (rankings/keywords/:keywordId/ahead).
+                { absolute: 2, organic: 2, url: 'https://beet.example/', title: null },
+              ],
             },
           ],
         )
@@ -636,7 +682,6 @@ export async function routeObjects(
     const accessRequest = await call('GET', 'team/access-requests')
     await call('POST', 'team/spending/requests', { maximumCents: 2_000_000 }, {}, people.editor)
     const spendingRequest = await call('GET', 'team/spending/requests')
-    let oauthClient = ''
     // A website of the same customer without a crawl address takes uploaded pages.
     const upload = await (async () => {
       const made = await post('site/settings/sites', {
@@ -709,35 +754,7 @@ export async function routeObjects(
         'x-umami-hostname': 'garten.example',
       },
     )
-    const oauthRequest = await (async () => {
-      const redirect = 'http://127.0.0.1:3999/callback'
-      const client = JSON.parse(
-        (
-          await send(null, 'POST', '/oauth/register', {
-            client_name: 'Client',
-            redirect_uris: [redirect],
-          })
-        ).text,
-      ) as Json
-      oauthClient = String(client.client_id)
-      const answer = await send(
-        null,
-        'GET',
-        '/oauth/authorize?' +
-          new URLSearchParams({
-            client_id: String(client.client_id),
-            redirect_uri: redirect,
-            response_type: 'code',
-            code_challenge: createHash('sha256').update('v'.repeat(50)).digest('base64url'),
-            code_challenge_method: 'S256',
-            resource: 'http://127.0.0.1:3100/mcp',
-            scope: 'audit:read offline_access',
-            state: 'x',
-          }).toString(),
-      )
-      assert.equal(answer.status, 303, answer.text)
-      return decodeURIComponent(answer.location?.split('#')[1] ?? '')
-    })()
+    const connections = await connectionObjects(t, { call, post, send }, keywordId)
     const releaseBefore = await call('GET', 'site/report-release/' + reportId)
     await post('site/report-release', {
       id: reportId,
@@ -749,6 +766,22 @@ export async function routeObjects(
     const customer = await post('site/repository/invite', { action: 'create' })
     const link = await post('site/report-links/' + reportId, { expiry: '90d', confirmed: true })
     const shared = await call('POST', 'team/shared-reports/browse', { page: 1 }, {}, people.client)
+    // A file only its owner may load, a mail for later with its recipient, and two templates.
+    const reportFile = await post('site/report-builder/files/' + reportId, {
+      ...{ format: 'json', locale: 'de' },
+    })
+    const recipient = 'spaeter@example.com'
+    const plannedMail = await post('site/report-builder/deliveries/' + reportId, {
+      ...{ recipients: [recipient], expiry: '30d', confirmed: true, at: Date.now() + 86_400_000 },
+    })
+    const template = (name: string) =>
+      post('team/report-templates', {
+        ...{ id: randomUUID(), version: null, name, settings: defaultReportSettings('de') },
+      })
+    const [reportTemplate, trashedTemplate] = [await template('Quartal'), await template('Alt')]
+    const removedTemplate = await post(`team/report-templates/${text(trashedTemplate.id)}/trash`, {})
+    const trashedReportId = await document('Alter Bericht', report)
+    const removedReport = await post('site/report-builder/trash/' + trashedReportId, {})
 
     // An open order with a provider. Nobody has paid it, so no provider is asked.
     const topUp = { id: randomUUID(), account: randomUUID() }
@@ -821,7 +854,7 @@ export async function routeObjects(
         )
     }
     // An answer with a link, so the questions behind a website exist.
-    await document('Antwort', {
+    const answerId = await document('Antwort', {
       kind: 'answer',
       prompt: promptId,
       model: 'Assistent',
@@ -832,6 +865,7 @@ export async function routeObjects(
       followUps: [],
     })
     await countAnswers(t.app, new AbortController().signal)
+    const files = exportService(t.app, exportSources(t.app))
     const releaseState = await call('GET', 'site/report-release/' + reportId)
     const team1 = await info()
     const source = (sources.source ?? {}) as Json
@@ -869,12 +903,21 @@ export async function routeObjects(
       spendingRequestId: text(first(spendingRequest.requests).id),
       sharedKey: text(first(shared.items).key),
       reportId,
+      answerId,
       freshReportId,
+      trashedReportId: text(first(removedReport.items).id),
+      trashedStep: text(first(removedReport.items).step),
+      reportFileId: text(reportFile.id),
+      recipient,
+      plannedMailId: text(plannedMail.id),
+      reportTemplateId: text(reportTemplate.id),
+      trashedTemplateId: text(first(removedTemplate.items).id),
       reportVersion: Number(releaseState.version),
       linkId: text(link.id),
       publicSecret: text(link.secret),
       customerSecret: text(customer.url).split('#')[1] ?? '',
       previousAuditId: text(previous.auditId),
+      exceptionId: text((exception.ids as string[])[0]),
       rule: text(issue.rule),
       packageRevision: Number(detail.revision),
       proposalId,
@@ -890,6 +933,8 @@ export async function routeObjects(
       runNumber: '1',
       discoveryOrderId,
       discoveryQuote: { id: discoveryQuoteId, maximumCents: 3, priceVersion: 1 },
+      ...evaluations,
+      ...results,
       candidateKey: 'hecke',
       rankingViewId: text(first(rankingView.items).id),
       agentSourceRevision: Number(schedule0.revision),
@@ -904,6 +949,7 @@ export async function routeObjects(
       companyProposalId,
       profileId,
       promptId,
+      competitorId,
       marketSeriesId: text(series.id),
       marketQuote,
       localVolumeQuote,
@@ -938,6 +984,7 @@ export async function routeObjects(
       ),
       observedAt,
       rankingsId,
+      areaGridId,
       uploadSite: text(upload.workspaceId) as WorkspaceId,
       uploadAudit: { auditId: text(upload.auditId), urlId: text(upload.urlId) },
       waitingId: waiting.id,
@@ -948,8 +995,11 @@ export async function routeObjects(
       searchPeriod: googleFixture.current.period,
       proof: text(part(sources.install).proof),
       agentStamp: text(schedule0.stamp),
-      clientId: oauthClient,
-      oauthRequest,
+      ...connections,
+      organization: org,
+      website: a,
+      exportId: (await files.create(owner, a, { kind: 'knowledge.documents' })).id,
+      teamExportId: (await files.organization.create(owner, org, { kind: 'automation.runs' })).id,
     }
   } finally {
     await worker.close()

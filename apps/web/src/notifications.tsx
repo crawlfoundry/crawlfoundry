@@ -8,7 +8,7 @@ import { accessNoticeApi } from './access-request-api.ts'
 import { useAccessNotices } from './access-request.ts'
 import { notificationText } from './automation-alert-text.ts'
 import { automationApi, siteAccess, useOrganizationNotifications } from './automation-api.ts'
-import { toolRoute, toolView } from './automation-job-backref.tsx'
+import { toolRoute, toolView, watchTarget } from './automation-job-backref.tsx'
 import { displayDate, useSessionPage } from './context.ts'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
@@ -118,14 +118,17 @@ export function NotificationBell() {
   const target = (item: NotificationItem) => {
     const site = data.sites.find((s) => s.workspaceId === item.workspaceId)
     // A crossed limit leads to the results of its tool, everything else to its schedules.
-    const route = toolRoute(item.toolKind)
-    const view =
-      item.event !== 'threshold_reached'
+    const crossed = item.event === 'threshold_reached'
+    const watched = crossed && item.toolKind === 'watch' ? watchTarget(item.detail) : undefined
+    const route = watched?.route ?? toolRoute(item.toolKind)
+    const view = watched
+      ? watched.view
+      : !crossed
         ? toolView(item.toolKind)
         : item.toolKind === 'index'
           ? { ansicht: 'index' as const, ixMove: 'dropped' as const }
           : {}
-    return site
+    return site && (watched || item.toolKind !== 'watch')
       ? {
           href: href(route, { site: site.workspaceId, ...view }),
           open: () => openSite(site, route, view),

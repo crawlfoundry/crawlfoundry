@@ -14,6 +14,8 @@ A separate process, the relay, answers installations. It holds the supplier acco
 
 An order is stored before it is sent and is never sent twice. A lost reply is read again. Purchased data may outlive the connection only if the supplier agreement allows it, and the relay signs that right for every product.
 
+Whether programs, reports, exports and other websites may use purchased data depends on the same agreement. Only the operator of the relay knows it. The relay therefore states these ways for each product in a call of its own, signed for the link, and the installation keeps every change. The newest statement decides. We rejected a new field in the status, because either side refuses fields it does not know, and a permission at each purchase, because it would not reach earlier purchases or an ended agreement.
+
 ### Consequences
 
 - An installation without an address reachable from outside can connect. The former profile required one on both sides.
@@ -35,6 +37,8 @@ Connect ist eine **Quelle des Installationskontos**. Es tritt an die Stelle des 
 Ein eigener Prozess, das Relay, beantwortet die Installationen. Er hält das Lieferantenkonto für Connect und kennt weder Sitzungen noch Websites. Die Verbindung geht immer von der Installation aus, sie braucht deshalb keine öffentliche Adresse. Beide Seiten signieren mit Ed25519. Der Schlüssel des Relays steht fest im Produkt.
 
 Ein Auftrag wird vor dem Senden gespeichert und nie zweimal gesendet. Eine verlorene Antwort wird erneut gelesen. Gekaufte Daten überdauern die Verbindung nur, wenn die Zusage des Lieferanten es erlaubt. Dieses Recht signiert das Relay je Produkt.
+
+Ob Programme, Berichte, Exporte und andere Websites gekaufte Daten nutzen dürfen, hängt an derselben Zusage. Nur der Betreiber des Relays kennt sie. Das Relay nennt diese Wege deshalb je Produkt in einem eigenen Aufruf, für die Verbindung signiert, und die Installation bewahrt jede Änderung auf. Die neueste Auskunft entscheidet. Verworfen haben wir ein neues Feld im Status, weil beide Seiten unbekannte Felder ablehnen, und eine Erlaubnis je Kauf, weil sie weder frühere Käufe noch ein Vertragsende erreicht.
 
 ### Folgen
 

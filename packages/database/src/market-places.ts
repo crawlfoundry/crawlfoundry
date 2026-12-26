@@ -55,6 +55,15 @@ export async function find(tx: Tx, market: Country, service: PlaceService, code:
     WHERE p.code=${code} AND p.country=${market} AND p.retired_at IS NULL AND ${known(service)}`)
   return Stored.optional().parse(rows[0])
 }
+// German names of towns that a stored page only knows by the name of the supplier.
+export async function germanNames(tx: Tx, names: string[]) {
+  if (!names.length) return new Map<string, string>()
+  const { rows } = await tx.execute(sql`SELECT DISTINCT ON (p.name) p.name,p.label_de AS label
+    FROM data.market_place p WHERE p.name=ANY(${sql.param(names)}::text[]) AND p.label_de IS NOT NULL
+    ORDER BY p.name,p.code`)
+  const found = z.array(z.object({ name: z.string(), label: z.string() })).parse(rows)
+  return new Map(found.map(({ name, label }) => [name, label]))
+}
 export async function loads(tx: Tx, market: Country) {
   const { rows } = await tx.execute(sql`SELECT service,state,reason,edition::text AS edition,
     requested_at,attempted_at,loaded_at FROM data.market_place_load WHERE country=${market}`)

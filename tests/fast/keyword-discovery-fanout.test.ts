@@ -603,6 +603,7 @@ await test('purchased discovery metrics become a free imported reading, partial 
     provenance: [],
     created_at: 1,
     saved: false,
+    hidden: false,
     position: null,
     position_url: null,
     position_source: null,

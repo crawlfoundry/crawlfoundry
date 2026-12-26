@@ -221,6 +221,8 @@ await test('rankings read model', async (suite) => {
     // Host sums follow within a minute through the worker maintenance.
     const pending = await service.competitorTimeline(owner, a, { period, filter: {} })
     assert.ok(pending.pendingDays > 0)
+    const waiting = await service.competitors(owner, a, { period, filter: {} })
+    assert.equal(waiting.pendingDays, pending.pendingDays)
     await t.admin.query('SELECT data.rank_maintain()')
     const overview = await service.competitors(owner, a, { period, filter: {} })
     // The exact path over the results agrees for the latest measurements.
@@ -230,6 +232,7 @@ await test('rankings read model', async (suite) => {
       [3, 2, 3],
     )
     assert.equal(overview.sample, 3)
+    assert.equal(overview.pendingDays, 0)
     assert.equal(overview.own.keywords, 2)
     const fixed = overview.items.find((x) => x.fixed)
     assert.equal(fixed?.host, 'rival2.example')

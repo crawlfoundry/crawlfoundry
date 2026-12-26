@@ -6,7 +6,9 @@ import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import { KeywordId } from '@crawlfoundry/contracts/keywords'
 import {
   AddCompetitor,
+  AheadStarted,
   CannibalQuery,
+  CompareAhead,
   CompetitorHeatmap,
   CompetitorHeatmapQuery,
   CompetitorOverlap,
@@ -34,6 +36,7 @@ import {
   MeasureRequest,
   RemoveView,
   RetryRequest,
+  SuggestionQuery,
   SaveView,
   SavedViews,
   ViewArea,
@@ -41,17 +44,30 @@ import {
   HistoryQuery,
   KeywordHistory,
   KeywordTableQuery,
+  LossDetail,
+  LossDetailQuery,
+  LossQuery,
   RankingCompetitors,
+  RankingLosses,
   RankingMovers,
   RankingQuery,
+  RankingSuggestions,
   RankingSummary,
   RankingTable,
   RankingTimeline,
   RemoveCompetitor,
+  TimelineQuery,
 } from '@crawlfoundry/contracts/rankings'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
-import { Fault, type KeywordPolicy } from '@crawlfoundry/core'
+import {
+  balanceMeasure,
+  balanceMeasurePrice,
+  Fault,
+  withoutSupplier,
+  type KeywordPolicy,
+} from '@crawlfoundry/core'
 import { rankingService } from '@crawlfoundry/core/rankings'
+import { startBenchmark } from '@crawlfoundry/core/serp-benchmarks'
 import type { Services } from '../services.ts'
 import { input, respond, respondDownload, type FailureStatus } from '../transport.ts'
 
@@ -86,7 +102,7 @@ export function rankingRoutes({ actor, db }: Services, policy?: RateCard | Keywo
       )
       .post(
         '/timeline',
-        validator('json', (raw) => input(RankingQuery, raw)),
+        validator('json', (raw) => input(TimelineQuery, raw)),
         async (c) =>
           respond(
             c,
@@ -113,6 +129,51 @@ export function rankingRoutes({ actor, db }: Services, policy?: RateCard | Keywo
             ),
             200,
           ),
+      )
+      .post(
+        '/losses',
+        validator('json', (raw) => input(LossQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            RankingLosses,
+            await service.losses(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/losses/detail',
+        validator('json', (raw) => input(LossDetailQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            LossDetail,
+            await service.lossDetail(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // Opens public pages through the protected fetch service. It costs nothing.
+      .post(
+        '/keywords/:keywordId/ahead',
+        validator('json', (raw) => input(CompareAhead, raw)),
+        async (c) => {
+          const [who, workspace] = [await actor(c.req.raw), site(c.req.param('workspaceId'))]
+          const keywordId = input(KeywordId, c.req.param('keywordId'))
+          const { url } = c.req.valid('json')
+          const started = await startBenchmark(db, who, workspace, {
+            ...{ keywordId, fresh: true },
+            ...(url && { url }),
+          })
+          return respond(c, AheadStarted, { id: started?.id ?? null }, 200)
+        },
       )
       .post(
         '/keywords',
@@ -181,41 +242,65 @@ export function rankingRoutes({ actor, db }: Services, policy?: RateCard | Keywo
       .post(
         '/measure/price',
         validator('json', (raw) => input(MeasurePriceRequest, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             MeasurePrice,
-            await service.measurePrice(
-              await actor(c.req.raw),
-              site(c.req.param('workspaceId')),
-              c.req.valid('json'),
+            await withoutSupplier(
+              db,
+              user,
+              await service.measurePrice(user, site(c.req.param('workspaceId')), c.req.valid('json')),
+              balanceMeasurePrice,
             ),
             200,
-          ),
+          )
+        },
       )
       .post(
         '/measure/quotes',
         validator('json', (raw) => input(MeasureRequest, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             MeasureQuotes,
-            await service.measureQuotes(
-              await actor(c.req.raw),
-              site(c.req.param('workspaceId')),
-              c.req.valid('json'),
+            await withoutSupplier(
+              db,
+              user,
+              await service.measureQuotes(user, site(c.req.param('workspaceId')), c.req.valid('json')),
+              balanceMeasure,
             ),
             200,
-          ),
+          )
+        },
       )
       .post(
         '/measure/retry',
         validator('json', (raw) => input(RetryRequest, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
+            c,
+            MeasureQuotes,
+            await withoutSupplier(
+              db,
+              user,
+              await service.retryQuotes(user, site(c.req.param('workspaceId')), c.req.valid('json')),
+              balanceMeasure,
+            ),
+            200,
+          )
+        },
+      )
+      .post(
+        '/suggestions',
+        validator('json', (raw) => input(SuggestionQuery, raw)),
         async (c) =>
           respond(
             c,
-            MeasureQuotes,
-            await service.retryQuotes(
+            RankingSuggestions,
+            await service.suggestions(
               await actor(c.req.raw),
               site(c.req.param('workspaceId')),
               c.req.valid('json'),

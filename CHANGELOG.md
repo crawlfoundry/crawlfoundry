@@ -12,14 +12,20 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - An optional service renders pages with JavaScript and compares them with the original HTML. Another one measures Core Web Vitals. [JavaScript rendering](docs/public/renderer.md).
 - Beside titles, status codes and canonicals, an audit checks structured data, language versions, security headers, redirects and links to other websites. It lists weakly linked pages and suggests where a link could come from.
 - Two crawls compare only what both measured under the same conditions. A check that is new never shows up as a new problem.
-- Turn a finding into a work package. A recheck shows whether the correction worked.
+- Turn a finding into a work package with a title anybody understands. A recheck shows whether the correction worked.
+- See how long real visitors with Chrome wait, beside your competitors and beside the lab. Every value shows whether it is good, medium or poor. Search, filter and sort all pages, and turn slow ones into tasks. [Audit a website](docs/public/site-audit.md).
+- Compare up to ten pages of your website with as many of each competitor, free and at the press of a button: response time, title, description, headings, structured data and findings side by side. [Audit a website](docs/public/site-audit.md).
+- Follow every change from going live to the click in **Action Center → Reports**. Report pages to search engines and check at Google whether they are in the index. [Report pages](docs/public/index-now.md).
 
 ### Keywords and rankings
 
 - Research keywords from Google suggestions, Search Console, saved keywords and the audit for free. Metrics, related terms and competitor keywords are bought one by one. A purchase of related terms covers up to 100 keywords and names those it leaves out. You see its progress, its result and what was charged. AI questions are currently not available in a Docker installation. [Keyword research](docs/public/keyword-discovery.md).
 - Organize saved keywords with lists, smart lists, tags and statuses, as a table, matrix or board. One import takes up to 10,000 keywords.
+- Request search volume and other metrics for up to 1,000 saved keywords at once. You see one price with its maximum and confirm once. Stored values are free, and keywords that do not fit are named for the next request.
+- Set priority and target page for one keyword or a whole selection, and delete saved views you no longer need.
+- Import keywords directly from an Excel file. The first visible sheet is read.
 - Filter saved keywords by position, volume, potential, difficulty, CPC, competition, change to the previous month, intent, priority and topic. You see how your keywords spread over each figure and how many match before you apply the filter, and saved views keep it.
-- Measure rankings once or on a schedule, for a country or a single place. See positions, visibility, pages, competitors and special search results. A running measurement counts the checked keywords, and one late result no longer holds back the others. [Measure rankings](docs/public/rankings.md).
+- Measure rankings once or on a schedule, for a country or a single place. See positions, visibility, pages, competitors and special search results. Changes of visibility and average position compare the same watched keywords, so a new keyword never looks like a gain. A running measurement counts the checked keywords, and one late result no longer holds back the others. [Measure rankings](docs/public/rankings.md).
 - Measure how a website ranks across a city and look at the result on a map. [Local rankings](docs/public/area-tracking.md).
 - A ranking that suddenly disappears is measured a second time before it counts as lost. Until then you keep seeing the last position with a note. The possible second measurement is part of the price you confirm and is only charged when it happens. If the money covers only the first one, a schedule runs without the second instead of stopping.
 - Google sometimes delivers shortened result lists. Every ranking measurement is ordered with protection against them, which costs one more result page. Measurements that this saves are charged at the normal price.
@@ -30,10 +36,18 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Choose a town or region in the keyword database and in keyword research to see its search volume and cost per click next to the national figures. One request covers up to 1,000 keywords at one price, stored values are free for 30 days, and a missing local figure is never replaced by the national one. CSV exports carry the figures of the chosen place.
 - Bought figures of keywords with a place are marked as national, and exports name what the figures cover. Sums of saved keywords can drop because keywords with a place no longer add a national figure.
 - Local rankings also shows where around your business it appears in Google Maps, with its history and a comparison with other businesses. Before you buy, you see the items, who pays and the maximum. With your own provider account, the exact cost in USD is shown per check, in total and on the button.
+- Measure local rankings again right below the map. Keywords, device and maximum amount share one row, which also shows how far the measurement is.
+- The **Losses** tab shows which keywords lost ground and what may be behind it. Position, other websites, page title, amount of text, result page and clicks share one timeline. You see what supports an explanation, what speaks against it, what is unknown and what helps next. Domains that stopped linking to the page are named too. If clicks are missing, it says whether Search Console is not connected, holds nothing for these days or names no row for the query.
+- The **Search trends** tab shows when people search for a phrase and when to start preparing, as a table or a schedule. One click leads to the details of the keyword.
+- Put your Google Maps profile beside up to four other businesses. You see what is missing, what to do next and what customers write about. You write answers to reviews here and paste them on Google. AI can draft an answer from your confirmed knowledge. The maximum price is shown before you click, and nothing is published.
+- Look up the result page of any phrase and read results, questions, related searches and your position over the year side by side. You see the maximum price before you buy.
+- Follow the place of every website over the last twelve months. The **History** button stands beside every phrase and in the rankings.
+- Compare your page with the first ten results for free: words, headings, links, authority, outline and missing words. Guides are compared with guides and product pages with product pages. What is missing becomes a task with one click.
 
 ### Domains, backlinks and AI visibility
 
 - Look up any domain with estimated traffic, keywords, competitors, keyword gap and history. A figure that counts keywords opens the list behind it. [Domain overview](docs/public/domain-overview.md).
+- Compare up to 1,000 domains at once in the bulk check, as a table or a scatter plot. Pick competitors, link partners, backlinks and more instead of typing them. One click repeats a check, and figures that are still up to date are free.
 - Check any domain, brand or question under **Tools** without adding a website: backlinks, AI answers, brand and single prompts. You see the maximum price first and pay only for what arrives. Take over a domain into a website later: its link lists come along for free and stay readable, even without the check. Lists of any length can be exported completely. [Check any domain](docs/public/tools.md).
 - Check backlinks weekly or monthly and get alerted when important domains no longer link to you.
 - Websites of the same client share bought market data. A section that is still up to date is not bought again. A website with and without www. counts as the same domain, also for regular backlink checks, agents and the Action Center.
@@ -43,7 +57,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - AI schedules can also ask the ChatGPT and Gemini apps and show what people read there. You choose them yourself, they are never selected in advance. A run shows which answers are ordered and which still wait. The Gemini app is not available for German questions yet.
 - AI citations shows which pages and websites AI answers name as sources, how often, and for which questions. Take over a frequently named website as a competitor from the same place, and export answers and citations as a file. [AI visibility](docs/public/visibility.md).
 - Share of voice compares how often answers name you and your competitors. Answers from apps, from Google Search and from AI models are counted separately and never added up, in the app and in shared reports.
-- Agents can read mentions over time and AI citations through two MCP tools.
+- Compare topics in AI visibility: your share of all mentions against competitors, over time and now. Every topic shows how much it counts, how often people search for it and where work pays off. Rename topics, merge them and take the change back.
+- Mark topics as important with a star to sort and filter them. Their weight stays the same.
 - Look at one folder, page or host name of a domain in the domain overview and in backlinks. The saved lists are filtered for free, the page says how much of them it covers, and exports hold the same part. [Domain overview](docs/public/domain-overview.md).
 - Keyword lists no longer fail when a single result points to a page that is not stored, such as a login page. The keyword keeps its position and values, its address is shown as shortened. Such lists are now delivered and charged as usual, never more than the amount you confirmed.
 - A backlink that is only missing from the latest list no longer counts as lost, and keywords are compared only between lists chosen the same way.
@@ -51,10 +66,12 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 ### Visitors, Google Search and reports
 
 - Use the built-in visitor tracking or connect Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics. Connect Search Console with your Google account.
+- The **Goals** tab shows which channels and pages lead to sign-ups, purchases and revenue from Google Analytics. Pick a part of the timeline or a channel, and figures, flow and lists follow. You choose which events count and what they are called.
 - Monitor up to 50,000 pages of a website in the Google index, free through your Search Console. You see which pages are indexed, why others are not, and which dropped out or were added. Google allows 2,000 checks per property and day, so a full round over 50,000 pages takes about a month. An alert tells you when pages drop out of the index.
 - Compare periods from 7 days to 16 months. Every page uses the same steps. [Periods](docs/public/periods.md).
-- Create client reports with your own branding, send them by email once or regularly, or share a link that can expire and carry a password.
+- Create client reports with your own branding, send them by email once or regularly, or share a link that can expire and carry a password. The automatic texts speak to your client and fit a formal and an informal tone. Every report compares with the period before, shows the same figures as the pages of the app, and the short form contains only what changed. Purchased backlinks are not available in reports yet.
 - Export keywords, rankings and backlinks as PDF, Excel or CSV. [Export data](docs/public/market-export.md).
+- Google and Bing stand side by side in **Overview → Search**, with figures, charts and one table. You see where you rank further ahead and which queries only Bing names. [Connect Bing Webmaster Tools](docs/public/bing.md).
 
 ### Agents
 
@@ -73,6 +90,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Top up the balance yourself through Polar or Stripe once the operator has set up a provider. See whether the money has arrived and request a refund of what you have not used. [Top up the balance](docs/public/payments.md).
 - Enter your invoice details in the purchase window and find all invoices for your balance in their own tab, with a preview and a PDF that accounting software can read. Each invoice also arrives by email. Operators enter who sells before Stripe or bank transfers can be used. [Invoices](docs/public/payments.md#invoice-details-and-invoices).
 - Schedules have a maximum per run and per month and can end on a date. They report lost positions, lost visibility, a lower score and new errors.
+- Pausing a schedule holds back its coming dates. A run that already started ends as usual, for local rankings with the requests already sent. Deleting the schedule stops what was not sent yet.
 - Newly added balance counts in the price preview of AI visibility at once.
 - In the Cloud, keyword research and local rankings appear in the spending report under their website as soon as their price is reserved, and as running until they are charged. The activity lists them too. Sums stay the same. The course of the month beside the monthly limit no longer disappears after such a purchase, also on your own server. The limit always counted them. [Spending](docs/public/spending.md).
 - The first daily limit counts everything the organization already bought that day. Keyword research, local rankings, AI visibility, agents, domain checks and texts about the company were missing, so on that first day more could be bought than the limit allowed. Limits you have already set stay as they are. [Limits and client billing](docs/public/billing-report.md).
@@ -86,6 +104,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Operators decide whether everybody may sign up. Without a mail server they approve every account. [Let people sign up](docs/public/installation.md#let-people-sign-up).
 - Manage several clients and their websites in one organization. Give people access to single websites and [transfer a website](docs/public/site-transfer.md) to another organization.
 - Archive a website, a client or a whole organization and everything stays readable without new costs. Deleted items go to the trash and can be restored. Nothing is deleted for good for now. Delete your own account in your profile. [Archive and delete](docs/public/closing.md).
+- See everything that was deleted on a website in one trash: who deleted it, when and how many days are left. What somebody deleted at a stretch comes back with one click. A trash icon at the top of every area opens it, and right after deleting you can undo. Schedules come back paused. [Trash of a website](docs/public/closing.md#single-things-of-a-website).
 - Set how much each member may spend per month, and limits per client and website. [Spending per member](docs/public/spending.md).
 - See your sessions one by one, end them and change your email address yourself. [Your account](docs/public/account.md).
 - Invite people with or without an account and choose what they may do on which websites. Only the owner decides about admins, so admins cannot remove each other. Admins do everything else, including adding websites and switching modules. People who may edit buy data within their own allowance. Sending reports and deleting for good need the right to manage. [Invite people](docs/public/account.md#invite-people).
@@ -93,7 +112,23 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### API and MCP
 
-- Read results through REST and MCP, with OAuth or a key for one website. This access is read-only and cannot buy anything. [Connect programs](docs/public/mcp.md).
+- Connect Claude, ChatGPT, Codex and other programs in the settings under **Connected agents**. Choose a program and follow the steps in the same place. The page notices by itself when it worked. [Connect programs](docs/public/mcp.md).
+- Programs work in every area through MCP and the REST API: they read data, edit lists, tasks and reports, start checks and move entries to the trash. Both follow the same rights, limits and answers. [REST API](docs/public/rest-api.md).
+- When you confirm, one sentence says what a program may do for which website and how much it may spend at most. You can change every part of it right there.
+- Programs buy market data within the budget you set and see items and maximum before every purchase. Outside the budget they ask you. Data that is still up to date is not bought again, whichever program asks. [Budget and purchases](docs/public/mcp.md#budget-and-purchases).
+- Programs measure rankings, lay a grid over a town and ask AI assistants your questions. Data bought through Connect works the same way.
+- Programs name an amount and see the largest measurement it pays for. They price search volume for any phrases in one step, and new phrases become keywords only with the purchase.
+- Knowledge keeps brand, goals, rules and decisions of a client. Every connected program reads it before it works and adds what it learns, and you confirm new entries. [Knowledge](docs/public/mcp-knowledge.md).
+- Programs with displays, such as Claude and ChatGPT, show answers as a small page in the chat. Sort, filter, create tasks and measure again after seeing the price, without leaving the conversation. Other programs get the same answer as text. [Displays and guides](docs/public/mcp-displays.md).
+- Every connection brings nine guides, from keyword research to the monthly report. The agent knows tools, order and costs and when to ask you. They are also available as a plugin for Claude Code, Codex and others.
+- Answers say more precisely what is missing and what helps, from an empty chapter of a report to a source that is not connected. Without a market and language a request uses those of the website.
+- A briefing reuses every stored search volume, names your own pages on the topic and takes notes and an outline. Words from other websites are marked as such there too. [Content](docs/public/mcp-content.md).
+- The activity names the program and the person it works for on every change, from schedules and keywords to briefings and reports. A person never appears alone for what a program did.
+- A schedule of a program says before you agree that every run counts as one purchase, how many runs the monthly limit pays for and how much balance is missing for all of them. A deleted schedule that a program brings back stays paused until its price is confirmed again. [Schedules](docs/public/mcp-automation.md).
+- A confirmed local check is visible at once and can be cancelled while it waits to start. Its amount is then free again.
+- When a purchase or a schedule does not start, programs learn the exact reason, the next step and that nothing was charged.
+- On your own installation the administrator allows connected programs to read and buy data of the own DataForSEO account with one box, and withdraws it at any time. Whoever connects a program sees at once whether it is still missing. [Connected programs](docs/public/providers.md#connected-programs).
+- Existing read keys for one website keep working. [Older read keys](docs/public/mcp.md#older-read-keys).
 - Refused requests answer with problem details according to RFC 9457, a stable code and a reference. [Errors](docs/public/errors.md).
 
 ### Self-hosting
@@ -101,7 +136,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Install with one Docker command. PostgreSQL is the only database. [Install and operate](docs/public/installation.md).
 - Connect your own accounts for SEO data and AI models in the admin area, with daily and monthly limits. [Data providers](docs/public/providers.md).
 - Keyword research runs in the market service. Free Google suggestions start without a data account, bought data follows once your account is saved.
-- Connect a self-hosted installation once and buy SEO data and AI answers from your balance at Crawl Foundry, without an account at a data provider. Set limits per installation and organization, see every purchase and switch back to your own key at any time. A purchase Crawl Foundry cannot accept ends without charge and names the reason. [Connect](docs/public/connect.md).
+- Connect a self-hosted installation once and buy SEO data and AI answers from your balance at Crawl Foundry, without an account at a data provider. Set limits per installation and organization, see every purchase and switch back to your own key at any time. A purchase Crawl Foundry cannot accept ends without charge and names the reason. Prices, orders and receipts are in euros throughout. [Connect](docs/public/connect.md).
 - Released versions are signed. An update creates and tests a backup first. [Signed updates](docs/public/update-policy.md) and [restoring a backup](docs/public/recovery.md).
 - The interface and the guides are available in English and German.
 
@@ -115,14 +150,20 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Ein optionaler Dienst rendert Seiten mit JavaScript und vergleicht sie mit dem ursprünglichen HTML. Ein weiterer misst Core Web Vitals. [JavaScript-Rendering](docs/public/de/renderer.md).
 - Neben Titeln, Statuscodes und Canonicals prüft ein Audit strukturierte Daten, Sprachversionen, Sicherheits-Header, Weiterleitungen und Links zu anderen Websites. Es listet schwach verlinkte Seiten und schlägt vor, woher ein Link kommen könnte.
 - Zwei Crawls vergleichen nur, was beide unter gleichen Bedingungen gemessen haben. Eine neue Prüfung erscheint nie als neues Problem.
-- Mach aus einem Befund ein Arbeitspaket. Eine Nachprüfung zeigt, ob die Korrektur gewirkt hat.
+- Mach aus einem Befund ein Arbeitspaket mit einem Titel, den jeder versteht. Eine Nachprüfung zeigt, ob die Korrektur gewirkt hat.
+- Sieh, wie lange echte Besucher mit Chrome warten, neben deinen Wettbewerbern und neben dem Labor. Jeder Wert zeigt, ob er gut, mittel oder schlecht ist. Durchsuche, filtere und sortiere alle Seiten und mach aus langsamen eine Aufgabe. [Website prüfen](docs/public/de/site-audit.md).
+- Vergleiche bis zu zehn Seiten deiner Website mit ebenso vielen jedes Wettbewerbers, kostenlos und auf Knopfdruck: Antwortzeit, Titel, Beschreibung, Überschriften, strukturierte Daten und Befunde nebeneinander. [Website prüfen](docs/public/de/site-audit.md).
+- Verfolge jede Änderung vom Livegang bis zum Klick unter **Action Center → Meldungen**. Melde Seiten an Suchmaschinen und prüfe bei Google, ob sie im Index sind. [Seiten melden](docs/public/de/index-now.md).
 
 ### Keywords und Rankings
 
 - Finde Keywords kostenlos aus Google-Vorschlägen, Search Console, gespeicherten Keywords und dem Audit. Kennzahlen, verwandte Begriffe und Keywords von Wettbewerbern kaufst du einzeln dazu. Ein Kauf verwandter Begriffe nimmt bis zu 100 Keywords und nennt die, die außen vor bleiben. Du siehst Fortschritt, Ergebnis und was berechnet wurde. KI-Fragen gibt es in der Docker-Installation derzeit nicht. [Keyword-Recherche](docs/public/de/keyword-discovery.md).
 - Ordne gespeicherte Keywords mit Listen, smarten Listen, Tags und Status, als Tabelle, Matrix oder Board. Ein Import fasst bis zu 10.000 Keywords.
+- Rufe Suchvolumen und weitere Kennzahlen für bis zu 1.000 gespeicherte Keywords auf einmal ab. Du siehst einen Preis mit Höchstbetrag und bestätigst einmal. Vorhandene Werte sind kostenlos, und was nicht mehr hineinpasst, wird für den nächsten Abruf genannt.
+- Lege Priorität und Zielseite für ein Keyword oder eine ganze Auswahl fest und lösche gespeicherte Ansichten, die du nicht mehr brauchst.
+- Importiere Keywords direkt aus einer Excel-Datei. Gelesen wird das erste sichtbare Blatt.
 - Filtere gespeicherte Keywords nach Position, Volumen, Potenzial, Schwierigkeit, CPC, Wettbewerb, Veränderung zum Vormonat, Intention, Priorität und Thema. Du siehst, wie sich deine Keywords auf jeden Wert verteilen und wie viele passen, schon vor dem Anwenden. Gespeicherte Ansichten behalten den Filter.
-- Miss Rankings einmalig oder nach Zeitplan, für ein Land oder einen einzelnen Ort. Du siehst Positionen, Sichtbarkeit, Seiten, Wettbewerber und besondere Suchergebnisse. Eine laufende Messung zählt die geprüften Keywords, und ein verspätetes Ergebnis hält die anderen nicht mehr auf. [Rankings messen](docs/public/de/rankings.md).
+- Miss Rankings einmalig oder nach Zeitplan, für ein Land oder einen einzelnen Ort. Du siehst Positionen, Sichtbarkeit, Seiten, Wettbewerber und besondere Suchergebnisse. Veränderungen von Sichtbarkeit und Durchschnittsposition vergleichen dieselben beobachteten Keywords, ein neues Keyword sieht also nie wie ein Gewinn aus. Eine laufende Messung zählt die geprüften Keywords, und ein verspätetes Ergebnis hält die anderen nicht mehr auf. [Rankings messen](docs/public/de/rankings.md).
 - Miss, wie eine Website in einer ganzen Stadt rankt, und sieh dir das Ergebnis auf einer Karte an. [Lokale Rankings](docs/public/de/area-tracking.md).
 - Verschwindet ein Ranking plötzlich, wird es ein zweites Mal gemessen, bevor es als verloren gilt. Bis dahin siehst du die letzte Position mit einem Hinweis. Die mögliche zweite Messung steckt im bestätigten Preis und wird nur berechnet, wenn sie stattfindet. Reicht das Geld nur für die erste, läuft ein Zeitplan ohne die zweite, statt auszufallen.
 - Google liefert manchmal gekürzte Ergebnislisten. Jede Ranking-Messung wird mit einem Schutz davor bestellt, der eine Ergebnisseite mehr kostet. Dadurch gerettete Messungen werden normal berechnet.
@@ -133,10 +174,18 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Wähle in der Keyword-Datenbank und der Keyword-Recherche eine Stadt oder Region und sieh Suchvolumen und Klickpreis neben den nationalen Werten. Ein Abruf umfasst bis zu 1.000 Keywords zu einem Preis, vorhandene Werte sind 30 Tage kostenlos, und ein fehlender lokaler Wert wird nie durch den nationalen ersetzt. CSV-Exporte enthalten die Werte des gewählten Orts.
 - Gekaufte Kennzahlen von Keywords mit Ort sind als national gekennzeichnet, und Exporte nennen, wofür die Werte gelten. Summen gespeicherter Keywords können sinken, weil Keywords mit Ort keinen nationalen Wert mehr beisteuern.
 - „Lokale Rankings“ zeigt auch, an welchen Orten rund um dein Unternehmen es in Google Maps erscheint, mit Verlauf und Vergleich zu anderen Unternehmen. Vor dem Kauf siehst du Posten, Zahler und Höchstbetrag. Mit eigenem Anbieterkonto stehen je Termin, insgesamt und im Knopf die genauen Kosten in USD.
+- Lokale Rankings misst du direkt unter der Karte neu. Keywords, Gerät und Höchstbetrag stehen in einer Reihe, und dort siehst du auch, wie weit die Messung ist.
+- Der Reiter **Rückgänge** zeigt, welche Keywords verloren haben und was dahinterstecken kann. Position, andere Websites, Seitentitel, Textmenge, Ergebnisseite und Klicks stehen auf einer Zeitachse. Du siehst, was dafür und was dagegen spricht, was offen ist und was als Nächstes hilft. Auch Domains, die nicht mehr auf die Seite verlinken, werden genannt. Fehlen Klicks, steht da, ob die Search Console nicht verbunden ist, für diese Tage nichts gespeichert hat oder keine Zeile für die Suchanfrage nennt.
+- Der Reiter **Suchtrends** zeigt, wann nach einer Phrase gesucht wird und ab wann du dich vorbereiten solltest, als Tabelle oder Zeitplan. Ein Klick führt zu den Einzelheiten des Keywords.
+- Stell dein Profil auf Google Maps neben bis zu vier andere Unternehmen. Du siehst, was fehlt, was als Nächstes zu tun ist und worüber Kunden schreiben. Antworten auf Rezensionen schreibst du hier und fügst sie bei Google ein. Auf Wunsch schreibt die KI einen Vorschlag aus deinem bestätigten Wissen. Der Höchstpreis steht vor dem Klick daneben, veröffentlicht wird nichts.
+- Schlage die Ergebnisseite jeder Phrase nach und lies Treffer, Fragen, verwandte Suchen und deine Position im Jahr nebeneinander. Du siehst den Höchstpreis vor dem Kauf.
+- Verfolge, auf welchem Platz jede Website in den letzten zwölf Monaten stand. Der Knopf **Verlauf** steht bei jeder Phrase und in den Rankings.
+- Vergleiche deine Seite kostenlos mit den ersten zehn Treffern: Wörter, Überschriften, Links, Autorität, Gliederung und fehlende Wörter. Ratgeber werden mit Ratgebern verglichen und Produktseiten mit Produktseiten. Was fehlt, wird mit einem Klick zur Aufgabe.
 
 ### Domains, Backlinks und KI-Sichtbarkeit
 
 - Sieh dir jede Domain mit geschätzten Besuchen, Keywords, Wettbewerbern, Keyword-Lücke und Verlauf an. Eine Zahl, die Keywords zählt, öffnet die Liste dahinter. [Domain-Übersicht](docs/public/de/domain-overview.md).
+- Vergleiche bis zu 1.000 Domains auf einmal in der Massenprüfung, als Tabelle oder Punktwolke. Wähle Wettbewerber, Linkpartner, Backlinks und mehr aus, statt sie einzutippen. Eine Prüfung lässt sich mit einem Klick wiederholen, noch aktuelle Werte sind kostenlos.
 - Prüfe unter **Werkzeuge** jede Domain, Marke oder Frage, ohne eine Website anzulegen: Backlinks, KI-Antworten, Marke und einzelne Prompts. Du siehst vorher den Höchstpreis und zahlst nur, was ankommt. Eine Domain kannst du später in eine Website übernehmen. Ihre Linklisten kommen kostenlos mit und bleiben lesbar, auch ohne die Prüfung. Listen jeder Länge lassen sich vollständig exportieren. [Jede Domain prüfen](docs/public/de/tools.md).
 - Prüfe Backlinks wöchentlich oder monatlich und lass dir melden, wenn wichtige Domains nicht mehr auf dich verlinken.
 - Websites desselben Kunden teilen sich gekaufte Marktdaten. Ein Bereich, der noch aktuell ist, wird nicht erneut gekauft. Eine Website mit und ohne www. zählt als dieselbe Domain, auch bei regelmäßigen Backlink-Prüfungen, für Agenten und im Action Center.
@@ -146,7 +195,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - KI-Zeitpläne können auch die Apps von ChatGPT und Gemini fragen und zeigen, was Menschen dort lesen. Du wählst sie selbst aus, vorausgewählt sind sie nie. Ein Lauf zeigt, welche Antworten bestellt sind und welche noch warten. Für deutsche Fragen gibt es die Gemini-App noch nicht.
 - „KI-Zitate“ zeigt, welche Seiten und Websites KI-Antworten als Quelle nennen, wie oft und bei welchen Fragen. Eine oft genannte Website übernimmst du dort direkt als Wettbewerber, und Antworten und Zitate lassen sich als Datei exportieren. [KI-Sichtbarkeit](docs/public/de/visibility.md).
 - Der Share of Voice vergleicht, wie oft Antworten dich und deine Wettbewerber nennen. Antworten aus Apps, aus der Google-Suche und von KI-Modellen zählen getrennt und werden nie addiert, in der App und in geteilten Berichten.
-- Agenten lesen Nennungen im Zeitverlauf und KI-Zitate über zwei MCP-Werkzeuge.
+- Vergleiche Themen in der KI-Sichtbarkeit: Anteil an allen Nennungen gegenüber Wettbewerbern, im Verlauf und jetzt. Zu jedem Thema siehst du, wie viel es zählt, wie oft Menschen danach suchen und wo sich Arbeit lohnt. Themen lassen sich umbenennen, zusammenlegen und wieder zurückholen.
+- Markiere Themen mit einem Stern als wichtig, um sie zu sortieren und zu filtern. Das Gewicht bleibt davon unberührt.
 - Sieh dir einen Ordner, eine Seite oder einen Hostnamen einer Domain in der Domain-Übersicht und bei den Backlinks an. Die gespeicherten Listen werden kostenlos gefiltert, die Seite nennt den Umfang, und Exporte enthalten denselben Teil. [Domain-Übersicht](docs/public/de/domain-overview.md).
 - Keywordlisten scheitern nicht mehr, wenn ein einzelner Treffer auf eine Seite zeigt, die nicht gespeichert wird, etwa eine Anmeldeseite. Das Keyword behält Platz und Werte, die Adresse steht als gekürzt da. Solche Listen werden jetzt geliefert und normal berechnet, nie über dem bestätigten Betrag.
 - Ein Backlink, der nur in der neuesten Liste fehlt, gilt nicht mehr als verloren, und Keywords werden nur zwischen gleich ausgewählten Listen verglichen.
@@ -154,10 +204,12 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 ### Besucher, Google-Suche und Berichte
 
 - Nutze die eingebaute Besuchermessung oder verbinde Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics. Die Search Console verbindest du mit deinem Google-Konto.
+- Der Reiter **Ziele** zeigt, welche Kanäle und Seiten zu Anmeldungen, Käufen und Umsatz aus Google Analytics führen. Wähle einen Abschnitt der Zeitleiste oder einen Kanal, dann folgen Kennzahlen, Fluss und Listen. Du bestimmst, welche Ereignisse zählen und wie sie heißen.
 - Überwache bis zu 50.000 Seiten einer Website im Google-Index, kostenlos über deine Search Console. Du siehst, welche Seiten im Index sind, warum andere fehlen und welche herausgefallen oder neu dabei sind. Google erlaubt 2.000 Prüfungen je Property und Tag, ein voller Durchgang über 50.000 Seiten dauert deshalb etwa einen Monat. Ein Hinweis meldet sich, wenn Seiten aus dem Index fallen.
 - Vergleiche Zeiträume von 7 Tagen bis 16 Monaten. Jede Seite nutzt dieselben Stufen. [Zeiträume](docs/public/de/periods.md).
-- Erstelle Kundenberichte mit eigenem Branding, verschicke sie einmalig oder regelmäßig per E-Mail oder teile einen Link, der ablaufen und ein Passwort tragen kann.
+- Erstelle Kundenberichte mit eigenem Branding, verschicke sie einmalig oder regelmäßig per E-Mail oder teile einen Link, der ablaufen und ein Passwort tragen kann. Die automatischen Texte richten sich an deinen Kunden und passen zu du und Sie. Jeder Bericht vergleicht mit dem Zeitraum davor, zeigt dieselben Zahlen wie die Seiten der App, und die Kurzform enthält nur, was sich verändert hat. Gekaufte Backlinks sind in Berichten noch nicht verfügbar.
 - Exportiere Keywords, Rankings und Backlinks als PDF, Excel oder CSV. [Daten exportieren](docs/public/de/market-export.md).
+- Google und Bing stehen unter **Übersicht → Suche** nebeneinander, mit Zahlen, Verläufen und einer gemeinsamen Tabelle. Du siehst, wo du weiter vorn stehst und welche Suchanfragen nur Bing nennt. [Bing Webmaster Tools verbinden](docs/public/de/bing.md).
 
 ### Agenten
 
@@ -176,6 +228,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Lade Guthaben selbst über Polar oder Stripe auf, sobald der Betreiber einen Anbieter eingerichtet hat. Du siehst, ob das Geld angekommen ist, und kannst eine Erstattung für Unbenutztes anfragen. [Guthaben aufladen](docs/public/de/payments.md).
 - Trage deine Rechnungsangaben direkt im Kauffenster ein und finde alle Rechnungen für dein Guthaben in einem eigenen Reiter, mit Vorschau und einem PDF, das Buchhaltungsprogramme lesen können. Jede Rechnung kommt auch per E-Mail. Betreiber tragen ein, wer verkauft, bevor sich Stripe oder Überweisungen nutzen lassen. [Rechnungen](docs/public/de/payments.md#rechnungsangaben-und-rechnungen).
 - Zeitpläne haben eine Obergrenze je Lauf und je Monat und können an einem Datum enden. Sie melden verlorene Plätze, verlorene Sichtbarkeit, eine gefallene Bewertung und neue Fehler.
+- Pausierst du einen Zeitplan, fallen nur seine kommenden Termine aus. Ein schon gestarteter Lauf endet wie gewohnt, bei lokalen Rankings nur mit den schon gesendeten Abfragen. Löschst du den Zeitplan, stoppt alles, was noch nicht gesendet ist.
 - Neu aufgeladenes Guthaben zählt in der Preisvorschau der KI-Sichtbarkeit sofort.
 - In der Cloud stehen Keyword-Recherche und lokale Rankings unter ihrer Website in den Ausgaben, sobald ihr Preis reserviert ist, und bis zur Abrechnung als laufend. Auch die Aktivität führt sie auf. Die Summen bleiben gleich. Der Monatsverlauf zum Monatslimit verschwindet nach einem solchen Kauf nicht mehr, auch auf deinem eigenen Server. Das Limit hat sie immer mitgezählt. [Ausgaben](docs/public/de/spending.md).
 - Das erste Tageslimit zählt alles mit, was die Organisation an diesem Tag schon gekauft hat. Keyword-Recherche, lokale Rankings, KI-Sichtbarkeit, Agenten, Domainprüfungen und Texte über die Firma fehlten bisher. An diesem ersten Tag ließ sich deshalb mehr kaufen, als das Limit erlaubt. Schon gesetzte Limits bleiben, wie sie sind. [Limits und Kundenabrechnung](docs/public/de/billing-report.md).
@@ -189,6 +242,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Betreiber entscheiden, ob sich jeder registrieren darf. Ohne Mailserver geben sie jedes Konto frei. [Registrierung erlauben](docs/public/de/installation.md#registrierung-erlauben).
 - Verwalte mehrere Kunden und ihre Websites in einer Organisation. Gib Personen Zugriff auf einzelne Websites und [übergib eine Website](docs/public/de/site-transfer.md) an eine andere Organisation.
 - Archiviere eine Website, einen Kunden oder eine ganze Organisation, dann bleibt alles lesbar und kostet nichts mehr. Gelöschtes kommt in den Papierkorb und lässt sich zurückholen. Endgültig gelöscht wird vorerst nichts. Dein eigenes Konto löschst du im Profil. [Archivieren und löschen](docs/public/de/closing.md).
+- Sieh alles, was auf einer Website gelöscht wurde, in einem Papierkorb: wer es gelöscht hat, wann und wie viele Tage noch bleiben. Was jemand in einem Zug gelöscht hat, kommt mit einem Klick zurück. Ein Papierkorbsymbol oben in jedem Bereich öffnet ihn, und direkt nach dem Löschen geht „Rückgängig“. Zeitpläne kommen pausiert zurück. [Papierkorb einer Website](docs/public/de/closing.md#einzelne-dinge-einer-website).
 - Lege fest, wie viel jedes Mitglied im Monat ausgeben darf, dazu Limits je Kunde und Website. [Ausgaben je Mitglied](docs/public/de/spending.md).
 - Lade Personen mit oder ohne Konto ein und bestimme, was sie auf welchen Websites dürfen. Über Admins entscheidet nur der Inhaber, deshalb können Admins sich nicht gegenseitig entfernen. Alles andere dürfen sie, auch Websites anlegen und Module schalten. Wer bearbeiten darf, kauft Daten im eigenen Ausgabelimit. Berichte versenden und endgültig löschen darf nur, wer verwalten darf. [Personen einladen](docs/public/de/account.md#personen-einladen).
 - Sieh deine Sitzungen einzeln, beende sie und ändere deine E-Mail-Adresse selbst. [Dein Konto](docs/public/de/account.md).
@@ -196,7 +250,23 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 
 ### API und MCP
 
-- Lies Ergebnisse über REST und MCP, mit OAuth oder einem Schlüssel für eine Website. Dieser Zugang liest nur und kann nichts kaufen. [Programme verbinden](docs/public/de/mcp.md).
+- Verbinde Claude, ChatGPT, Codex und andere Programme in den Einstellungen unter **Verbundene Agenten**. Wähle ein Programm und folge den Schritten an derselben Stelle. Die Seite merkt selbst, wenn es geklappt hat. [Programme verbinden](docs/public/de/mcp.md).
+- Programme arbeiten über MCP und die REST-API in jedem Bereich: Sie lesen Daten, bearbeiten Listen, Aufgaben und Berichte, starten Prüfungen und legen Einträge in den Papierkorb. Für beide gelten dieselben Rechte, Grenzen und Antworten. [REST-API](docs/public/de/rest-api.md).
+- Beim Bestätigen liest du in einem Satz, was ein Programm für welche Website darf und wie viel es höchstens ausgibt. Jede Stelle lässt sich direkt ändern.
+- Programme kaufen Marktdaten im Budget, das du festlegst, und sehen vor jedem Kauf Posten und Höchstbetrag. Außerhalb des Budgets fragen sie dich. Was noch aktuell ist, wird nicht erneut gekauft, egal welches Programm fragt. [Budget und Einkäufe](docs/public/de/mcp.md#budget-und-einkäufe).
+- Programme messen Rankings, legen ein Raster über eine Stadt und stellen deine Fragen an KI-Assistenten. Mit Daten, die über Connect gekauft werden, geht das genauso.
+- Programme nennen einen Betrag und sehen die größte Messung dafür. Den Preis für das Suchvolumen beliebiger Begriffe bekommen sie in einem Schritt, und neue Begriffe werden erst mit dem Kauf zu Keywords.
+- Das Wissen hält Marke, Ziele, Regeln und Entscheidungen eines Kunden fest. Jedes verbundene Programm liest es vor der Arbeit und ergänzt, was es lernt, und du bestätigst neue Einträge. [Wissen](docs/public/de/mcp-knowledge.md).
+- Programme mit Anzeigen, etwa Claude und ChatGPT, zeigen Antworten als kleine Seite im Chat. Du sortierst, filterst, legst Aufgaben an und misst neu, nachdem du den Preis gesehen hast, ohne das Gespräch zu verlassen. Andere Programme bekommen dieselbe Antwort als Text. [Anzeigen und Anleitungen](docs/public/de/mcp-displays.md).
+- Jede Verbindung bringt neun Anleitungen mit, von der Keyword-Recherche bis zum Monatsbericht. Der Agent kennt damit Werkzeuge, Reihenfolge und Kosten und weiß, wann er dich fragt. Für Claude Code, Codex und andere gibt es sie auch als Plugin.
+- Antworten sagen genauer, was fehlt und was hilft, vom leeren Kapitel eines Berichts bis zur Quelle, die nicht verbunden ist. Ohne Markt und Sprache gelten die der Website.
+- Ein Briefing nutzt jedes gespeicherte Suchvolumen, nennt deine eigenen Seiten zum Thema und nimmt Notizen und eine Gliederung auf. Worte fremder Websites sind auch dort als solche gekennzeichnet. [Content](docs/public/de/mcp-content.md).
+- Die Aktivität nennt bei jeder Änderung das Programm und die Person, für die es arbeitet, von Zeitplänen und Keywords bis zu Briefings und Berichten. Was ein Programm getan hat, steht dort nie nur unter dem Namen der Person.
+- Der Zeitplan eines Programms sagt vor deiner Zusage, dass jeder Lauf wie ein Kauf zählt, für wie viele Läufe die Grenze je Monat reicht und wie viel Guthaben für alle fehlt. Ein gelöschter Zeitplan, den ein Programm zurückholt, bleibt pausiert, bis sein Preis neu bestätigt ist. [Zeitpläne](docs/public/de/mcp-automation.md).
+- Eine bestätigte lokale Messung ist sofort sichtbar und lässt sich abbrechen, solange sie auf den Start wartet. Ihr Betrag ist danach wieder frei.
+- Startet ein Kauf oder ein Zeitplan nicht, erfährt das Programm den genauen Grund, den nächsten Schritt und dass nichts berechnet wurde.
+- Auf deiner eigenen Installation erlaubt der Admin verbundenen Programmen mit einem Haken, Daten des eigenen Kontos bei DataForSEO zu lesen und einzukaufen, und nimmt das jederzeit zurück. Wer ein Programm verbindet, sieht sofort, ob er noch fehlt. [Verbundene Programme](docs/public/de/providers.md#verbundene-programme).
+- Bestehende Leseschlüssel für eine Website funktionieren weiter. [Ältere Leseschlüssel](docs/public/de/mcp.md#ältere-leseschlüssel).
 - Abgelehnte Anfragen antworten mit Problem Details nach RFC 9457, einem festen Code und einer Referenz. [Fehler](docs/public/de/errors.md).
 
 ### Eigenbetrieb
@@ -204,6 +274,6 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Installiere mit einem Docker-Befehl. PostgreSQL ist die einzige Datenbank. [Installieren und betreiben](docs/public/de/installation.md).
 - Verbinde eigene Konten für SEO-Daten und KI-Modelle im Admin-Bereich, mit Tages- und Monatslimits. [Datenanbieter](docs/public/de/providers.md).
 - Die Keyword-Recherche läuft im Dienst für den Datenkauf. Kostenlose Google-Vorschläge starten ohne Datenkonto, gekaufte Daten folgen, sobald dein Konto gespeichert ist.
-- Verbinde eine selbst gehostete Installation einmal und kaufe SEO-Daten und KI-Antworten aus deinem Guthaben bei Crawl Foundry, ohne Konto bei einem Datenanbieter. Setze Limits je Installation und Organisation, sieh jeden Kauf und wechsle jederzeit zurück zu deinem eigenen Schlüssel. Ein Kauf, den Crawl Foundry nicht annehmen kann, endet ohne Berechnung und nennt den Grund. [Connect](docs/public/de/connect.md).
+- Verbinde eine selbst gehostete Installation einmal und kaufe SEO-Daten und KI-Antworten aus deinem Guthaben bei Crawl Foundry, ohne Konto bei einem Datenanbieter. Setze Limits je Installation und Organisation, sieh jeden Kauf und wechsle jederzeit zurück zu deinem eigenen Schlüssel. Ein Kauf, den Crawl Foundry nicht annehmen kann, endet ohne Berechnung und nennt den Grund. Preise, Aufträge und Belege stehen durchgehend in Euro. [Connect](docs/public/de/connect.md).
 - Veröffentlichte Versionen sind signiert. Ein Update legt zuerst eine Sicherung an und testet sie. [Signierte Updates](docs/public/de/update-policy.md) und [Sicherung wiederherstellen](docs/public/de/recovery.md).
 - Oberfläche und Anleitungen gibt es auf Deutsch und Englisch.

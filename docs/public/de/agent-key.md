@@ -59,9 +59,9 @@ Im Eigenbetrieb bezahlt der Betreiber den Modellanbieter direkt. Er muss aktiver
 
 Öffne eine Aufgabe und prüfe Modell, Tokenpreise, Wechselkurs und Höchstbetrag, bevor du **Jetzt starten** wählst. Das Angebot gilt fünf Minuten und für einen Start. Ändern sich Aufgabe, Modell, Schlüssel oder Preis, brauchst du ein neues Angebot. Ist die Antwort des Anbieters unklar, bleibt der Betrag reserviert. [Prüfe ihn mit dem Originalbeleg](invoice-check.md), statt noch einmal zu starten.
 
-Nach Zeitplan starten Agenten erst, wenn der Betreiber das einmal bestätigt hat. `GET /api/v1/organizations/{org}/agents/schedule` zeigt Tempo, Zahler und die Summe der Monatsgrenzen. Bestätige genau diesen Stand mit `PUT` und `{"active":true,"revision":0,"stamp":"…"}`. Jeder Termin ist danach ein eigener Lauf mit eigenem Höchstbetrag. Ein schnelleres Tempo, eine höhere Grenze oder ein anderer Zahler braucht eine neue Bestätigung. Von mehreren verpassten Terminen wird höchstens einer nachgeholt. `{"active":false,"revision":1}` schaltet den Zeitplan aus.
+Nach Zeitplan starten Agenten erst, wenn der Betreiber das einmal bestätigt hat. Im Action Center zeigt **Agenten** → **Zeitplan der Agenten** Tempo, Zahler und die Summe der Monatsgrenzen. Prüfe sie und wähle **Zeitplan bestätigen**. Über die API liefert `GET /api/v1/organizations/{org}/agents/schedule` denselben Stand. Bestätige genau ihn mit `PUT` und `{"active":true,"revision":0,"stamp":"…"}`. Jeder Termin ist danach ein eigener Lauf mit eigenem Höchstbetrag. Ein schnelleres Tempo, eine höhere Grenze oder ein anderer Zahler braucht eine neue Bestätigung. Von mehreren verpassten Terminen wird höchstens einer nachgeholt. **Zeitplan ausschalten** oder `{"active":false,"revision":1}` beendet ihn.
 
-`POST /api/v1/workspaces/{workspace}/tasks/{task}/stop` beendet einen Lauf. Ein bereits gesendeter Modellaufruf wird noch bezahlt, weitere folgen nicht.
+**Lauf stoppen** auf der Seite der Aufgabe oder `POST /api/v1/workspaces/{workspace}/tasks/{task}/stop` beendet einen Lauf. Ein bereits gesendeter Modellaufruf wird noch bezahlt, weitere folgen nicht.
 
 ## Passwortwechsel, Update und Wiederherstellung
 

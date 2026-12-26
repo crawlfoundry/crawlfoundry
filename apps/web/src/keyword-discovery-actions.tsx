@@ -7,6 +7,7 @@ import {
   type RunSummary,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { localVolumeLimit } from '@crawlfoundry/contracts/local-volume'
+import { researchCsv } from '@crawlfoundry/contracts/research'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useMarketExport } from './market-export.tsx'
@@ -14,7 +15,7 @@ import { useModels, usePrice, withoutModels, type Discovery } from './keyword-di
 import type { ResearchTown } from './keyword-discovery-local.tsx'
 import type { Purchases } from './keyword-discovery-buy.tsx'
 import type { Selection } from './keyword-discovery-table.tsx'
-import type { Row } from './keyword-discovery-view.ts'
+import { filterOf, type Row } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 
 // Floating actions for the selected rows. The tool row above the table stays.
@@ -31,6 +32,7 @@ export function ActionBar({
   purchases,
   town,
   notify,
+  changed,
   save,
 }: {
   discovery: Discovery
@@ -43,6 +45,8 @@ export function ActionBar({
   purchases: Purchases
   town: ResearchTown
   notify: (text: string) => void
+  // After rows were hidden or shown again.
+  changed: () => void
   save: (tracked: boolean) => void
 }) {
   const { t, locale, site } = usePage()
@@ -91,7 +95,7 @@ export function ActionBar({
   const metricsPrice = usePrice(discovery, run, metrics)
   const relatedPrice = usePrice(discovery, run, related)
   const models = useModels(discovery, write)
-  const [busy, setBusy] = useState<'copy' | 'export'>()
+  const [busy, setBusy] = useState<'copy' | 'export' | 'hide'>()
   const output = useMarketExport([run.id, selection])
   function authorize(action: () => Promise<void>) {
     if (!selection.all && !chosen.length) return
@@ -129,12 +133,28 @@ export function ActionBar({
     setBusy('export')
     try {
       const rows = await selected()
-      const text = typeof rows === 'string' ? rows : toCsv(rows, town.place?.town)
+      const text = typeof rows === 'string' ? rows : researchCsv(rows, town.place?.town)
       const link = document.createElement('a')
       link.href = URL.createObjectURL(new Blob([text], { type: 'text/csv;charset=utf-8' }))
       link.download = 'keywords-' + run.number + '-auswahl.csv'
       link.click()
       URL.revokeObjectURL(link.href)
+    } catch (error) {
+      notify(t(errorLabel(error)))
+    } finally {
+      setBusy(undefined)
+    }
+  }
+  const shown = query.hidden === true
+  async function hide() {
+    setBusy('hide')
+    try {
+      const { changed: rows } = await discovery.api.edit(run.number, {
+        ...(selection.all ? { filter: filterOf(query) } : { keys: selection.keys }),
+        hidden: !shown,
+      })
+      notify(t(shown ? 'kdShownAgain' : 'kdHidden', { count: rows }))
+      changed()
     } catch (error) {
       notify(t(errorLabel(error)))
     } finally {
@@ -221,6 +241,19 @@ export function ActionBar({
       priority: 4,
       run: () => save(false),
     })
+    if (selection.all || settled.picked.length <= runLimits.saved)
+      actions.push({
+        id: 'hide',
+        label: t(shown ? 'kdShowAgain' : 'kdHide'),
+        short: t(shown ? 'kdShowAgain' : 'kdHide'),
+        icon: shown ? 'eye' : 'unwatch',
+        priority: 6,
+        busy: busy === 'hide',
+        disabled: busy !== undefined,
+        run: () => {
+          hide().catch(() => undefined)
+        },
+      })
   }
   actions.push(
     {
@@ -273,45 +306,6 @@ export function ActionBar({
   )
 }
 
-// The same columns as the server export, for a selection of known rows.
-function cell(value: string | number | null | undefined) {
-  if (value === null || value === undefined) return ''
-  const text = String(value)
-  const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text
-  return /[",\n]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe
-}
-function toCsv(rows: Row[], town?: string) {
-  const head =
-    'keyword,volume,difficulty,cpc_minor,cpc_currency,intent,position,opportunity,sources' +
-    (town ? ',local_place,local_volume,local_state,local_cpc_usd,local_at' : '')
-  return [
-    head,
-    ...rows.map((r) =>
-      [
-        r.phrase,
-        r.metrics?.volume,
-        r.metrics?.difficulty,
-        r.metrics?.cpc?.minor,
-        r.metrics?.cpc?.currency,
-        r.metrics?.intent,
-        r.position?.position,
-        r.opportunity,
-        r.sources.join(' '),
-        ...(town
-          ? [
-              town,
-              r.local?.volume,
-              r.local?.state,
-              r.local?.cpc && r.local.cpc.minor / 100,
-              r.local?.observedAt && new Date(r.local.observedAt).toISOString(),
-            ]
-          : []),
-      ]
-        .map(cell)
-        .join(','),
-    ),
-  ].join('\n')
-}
 // Rows of a CSV text without its head, quoted cells kept together.
 function csvRows(text: string) {
   const rows: string[][] = []

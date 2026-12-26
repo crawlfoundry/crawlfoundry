@@ -1,7 +1,9 @@
 import { build, defineConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 import { browserBoundary } from '../../tools/boundary.mjs'
+import { displays } from './displays.mjs'
 import { lazySchemas } from './lazy-schemas.mjs'
+import { reportPage } from './report-page.mjs'
 import { texts } from './texts.mjs'
 const local = process.env.CF_DEVELOPER === '1'
 const backend = 'http://127.0.0.1:' + (local ? '3101' : '3100')
@@ -20,7 +22,7 @@ export function buildPredecessor(outDir) {
   })
 }
 export default defineConfig({
-  plugins: [react(), browserBoundary(), lazySchemas(), texts()],
+  plugins: [react(), browserBoundary(), lazySchemas(), texts(), reportPage(), displays()],
   ...(local ? { cacheDir: 'node_modules/.vite-developer' } : {}),
   build: {
     rolldownOptions: {

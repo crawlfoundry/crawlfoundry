@@ -5,7 +5,7 @@ import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { Report } from '@crawlfoundry/contracts/documents'
 import type { VitalDetail, Vitals } from '@crawlfoundry/contracts/monitoring'
 import { SourceState } from '@crawlfoundry/contracts/sources'
-import { reportParts, reportSections } from '../../apps/web/src/reports-data.ts'
+import { reportParts, reportSections } from '@crawlfoundry/contracts/shared-reports'
 
 const workspaceId = WorkspaceId.parse(randomUUID())
 const domain = 'garden.example'

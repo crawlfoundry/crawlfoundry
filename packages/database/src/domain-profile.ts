@@ -28,6 +28,47 @@ export async function exportDecision(tx: Tx, s: Scope, query: MarketExport) {
   return { allowed: result.rows[0]?.allowed === true }
 }
 
+// Whether every one of these saved lists may leave in a file (market_insights.sql).
+export async function released(tx: Tx, s: Scope, documents: readonly string[]) {
+  const result = await tx.execute(
+    sql`SELECT data.lists_released(${s.site},${list(documents)}::uuid[]) AS allowed`,
+  )
+  return result.rows[0]?.allowed === true
+}
+
+const SavedRow = z.object({
+  item: z.string(),
+  domain: z.string(),
+  modules: z.array(z.string()),
+  market_key: z.string(),
+  rival: z.string().nullable(),
+  target_key: z.string().nullable(),
+  day: z.string(),
+  rows: number,
+  fetched_at: number,
+})
+export type SavedList = z.infer<typeof SavedRow>
+// The lists this website fetched itself, newest first. An item is what the trash takes.
+export async function savedLists(tx: Tx, s: Scope, kinds: readonly string[]) {
+  const result = await tx.execute(sql`SELECT * FROM data.saved_lists(${s.site},${list(kinds)})`)
+  return z.array(SavedRow).parse(result.rows)
+}
+
+const ListRow = z.object({ n: number, total: number, module: z.string(), value: z.unknown() })
+export async function savedListRows(
+  tx: Tx,
+  s: Scope,
+  item: string,
+  kinds: readonly string[],
+  skip: number,
+  size: number,
+) {
+  const result = await tx.execute(
+    sql`SELECT * FROM data.saved_list_rows(${s.site},${item},${list(kinds)},${skip}::integer,${size}::integer)`,
+  )
+  return z.array(ListRow).parse(result.rows)
+}
+
 const Figure = z.object({
   metric: z.string(),
   market_key: z.string(),
@@ -146,11 +187,11 @@ export async function observations(tx: Tx, s: Scope, domain: string | null, size
 }
 
 const Named = z.looseObject({ domain: z.string() })
-const named = (body: unknown) => {
+export const named = (body: unknown) => {
   const known = Named.safeParse(body).data
   return known ? { ...known, domain: marketDomain(known.domain) } : body
 }
-const Document = z.object({
+export const Document = z.object({
   workspace_id: z.string(),
   id: z.string(),
   kind: z.string(),
@@ -283,6 +324,22 @@ export async function keywordStats(tx: Tx, s: Scope, ids: readonly string[] | nu
   return z
     .array(z.object({ id: z.string(), observed_at: number, value: z.unknown() }))
     .parse(result.rows)
+}
+
+// The same figures of any phrase, by its folded key (brief_figures.sql). Lists leave out what the
+// supplier did not deliver.
+export async function phraseStats(
+  tx: Tx,
+  s: Scope,
+  { market, language, key }: { market: string; language: string; key: string },
+) {
+  const result = await tx.execute(
+    sql`SELECT observed_at,jsonb_build_object('volume',value->'volume','difficulty',value->'difficulty',
+       'competition',value->'competition','cpc',value->'cpc','intent',value->'intent',
+       'trend',coalesce(value->'trend','[]'::jsonb)) AS value
+     FROM data.domain_phrase_stats(${s.site},${market},${language},${key})`,
+  )
+  return z.object({ observed_at: number, value: z.unknown() }).optional().parse(result.rows[0])
 }
 
 const Order = z.object({

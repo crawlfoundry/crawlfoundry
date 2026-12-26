@@ -458,7 +458,7 @@ function Item({ scope, item }: { scope: ActivityScope; item: DayItem }) {
         at={change.at}
       >
         <strong className={change.action === 'operatorIssue' ? 'outcome warn' : undefined}>
-          {changeName(t, change)}
+          {changeName(scope.page, change)}
         </strong>
         {text && <span className="more">{text}</span>}
       </Single>

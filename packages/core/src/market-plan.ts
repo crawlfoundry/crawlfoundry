@@ -167,7 +167,10 @@ export function terms(
 }
 // What a new order freezes beyond the wishes of the buyer.
 export function frozen({ selection, report }: Terms, c: MarketSupplier) {
-  if (!c.dataforseo || !report?.target || !hasTarget(report.type)) return {}
+  if (!c.dataforseo) return {}
+  // The list of a whole domain asks for the keywords with the most traffic, like its parts.
+  if (!report && selection.kind === 'domainSnapshot') return { order: 'traffic' as const }
+  if (!report?.target || !hasTarget(report.type)) return {}
   if (!fetchable(report.target)) throw new Fault('invalid_request')
   return targetRequest(report.type, selection.domain, report.target)
 }

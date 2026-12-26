@@ -2,13 +2,16 @@ import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId, Prompt } from '@crawlfoundry/contracts/documents'
-import type { AnswerFindings } from '@crawlfoundry/contracts/visibility'
+import { BrandSpelling, type AnswerFindings } from '@crawlfoundry/contracts/visibility'
 import type { Tx } from './connection.ts'
 
 const Waiting = z.strictObject({
   workspaceId: WorkspaceId,
   domain: z.string(),
-  rivals: z.array(z.strictObject({ domain: z.string(), brand: z.string().nullable() })),
+  own: BrandSpelling.nullable(),
+  rivals: z.array(
+    z.strictObject({ domain: z.string(), brand: z.string().nullable(), names: z.array(z.string()) }),
+  ),
   answers: z.array(
     z.strictObject({
       id: DocumentId,
@@ -21,7 +24,7 @@ const Waiting = z.strictObject({
 })
 export type Count = { id: DocumentId; version: number } & (AnswerFindings | { unreadable: true })
 
-// Marks the next answers of a website whose competitors changed. False when none waits.
+// Marks the next answers of a website whose competitors or spellings changed. False when none waits.
 export async function reset(tx: Tx, most: number) {
   const { rows } = await tx.execute(sql`SELECT data.reset_answer_counts(${most}) AS more`)
   return rows[0]?.more === true

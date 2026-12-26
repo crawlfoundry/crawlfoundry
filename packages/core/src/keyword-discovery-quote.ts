@@ -32,7 +32,7 @@ import { fanoutPrompts, fold } from './keyword-discovery-text.ts'
 import { candidateFilter } from './keyword-discovery-enrich.ts'
 import { storeDiscoveryRows } from './keyword-discovery-rows.ts'
 import { relatedPurchase } from './keyword-discovery-related.ts'
-import { discoveryBinding, hostedBinding } from './keyword-discovery-grant.ts'
+import { discoveryAccount, discoveryBinding, hostedBinding } from './keyword-discovery-grant.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 
 const day = 86400000
@@ -204,7 +204,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
       if (!run) throw new Fault('not_found')
       // Connect buys through its own service, which offers no research yet.
       const channel = channelOf(s)
-      if (channel === 'connect') throw new Fault('unavailable')
+      if (channel === 'connect') throw new Fault('not_configured')
       const wallet = channel === 'cloud'
       const at = now()
       const budget = await budgetOf(tx, s)
@@ -282,13 +282,13 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         omitted: DiscoveryPreview['omitted'] = null,
       ) => {
         const t = tariff('dataforseo', s)
-        if (!t?.eurPerUsd) throw new Fault('unavailable')
+        if (!t?.eurPerUsd) throw new Fault('not_configured')
         const domainRows = requests.reduce(
           (n, r) => (r.product === 'domainSnapshot' || r.product === 'gap' ? Math.max(n, r.limit) : n),
           0,
         )
         const epoch = await store.discoveryEpoch(tx, t, domainRows)
-        if (!epoch) throw new Fault('unavailable')
+        if (!epoch) throw new Fault('not_configured')
         const lines = usdLines(requests)
         const { offer, maximumCents } = discoveryPrice({
           priceVersion: t.priceVersion,
@@ -297,12 +297,14 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           eurPerUnit: t.eurPerUsd,
           lines,
         })
+        const own = channel === 'cloud' ? null : deps.profile().dataforseo
         const plan = {
           ...selection,
           meter: 'dataforseo',
           channel,
           epoch,
           binding: t,
+          ...(own && { account: discoveryAccount(own) }),
           priceVersion: t.priceVersion,
           eurPerUsd: t.eurPerUsd,
           requests,
@@ -408,7 +410,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
             )
           }
           const t = tariff('dataforseo', s)
-          if (!t) throw new Fault('unavailable')
+          if (!t) throw new Fault('not_configured')
           const limit = rowLimit(request.limit, s)
           if (limit === null)
             return result(
@@ -429,7 +431,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         }
         case 'fanout': {
           const t = tariff('ai', s)
-          if (!t) throw new Fault('unavailable')
+          if (!t) throw new Fault('not_configured')
           const available = fanoutModels(deps.profile())
           const models = request.models.map((m) => {
             const found = available.find((x) => x.provider === m.provider && x.model === m.model)
@@ -504,7 +506,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         throw new Fault('rate_limited', { retryAfter: 60 })
       const { run, preview, plan, apply } = await load(tx, s)
       const { previewId, ...value } = preview
-      if (value.blocked === 'unavailable') throw new Fault('unavailable')
+      if (value.blocked === 'unavailable') throw new Fault('not_configured')
       if (plan) await requireMarketService(db, tx)
       const id = randomUUID()
       if (plan) {
@@ -525,12 +527,12 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
       const run = await store.runByNumber(tx, s.site, number)
       if (!run) throw new Fault('not_found')
       const channel = channelOf(s)
-      if (channel === 'connect') throw new Fault('unavailable')
+      if (channel === 'connect') throw new Fault('not_configured')
       const wallet = channel === 'cloud'
       const t = tariff('dataforseo', s)
       const limit = rowLimit(request.limit, s)
       if (!t?.eurPerUsd || !(await store.discoveryEpoch(tx, t, limit ?? 0)))
-        throw new Fault('unavailable')
+        throw new Fault('not_configured')
       const budget = await budgetOf(tx, s)
       if (limit === null)
         return {

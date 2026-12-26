@@ -2,7 +2,7 @@ import { Button, Dialog, Icon, Loading } from '@crawlfoundry/ui'
 import type {
   CitationDetailQuery,
   CitationRow,
-  VisibilityCitations,
+  CitationSource,
 } from '@crawlfoundry/contracts/visibility-citations'
 import { RequestError } from './api.ts'
 import { sourceTitle } from './citations-data.ts'
@@ -18,9 +18,9 @@ export function CitationQuestions({
   zone,
   close,
 }: {
-  row: CitationRow
+  row: Pick<CitationRow, 'item'>
   query: Omit<CitationDetailQuery, 'item'>
-  sources: VisibilityCitations['sources']
+  sources: Pick<CitationSource, 'id' | 'provider' | 'model'>[]
   // The time zone of the organization, as in the list behind this window.
   zone: string
   close: () => void

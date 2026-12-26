@@ -65,7 +65,10 @@ export function receiptOf(run: store.RunRow, t: store.TaskRow): DiscoveryReceipt
     createdAt: t.created_at,
     acceptedAt: t.accepted_at,
     finishedAt: t.finished_at,
-    items: Lines.catch([]).parse(t.plan.lines ?? []),
+    // Without unit prices, they are what the supplier charges us.
+    items: Lines.catch([])
+      .parse(t.plan.lines ?? [])
+      .map(({ id, quantity }) => ({ id, quantity })),
     found: t.found,
     currency: 'EUR',
     maximumCents: t.maximum_cents,

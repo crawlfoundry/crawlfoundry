@@ -21,8 +21,11 @@ async function system<T>(db: Database, run: (tx: Tx) => Promise<T>) {
 // Operator-facing reads return no secret. Only app.provider_runtime() returns
 // the sealed values, and only to the processes that hold the provider key.
 async function view(tx: Parameters<Parameters<Database['read']>[1]>[0]) {
-  const value = (await tx.execute(sql`SELECT app.provider_settings() AS value`)).rows[0]?.value
-  return z.strictObject({ items: ProviderSettings.shape.items }).parse(value)
+  const row = (
+    await tx.execute(sql`SELECT app.provider_settings() AS value,app.program_consent() AS programs`)
+  ).rows[0]
+  const { items } = z.strictObject({ items: ProviderSettings.shape.items }).parse(row?.value)
+  return { items, programs: z.boolean().nullable().parse(row?.programs) }
 }
 export function settings(db: Database, actor: Principal) {
   return db.read(actor, view)
@@ -41,7 +44,7 @@ export function save(db: Database, actor: Principal, s: Stored) {
         (item) => item.kind === s.kind && item.version === s.version,
       )
       const webSearch = current?.settings.webSearch
-      if (typeof webSearch === 'boolean') settings = { ...settings, webSearch }
+      if (typeof webSearch === 'boolean') settings = { ...settings, webSearch } as typeof settings
     }
     const r = await tx.execute(sql`SELECT app.save_provider_setting(${s.kind},${s.version},
       ${JSON.stringify(settings)}::jsonb,${s.sealed},${s.hint}) AS value`)
@@ -55,6 +58,27 @@ export function remove(db: Database, actor: Principal, kind: ProviderKind, versi
     const issue = z.enum(['ok', 'conflict', 'not_configured']).parse(r.rows[0]?.value)
     return { issue, settings: await view(tx) }
   })
+}
+// Whether programs may read and buy with the own account, confirmed in the given words.
+export function allowPrograms(
+  db: Database,
+  actor: Principal,
+  allowed: boolean,
+  version: number,
+  wording: string,
+) {
+  return db.write(actor, async (tx) => {
+    const r = await tx.execute(
+      sql`SELECT app.set_program_consent(${allowed},${version},${wording}) AS value`,
+    )
+    const issue = z.enum(['ok', 'conflict', 'not_configured']).parse(r.rows[0]?.value)
+    return { issue, settings: await view(tx) }
+  })
+}
+// Whether that is why programs get nothing. Anyone signed in may know it.
+export async function programsUnconfirmed(tx: Tx) {
+  const r = await tx.execute(sql`SELECT app.program_consent_missing() AS value`)
+  return z.boolean().parse(r.rows[0]?.value)
 }
 export function recordTest(
   db: Database,

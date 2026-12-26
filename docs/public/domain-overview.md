@@ -14,6 +14,16 @@ The domain overview shows how a domain does in Google search. Your own website o
 
 Traffic is an estimate from position and search volume. For your own website the overview also shows measured visitors and search clicks, so you can compare. Authority runs from 0 to 100: from 60 strong, from 30 medium, below that weak.
 
+## Check many domains at once
+
+The **Checks** tab holds the bulk check. It compares up to 1,000 domains or pages by visitors, keywords, authority, referring domains, backlinks and spam score, with the day they were checked.
+
+1. Select **New check** and pick the domains: competitors, link partners, backlinks, keyword gaps, earlier checks or result pages. You can also paste them.
+2. Choose the figures and name the list. Checks of the same name become one list.
+3. Check the price and confirm. Figures that are still up to date are reused for free.
+
+**Check all again** and the selection bar start a check with the domains filled in. The **Scatter plot** shows the same domains by authority and visitors. The ones for link building stand at the top right, and **Remember for link building** marks them in your link gaps as well.
+
 ## Look at one folder or page
 
 Enter an address such as `example.com/blog` instead of a domain and choose its scope: the whole domain, only the host name, a folder or a single page. The domain overview and the backlinks then show only the saved rows of that part. This is free and fetches nothing.
@@ -28,7 +38,7 @@ Enter an address such as `example.com/blog` instead of a domain and choose its s
 **Fetch everything** gets all missing or outdated sections at once, **Fetch** a single one. The dialog lists every section with rows and price first. Sections that are still up to date are reused at no cost. Confirm with **Buy and fetch**.
 
 - A website with and without www. counts as the same domain. The figures cover one country on desktop, links worldwide.
-- Lists are excerpts up to the number of rows you choose. Totals come from the provider and count everything.
+- Lists are excerpts up to the number of rows you choose. Keyword lists start with the keywords that bring the most traffic. Totals come from the provider and count everything.
 - A monthly history covers twelve months by default. It starts in October 2020 for rankings and in January 2019 for links. Missing months stay empty.
 - An update costs the full price even if nothing has changed.
 
@@ -46,7 +56,7 @@ Under **Domain schedules** managers plan a weekly or monthly snapshot with 2 to 
 
 ## Get alerted to lost links
 
-Open the clock symbol on the **Backlinks** page and set up a weekly or monthly check. Each website has one. Every run fetches the list of domains that link to your website. You set a maximum per run and per month, and a run that would cost more does not start. This needs a [provider account](providers.md) of the operator's own. A list from the same day is used at no cost.
+Open the clock symbol on the **Backlinks** page and set up a weekly or monthly check. Each website has one. Every run fetches the list of domains that link to your website. A maximum per run, per month and in total until the end is filled in from the price, and a run that would cost more does not start. This needs a [provider account](providers.md) of the operator's own. A list from the same day is used at no cost.
 
 You are alerted when important domains no longer link to you. A domain is important if its authority is 30 or higher, it does not link with nofollow only and its spam score is below 60. You choose how many lost domains trigger the alert. Every loss alerts once.
 

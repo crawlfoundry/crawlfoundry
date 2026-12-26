@@ -109,7 +109,7 @@ await test('area schedules persist, preview pricing with existing rates, enforce
       totalExternalUsd: quote.totalExternalUsd,
       confirmed: true,
     }),
-    { code: 'unavailable' },
+    { code: 'not_configured' },
   )
 
   // Tampered amount rejected

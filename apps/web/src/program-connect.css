@@ -1,0 +1,285 @@
+/* Its own width decides, the settings beside it have a list of their own. */
+.va-connect {
+  container-type: inline-size;
+}
+
+/* Tiles */
+.va-connect-head > .select {
+  flex: 0 1 auto;
+  min-width: min(180px, 45%);
+  margin-inline-start: auto;
+}
+.va-connect-head > div {
+  flex: 1;
+  min-width: 0;
+}
+.va-connect-head p {
+  text-wrap: pretty;
+}
+.va-connect-head h2:focus {
+  outline: none;
+}
+.va-tiles {
+  list-style: none;
+  margin: 0;
+  padding: var(--pad);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
+}
+.va-tiles > li {
+  display: grid;
+  align-content: start;
+  grid-template-rows: auto 1fr auto;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  min-width: 0;
+  position: relative;
+}
+.va-tiles > li:hover {
+  border-color: var(--strong);
+  background: var(--hover);
+}
+.va-tiles .btn::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 12px;
+}
+.va-tiles > li[data-off] {
+  background: var(--inset);
+}
+.va-tiles > li[data-off] .va-mark {
+  filter: grayscale(1);
+  opacity: 0.55;
+}
+.va-tiles > li[data-off] strong {
+  color: var(--sub);
+}
+.va-tile-text {
+  display: grid;
+  gap: 3px;
+  align-content: start;
+  min-width: 0;
+}
+.va-tile-text strong {
+  font-size: 15px;
+  font-weight: 600;
+}
+.va-tile-text .sub {
+  font-size: 13px;
+  line-height: 1.45;
+}
+.va-tiles p {
+  margin: 0;
+  line-height: 1.55;
+}
+.va-tiles .btn {
+  width: 100%;
+  white-space: nowrap;
+  padding-inline: 8px;
+}
+.va-tiles > li[data-wide] {
+  grid-column: span 2;
+  grid-template-columns: auto minmax(0, 1fr);
+  column-gap: 14px;
+}
+.va-tiles > li[data-wide] > .va-tile-text {
+  align-content: center;
+}
+.va-tiles > li[data-wide] > :is(p, .btn) {
+  grid-column: 1 / -1;
+}
+.va-none {
+  display: grid;
+  gap: 4px;
+  padding: var(--pad);
+}
+.va-none p {
+  margin: 0;
+}
+
+/* One guide in the place of the tiles */
+.va-guide {
+  display: grid;
+  grid-template-columns: minmax(200px, 264px) minmax(0, 1fr);
+  border-radius: 0 0 var(--radius) var(--radius);
+  overflow: clip;
+}
+.va-guide > nav {
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  padding: 12px;
+  border-inline-end: 1px solid var(--line);
+  background: var(--inset);
+}
+.va-guide > nav a {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 11px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  color: var(--fg);
+  text-decoration: none;
+  line-height: 1.4;
+}
+.va-guide > nav a:hover {
+  background: var(--hover);
+}
+.va-guide > nav a[aria-current] {
+  border-color: var(--strong);
+  background: var(--surface);
+}
+.va-guide > nav a > span:last-child {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.va-guide > nav strong {
+  font-size: 14px;
+  font-weight: 560;
+}
+.va-guide > nav a > span > span {
+  font-size: 12.5px;
+  display: block;
+  line-height: 1.5;
+  font-weight: 400;
+  white-space: normal;
+}
+/* Guides and their steps share one cell, so the longest of them sets the size of all. */
+.va-panes,
+.va-pane {
+  display: grid;
+  min-width: 0;
+}
+.va-panes > *,
+.va-pane > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.va-panes [inert],
+.va-panes [inert] * {
+  visibility: hidden;
+}
+.va-stage {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 28px;
+}
+.va-stage > * {
+  flex: none;
+}
+.va-stage .btn.primary {
+  border: 1px solid transparent;
+}
+.va-stage .va-switch {
+  padding: 0;
+  min-height: 0;
+}
+.va-stage h3 {
+  margin: 4px 0 -4px;
+  font-size: 18px;
+  letter-spacing: -0.02em;
+}
+.va-stage p {
+  margin: 0;
+  line-height: 1.55;
+}
+.va-stage > .field.text {
+  flex-direction: row;
+  align-items: center;
+  gap: 12px;
+}
+.va-stage > .field.text input {
+  flex: 1;
+  min-width: 0;
+}
+.va-next {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px 16px;
+  min-height: 44px;
+  margin-top: auto;
+}
+.va-next > .btn:first-child {
+  margin-inline-end: auto;
+}
+.va-now {
+  display: flex;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--inset);
+}
+.va-now svg {
+  flex: none;
+  margin-top: 2px;
+  color: var(--sub);
+}
+
+@container (max-width: 800px) {
+  .va-tiles {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+@container (max-width: 640px) {
+  .va-connect-head:has(> .btn) {
+    flex-wrap: wrap;
+  }
+  .va-connect-head > .btn ~ .select {
+    flex: 1 1 110px;
+    min-width: 0;
+  }
+  .va-connect-head > .btn ~ div {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .va-guide {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .va-guide > nav {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    border-inline-end: 0;
+    border-bottom: 1px solid var(--line);
+  }
+  .va-guide > nav a {
+    flex-direction: column;
+    gap: 6px;
+    padding: 10px 4px;
+    text-align: center;
+  }
+  .va-guide > nav strong {
+    font-size: 12.5px;
+  }
+  .va-guide > nav a > span:last-child > span:not(.teal) {
+    display: none;
+  }
+}
+@container (max-width: 460px) {
+  .va-stage {
+    padding: 20px 16px;
+  }
+}
+@container (max-width: 480px) {
+  .va-connect-head:not(:has(> .btn)) {
+    flex-wrap: wrap;
+  }
+  .va-connect-head:not(:has(> .btn)) > :is(div, .select) {
+    flex-basis: 100%;
+  }
+  .va-tiles {
+    gap: 10px;
+  }
+  .va-tiles > li {
+    padding: 12px;
+  }
+}

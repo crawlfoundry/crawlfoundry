@@ -16,6 +16,7 @@ import { useCommand } from './evidence.tsx'
 import { Missing, useAgentCommands } from './action-api.ts'
 import { newAgent, type NewAgent } from './agents-draft.ts'
 import { agentName, agentRole, euro, providerLabel, rightLabel, rights } from './agents-labels.ts'
+import { useBinned } from './trash-api.ts'
 
 export function AgentProblem({ error }: { error: unknown }) {
   const { t } = useSessionPage()
@@ -375,6 +376,7 @@ export function RemoveAgentDialog({ agent, close }: { agent: AgentRow; close: ()
   const { t } = usePage()
   const commands = useAgentCommands()
   const command = useCommand('remove-' + agent.agentId)
+  const binned = useBinned()
   return (
     <Dialog
       title={t('agRemoveTitle', { agent: displayName(t, agent) })}
@@ -382,7 +384,9 @@ export function RemoveAgentDialog({ agent, close }: { agent: AgentRow; close: ()
       close={() => !command.busy && close()}
     >
       <div className="stack">
-        <p>{t('agRemoveText')}</p>
+        <p>
+          {t('agRemoveText')} {agent.workspaceId && t('agRemoveKept')}
+        </p>
         <AgentProblem error={command.error} />
         <Actions busy={command.busy} close={close}>
           <Button
@@ -390,7 +394,20 @@ export function RemoveAgentDialog({ agent, close }: { agent: AgentRow; close: ()
             icon="trash"
             disabled={command.busy}
             onClick={() =>
-              command.run(() => commands.removeAgent(agent.agentId, { revision: agent.revision }), close)
+              command.run(
+                () => commands.removeAgent(agent.agentId, { revision: agent.revision }),
+                () => {
+                  // An agent for all websites belongs to no trash.
+                  if (agent.workspaceId)
+                    binned({
+                      kind: 'actions.agent',
+                      items: [agent.agentId],
+                      name: displayName(t, agent),
+                      at: { site: agent.workspaceId },
+                    })
+                  close()
+                },
+              )
             }
           >
             {t('agRemove')}

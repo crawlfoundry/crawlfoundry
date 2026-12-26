@@ -17,7 +17,11 @@ import type {
   ActivityOverviewRequest,
   TimelineRequest,
 } from '@crawlfoundry/contracts/activity'
-import type { SpendingJobsRequest, SpendingRequest } from '@crawlfoundry/contracts/spending-report'
+import {
+  SpendingQuery,
+  type SpendingJobsRequest,
+  type SpendingRequest,
+} from '@crawlfoundry/contracts/spending-report'
 import { BillingRequest, canBillCustomer } from '@crawlfoundry/contracts/billing-report'
 import { samplePayments } from './checkout.ts'
 import { billMonth } from './billing-report.ts'
@@ -27,12 +31,14 @@ import { Login } from '@crawlfoundry/contracts/sources'
 import {
   mail,
   organizations as records,
+  agentConnections,
   readActivityDays,
   readActivityOverview,
   readBalance,
   readFunds,
   readSpending,
   readSpendingJobs,
+  readSpendingOverview,
   monthlyUsage,
   type Database,
   type Tx,
@@ -49,6 +55,11 @@ export async function organizationAccess(tx: Tx, actor: Principal, id: Organizat
   if (!org) throw new Fault('not_found')
   if (org.accessRevision !== actor.expectedAccess) throw new Fault('forbidden')
   return org
+}
+// The same for a call that may also come from a connection. SQL knows its organization.
+export async function organizationReach(tx: Tx, actor: Principal, id: OrganizationId) {
+  if (actor.kind === 'session') await organizationAccess(tx, actor, id)
+  else if (!(await agentConnections.reachesTeam(tx, id))) throw new Fault('not_found')
 }
 export function moveSecrets(
   key: Buffer,
@@ -73,14 +84,8 @@ export function moveSecrets(
   }
   return sealed
 }
-export function organizationService(
-  db: Database,
-  key: Buffer,
-  paymentKey?: Buffer,
-  // Where mailed links lead. Without it invitations are passed on by hand.
-  origin?: string,
-) {
-  const payments = samplePayments(db, paymentKey)
+// Everything that only reads. Exports and programs need no secrets for it.
+export function organizationReader(db: Database) {
   async function query<T>(
     actor: Principal,
     id: OrganizationId,
@@ -111,13 +116,6 @@ export function organizationService(
   function view(actor: Principal, id: OrganizationId) {
     return query(actor, id, (tx) => records.view(tx, id))
   }
-  function team(actor: Principal, id: OrganizationId) {
-    return query(actor, id, async (tx, org) => {
-      if (org.role === 'member' && org.level === 'customer') throw new Fault('forbidden')
-      const members = await records.members(tx, id)
-      return { ...members, mail: Boolean(origin) && (await mail.supportRecipient(tx)).mail }
-    })
-  }
   // Every member who buys may read the monthly limit. Customer-level members
   // never see the organization's money.
   function spendLimit(actor: Principal, id: OrganizationId) {
@@ -126,12 +124,24 @@ export function organizationService(
       return records.spendLimit(tx, id)
     })
   }
+  // What a connection may read of money and activity, only SQL knows (team_opening.sql).
+  const connected = <T>(
+    actor: Principal,
+    id: OrganizationId,
+    read: (tx: Tx, id: OrganizationId) => Promise<T>,
+  ) =>
+    db.read(actor, async (tx) => {
+      await organizationReach(tx, actor, id)
+      return read(tx, id)
+    })
   function financial<T>(read: (tx: Tx, id: OrganizationId) => Promise<T>) {
     return (actor: Principal, id: OrganizationId) =>
-      query(actor, id, (tx, org) => {
-        if (!org.billing || org.level === 'customer') throw new Fault('forbidden')
-        return read(tx, id)
-      })
+      actor.kind !== 'session'
+        ? connected(actor, id, read)
+        : query(actor, id, (tx, org) => {
+            if (!org.billing || org.level === 'customer') throw new Fault('forbidden')
+            return read(tx, id)
+          })
   }
   const funds = financial(readFunds)
   const balance = financial(readBalance)
@@ -154,6 +164,7 @@ export function organizationService(
     id: OrganizationId,
     read: (tx: Tx, id: OrganizationId) => Promise<T>,
   ) {
+    if (actor.kind !== 'session') return connected(actor, id, read)
     return query(
       actor,
       id,
@@ -169,6 +180,45 @@ export function organizationService(
       const data = await records.timeline(tx, id, request)
       if (data.organizationId !== id) throw new Fault('forbidden')
       return data
+    })
+  }
+  return {
+    query,
+    financial,
+    view,
+    spendLimit,
+    funds,
+    balance,
+    billingReport,
+    spending: (actor: Principal, id: OrganizationId, request: SpendingRequest) =>
+      financial((tx, team) => readSpending(tx, team, request))(actor, id),
+    spendingJobs: (actor: Principal, id: OrganizationId, request: SpendingJobsRequest) =>
+      financial((tx, team) => readSpendingJobs(tx, team, request))(actor, id),
+    // A free period of up to 16 months, compared and in parts.
+    spendingOverview: (actor: Principal, id: OrganizationId, raw: SpendingQuery) =>
+      financial((tx, team) => readSpendingOverview(tx, team, SpendingQuery.parse(raw)))(actor, id),
+    activity,
+    timeline,
+    activityOverview: (actor: Principal, id: OrganizationId, request: ActivityOverviewRequest) =>
+      administrative(actor, id, (tx, team) => readActivityOverview(tx, team, request)),
+    activityDays: (actor: Principal, id: OrganizationId, request: ActivityDaysRequest) =>
+      administrative(actor, id, (tx, team) => readActivityDays(tx, team, request)),
+  }
+}
+export function organizationService(
+  db: Database,
+  key: Buffer,
+  paymentKey?: Buffer,
+  // Where mailed links lead. Without it invitations are passed on by hand.
+  origin?: string,
+) {
+  const payments = samplePayments(db, paymentKey)
+  const { query, financial, ...reader } = organizationReader(db)
+  function team(actor: Principal, id: OrganizationId) {
+    return query(actor, id, async (tx, org) => {
+      if (org.role === 'member' && org.level === 'customer') throw new Fault('forbidden')
+      const members = await records.members(tx, id)
+      return { ...members, mail: Boolean(origin) && (await mail.supportRecipient(tx)).mail }
     })
   }
   // One mail a minute to an address, whether the link is new or renewed. The
@@ -279,31 +329,17 @@ export function organizationService(
     return { email: info.email, result }
   }
   return {
-    view,
+    ...reader,
     team,
     transfers: (actor: Principal, id: OrganizationId) => query(actor, id, transferList),
     transfer: (actor: Principal, id: OrganizationId, input: SiteTransferCommand) =>
       db.write(actor, async (tx) => transferSite(tx, await organizationAccess(tx, actor, id), input)),
-    funds,
-    spendLimit,
-    billingReport,
     billingProfile: financial((_tx, organizationId) =>
       Promise.resolve({ organizationId, sampleCheckout: !!paymentKey }),
     ),
     checkoutBook: (actor: Principal, id: OrganizationId, page: number) =>
       financial((tx, team) => payments.book(tx, team, page))(actor, id),
     checkoutAction: payments.act,
-    balance,
-    spending: (actor: Principal, id: OrganizationId, request: SpendingRequest) =>
-      financial((tx, team) => readSpending(tx, team, request))(actor, id),
-    spendingJobs: (actor: Principal, id: OrganizationId, request: SpendingJobsRequest) =>
-      financial((tx, team) => readSpendingJobs(tx, team, request))(actor, id),
-    activity,
-    timeline,
-    activityOverview: (actor: Principal, id: OrganizationId, request: ActivityOverviewRequest) =>
-      administrative(actor, id, (tx, team) => readActivityOverview(tx, team, request)),
-    activityDays: (actor: Principal, id: OrganizationId, request: ActivityDaysRequest) =>
-      administrative(actor, id, (tx, team) => readActivityDays(tx, team, request)),
     change,
     create,
     join,

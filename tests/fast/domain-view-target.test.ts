@@ -11,8 +11,8 @@ import {
   pageRows,
   rankedRows,
   readDocs,
-} from '../../apps/web/src/domain-view-data.ts'
-import { emptyTarget, targetDocs, targetRanked } from '../../apps/web/src/domain-view-target.ts'
+} from '@crawlfoundry/contracts/domain-view'
+import { emptyTarget, targetDocs, targetRanked } from '@crawlfoundry/contracts/domain-view-target'
 import { readAgain } from '../../apps/web/src/target-search.ts'
 
 const domain = 'shop.example'

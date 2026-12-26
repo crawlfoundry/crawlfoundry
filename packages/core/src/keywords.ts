@@ -50,6 +50,7 @@ import {
   changed,
   settings,
   modules,
+  trash,
   type Database,
   type Principal,
   type Tx,
@@ -197,8 +198,19 @@ function merge(entry: Keyword, request: ImportKeywords, topic: string | null) {
   }
   return dirty
 }
-function apply(entry: Keyword, change: ModifyKeywords['change']) {
+function apply(entry: Keyword, change: ModifyKeywords['change']): boolean {
   switch (change.type) {
+    case 'plan': {
+      const { topic, targetPage, priority, status, note } = change
+      const changed = [
+        topic !== undefined && apply(entry, { type: 'topic', topic }),
+        targetPage !== undefined && apply(entry, { type: 'targetPage', targetPage }),
+        priority !== undefined && apply(entry, { type: 'priority', priority }),
+        status !== undefined && apply(entry, { type: 'status', status }),
+        note !== undefined && describe(entry, note),
+      ]
+      return changed.includes(true)
+    }
     case 'add':
       return include(entry, change.list)
     case 'remove': {
@@ -246,13 +258,18 @@ function apply(entry: Keyword, change: ModifyKeywords['change']) {
   }
 }
 
-export function bestOrganic(domain: string, reading: Reading) {
-  if (reading.kind !== 'serp') return undefined
-  return reading.value.results.find((hit) => {
-    if (hit.organic === null) return false
-    const host = new URL(hit.url).hostname
-    return host === domain || host.endsWith('.' + domain)
-  })
+function describe(entry: Keyword, note: string | null) {
+  if ((entry.note ?? null) === note) return false
+  entry.note = note
+  return true
+}
+export function ownPage(domain: string, url: string) {
+  const host = new URL(url).hostname
+  return host === domain || host.endsWith('.' + domain)
+}
+export function bestOrganic(domain: string, reading: Pick<Reading, 'kind' | 'value'>) {
+  if (reading.kind !== 'serp' || !('results' in reading.value)) return undefined
+  return reading.value.results.find((hit) => hit.organic !== null && ownPage(domain, hit.url))
 }
 function dated(reading: ReadingInput, now: number) {
   if (reading.observedAt > now) throw new Fault('invalid_request')
@@ -270,18 +287,32 @@ function refusal(error: unknown) {
   if (!reason?.success) throw error
   return reason.data
 }
-async function complete(tx: Tx, s: Scope, ids: KeywordId[], count: number) {
+// Into the trash. The kinds are registered in keyword_trash.sql.
+async function discard(tx: Tx, s: Scope, kind: string, item: string) {
+  const entry = await trash.put(tx, s, kind, item)
+  if ('error' in entry) throw new Fault(entry.error)
+}
+async function complete(tx: Tx, s: Scope, ids: KeywordId[], count: number, trash?: string) {
   await modules.ensure(tx, s, 'keywords')
   if (count) await changed(tx, s.site)
-  return MutationResult.parse({ workspaceId: s.site, ids, changed: count, costCents: 0 })
+  return MutationResult.parse({
+    workspaceId: s.site,
+    ids,
+    changed: count,
+    costCents: 0,
+    ...(trash && { trash }),
+  })
 }
 
-export function importKeywords(
+export const importKeywords = async (...input: Parameters<typeof addKeywords>) =>
+  (await addKeywords(...input)).result
+// The same, and how many of them nobody had saved before.
+export function addKeywords(
   db: Database,
   actor: Principal,
   workspace: WorkspaceId,
   input: ImportKeywords,
-): Promise<ImportResult> {
+): Promise<{ result: ImportResult; added: number }> {
   const request = ImportKeywords.parse(input)
   return moduleCommand('keywords', db, actor, workspace, async (tx, s) => {
     const now = Date.now()
@@ -294,12 +325,9 @@ export function importKeywords(
       if (ensured === 'smart_conflict') throw new Fault('conflict')
       if (ensured === 'limit_reached') throw new Fault('limit_reached')
     }
-    const current = await keywords.existing(
-      tx,
-      s,
-      request,
-      request.entries.map((e) => e.phrase),
-    )
+    const phrases = request.entries.map((e) => e.phrase)
+    const recalled = await keywords.recall(tx, s, request, phrases)
+    const current = await keywords.existing(tx, s, request, phrases)
     const lookup = new Map(current.map((k) => [normalize(k.phrase), k]))
     const refused: RefusedEntry[] = []
     // An entry is decided before anything of it is written, so it can be left
@@ -308,7 +336,8 @@ export function importKeywords(
       const term = lookup.get(normalize(entry.phrase))
       try {
         if (entry.metrics) dated(entry.metrics, now)
-        return [{ index, entry, term, dirty: term ? merge(term, request, entry.topic) : true }]
+        const dirty = !term || merge(term, request, entry.topic) || recalled.has(term.id)
+        return [{ index, entry, term, dirty }]
       } catch (error) {
         refused.push({ index, reason: refusal(error) })
         return []
@@ -345,8 +374,15 @@ export function importKeywords(
     refused.sort((a, b) => a.index - b.index)
     if (refused[0] && !request.skipRefused) throw new Fault(refused[0].reason)
     const count = fresh.length + saved.size
-    const result = await complete(tx, s, ids, count)
-    return request.skipRefused ? { ...result, refused } : result
+    const back = changes.flatMap(({ id, version }) =>
+      recalled.has(id) && saved.has(id) ? [{ id, version: version + 1 }] : [],
+    )
+    const result = {
+      ...(await complete(tx, s, ids, count)),
+      ...(request.skipRefused && { refused }),
+      ...(back.length > 0 && { recalled: back }),
+    }
+    return { result, added: fresh.length }
   })
 }
 export type KeywordAction =
@@ -361,7 +397,8 @@ export type KeywordAction =
 
 async function ensureManualForChange(tx: Tx, s: Scope, change: ModifyKeywords['change'], now: number) {
   // A keyword only moves into a board column of its own website.
-  if (change.type === 'status' && !(await keywords.stageExists(tx, s, change.status)))
+  const status = change.type === 'status' || change.type === 'plan' ? change.status : undefined
+  if (status !== undefined && !(await keywords.stageExists(tx, s, status)))
     throw new Fault('invalid_request')
   if (change.type === 'tag' && (await keywords.ensureTags(tx, s, [change.tag], now)) === 'limit_reached')
     throw new Fault('limit_reached')
@@ -440,10 +477,12 @@ export function modifyKeywords(
           const rows = selected.rows
           let count = 0
           let affectedIds: KeywordId[] = []
+          let entry: string | undefined
           if (req.change.type === 'delete') {
             if (rows.length > 0) {
               const allIds = rows.map((r) => r.id)
-              if (!(await keywords.remove(tx, s, allIds))) throw new Fault('conflict')
+              entry = await keywords.remove(tx, s, allIds)
+              if (!entry) throw new Fault('conflict')
               count = allIds.length
               affectedIds = allIds.slice(0, importLimit)
             }
@@ -462,13 +501,14 @@ export function modifyKeywords(
             ids: affectedIds,
             changed: count,
             costCents: 0,
+            ...(entry && { trash: entry }),
           })
         }
         case 'createList': {
           const req = CreateListInput.parse(input.input)
           const created = await keywords.createList(tx, s, req, now)
           if (created.status === 'limit_reached') throw new Fault('limit_reached')
-          if (created.status === 'conflict') throw new Fault('conflict')
+          if (created.status === 'conflict') throw new Fault('duplicate')
           await changed(tx, s.site)
           return ListMutationResult.parse({ workspaceId: s.site, list: KeywordList.parse(created.list) })
         }
@@ -478,23 +518,22 @@ export function modifyKeywords(
           const updated = await keywords.updateList(tx, s, id, req, now)
           if (updated.status === 'not_found') throw new Fault('not_found')
           if (updated.status === 'invalid') throw new Fault('invalid_request')
-          if (updated.status === 'conflict') throw new Fault('conflict')
+          if (updated.status === 'conflict') throw new Fault('duplicate')
           await changed(tx, s.site)
           return ListMutationResult.parse({ workspaceId: s.site, list: KeywordList.parse(updated.list) })
         }
         case 'deleteList': {
           if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
           const id = ListId.parse(input.id)
-          const deleted = await keywords.deleteList(tx, s, id, now)
-          if (!deleted) throw new Fault('not_found')
+          await discard(tx, s, 'keywords.list', id)
           await changed(tx, s.site)
-          return DeleteListResult.parse({ workspaceId: s.site, id, deleted })
+          return DeleteListResult.parse({ workspaceId: s.site, id, deleted: true })
         }
         case 'createView': {
           const req = SaveViewInput.parse(input.input)
           const created = await keywords.createSavedView(tx, s, req, now)
           if (created.status === 'limit_reached') throw new Fault('limit_reached')
-          if (created.status === 'conflict') throw new Fault('conflict')
+          if (created.status === 'conflict') throw new Fault('duplicate')
           await changed(tx, s.site)
           return SavedViewMutationResult.parse({
             workspaceId: s.site,
@@ -506,7 +545,7 @@ export function modifyKeywords(
           const req = SaveViewInput.parse(input.input)
           const updated = await keywords.updateSavedView(tx, s, id, req, now)
           if (updated.status === 'not_found') throw new Fault('not_found')
-          if (updated.status === 'conflict') throw new Fault('conflict')
+          if (updated.status === 'conflict') throw new Fault('duplicate')
           await changed(tx, s.site)
           return SavedViewMutationResult.parse({
             workspaceId: s.site,
@@ -515,10 +554,9 @@ export function modifyKeywords(
         }
         case 'deleteView': {
           const id = SavedViewId.parse(input.id)
-          const deleted = await keywords.deleteSavedView(tx, s, id)
-          if (!deleted) throw new Fault('not_found')
+          await discard(tx, s, 'keywords.view', id)
           await changed(tx, s.site)
-          return DeleteSavedViewResult.parse({ workspaceId: s.site, id, deleted })
+          return DeleteSavedViewResult.parse({ workspaceId: s.site, id, deleted: true })
         }
       }
     })
@@ -531,9 +569,11 @@ export function modifyKeywords(
     if (rows.some((row) => targets.find((t) => t.id === row.id)?.version !== row.version))
       throw new Fault('conflict')
     let count: number
+    let entry: string | undefined
     if (change.type === 'delete') {
       if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
-      if (!(await keywords.remove(tx, s, ids))) throw new Fault('conflict')
+      entry = await keywords.remove(tx, s, ids)
+      if (!entry) throw new Fault('conflict')
       count = ids.length
     } else {
       const now = Date.now()
@@ -543,7 +583,7 @@ export function modifyKeywords(
       if (saved.size !== dirty.length) throw new Fault('conflict')
       count = dirty.length
     }
-    return complete(tx, s, ids, count)
+    return complete(tx, s, ids, count, entry)
   })
 }
 export function addReading(db: Database, actor: Principal, workspace: WorkspaceId, input: AddReading) {
@@ -565,7 +605,8 @@ export function addReading(db: Database, actor: Principal, workspace: WorkspaceI
 export function comparison(db: Database, actor: Principal, id: WorkspaceId, input: ComparisonQuery) {
   const query = ComparisonQuery.parse(input)
   return moduleQuery(['competition', 'keywords'], db, actor, id, Comparison, async (tx, s) => {
-    if (query.domains.includes(s.domain)) throw new Fault('invalid_request')
+    if (query.domains.includes(s.domain))
+      throw new Fault('invalid_request', { fields: [{ path: 'domains', issue: 'own_domain' }] })
     const domains = [s.domain, ...query.domains]
     const { rows, total } = await keywords.snapshots(tx, s, query)
     const suggestions = new Map<string, number>()

@@ -14,6 +14,7 @@ import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { compact } from './keyword-library-rail.tsx'
 import { DifficultyBar } from './keyword-library-table.tsx'
 import { RuleBuilder, compileDraftRules, toDraftRules, type DraftRules } from './keyword-lists-rules.tsx'
+import { useBinned } from './trash-api.ts'
 
 export function useKeywordLists(enabled = true) {
   const { client, site } = usePage()
@@ -73,6 +74,7 @@ export function ListDialog({
   const { t, client, locale, data: dashboard, site } = usePage()
   const n = (v: number) => v.toLocaleString(locale)
   const command = useCommand('kw-list')
+  const binned = useBinned()
   const [mode, setMode] = useState(list?.mode ?? start?.mode ?? 'manual')
   const [name, setName] = useState(list?.name ?? start?.name ?? '')
   const [color, setColor] = useState<LookColor>(list?.color ?? start?.color ?? 'teal')
@@ -129,7 +131,10 @@ export function ListDialog({
               onClick={() =>
                 command.run(
                   () => client.deleteKeywordList(list.id),
-                  () => changed({ kind: 'deleted', name: list.name }),
+                  () => {
+                    binned({ kind: 'keywords.list', items: [list.id], name: list.name })
+                    changed({ kind: 'deleted', name: list.name })
+                  },
                 )
               }
             >

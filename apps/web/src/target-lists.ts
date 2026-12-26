@@ -4,7 +4,7 @@ import type { Market } from '@crawlfoundry/contracts/keywords'
 import { targetKey, type MarketTarget } from '@crawlfoundry/contracts/market-target'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
-import type { CardStatus } from './domain-view-data.ts'
+import type { CardStatus } from '@crawlfoundry/contracts/domain-view'
 import type { TargetLine } from './domain-view-model.ts'
 import { useProfileApi } from './domain-profile-api.ts'
 

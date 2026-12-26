@@ -194,13 +194,13 @@ await test('backlink entry: empty start, earlier checks, merged sources, Search 
   await page.locator('.bl2-fill').scrollIntoViewIfNeeded()
   await page.screenshot({ path: shots + 'teilabruf-hell.png', fullPage: true })
 
-  // Deleting a fetch asks first and removes its documents.
+  // Deleting a fetch asks first and moves its documents to the trash.
   const count = checks.checks.length
   await page
     .getByRole('button', { name: /^Prüfung von .* löschen$/ })
     .last()
     .click()
-  await dialog.getByRole('button', { name: 'Endgültig löschen' }).click()
+  await dialog.getByRole('button', { name: 'In den Papierkorb' }).click()
   await dialog.waitFor({ state: 'detached' })
   const left = BacklinkChecks.parse(await (await api('checks', {})).json())
   assert.equal(left.checks.length, count - 1)

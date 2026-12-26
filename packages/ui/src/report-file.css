@@ -1,0 +1,21 @@
+/* The styles of a report saved as a file (docs/reports.md): the ones of the report itself and the
+   base they build on, in the order of theme.css. */
+@import './features.css';
+@import './reports.css';
+@import './report-editor.css';
+@import './theme-base.css';
+@import './theme-controls.css';
+@import './theme-layout.css';
+
+.rp-file {
+  padding: clamp(0px, 3vw, 32px);
+}
+/* Nothing can be pointed at in a file. */
+.rp-file .rp-chart-hit.on {
+  fill: transparent;
+}
+@media print {
+  .rp-file {
+    padding: 0;
+  }
+}

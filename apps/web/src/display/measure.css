@@ -1,0 +1,72 @@
+/* A choice and a button that keep their place above the figures. */
+.top-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 10px 16px;
+}
+/* A price lies above the figures it is about. They keep their room, so nothing moves. */
+.stage {
+  display: grid;
+}
+.stage > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.behind {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  opacity: 0.25;
+}
+.offer {
+  position: relative;
+  align-self: start;
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--surface);
+  /* Nothing of the figures shows through in the round corners. */
+  box-shadow: 0 0 0 4px var(--surface);
+}
+.offer .card {
+  border: 0;
+  padding: 0;
+  gap: 12px;
+}
+.offer .lines > div {
+  padding: 6px 0;
+}
+.offer .lines > div:first-child {
+  padding-top: 0;
+}
+.offer header {
+  padding-right: 32px;
+}
+.offer > .btn.link {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  width: 36px;
+  min-height: 36px;
+  justify-content: center;
+  font-size: 1.36rem;
+}
+/* Two columns keep a price lower than the figures below it. */
+@container (min-width: 560px) {
+  .offer .lines {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    column-gap: 32px;
+  }
+  .offer .lines > div:nth-child(2) {
+    border-top: 0;
+    padding-top: 0;
+  }
+  .offer .lines > div:last-child:nth-child(odd) {
+    grid-column: 1 / -1;
+  }
+}

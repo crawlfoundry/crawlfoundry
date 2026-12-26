@@ -100,4 +100,8 @@ export const providerMessages = {
   ],
   provider_saved: ['Anbieter gespeichert', 'Provider saved'],
   provider_removed: ['Anbieter entfernt', 'Provider removed'],
+  program_consent_given: ['Daten für Programme freigegeben', 'Data opened to programs'],
+  program_consent_withdrawn: ['Daten für Programme gesperrt', 'Data closed to programs'],
+  // The account changed, so the confirmation of the old one ended with it.
+  program_consent_lapsed: ['Freigabe für Programme erloschen', 'Data for programs lapsed'],
 } as const

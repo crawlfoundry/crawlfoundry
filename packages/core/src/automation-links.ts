@@ -5,6 +5,7 @@ import type { ScheduleRhythm } from '@crawlfoundry/contracts/automation'
 import type { Market } from '@crawlfoundry/contracts/keywords'
 import { automation, settings, type Scope, type Tx } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
+import { checkEven } from './automation-schedule.ts'
 import { canVary, terms, unavailable } from './market-plan.ts'
 import type { MarketSupplier, SupplierScope } from './providers/market-supplier.ts'
 
@@ -65,8 +66,7 @@ export async function linkPlans(
   return plan && [plan]
 }
 
-// Weekly on one day or monthly on a day every month has, so each check has the same distance
-// to its predecessor. A website needs one check, a second one would buy the same list.
+// A website needs one check, a second one would buy the same list.
 export async function checkLinkSchedule(
   tx: Tx,
   scope: Scope,
@@ -75,11 +75,7 @@ export async function checkLinkSchedule(
   monthStart: number,
   monthEnd: number,
 ) {
-  const { frequency, weekdays, monthDay } = rhythm
-  const even =
-    (frequency === 'weekly' && (weekdays?.length ?? 1) === 1) ||
-    (frequency === 'monthly' && (monthDay ?? 1) <= 28)
-  if (!even) throw new Fault('invalid_request')
+  checkEven(rhythm)
   const others = await automation.listSchedules(tx, scope, monthStart, monthEnd)
   if (others.some((other) => other.id !== except && other.toolKind === 'links'))
     throw new Fault('conflict')

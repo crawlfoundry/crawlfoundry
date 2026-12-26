@@ -37,6 +37,16 @@ Das Ergebnis trennt beobachtete Suchanfragen, die das Modell wirklich gesendet h
 
 Geht eine Antwort verloren, bleibt der Auftrag offen und stoppt weitere Käufe dieses Laufs. Der Höchstbetrag zählt bis zu 24 Stunden weiter. [Prüfe die Rechnung](invoice-check.md), statt noch einmal zu kaufen.
 
+## Suchtrends
+
+Der Reiter **Suchtrends** zeigt, wann nach einer Phrase gesucht wird. Gib Phrasen ein oder nimm gespeicherte Keywords, prüfe unter **Laden** den Preis und bestätige. Gespeicherte Werte sind kostenlos.
+
+- **Tabelle** nennt Saison, Veränderung zum Vorjahr und wann du loslegen solltest. Sortiert wird im Spaltenkopf, **Bald vorbereiten** zeigt nur, was jetzt oder nächsten Monat ansteht.
+- **Zeitplan** legt dieselben Phrasen auf die kommenden Monate: wann vorbereiten, bis wann online, wann die Saison läuft.
+- Ein Klick auf eine Phrase öffnet ihr Keyword in der Keyword-Datenbank. Eine nicht gespeicherte Phrase zeigt ihre Zahlen und lässt sich kostenlos übernehmen.
+
+Für eine Saison braucht es monatliche Suchen aus mindestens zwei Jahren. Bei weniger sagt die Seite das, statt zu raten.
+
 ## Suchvolumen einer Stadt oder Region
 
 Wähle über der Tabelle der Keyword-Datenbank oder einer Recherche einen Ort. Eine Spalte zeigt dann das Suchvolumen dort neben dem nationalen Wert. Auch Trend und Klickpreis gelten dann für den Ort, Schwierigkeit und Suchabsicht immer für das ganze Land. Klickpreise eines Ortes sind in US-Dollar angegeben.
@@ -61,9 +71,13 @@ Keywords mit gemeinsamen Wortstämmen bilden Themen. Die Chance reicht von 0 bis
 
 ## Speichern und aufbewahren
 
-Gespeicherte Keywords landen samt gekauften Kennzahlen in der Keyword-Datenbank. Das geht für Deutsch und Englisch. Für Französisch und Spanisch gibt es den CSV-Export.
+Gespeicherte Keywords landen samt gekauften Kennzahlen in der Keyword-Datenbank. Du übernimmst ausgewählte Keywords oder alle Treffer des aktuellen Filters. Ein Keyword, das dort schon steht, behält Thema, Tags, Status, Zielseite und Notiz. Es bekommt nur die Liste und die Beobachtung in den Rankings dazu, wenn du sie auswählst. Das geht für Deutsch und Englisch. Für Französisch und Spanisch gibt es den CSV-Export.
 
-Eine Website behält ihre 20 neuesten Läufe. Ältere werden beim Start eines neuen gelöscht, solange kein Auftrag offen ist. Beträge und Belege bleiben für die Rechnungsprüfung erhalten, ohne Suchbegriffe oder Antworten. Bestellungen und Belege sieht nur, wer die Website bearbeiten darf.
+In der Keyword-Datenbank rufst du Kennzahlen für bis zu 1.000 ausgewählte Keywords auf einmal ab. Die Kaufvorschau nennt den Höchstbetrag für den ganzen Abruf, und eine Bestätigung genügt. Dahinter stehen Aufträge zu höchstens 100 Keywords. Kann ein Auftrag nicht starten, etwa weil das Guthaben aufgebraucht ist, werden die übrigen nicht berechnet und du kannst sie neu prüfen.
+
+Eine Website behält ihre 100 neuesten Recherchen. Ältere werden beim Start einer neuen gelöscht, solange kein Auftrag offen ist. Unter „Frühere Recherchen“ gibst du einer Recherche einen Namen oder heftest sie an. Bis zu 50 angeheftete bleiben, auch wenn sie älter sind.
+
+Löschst du eine Recherche, ein Keyword, eine Liste oder eine Ansicht, liegt sie 30 Tage im [Papierkorb](closing.md) und wird dann endgültig gelöscht. Fügst du ein gelöschtes Keyword in dieser Zeit wieder hinzu, kommen seine Kennzahlen, Positionen, Listen und Tags zurück. Beträge und Belege bleiben für die Rechnungsprüfung erhalten, ohne Suchbegriffe oder Antworten. Bestellungen und Belege sieht nur, wer die Website bearbeiten darf.
 
 ## KI-Fragen im Eigenbetrieb
 

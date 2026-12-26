@@ -21,7 +21,11 @@ export const keywords = (entries: ImportKeywords['entries'], list: ImportKeyword
     location: null,
   }) satisfies ImportKeywords
 
-export async function partialTrackingOrder(t: TestSystem, ids: KeywordId[], acceptedAt: number) {
+export async function partialTrackingOrder(
+  t: Pick<TestSystem, 'fixture' | 'admin' | 'epoch'>,
+  ids: KeywordId[],
+  acceptedAt: number,
+) {
   const { a, org, customerA, owner } = t.fixture
   const order = randomUUID()
   const items = ids.map((id) => ({ id, version: 0, unit: id, measuredAt: null }))

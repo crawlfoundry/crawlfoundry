@@ -32,6 +32,14 @@ Mit **Prüfung abbrechen** beendest du einen laufenden Crawl selbst. Das kann nu
 
 **HTTP-Status der geprüften URLs** in der Übersicht zählt jede Seite einmal mit ihrer letzten Antwort. Wähle 4xx oder 5xx, um die passenden Seiten zu öffnen.
 
+## Einen Befund akzeptieren
+
+Manche Befunde sind gewollt, zum Beispiel fehlende Beschreibungen in einem Archiv. Öffne den Befund und wähle **Ausnahmen**. Eine Ausnahme gilt für die ganze Website, einen Ordner oder eine einzelne Seite. Sie braucht einen Grund, zeigt, wer sie angelegt hat, und kann an einem Tag deiner Wahl enden. Alle mit Zugang zur Website sehen sie.
+
+Eine Ausnahme für die ganze Website nimmt den Befund aus der Liste. **Ausnahmen einblenden** zeigt ihn wieder. Der Score zählt den Befund weiter, eine Ausnahme lässt eine Website also nie besser aussehen, als sie ist.
+
+Befunde, die du früher in deinem Browser ausgeblendet hast, werden zu Ausnahmen für die ganze Website, sobald jemand mit Bearbeitungsrecht das Audit in diesem Browser wieder öffnet.
+
 ## Schwach verlinkte Seiten finden
 
 Öffne **Links** und dann **Klicktiefe**. Unter **Interne Linkstärke** filterst du nach **Nur eine Quellseite** oder **Ohne Link aus dem Inhalt**. Eine Seite, die nur über das Menü erreichbar ist, verdient oft einen Link aus einem verwandten Artikel.
@@ -48,3 +56,31 @@ Die interne Autorität von 0 bis 100 ist ein Perzentil innerhalb der Links diese
 Öffne **Leistung**. Ist deine Besucherstatistik verbunden, gruppiert **Performance nach URL-Gruppe** die Seiten des gespeicherten Berichts. **Verzeichnis** nutzt das erste Verzeichnis der Adresse. **URL-Muster** fasst Adressen mit gleichem Aufbau zusammen, zum Beispiel alle Beiträge eines Blogs.
 
 Jede Gruppe zeigt, wie viele URLs einen gemessenen P75-Wert haben, wie viele davon gut, ausbaufähig oder kritisch sind, und den niedrigsten und höchsten Wert. Einen Durchschnitt der Gruppe gibt es nicht. Es zählen nur Seiten unter den ersten 100 Einträgen des Besucherberichts. **Gespeicherte Werte neu anzeigen** liest vorhandene Werte. **Seitenwerte abrufen** fragt eine einzelne URL ab.
+
+## Echte Ladezeiten bei Chrome-Nutzern
+
+**Leistung** zeigt, wie lange Chrome-Nutzer bei deiner Website wirklich warten. Die Werte stammen aus dem öffentlichen [Chrome UX Report](https://developer.chrome.com/docs/crux) von Google und kosten nichts. Der Betreiber muss dafür [einen Schlüssel hinterlegen](providers.md#kostenlose-zugänge).
+
+- **Werte abrufen** holt bis zu 40 Wochen. Jede Woche fasst 28 Tage zusammen und zählt den Wert, den drei von vier Besuchen einhalten. Neue Zahlen gibt es einmal je Woche.
+- Nach dem ersten Abruf kommen neue Wochen jeden Dienstag von selbst, für deine Website und deine bestätigten Wettbewerber. Einzelne Seiten, archivierte Websites und Wettbewerber ohne das Modul Wettbewerb bleiben außen vor. Antwortet die Quelle nicht, versucht es Crawl Foundry innerhalb einer guten Stunde dreimal und am nächsten Tag wieder.
+- **Zu wenige Besuche** heißt, dass Google für diese Adresse oder dieses Gerät nichts veröffentlicht. Das ist nie eine Null und kein Urteil über deine Website.
+- Wähle über den Werten **Echte Besucher**. Die drei Hauptzahlen zeigen, wie sich die Besuche verteilen, deinen Platz unter den bestätigten Wettbewerbern und daneben den Laborwert des letzten Crawls. Darunter stehen der Verlauf aller Websites und der Vergleich. Die gestrichelten Linien sind die Grenzwerte von Google.
+- Die Tabelle zeigt jede bekannte Seite mit ihrer Lage auf der Skala von gut bis schlecht. Suche nach einem Teil der Adresse, filtere langsame Seiten oder sortiere nach einem Wert oder nach Klicks. **Weitere Seiten abrufen** holt die 25 Seiten mit den meisten Klicks, die noch keine Werte haben. Für ausgewählte Seiten holst du neue Werte oder legst Aufgaben an, bis zu 25 auf einmal.
+- Eine Seite öffnet sich mit ihrem eigenen Verlauf neben der ganzen Website und mit ihrem Laborwert.
+- Labor, Chrome-Nutzer und deine eigene Besuchermessung messen anders und werden nie verrechnet. Für die Reaktion auf Eingaben gibt es keinen Laborwert, weil dort niemand klickt. iPhones fehlen, weil Google Chrome auf iOS nicht zählt.
+- Google sieht beim Abruf die Adresse, keine Person und kein Konto.
+
+Ein [verbundenes Programm](mcp.md) liest mit `chrome_speed` auch einzelne Seiten und bestätigte Wettbewerber. `audit_start` mit `action: chrome_speed` holt neue Werte und braucht das Recht `run` im Bereich Audit. Die REST-Pfade unter `/api/v1/sites/{siteId}` sind `GET /chrome-speed`, `GET /chrome-speed/compare` und `POST /chrome-speed/update`. Die Ansicht `pages` mit `GET /chrome-speed/pages` listet die Seiten mit Suche, Filter und Sortierung.
+
+## Seiten mit Wettbewerbern vergleichen
+
+Ladezeiten echter Besucher sagen, wie lange Menschen warten, aber nicht warum. Schalte unter **Leistung** und **Echte Besucher** die Karte **Vergleich** auf **Seiten** um und wähle **Seiten vergleichen**. Der eigene Crawler liest die Startseite und bis zu neun weitere Seiten deiner Website und jedes bestätigten Wettbewerbers. Das kostet nichts und läuft nur, wenn jemand den Knopf drückt.
+
+- Zuerst kommen Seiten, die du aus Domaindaten, Suchergebnissen, Backlinks und Klicks von Google schon kennst. Sind es weniger als zehn, füllen die ersten Links der Startseite auf. Adressen mit Fragezeichen bleiben außen vor.
+- Je Seite zählt er Antwortzeit, Größe des HTML, die im HTML genannten Skripte, Stile und Bilder, Titel, Beschreibung, H1, strukturierte Daten, Bilder ohne Text und `noindex`. Dateien, die erst Skripte nachladen, fehlen. Ihre Zahl ist deshalb nicht das Gewicht der Seite und wird nicht bewertet.
+- Die Befunde folgen den Regeln des Audits. Fehler gelten als schlecht, Warnungen als mittel. Texte der Seiten werden nicht gespeichert.
+- Wähle eine Website, um alle Werte nebeneinander mit ihren Seiten und Befunden zu sehen.
+- Der Crawler beachtet robots.txt und liest höchstens alle fünf Sekunden eine Seite einer Website. Es läuft ein Vergleich zur selben Zeit. Dieser Vergleich und der mit den ersten zehn Treffern lesen für eine Website zusammen bis zu 1.000 Seiten am Tag, und ein Wettbewerber ist an höchstens 100 Vergleichen am Tag beteiligt.
+- Nötig ist das Recht, ein Audit zu starten. Ließ sich eine Seite nicht lesen, steht der Grund daneben.
+
+Das ist kein Audit: Jede Seite wird einmal und ohne Browser gelesen, dein Health Score bleibt, wie er ist. Programme starten ihn mit `audit_start` und `action: competitor_pages` und lesen ihn mit `chrome_speed` und `view: competitor_pages`. Der REST-Pfad ist `/site-comparison`, mit `POST` und `GET`.

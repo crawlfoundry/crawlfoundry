@@ -17,6 +17,8 @@ export const ErrorCode = z.enum([
   'limit_reached',
   // The person may not spend this amount from the organization's balance.
   'spending_limit',
+  // The data exists, but bought data may not leave the app on this way.
+  'not_shared',
   // Too many requests in a short time. The same request works after retryAfter.
   'rate_limited',
   // Too many unconfirmed price quotes are open. They expire on their own within minutes.
@@ -26,6 +28,8 @@ export const ErrorCode = z.enum([
   'detail_expired',
   'recovery_required',
   'unavailable',
+  // The installation has no source for this, or its operator switched it off. Waiting does not help.
+  'not_configured',
   // A background service of the installation is not running. Its operator has to start it.
   'service_stopped',
   'internal_error',
@@ -49,12 +53,14 @@ export const errorRules = {
   duplicate: { status: 409, retry: 'no', title: 'Already exists' },
   limit_reached: { status: 409, retry: 'no', title: 'Limit reached' },
   spending_limit: { status: 403, retry: 'no', title: 'Spending not permitted' },
+  not_shared: { status: 403, retry: 'no', title: 'Data not shared with this access' },
   rate_limited: { status: 429, retry: 'later', title: 'Too many requests', retryAfter: 60 },
   quotes_open: { status: 429, retry: 'later', title: 'Too many open quotes', retryAfter: 60 },
   mail_unavailable: { status: 409, retry: 'no', title: 'Email is not set up' },
-  detail_expired: { status: 410, retry: 'no', title: 'Details expired' },
+  detail_expired: { status: 410, retry: 'no', title: 'No longer available' },
   recovery_required: { status: 503, retry: 'later', title: 'Installation locked', retryAfter: 60 },
   unavailable: { status: 503, retry: 'later', title: 'Temporarily unavailable', retryAfter: 30 },
+  not_configured: { status: 409, retry: 'no', title: 'Not set up' },
   service_stopped: { status: 503, retry: 'later', title: 'Service not running', retryAfter: 60 },
   internal_error: { status: 500, retry: 'now', title: 'Internal error' },
   too_large: { status: 413, retry: 'no', title: 'Request too large' },
@@ -65,13 +71,48 @@ export type FailureStatus = (typeof errorRules)[ErrorCode]['status']
 // A stable identifier per code. It stays the same for self-hosted installations.
 export const problemType = 'https://crawlfoundry.com/docs/errors#'
 // Path and Zod issue code of an invalid input, never its value.
-export const FieldIssue = z.strictObject({ path: z.string().max(200), issue: z.string().max(40) })
+export const FieldIssue = z.strictObject({
+  path: z.string().max(200),
+  issue: z.string().max(40),
+  // Only with ambiguous: what the name could mean. Repeat the call with one of these IDs.
+  matches: z
+    .array(z.strictObject({ id: z.uuid(), name: z.string().max(300) }))
+    .max(10)
+    .optional(),
+  // Only for programs: the values of a choice, or the fields an object knows. At most 20.
+  allowed: z.array(z.string().max(120)).min(1).max(20).optional(),
+})
 export type FieldIssue = z.infer<typeof FieldIssue>
 // Why a request met changed state, for callers that react differently.
 // already_sent: the paid request already went to the supplier and can no longer be stopped.
 // sale_closed: the operator closed the sale of this data. Nothing was reserved or charged.
-export const ConflictReason = z.enum(['already_sent', 'sale_closed'])
+// needs_purchase: it costs money here and was not confirmed as a purchase. Nothing started.
+// Purchases of programs, where nothing was charged:
+// preview_expired: only with detail_expired. The price was valid for a few minutes.
+// preview_outdated: the price or what it covers changed since the preview.
+// already_bought: the same was bought since the preview or is on its way.
+// Schedules, where nothing started and nothing was saved:
+// paused: it runs again only after somebody resumed it. ended: only with new dates.
+// already_running: one of its runs is still under way.
+// changed_since: somebody changed it after the version that was sent.
+// consent_missing: only with not_shared. The operator has not allowed programs to use bought data.
+export const ConflictReason = z.enum([
+  ...(['already_sent', 'sale_closed', 'needs_purchase', 'consent_missing'] as const),
+  ...(['preview_expired', 'preview_outdated', 'already_bought'] as const),
+  ...(['paused', 'ended', 'already_running', 'changed_since'] as const),
+])
 export type ConflictReason = z.infer<typeof ConflictReason>
+// What stands in the way when a program changes the watched keywords.
+export const WatchingIssue = z.strictObject({
+  // schedule: a running paid schedule measures them at every run.
+  // campaign: an approved campaign still measures them.
+  by: z.enum(['schedule', 'campaign']),
+  // Name of the schedule.
+  schedule: z.string().max(120).optional(),
+  // Only with limit_reached: how many of the new keywords its confirmed limit per run covers.
+  room: z.int().min(0).optional(),
+})
+export type WatchingIssue = z.infer<typeof WatchingIssue>
 // RFC 9457 problem details. `error` is the field clients branch on. The server
 // always sends type, title, status and retry. They stay optional here so that
 // clients of the first shape ({ error, requestId }) keep parsing.
@@ -83,21 +124,35 @@ export const Problem = z.strictObject({
   requestId: z.uuid(),
   retry: Retry.optional(),
   retryAfter: z.int().min(1).max(3600).optional(),
+  // The tool to call instead when a compact caller has the wrong kind.
+  callWith: z.string().max(40).optional(),
+  // Only with invalid_request, and with not_found for a website the connection does not reach.
   fields: z.array(FieldIssue).min(1).max(20).optional(),
-  // Only with conflict.
+  // Only with conflict and detail_expired, consent_missing only with not_shared.
   reason: ConflictReason.optional(),
+  // Only with forbidden and limit_reached.
+  watching: WatchingIssue.optional(),
 })
 export type Problem = z.infer<typeof Problem>
 
 export function problemBody(
   code: ErrorCode,
   requestId: string,
-  extra: { retryAfter?: number; fields?: FieldIssue[]; reason?: ConflictReason } = {},
+  extra: {
+    retryAfter?: number
+    fields?: FieldIssue[]
+    callWith?: string
+    reason?: ConflictReason
+    watching?: WatchingIssue
+  } = {},
 ): Problem {
   const rule: Rule = errorRules[code]
   const retryAfter = rule.retry === 'later' ? (extra.retryAfter ?? rule.retryAfter) : undefined
-  const fields = code === 'invalid_request' && extra.fields?.length ? extra.fields : undefined
-  const reason = code === 'conflict' ? extra.reason : undefined
+  // With not_configured the field names a choice this installation does not offer.
+  const named = code === 'invalid_request' || code === 'not_found' || code === 'not_configured'
+  const fields = named && extra.fields?.length ? extra.fields : undefined
+  const reason = ['conflict', 'detail_expired', 'not_shared'].includes(code) ? extra.reason : undefined
+  const watching = code === 'forbidden' || code === 'limit_reached' ? extra.watching : undefined
   return {
     type: problemType + code,
     title: rule.title,
@@ -107,7 +162,9 @@ export function problemBody(
     retry: rule.retry,
     ...(retryAfter ? { retryAfter } : {}),
     ...(fields ? { fields } : {}),
+    ...(code === 'invalid_request' && extra.callWith && { callWith: extra.callWith }),
     ...(reason ? { reason } : {}),
+    ...(watching ? { watching } : {}),
   }
 }
 

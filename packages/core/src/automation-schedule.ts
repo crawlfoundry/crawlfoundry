@@ -11,6 +11,7 @@ import type {
   WeekdayNumber,
   WebsiteScheduleGroup,
 } from '@crawlfoundry/contracts/automation'
+import { Fault } from './fault.ts'
 
 const cents = (n: number): Cents => Math.max(0, Math.round(n)) as Cents
 
@@ -20,6 +21,19 @@ type YmdHm = {
   day: number
   hour: number
   minute: number
+}
+
+// Weekly on one day or monthly on a day every month has, so each run has the same distance to
+// its predecessor.
+export function checkEven({ frequency, weekdays, monthDay }: ScheduleRhythm) {
+  const wrong = (field: string, issue: string, allowed?: string[]) =>
+    new Fault('invalid_request', {
+      fields: [{ path: `rhythm.${field}`, issue, ...(allowed && { allowed }) }],
+    })
+  if (frequency !== 'weekly' && frequency !== 'monthly')
+    throw wrong('frequency', 'invalid_value', ['weekly', 'monthly'])
+  if (frequency === 'weekly' && (weekdays?.length ?? 1) !== 1) throw wrong('weekdays', 'too_big')
+  if (frequency === 'monthly' && (monthDay ?? 1) > 28) throw wrong('monthDay', 'too_big')
 }
 
 const formatterCache = new Map<string, Intl.DateTimeFormat>()
@@ -100,32 +114,27 @@ export function zonedWallClockToUtcMs(
   timeZone: string,
 ): number {
   const desiredUtc = Date.UTC(ymd.year, ymd.month - 1, ymd.day, time.hour, time.minute, 0, 0)
+  function difference(ms: number) {
+    const { year, month, day, hour, minute } = zonedParts(ms, timeZone)
+    return desiredUtc - Date.UTC(year, month - 1, day, hour, minute)
+  }
   let guess = desiredUtc
+  let previous = guess
   for (let i = 0; i < 3; i++) {
-    const actual = zonedParts(guess, timeZone)
-    const actualUtc = Date.UTC(
-      actual.year,
-      actual.month - 1,
-      actual.day,
-      actual.hour,
-      actual.minute,
-      0,
-      0,
-    )
-    const diff = desiredUtc - actualUtc
+    const diff = difference(guess)
     if (diff === 0) return guess
+    previous = guess
     guess += diff
   }
-  const verify = zonedParts(guess, timeZone)
-  const verifyIso = toIsoDate(verify.year, verify.month, verify.day)
-  const targetIso = toIsoDate(ymd.year, ymd.month, ymd.day)
-  if (verifyIso !== targetIso) {
-    return (
-      zonedWallClockToUtcMs(ymd, { hour: 0, minute: 0 }, timeZone) +
-      (time.hour * 60 + time.minute) * 60_000
-    )
+  // In a gap the guesses alternate across the transition. Find its first valid minute.
+  let before = Math.min(previous, guess)
+  let after = Math.max(previous, guess)
+  while (after - before > 60_000) {
+    const mid = before + Math.floor((after - before) / 120_000) * 60_000
+    if (difference(mid) > 0) before = mid
+    else after = mid
   }
-  return guess
+  return after
 }
 
 // Exclusive end of a schedule in UTC milliseconds: the start of the day after its end date
@@ -218,6 +227,11 @@ export function occurrencesInRange(
   return toMs <= fromMs ? [] : upcomingRuns(rhythm, fromMs, maxItems, toMs - 1)
 }
 
+export function dayIn(timeZone: string, ms: number) {
+  const { year, month, day } = zonedParts(ms, timeZone)
+  return toIsoDate(year, month, day)
+}
+
 export function monthWindowMs(nowMs: number, timeZone = 'Europe/Berlin') {
   const p = zonedParts(nowMs, timeZone)
   const start = zonedWallClockToUtcMs(
@@ -293,6 +307,10 @@ export function formatScopeSummary(scope: ScheduleScope, locale: 'de' | 'en' = '
     }
     return `${targets[scope.filter]} · Top ${scope.depth}`
   }
+  if (scope.kind === 'metrics') {
+    const age = de ? `älter als ${scope.olderThanDays} Tage` : `older than ${scope.olderThanDays} days`
+    return `${de ? 'Gekaufte Kennzahlen' : 'Bought figures'}, ${age}${scope.market ? ` · ${scope.market}` : ''}`
+  }
   if (scope.kind === 'visibility') {
     const questions =
       scope.prompts === 'tracked'
@@ -304,6 +322,7 @@ export function formatScopeSummary(scope: ScheduleScope, locale: 'de' | 'en' = '
     return `${questions} · ${providers}`
   }
   if (scope.kind === 'index') return de ? 'Geprüfte Seiten' : 'Checked pages'
+  if (scope.kind === 'watch') return de ? 'Vorhandene Messwerte' : 'Stored measurements'
   return scope.label || scope.domain || scope.reportType || scope.kind
 }
 

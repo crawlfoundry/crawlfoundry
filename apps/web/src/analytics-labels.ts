@@ -1,7 +1,9 @@
+import { isRate } from '@crawlfoundry/contracts/measures'
 import type { SearchExport, Window } from '@crawlfoundry/contracts/analytics'
 import type { Dimension, Measure } from './analytics-data.ts'
 import type { Label, Locale, Translate } from './messages.ts'
 
+export { isRate }
 export const dimensions = {
   date: 'msDate',
   query: 'msQuery',
@@ -69,7 +71,6 @@ export function pointLabel(key: string, locale: Locale, timeZone: string, year =
 export function range(t: Translate, locale: Locale, period: Window) {
   return t('msPeriod', { from: formatDay(period.from, locale), to: formatDay(period.to, locale) })
 }
-export const isRate = (key: Measure) => key === 'ctr' || key === 'bounce'
 export const lowerFirst = (key: Measure) => key === 'position' || key === 'bounce'
 export function metricValue(
   key: Measure,

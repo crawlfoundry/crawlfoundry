@@ -58,11 +58,10 @@ export function visibilityBatches(db: Database, registry: Registry, measure: Mea
     if (!candidates.length) return null
     const run = await db.entry((tx) => visibilityRuns.nextBatch(tx, supplier, candidates))
     if (!run) return null
+    const scope = { site: run.workspaceId, org: run.organizationId, customer: run.customerId }
+    const account = supplier === 'dataforseo' ? registry.googleAccount(scope)?.hash : undefined
     const offers = registry
-      .offersForScope(
-        { site: run.workspaceId, org: run.organizationId, customer: run.customerId },
-        run.priceVersion,
-      )
+      .offersForScope(scope, run.priceVersion)
       .filter((o) => supplierOf(o) === supplier)
       .map((o) => ({
         provider: o.provider,
@@ -73,6 +72,8 @@ export function visibilityBatches(db: Database, registry: Registry, measure: Mea
         maximumUsd: o.maximumUsd,
         payer: o.payer ?? ('wallet' as const),
         maximumMicros: answerPrice(o, channel).maximumMicros,
+        // Stored with the answer. Programs read it only under the agreement of this account.
+        ...(account && { account }),
       }))
     return db.entry((tx) => visibilityRuns.takeAsk(tx, supplier, run.id, offers))
   }

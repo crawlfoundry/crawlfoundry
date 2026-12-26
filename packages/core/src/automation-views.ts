@@ -1,19 +1,17 @@
-import type { Cents, OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   type AutomationRunRecord,
   AutomationSchedule,
   CalendarResponse,
-  type CostPreviewRequest,
-  CostPreviewResponse,
   type ScheduleId,
   ScheduleListResponse,
+  type ScheduleScope,
   type UnifiedScheduleRow,
 } from '@crawlfoundry/contracts/automation'
 import {
   automation,
   bind,
   listScopes,
-  purchaseCover,
   type Database,
   type Principal,
   type Scope,
@@ -25,13 +23,11 @@ import {
   calendarRange,
   monthWindowMs,
   plannedSlots,
-  remainingMonthCost,
   toIsoDate,
-  upcomingRuns,
   zonedParts,
 } from './automation-schedule.ts'
 import type { MarketLookup } from './automation-links.ts'
-import { estimateScopeCost, type RateLookup } from './automation-runs.ts'
+import type { RateLookup } from './automation-runs.ts'
 import type { VisibilityLookup } from './automation-visibility.ts'
 import type { VisibilityService } from './visibility-runs.ts'
 
@@ -43,7 +39,7 @@ export async function organizationScopes(tx: Tx, organizationId?: OrganizationId
   return matching
 }
 
-function siteAuditPlans(rows: UnifiedScheduleRow[]): automation.AuditPlan[] {
+export function siteAuditPlans(rows: UnifiedScheduleRow[]): automation.AuditPlan[] {
   return rows.flatMap((row) =>
     row.toolKind === 'audit' && row.state === 'active'
       ? [{ id: row.id, rhythm: row.automationSchedule?.rhythm ?? null, nextRunAt: row.nextRunAt }]
@@ -52,7 +48,7 @@ function siteAuditPlans(rows: UnifiedScheduleRow[]): automation.AuditPlan[] {
 }
 
 // The account limit covers the active plans of all its websites.
-function plannedRuns(
+export function plannedRuns(
   plans: readonly automation.AuditPlan[],
   nowMs: number,
   endMs: number,
@@ -65,50 +61,44 @@ function plannedRuns(
   return planned
 }
 
-function monthCosts(
-  unified: UnifiedScheduleRow[],
-  excludeScheduleId: ScheduleId | undefined,
-  nowMs: number,
-  endMs: number,
-  runsInMonth: number,
-  price: number,
+// The installation pays its supplier directly, so nothing leaves the wallet.
+export async function paidOutside(
+  tx: Tx,
+  scope: Scope,
+  config: ScheduleScope,
+  look: {
+    getRates?: RateLookup | undefined
+    getMarket?: MarketLookup | undefined
+    getVisibility?: VisibilityLookup | undefined
+  },
 ) {
-  const thisScheduleMonthCents = price * runsInMonth
-  let spent = 0
-  let scheduleSpent = 0
-  let otherPlanned = 0
-  for (const row of unified) {
-    spent += row.monthSpentCents
-    if (row.id === excludeScheduleId) {
-      // Editing replaces only the future dates. Existing commitments still count.
-      scheduleSpent = row.monthSpentCents
-      continue
-    }
-    otherPlanned += remainingMonthCost(row, nowMs, endMs)
+  if (config.kind === 'tracking' || config.kind === 'metrics')
+    return look.getRates?.(scope)?.channel === 'selfhost'
+  if (config.kind === 'links') {
+    // What Crawl Foundry Cloud sells comes from the same supplier and is paid from the balance.
+    const market = look.getMarket?.(scope)
+    return market?.simulated === false && !market.wallet
   }
-
-  const monthSpentCents = spent as Cents
-  const monthPlannedCents = (otherPlanned + thisScheduleMonthCents) as Cents
-  return { monthSpentCents, monthPlannedCents, scheduleSpent, thisScheduleMonthCents }
+  if (config.kind !== 'visibility') return false
+  return (await look.getVisibility?.(tx, scope, config.providers))?.terms.payer !== 'wallet'
 }
 
-export function automationViews(
-  db: Database,
-  getRates?: RateLookup,
-  visibilityPrices?: VisibilityService['schedulePrices'],
-  getMarket?: MarketLookup,
-  getVisibility?: VisibilityLookup,
-) {
+export function missingKeywords(): Pick<UnifiedScheduleRow, 'expectedRunCents' | 'missing'> {
+  return {
+    expectedRunCents: null,
+    missing: [
+      {
+        fields: ['expectedRunCents'],
+        reason: 'not_found',
+        next: 'All keywords of this schedule were deleted. Choose new ones with schedules_save or delete the schedule.',
+      },
+    ],
+  }
+}
+
+export function automationViews(db: Database, visibilityPrices?: VisibilityService['schedulePrices']) {
   const schedulesFor = (tx: Tx, scope: Scope, startMs: number, endMs: number) =>
     automation.listUnifiedSchedules(tx, scope, startMs, endMs, visibilityPrices?.())
-
-  async function visibilityPaidByWallet(
-    tx: Tx,
-    scope: Scope,
-    config: Extract<CostPreviewRequest['scope'], { kind: 'visibility' }>,
-  ) {
-    return (await getVisibility?.(tx, scope, config.providers))?.terms.payer === 'wallet'
-  }
 
   async function list(tx: Tx, scopes: Scope[], workspace = false): Promise<ScheduleListResponse> {
     const n = Date.now()
@@ -125,7 +115,14 @@ export function automationViews(
     for (const scope of scopes) {
       if (!workspace) await bind(tx, scope, 'read')
       const rows = await schedulesFor(tx, scope, startMs, endMs)
-      items.push(...rows)
+      for (const row of rows) {
+        const config = row.automationSchedule?.scope
+        if (config?.kind === 'tracking') {
+          const keywords = await automation.loadTrackingKeywordsForSchedule(tx, scope.site, config)
+          if (!keywords.length) Object.assign(row, missingKeywords())
+        }
+        items.push(row)
+      }
       const snap = await automation.auditQuotaSnapshot(tx, scope, startMs, endMs)
       const planned = plannedRuns(siteAuditPlans(rows), n, endMs)
       // Show the busiest website. The account snapshot and plans already cover the organization.
@@ -173,91 +170,6 @@ export function automationViews(
     })
   }
 
-  async function costPreview(
-    actor: Principal,
-    workspaceId: WorkspaceId,
-    req: CostPreviewRequest,
-  ): Promise<CostPreviewResponse> {
-    return workspaceQuery(db, actor, workspaceId, CostPreviewResponse, async (tx, scope) => {
-      const n = Date.now()
-      const { startMs, endMs } = monthWindowMs(n, req.rhythm.timezone)
-      const nextDates = upcomingRuns(req.rhythm, n, 4)
-      const runsInMonth = plannedSlots(req.rhythm, null, n, endMs)
-
-      const unified = await schedulesFor(tx, scope, startMs, endMs)
-      const snap = await automation.auditQuotaSnapshot(tx, scope, startMs, endMs)
-      if (req.toolKind === 'audit') {
-        const plans = await automation.auditOrgPlans(tx, scope, startMs, endMs)
-        const existingPlanned = plannedRuns(siteAuditPlans(unified), n, endMs, req.excludeScheduleId)
-        const sitePlannedThisMonth = existingPlanned + runsInMonth
-        const accountPlannedThisMonth = plannedRuns(plans, n, endMs, req.excludeScheduleId) + runsInMonth
-        return {
-          mode: 'quota' as const,
-          pricePerRunCents: 0 as const,
-          ...snap,
-          sitePlannedThisMonth,
-          accountPlannedThisMonth,
-          thisScheduleRunsInMonth: runsInMonth,
-          priceValidUntil: n + 30 * 86_400_000,
-          nextDates,
-          exceedsSiteQuota: snap.siteUsedThisMonth + sitePlannedThisMonth > snap.siteLimit,
-          exceedsAccountQuota: snap.accountUsedThisMonth + accountPlannedThisMonth > snap.accountLimit,
-        }
-      }
-
-      const rates = getRates?.(scope)
-      const est = await estimateScopeCost(
-        tx,
-        scope,
-        req.toolKind,
-        req.scope,
-        rates,
-        getMarket,
-        getVisibility,
-      )
-      const cover = await purchaseCover(tx, scope, est.estimatedRunCents)
-
-      const { monthSpentCents, monthPlannedCents, scheduleSpent, thisScheduleMonthCents } = monthCosts(
-        unified,
-        req.excludeScheduleId,
-        n,
-        endMs,
-        runsInMonth,
-        est.estimatedRunCents,
-      )
-      const capPerRun = req.capPerRunCents ?? null
-      const capPerMonth = req.capPerMonthCents ?? null
-
-      return {
-        mode: 'cents' as const,
-        pricePerRunCents: est.estimatedRunCents as Cents,
-        itemCount: est.itemCount,
-        cachedCount: est.cachedCount,
-        ...(est.lines && { lines: est.lines }),
-        capPerRunCents: capPerRun,
-        capPerMonthCents: capPerMonth,
-        payerName: snap.payerName,
-        // Only the billing sees the balance, everyone else whether it is enough.
-        availableCents: cover.opened ? cover.availableCents : 0,
-        monthSpentCents,
-        monthPlannedCents,
-        thisScheduleMonthCents,
-        runsInMonth,
-        priceValidUntil: est.priceValidUntil,
-        rateVersion: est.rateVersion,
-        nextDates,
-        exceedsRunCap: capPerRun !== null && est.estimatedRunCents > capPerRun,
-        exceedsMonthCap: capPerMonth !== null && scheduleSpent + thisScheduleMonthCents > capPerMonth,
-        // A direct supplier account is paid outside the wallet.
-        exceedsBalance:
-          !(req.toolKind === 'tracking' && rates?.channel === 'selfhost') &&
-          !(req.toolKind === 'links' && getMarket?.(scope)?.simulated === false) &&
-          !(req.scope.kind === 'visibility' && !(await visibilityPaidByWallet(tx, scope, req.scope))) &&
-          cover.coveredCents < est.estimatedRunCents,
-      }
-    })
-  }
-
   async function getCalendar(
     actor: Principal,
     options: {
@@ -300,5 +212,5 @@ export function automationViews(
     return db.read(actor, async (tx) => load(tx, await organizationScopes(tx, options.organizationId)))
   }
 
-  return { listWorkspaceSchedules, listOrganizationSchedules, getSchedule, costPreview, getCalendar }
+  return { listWorkspaceSchedules, listOrganizationSchedules, getSchedule, getCalendar }
 }

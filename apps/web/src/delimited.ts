@@ -1,3 +1,6 @@
+import { csvCell, csvRow } from '@crawlfoundry/contracts/spreadsheet'
+export { csvCell }
+
 // Quoted CSV, TSV and spreadsheet exports use the first row as the schema.
 // Preserve punctuation, reject malformed rows and never evaluate a formula.
 export class RowError extends Error {
@@ -85,13 +88,6 @@ export function localTime(instant = Date.now()) {
   return new Date(time.getTime() - time.getTimezoneOffset() * 60000).toISOString().slice(0, 16)
 }
 
-// Quoting alone does not prevent spreadsheet software from executing formulas.
-export function csvCell(value: string | number | null) {
-  if (value === null) return ''
-  const text = String(value)
-  const safe = typeof value === 'string' && /^[\s\uFEFF]*[=\-+@\t\r\n]/u.test(text) ? "'" + text : text
-  return '"' + safe.replaceAll('"', '""') + '"'
-}
 export function downloadText(name: string, text: string, type = 'text/plain;charset=utf-8') {
   downloadBlob(name, new Blob([text], { type }))
 }
@@ -104,9 +100,5 @@ export function downloadBlob(name: string, file: Blob) {
   setTimeout(() => URL.revokeObjectURL(url), 1000)
 }
 export function exportRows(name: string, rows: (string | number | null)[][]) {
-  downloadText(
-    name + '.csv',
-    '\uFEFF' + rows.map((row) => row.map(csvCell).join(',')).join('\r\n') + '\r\n',
-    'text/csv;charset=utf-8',
-  )
+  downloadText(name + '.csv', '\uFEFF' + rows.map(csvRow).join(''), 'text/csv;charset=utf-8')
 }

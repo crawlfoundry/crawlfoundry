@@ -3,6 +3,7 @@ import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import type { Problem } from '@crawlfoundry/contracts/access'
 import {
+  ProgramConsentInput,
   ProviderResult,
   ProviderKind,
   ProviderSettings,
@@ -70,6 +71,21 @@ export function providerRoutes(
           c,
           ProviderResult,
           await service.remove(await session(c.req.raw), c.req.valid('json')),
+          200,
+        ),
+    )
+    .post(
+      '/providers/programs',
+      validator('json', (raw) => {
+        // Cloud sells the data itself, so its own agreement decides there.
+        if (hosted) throw new Fault('forbidden')
+        return input(ProgramConsentInput, raw)
+      }),
+      async (c) =>
+        respond(
+          c,
+          ProviderResult,
+          await service.allowPrograms(await session(c.req.raw), c.req.valid('json')),
           200,
         ),
     )

@@ -22,7 +22,7 @@ Richte nach `resume` den Mailversand neu ein und bestätige die Empfänger gepla
 
 Eine Sicherung enthält nie die Schlüssel der GitHub-App. Hat die Quelle GitHub genutzt, [richte es](repository-read.md#github-auf-deiner-installation-einrichten) auf der wiederhergestellten Installation neu ein, verbinde die Websites neu und lösche die alte App bei GitHub.
 
-Alle Zeitpläne, etwa für Audits, Rankings, Backlinks und Berichte, sind nach einer Wiederherstellung pausiert. Es wird nichts von allein gekauft. Wer einen Zeitplan bearbeiten darf, schaltet ihn wieder ein und führt ihn ab dann. Kostenpflichtige Zeitpläne brauchen zusätzlich ein Ausgaberecht.
+Alle Zeitpläne, etwa für Audits, Rankings, Backlinks und Berichte, sind nach einer Wiederherstellung pausiert. Es wird nichts von allein gekauft. Wer einen Zeitplan bearbeiten darf, schaltet ihn wieder ein und führt ihn ab dann. Kostenpflichtige Zeitpläne brauchen zusätzlich ein Ausgaberecht. Durften Programme gekaufte Daten nutzen, [setze den Haken dafür neu](providers.md#verbundene-programme).
 
 ## Unterschiedliche Inhaber oder mehrere Organisationen
 

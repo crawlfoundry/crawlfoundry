@@ -407,20 +407,8 @@ export function KeywordTable({
             {n(s.volume)}
           </span>
         )
-      case 'change': {
-        const d = demand
-        const last = d.at(-1)
-        const prior = d.at(-2)
-        return (
-          <Delta
-            value={
-              last && prior && prior.volume
-                ? Math.round(((last.volume - prior.volume) * 100) / prior.volume)
-                : null
-            }
-          />
-        )
-      }
+      case 'change':
+        return <Delta value={monthChange(demand)} />
       case 'trend': {
         const d = demand
         return (

@@ -99,7 +99,7 @@ await test('answer evidence is scoped, immutable and distinguished from a brand 
   const byPrompt = { page: 1, prompt: prompt.id }
   await expectProblem(await manager.call(view, byPrompt, b), 404)
   await expectProblem(await stranger.call(view, byPrompt, c), 404)
-  const target = { kind: 'prompt', id: prompt.id, version: 0, confirmed: true }
+  const target = { kind: 'prompt', id: prompt.id, version: 9, confirmed: true }
   await expectProblem(await manager.call(remove, target), 409)
   const tracked = Stored.parse(
     await ok(await editor.call(save, { ...draft, body: { ...draft.body, tracked: false }, version: 0 })),

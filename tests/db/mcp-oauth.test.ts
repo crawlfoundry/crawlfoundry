@@ -247,6 +247,8 @@ await test('OAuth grants store hashes only, enforce resource/role/org boundaries
       response_type: 'code',
       code_challenge: challengeFor(verifier),
       code_challenge_method: 'S256',
+      // Without a scope a program asks for a connection (tests/db/agent-oauth.test.ts).
+      scope: 'audit:read',
     }),
   )
   assert.equal(begin2.ok, true)

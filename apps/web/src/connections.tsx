@@ -9,6 +9,8 @@ import { GooglePicker } from './google-picker.tsx'
 import { AccountEditor } from './google-account.tsx'
 import { accountName, type GoogleAccount } from './google-match.ts'
 import { ProviderRow } from './agents-connections.tsx'
+import { BingConnection, BingReturn } from './bing-connection.tsx'
+import { IndexNowConnection } from './index-now-connection.tsx'
 import { useSiteQuery, useCommand, ResultPanel } from './feature-state.tsx'
 
 const pairs = [
@@ -145,33 +147,36 @@ function SettingsConnections({
       {organization ? (
         <>{items.length ? items : <Notice title={t('gcNoneEnabled')} icon="offline" />}</>
       ) : (
-        <Panel
-          className="cn-sources"
-          title={head}
-          tools={
-            <Button
-              variant="link"
-              icon="org"
-              onClick={() =>
-                go('/org/einstellungen', {
-                  org: site.organizationId,
-                  site: site.workspaceId,
-                  s: 'connections',
-                })
-              }
-            >
-              {t('gcOrganization')}
-            </Button>
-          }
-        >
-          <div className="feature-pad">
-            {items.length ? (
-              <ul className="feature-plain ac-providers">{items}</ul>
-            ) : (
-              <p className="sub">{t('gcNoneEnabled')}</p>
-            )}
-          </div>
-        </Panel>
+        <>
+          <BingReturn />
+          <Panel
+            className="cn-sources"
+            title={head}
+            tools={
+              <Button
+                variant="link"
+                icon="org"
+                onClick={() =>
+                  go('/org/einstellungen', {
+                    org: site.organizationId,
+                    site: site.workspaceId,
+                    s: 'connections',
+                  })
+                }
+              >
+                {t('gcOrganization')}
+              </Button>
+            }
+          >
+            <div className="feature-pad">
+              <ul className="feature-plain ac-providers">
+                {items}
+                {site.modules?.includes('googleSearch') && <BingConnection />}
+                <IndexNowConnection />
+              </ul>
+            </div>
+          </Panel>
+        </>
       )}
       {provider && <GooglePicker provider={provider} close={() => manage(undefined)} />}
       {editing && <AccountEditor {...editing} close={() => edit(undefined)} />}

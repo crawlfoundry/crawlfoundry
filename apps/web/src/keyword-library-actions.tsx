@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { Button, Dialog, Field, Select, type SelectionAction } from '@crawlfoundry/ui'
 import {
   Description,
@@ -10,11 +10,13 @@ import {
   type KeywordRow,
   type Library,
   type ModifyKeywords,
+  type Priority,
 } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { useCommand } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
 import type { OrderAccess } from './keyword-orders.tsx'
+import { BatchOrder } from './keyword-orders-batch.tsx'
 import { PricedOrder } from './keyword-library-price.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import { ExportKeywords } from './keyword-library-export.tsx'
@@ -22,10 +24,13 @@ import { useLibrary } from './keyword-library-query.ts'
 import { lacksNational } from './keyword-library-state.ts'
 import { townAction } from './keyword-library-town.tsx'
 import type { LocalSource } from './local-volume-query.ts'
+import { PriorityField, TargetPageField } from './keyword-planning.tsx'
+import { readTargetPage } from './keyword-target-page.ts'
 import { KeywordBar } from './keyword-window-bar.tsx'
+import { useBinned } from './trash-api.ts'
 
 type Change = ModifyKeywords['change']
-type Form = 'status' | 'tag' | 'topic' | 'delete'
+type Form = 'status' | 'tag' | 'topic' | 'priority' | 'targetPage' | 'delete'
 
 // The selection bar of the keyword database: one row at the bottom with the
 // count, "all matches", data purchase with its price and the changes. With
@@ -62,23 +67,19 @@ export function SelectionActions({
   loadLocal: ((source: LocalSource) => void) | undefined
   selectAll: () => void
   clear: () => void
-  done: (message: string) => void
+  // Without a message the change is announced elsewhere.
+  done: (message?: string) => void
 }) {
   const { t, locale, client, site } = usePage()
   const prefs = useSiteOptions()
   const canManage = !!prefs.data?.canManage
   const command = useCommand('kw-selection')
+  const binned = useBinned()
   const [form, open] = useState<Form>()
-  const stages = useStages()
-  const [picked, setStage] = useState<string>()
-  const stage = picked ?? stages.list[1]?.key ?? 'backlog'
-  const [tagAction, setTagAction] = useState<'tag' | 'untag'>('tag')
-  const [tag, setTag] = useState('')
-  const [topic, setTopic] = useState('')
   const n = (v: number) => v.toLocaleString(locale)
   const count = all ? Math.max(0, total - except.length) : rows.length
   const [exporting, setExporting] = useState(false)
-  // All matches: the keywords without figures, at most one order of 100.
+  // All matches: the keywords without figures. Above 100 the server splits them into orders.
   const missing = useLibrary(
     { ...filter, focus: 'buyable', order: 'phrase', desc: false, page: 1, size: 100 },
     all && site.canStart && orders.allowed,
@@ -87,7 +88,7 @@ export function SelectionActions({
   const toEnrich = all
     ? (missing.data?.items ?? []).filter((row) => !unticked.has(row.id))
     : lacksNational(rows)
-  const enrichable = all ? (missing.data?.total ?? 0) - except.length <= 100 : true
+  const several = (all ? (missing.data?.total ?? 0) : toEnrich.length) > 100
   const listed = list && manualLists.includes(list) ? list : undefined
   function apply(change: Change) {
     command.run(
@@ -100,7 +101,15 @@ export function SelectionActions({
         }),
       (res) => {
         open(undefined)
-        done(t(change.type === 'delete' ? 'klDeleted' : 'kwUpdated', { count: res.changed }))
+        if (change.type !== 'delete') return done(t('kwUpdated', { count: res.changed }))
+        const [only] = rows
+        binned({
+          kind: 'keywords.keyword',
+          entries: res.trash ? [res.trash] : [],
+          ...(only && res.changed === 1 && !all && { name: only.phrase }),
+          count: res.changed,
+        })
+        done()
       },
     )
   }
@@ -158,6 +167,22 @@ export function SelectionActions({
       priority: 3,
       run: () => open('topic'),
     },
+    {
+      id: 'priority',
+      label: t('klBulkPriority'),
+      short: t('klPriority'),
+      icon: 'sliders',
+      priority: 5,
+      run: () => open('priority'),
+    },
+    {
+      id: 'targetPage',
+      label: t('klBulkTargetPage'),
+      short: t('klTargetPage'),
+      icon: 'link',
+      priority: 5,
+      run: () => open('targetPage'),
+    },
     ...(canManage
       ? [
           {
@@ -196,7 +221,23 @@ export function SelectionActions({
                 {t('klSelectAll', { count: n(total) })}
               </Button>
             )}
-            {site.canStart && enrichable && toEnrich.length > 0 && (
+            {site.canStart && several && (
+              <BatchOrder
+                status={orders}
+                selection={
+                  all
+                    ? {
+                        kind: 'filter',
+                        filter: { ...filter, focus: 'buyable' },
+                        ...(except.length ? { except } : {}),
+                      }
+                    : { kind: 'ids', ids: toEnrich.map((row) => row.id) }
+                }
+                disabled={command.pending}
+                done={done}
+              />
+            )}
+            {site.canStart && !several && toEnrich.length > 0 && (
               <PricedOrder status={orders} rows={toEnrich} disabled={command.pending} />
             )}
           </>
@@ -231,72 +272,119 @@ export function SelectionActions({
           close={() => open(undefined)}
           dismissible
         >
-          <form
-            className="stack"
-            onSubmit={(e) => {
-              e.preventDefault()
-              if (form === 'status') apply({ type: 'status', status: stage })
-              if (form === 'tag' && TagName.safeParse(tag.trim()).success)
-                apply(
-                  tagAction === 'tag'
-                    ? { type: 'tag', tag: tag.trim() }
-                    : { type: 'untag', tag: tag.trim() },
-                )
-              if (form === 'topic') {
-                const value = topic.trim()
-                if (!value || Description.safeParse(value).success)
-                  apply({ type: 'topic', topic: value || null })
-              }
-              if (form === 'delete') apply({ type: 'delete', confirmed: true })
-            }}
-          >
-            <p className="sub">{t('klAppliesTo', { count: n(count) })}</p>
-            {form === 'status' && (
-              <Select label={t('klStage')} value={stage} options={stages.options} change={setStage} />
-            )}
-            {form === 'tag' && (
-              <>
-                <Select
-                  label={t('klTagAction')}
-                  value={tagAction}
-                  options={[
-                    { value: 'tag', label: t('klTagAdd') },
-                    { value: 'untag', label: t('klTagRemove') },
-                  ]}
-                  change={setTagAction}
-                />
-                <Choices label={t('klTagName')} value={tag} change={setTag} options={tags} max={40} />
-              </>
-            )}
-            {form === 'topic' && (
-              <>
-                <Choices
-                  label={t('klTopic')}
-                  value={topic}
-                  change={setTopic}
-                  options={topics}
-                  max={120}
-                />
-                <p className="sub">{t('klEmptyClears')}</p>
-              </>
-            )}
-            {form === 'delete' && <p>{t('klDeleteConfirm', { count: n(count) })}</p>}
-            {command.problem}
-            <div className="actions end">
-              <Button onClick={() => open(undefined)}>{t('cancel')}</Button>
-              <Button
-                variant="primary"
-                type="submit"
-                icon={form === 'delete' ? 'trash' : 'done'}
-                disabled={command.pending}
-              >
-                {form === 'delete' ? t('klDelete') : t('klApply')}
-              </Button>
-            </div>
-          </form>
+          <SelectionForm
+            form={form}
+            count={count}
+            tags={tags}
+            topics={topics}
+            pending={command.pending}
+            problem={command.problem}
+            apply={apply}
+            close={() => open(undefined)}
+          />
         </Dialog>
       )}
     </>
+  )
+}
+// The one value that a change of the selection needs.
+function SelectionForm({
+  form,
+  count,
+  tags,
+  topics,
+  pending,
+  problem,
+  apply,
+  close,
+}: {
+  form: Form
+  count: number
+  tags: string[]
+  topics: string[]
+  pending: boolean
+  problem: ReactNode
+  apply: (change: Change) => void
+  close: () => void
+}) {
+  const { t, locale, site } = usePage()
+  const stages = useStages()
+  const [picked, setStage] = useState<string>()
+  const stage = picked ?? stages.list[1]?.key ?? 'backlog'
+  const [tagAction, setTagAction] = useState<'tag' | 'untag'>('tag')
+  const [tag, setTag] = useState('')
+  const [topic, setTopic] = useState('')
+  const [priority, setPriority] = useState<Priority | ''>('high')
+  const [page, setPage] = useState('')
+  const target = readTargetPage(page, site.domain)
+  return (
+    <form
+      className="stack"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (form === 'status') apply({ type: 'status', status: stage })
+        if (form === 'tag' && TagName.safeParse(tag.trim()).success)
+          apply(
+            tagAction === 'tag' ? { type: 'tag', tag: tag.trim() } : { type: 'untag', tag: tag.trim() },
+          )
+        if (form === 'topic') {
+          const value = topic.trim()
+          if (!value || Description.safeParse(value).success)
+            apply({ type: 'topic', topic: value || null })
+        }
+        if (form === 'priority') apply({ type: 'priority', priority: priority || null })
+        if (form === 'targetPage' && target !== undefined)
+          apply({ type: 'targetPage', targetPage: target })
+        if (form === 'delete') apply({ type: 'delete', confirmed: true })
+      }}
+    >
+      <p className="sub">{t('klAppliesTo', { count: count.toLocaleString(locale) })}</p>
+      {form === 'status' && (
+        <Select label={t('klStage')} value={stage} options={stages.options} change={setStage} />
+      )}
+      {form === 'tag' && (
+        <>
+          <Select
+            label={t('klTagAction')}
+            value={tagAction}
+            options={[
+              { value: 'tag', label: t('klTagAdd') },
+              { value: 'untag', label: t('klTagRemove') },
+            ]}
+            change={setTagAction}
+          />
+          <Choices label={t('klTagName')} value={tag} change={setTag} options={tags} max={40} />
+        </>
+      )}
+      {form === 'topic' && (
+        <>
+          <Choices
+            label={t('klTopic')}
+            value={topic}
+            change={setTopic}
+            options={topics}
+            max={64}
+            optional
+          />
+          <p className="sub">{t('klEmptyClears')}</p>
+        </>
+      )}
+      {form === 'priority' && <PriorityField value={priority} change={setPriority} />}
+      {form === 'targetPage' && <TargetPageField value={page} change={setPage} />}
+      {form === 'delete' && <p>{t('klDeleteConfirm', { count: count.toLocaleString(locale) })}</p>}
+      {problem}
+      <div className="actions end">
+        <Button onClick={() => close()}>{t('cancel')}</Button>
+        <Button
+          variant="primary"
+          type="submit"
+          icon={form === 'delete' ? 'trash' : 'done'}
+          disabled={pending || (form === 'targetPage' && target === undefined)}
+        >
+          {form === 'delete' ? t('klDelete') : t('klApply')}
+        </Button>
+      </div>
+    </form>
   )
 }
 // A text field with the known values as one-click choices.
@@ -306,16 +394,25 @@ function Choices({
   change,
   options,
   max,
+  optional = false,
 }: {
   label: string
   value: string
   change: (v: string) => void
   options: string[]
   max: number
+  optional?: boolean
 }) {
   return (
     <div className="stack">
-      <Field type="text" label={label} value={value} maxLength={max} change={change} />
+      <Field
+        type="text"
+        label={label}
+        value={value}
+        maxLength={max}
+        optional={optional}
+        change={change}
+      />
       {options.length > 0 && (
         <div className="kl-choices">
           {options.slice(0, 12).map((option) => (

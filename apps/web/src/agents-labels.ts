@@ -7,6 +7,9 @@ import type {
   OriginKind,
   Pace,
   Requester,
+  ResultKind,
+  TaskLinkKind,
+  TaskPriority,
 } from '@crawlfoundry/contracts/agents'
 import type { Label, Locale, Translate } from './messages.ts'
 
@@ -110,6 +113,25 @@ export const sourceName = {
   user: 'agAddedByYou',
 } as const satisfies Record<OriginKind, Label>
 
+export const resultLabel = {
+  instruction: 'acResultInstruction',
+  research: 'acResultResearch',
+  artifact: 'acResultArtifact',
+  pull_request: 'acResultPullRequest',
+  implemented: 'acResultImplemented',
+} as const satisfies Record<ResultKind, Label>
+export const linkLabel = {
+  list: 'acLinkList',
+  report: 'acLinkReport',
+  document: 'acLinkDocument',
+  order: 'acLinkOrder',
+} as const satisfies Record<TaskLinkKind, Label>
+export const priorityLabel = {
+  high: 'acPriorityHigh',
+  normal: 'acPriorityNormal',
+  low: 'acPriorityLow',
+} as const satisfies Record<TaskPriority, Label>
+
 export function requesterName(t: Translate, requester: Requester) {
   switch (requester.kind) {
     case 'agent':
@@ -118,6 +140,8 @@ export function requesterName(t: Translate, requester: Requester) {
       return t(sourceName[requester.source])
     case 'user':
       return t(requester.mine ? 'agAddedByYou' : 'agAddedByTeam')
+    case 'connection':
+      return t('acConnectedAgent')
   }
 }
 

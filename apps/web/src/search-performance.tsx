@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import type {
+  SearchRowBeside,
   SearchRowDimension,
   SearchRowFailure,
   SearchRowQuery,
@@ -19,7 +20,7 @@ import {
   UrlLink,
   type Column,
 } from '@crawlfoundry/ui'
-import type { GoogleReport, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
+import { nearestStep, type GoogleReport, type SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import type { Connection } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
 import { pagerText } from './overview-pager.ts'
@@ -36,24 +37,23 @@ import {
   overlappingQueries,
   searchRows,
   localizeRows,
+  searchValue,
   selectRows,
+  toSearchRow,
   type Band,
+  type DetailedSearchRow,
   type Focus,
   type Group,
   type Pivot,
 } from './search-performance-data.ts'
-import {
-  SearchDetail,
-  searchValue,
-  toSearchRow,
-  type DetailedSearchRow,
-} from './search-performance-detail.tsx'
+import { SearchDetail } from './search-performance-detail.tsx'
 import { SearchExport } from './search-performance-export.tsx'
+import { besideColumns, besideHeads, BesideSides, type BesideMode } from './search-beside-table.tsx'
+import { selectedSpan } from './period.ts'
 
 const isRowDimension = (group: Group): group is SearchRowDimension =>
   group === 'query' || group === 'page' || group === 'queryPage'
 
-const initial = { column: 'clicks', descending: true }
 const all = { text: '', focus: 'all' as Focus, band: 'all' as Band }
 // Queries, pages and their pairs share one table. Countries, devices, search
 // types and appearances are shown as their own cards (search-dimensions.tsx).
@@ -95,7 +95,10 @@ export function GoogleTables({
   source,
   saved,
   canRefresh,
+  beside,
 }: {
+  // Bing stands next to Google, or alone while Google has no report.
+  beside?: BesideMode | undefined
   saved: SavedPeriod | undefined
   canRefresh: boolean
   data: GoogleReport
@@ -111,7 +114,10 @@ export function GoogleTables({
     if (next !== page) go(path, { ...search, page: next > 1 ? next : undefined }, true)
   }
   const [id, show] = useState<string>()
+  const alone = beside === 'alone'
+  const initial = { column: alone ? 'bingClicks' : 'clicks', descending: true }
   const [order, sort] = useState(initial)
+  const [side, choose] = useState<SearchRowBeside>('all')
   const [syncIssue, setSyncIssue] = useState<SearchRowFailure>()
   const sync = useCommand('search-rows-sync')
 
@@ -162,7 +168,13 @@ export function GoogleTables({
     return data.groups[group] !== undefined
   })
   const active = options.includes(selected) ? selected : options[0]
-  const serverActive = useServerForRows && active !== undefined && isRowDimension(active)
+  const { compared, serverActive } = rowMode()
+  function rowMode() {
+    // Combinations of query and page are known from Google only.
+    const compared = beside && active !== 'queryPage' ? beside : undefined
+    const server = useServerForRows || !!compared
+    return { compared, serverActive: server && active !== undefined && isRowDimension(active) }
+  }
   const needle = filters.text.trim().slice(0, 200)
   const { serverQueryParams, serverReq } = rowRequest()
   function rowRequest() {
@@ -170,8 +182,13 @@ export function GoogleTables({
       active && isRowDimension(active)
         ? {
             dimension: active,
-            ...(saved ? { span: saved.span, ...(historyKey ? { periodKey: historyKey } : {}) } : {}),
-            ...(saved || hasInline ? { period: data.current.period } : {}),
+            ...(alone
+              ? { span: nearestStep(selectedSpan(search.zeit) ?? 30) }
+              : {
+                  ...(saved && { span: saved.span, ...(historyKey && { periodKey: historyKey }) }),
+                  ...((saved || hasInline) && { period: data.current.period }),
+                }),
+            ...(compared && { beside: side }),
             ...(needle ? { search: needle } : {}),
             focus: filters.focus,
             band: filters.band,
@@ -186,7 +203,12 @@ export function GoogleTables({
     return { serverQueryParams, serverReq }
   }
   const serverResult = useSiteQuery(
-    ['search-rows', source?.id, serverReq],
+    // The rows stay while the next choice of the same kind loads (feature-state.tsx).
+    [
+      'search-rows',
+      source?.id,
+      serverReq && { ...serverReq, part: JSON.stringify([active, pivot, compared]) },
+    ],
     (signal) => client.googleSearchRows(serverReq!, signal),
     serverActive && !!serverReq,
   )
@@ -257,6 +279,7 @@ export function GoogleTables({
     pin(value)
     setPage(1)
     filter(all)
+    choose('all')
     show(undefined)
     sort(initial)
   }
@@ -305,7 +328,8 @@ export function GoogleTables({
       : selectRows(inlineRows, overlap, filters, order, locale, pivot)
     const pairs = active === 'queryPage'
     const actionable = active === 'query' || active === 'page' || pairs
-    const filtered = !!filters.text || filters.focus !== 'all' || filters.band !== 'all'
+    const filtered =
+      !!filters.text || filters.focus !== 'all' || filters.band !== 'all' || side !== 'all'
     const focuses: Focus[] = ['all', 'near', 'lowCtr']
     if (serverActive) {
       if (serverData?.hasOverlap) focuses.push('overlap')
@@ -367,70 +391,75 @@ export function GoogleTables({
     ].filter(Boolean)
     return notes
   }
-  const columns: Column<DetailedSearchRow>[] = [
-    {
-      id: 'name',
-      title: field,
-      mobile: true,
-      sort: (r) => r.name,
-      display: (r) =>
-        r.page && r.name === r.page && /^https?:\/\//.test(r.page) ? (
-          <span className="gp-address">
-            <UrlLink url={r.page} />
-            <Button
-              className="gp-open"
-              icon="expand"
-              variant="ghost"
-              title={t('mvOpenDetail')}
-              aria-label={r.page}
-              onClick={() => show(r.id)}
-            />
-          </span>
-        ) : (
-          <span className="gp-address">
-            <Button variant="link" title={rowTitle(r)} onClick={() => show(r.id)}>
-              <bdi>{r.name}</bdi>
-            </Button>
-            {pairs && !pivot && r.page && /^https?:\/\//.test(r.page) && <UrlLink url={r.page} />}
-          </span>
-        ),
-    },
-  ]
-  for (const metric of searchMetrics) {
-    columns.push({
-      id: metric,
-      title: metric === 'position' ? t('msRanking') : t(metrics[metric]),
-      numeric: true,
-      mobile: metric === 'clicks',
-      display: (r) => (
-        <>
-          {searchValue(metric, r[metric], locale)}
-          {metric === 'clicks' && (
-            <span className="monitor-narrow">
-              <Difference metric={metric} now={r[metric]} previous={r.prior?.[metric]} />
-              <Button
-                className="monitor-open"
-                icon="expand"
-                variant="ghost"
-                aria-label={t('msViewEntry') + ' · ' + rowTitle(r)}
-                onClick={() => show(r.id)}
-              />
-            </span>
-          )}
-        </>
+  const nameColumn: Column<DetailedSearchRow> = {
+    id: 'name',
+    title: field,
+    mobile: true,
+    sort: (r) => r.name,
+    display: (r) =>
+      r.page && r.name === r.page && /^https?:\/\//.test(r.page) ? (
+        <span className="gp-address">
+          <UrlLink url={r.page} />
+          <Button
+            className="gp-open"
+            icon="expand"
+            variant="ghost"
+            title={t('mvOpenDetail')}
+            aria-label={r.page}
+            onClick={() => show(r.id)}
+          />
+        </span>
+      ) : (
+        <span className="gp-address">
+          <Button variant="link" title={rowTitle(r)} onClick={() => show(r.id)}>
+            <bdi>{r.name}</bdi>
+          </Button>
+          {pairs && !pivot && r.page && /^https?:\/\//.test(r.page) && <UrlLink url={r.page} />}
+        </span>
       ),
-      sort: (r) => r[metric] ?? -1,
-    })
-    if (metric !== 'ctr') {
-      const key = `${metric}Change` as const
-      columns.push({
-        id: key,
-        title: t('msMovement'),
-        sortLabel: t('msMovement') + ' · ' + t(metrics[metric]),
-        display: (r) => <Difference metric={metric} now={r[metric]} previous={r.prior?.[metric]} />,
-        sort: (r) => r[key] ?? -1,
+  }
+  const columns = compared
+    ? besideColumns({ t, locale }, compared, nameColumn)
+    : [nameColumn, ...ownColumns()]
+  function ownColumns() {
+    const list: Column<DetailedSearchRow>[] = []
+    for (const metric of searchMetrics) {
+      list.push({
+        id: metric,
+        title: metric === 'position' ? t('msRanking') : t(metrics[metric]),
+        numeric: true,
+        mobile: metric === 'clicks',
+        display: (r) => (
+          <>
+            {searchValue(metric, r[metric], locale)}
+            {metric === 'clicks' && (
+              <span className="monitor-narrow">
+                <Difference metric={metric} now={r[metric]} previous={r.prior?.[metric]} />
+                <Button
+                  className="monitor-open"
+                  icon="expand"
+                  variant="ghost"
+                  aria-label={t('msViewEntry') + ' · ' + rowTitle(r)}
+                  onClick={() => show(r.id)}
+                />
+              </span>
+            )}
+          </>
+        ),
+        sort: (r) => r[metric] ?? -1,
       })
+      if (metric !== 'ctr') {
+        const key = `${metric}Change` as const
+        list.push({
+          id: key,
+          title: t('msMovement'),
+          sortLabel: t('msMovement') + ' · ' + t(metrics[metric]),
+          display: (r) => <Difference metric={metric} now={r[metric]} previous={r.prior?.[metric]} />,
+          sort: (r) => r[key] ?? -1,
+        })
+      }
     }
+    return list
   }
   function results(active: Group) {
     return (
@@ -444,6 +473,7 @@ export function GoogleTables({
             caption={pivot ? field + ' · ' + pivot.value : label(active)}
             rows={visibleRows}
             columns={columns}
+            heads={compared && besideHeads(compared, field, t('sbScale'))}
             serverSort={{
               ...order,
               change: (column, descending) => {
@@ -476,6 +506,88 @@ export function GoogleTables({
     )
   }
 
+  const searchField = (
+    <Field
+      label={t('msFilter')}
+      {...(beside ? { placeholder: t('kwSearch') } : {})}
+      value={filters.text}
+      maxLength={serverActive ? 200 : 1024}
+      autoComplete="off"
+      change={(text) => apply({ text })}
+    />
+  )
+  const bandChoice = (
+    <Select<Band>
+      label={t('gpBand')}
+      value={filters.band}
+      options={(['all', ...bands] as const)
+        .filter((key) => key !== 'unranked' || counts.unranked || filters.band === key)
+        .map((key) => ({
+          value: key,
+          label: t(bandLabels[key]) + ' · ' + counts[key].toLocaleString(locale),
+        }))}
+      change={(band) => apply({ band })}
+    />
+  )
+  const focusChoice = {
+    label: t('gpFilter'),
+    value: filters.focus,
+    change: (focus: Focus) => apply({ focus }),
+    options: focuses.map((value) => ({ value, label: t(focusLabels[value]) })),
+  }
+  function reset() {
+    choose('all')
+    apply(all)
+  }
+  function ownFilters() {
+    if (!unfilteredCount && !(serverActive && filtered)) return null
+    return (
+      <div className="gp-filters">
+        <div className="feature-row">
+          {searchField}
+          {actionable && bandChoice}
+          {filtered && (
+            <Button variant="link" onClick={reset}>
+              {t('gpReset')}
+            </Button>
+          )}
+        </div>
+        {actionable && <GroupChoice<Focus> {...focusChoice} />}
+      </div>
+    )
+  }
+  // Next to Bing everything keeps its place, whatever is chosen.
+  function besideFilters() {
+    return (
+      <div className="sb-filters">
+        {compared === 'both' && (
+          <BesideSides
+            value={side}
+            counts={serverData?.beside?.counts}
+            total={serverData?.unfilteredTotal}
+            change={(next) => {
+              choose(next)
+              setPage(1)
+            }}
+          />
+        )}
+        <div className="sb-fields">
+          {searchField}
+          {!alone && bandChoice}
+          {!alone && <Select<Focus> {...focusChoice} />}
+          <Button
+            className={'icon-only' + (filtered ? '' : ' sb-hold')}
+            variant="ghost"
+            icon="close"
+            title={t('gpReset')}
+            aria-label={t('gpReset')}
+            onClick={reset}
+          />
+        </div>
+      </div>
+    )
+  }
+
   function tableTools(active: Group) {
     return (
       <div className="toolbar">
@@ -491,28 +603,7 @@ export function GoogleTables({
               <Badge icon="help">{t('mvPartial')}</Badge>
             </span>
           )}
-          {canManageSync && source && (
-            <Button
-              variant="ghost"
-              icon={sync.pending ? 'loading' : 'refresh'}
-              disabled={sync.pending}
-              onClick={() => {
-                setSyncIssue(undefined)
-                sync.run(
-                  () =>
-                    client.googleSyncSearchRows({
-                      source: source.id,
-                      ...(saved ? { span: saved.span } : {}),
-                    }),
-                  (res) => {
-                    if (!res.ok) setSyncIssue(res.issue)
-                  },
-                )
-              }}
-            >
-              {t(sync.pending ? 'ruWorking' : 'ruOpen')}
-            </Button>
-          )}
+          {syncButton('ghost')}
           <SearchExport
             saved={saved}
             key={JSON.stringify([active, pivot, filters, order, locale, serverActive])}
@@ -524,72 +615,47 @@ export function GoogleTables({
             serverQuery={serverActive && serverQueryParams ? serverQueryParams : undefined}
             serverUnfilteredTotal={serverData?.unfilteredTotal}
             serverLimited={serverData?.limited}
+            beside={
+              compared && serverData?.beside?.period
+                ? { period: serverData.beside.period, alone }
+                : undefined
+            }
           />
         </div>
       </div>
     )
   }
 
+  function pinned() {
+    if (!pivot) return null
+    return (
+      <div className="toolbar gp-pin">
+        <div>
+          <span className="sub">
+            {t(pivot.field === 'query' ? 'gpPagesForQuery' : 'gpQueriesForPage')}
+          </span>
+          <strong>
+            <bdi>{pivot.value}</bdi>
+          </strong>
+        </div>
+        <Button variant="ghost" icon="close" onClick={() => select('queryPage')}>
+          {t('gpAllPairs')}
+        </Button>
+      </div>
+    )
+  }
+
   return (
-    <Panel className="table-panel measure-table">
+    <Panel
+      className={
+        'table-panel measure-table' + (beside ? ' sb-table' : '') + (compared ? ' sb-both' : '')
+      }
+    >
       {tableTools(active)}
-      {syncButton('ghost')}
       {sync.problem}
       {syncIssue && <SourceError issue={syncIssue} />}
-      {pivot && (
-        <div className="toolbar gp-pin">
-          <div>
-            <span className="sub">
-              {t(pivot.field === 'query' ? 'gpPagesForQuery' : 'gpQueriesForPage')}
-            </span>
-            <strong>
-              <bdi>{pivot.value}</bdi>
-            </strong>
-          </div>
-          <Button variant="ghost" icon="close" onClick={() => select('queryPage')}>
-            {t('gpAllPairs')}
-          </Button>
-        </div>
-      )}
-      {(unfilteredCount > 0 || (serverActive && filtered)) && (
-        <div className="gp-filters">
-          <div className="feature-row">
-            <Field
-              label={t('msFilter')}
-              value={filters.text}
-              maxLength={serverActive ? 200 : 1024}
-              autoComplete="off"
-              change={(text) => apply({ text })}
-            />
-            {actionable && (
-              <Select<Band>
-                label={t('gpBand')}
-                value={filters.band}
-                options={(['all', ...bands] as const)
-                  .filter((key) => key !== 'unranked' || counts.unranked || filters.band === key)
-                  .map((key) => ({
-                    value: key,
-                    label: t(bandLabels[key]) + ' · ' + counts[key].toLocaleString(locale),
-                  }))}
-                change={(band) => apply({ band })}
-              />
-            )}
-            {filtered && (
-              <Button variant="link" onClick={() => apply(all)}>
-                {t('gpReset')}
-              </Button>
-            )}
-          </div>
-          {actionable && (
-            <GroupChoice<Focus>
-              label={t('gpFilter')}
-              value={filters.focus}
-              change={(focus) => apply({ focus })}
-              options={focuses.map((value) => ({ value, label: t(focusLabels[value]) }))}
-            />
-          )}
-        </div>
-      )}
+      {pinned()}
+      {beside ? besideFilters() : ownFilters()}
       {results(active)}
       {detail && (
         <SearchDetail
@@ -597,7 +663,8 @@ export function GoogleTables({
           data={data}
           source={source}
           canRefresh={canRefresh}
-          serverMode={serverActive}
+          serverMode={useServerForRows}
+          beside={compared && { period: serverData?.beside?.period ?? null }}
           historyKey={historyKey}
           row={detail}
           field={field}

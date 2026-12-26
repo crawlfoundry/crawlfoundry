@@ -1,3 +1,4 @@
+import { searchPosition } from './search-position.ts'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Tx } from './connection.ts'
@@ -8,8 +9,10 @@ import { candidateState, localRow } from './keyword-local.ts'
 export * from './discovery-sources.ts'
 export * from './discovery-tasks.ts'
 export * from './discovery-review.ts'
+export * from './discovery-edits.ts'
 
-// Storage of keyword discovery. User calls run inside the caller's module
+// Storage of keyword discovery. Origins and own positions are read from
+// data.discovery_item, which leaves out what must stay in the app. User calls run inside the caller's module
 // transaction and RLS. Worker calls run without a user and only reach the
 // workspace of the leased task (data.discovery_lease_site). Task changes of
 // the worker go through the definer functions of keyword_discovery_dispatch.sql.
@@ -20,6 +23,9 @@ export const candidateLimit = 5000
 const Run = z.object({
   id: z.uuid(),
   number: z.coerce.number().int(),
+  name: z.string().nullable(),
+  pinned: z.boolean(),
+  note: z.string().nullable(),
   seeds: z.array(z.string()),
   market: z.string(),
   language: z.enum(['de', 'en', 'fr', 'es']),
@@ -29,11 +35,28 @@ const Run = z.object({
   updated_at: z.coerce.number(),
   enriched_at: z.coerce.number().nullable().optional(),
   candidates: z.coerce.number().int().optional(),
+  hidden: z.coerce.number().int().optional(),
   measured: z.coerce.number().int().optional(),
   with_volume: z.coerce.number().int().optional(),
 })
 export type RunRow = z.infer<typeof Run>
 
+export async function deletedRun(tx: Tx, number: number) {
+  const { rows } = await tx.execute(sql`SELECT data.deleted_discovery_run(${number}) AS id`)
+  return z.object({ id: z.uuid().nullable() }).parse(rows[0]).id
+}
+// The same research a moment ago. A program that repeats its request gets it back.
+export async function recentRun(
+  tx: Tx,
+  site: string,
+  input: { seeds: string[]; market: string; language: string; groups: string[] },
+  since: number,
+) {
+  const { rows } = await tx.execute(sql`SELECT max(number)::int AS number FROM data.discovery_run
+    WHERE workspace_id=${site} AND market=${input.market} AND language=${input.language}
+      AND seeds=${JSON.stringify(input.seeds)}::jsonb AND groups=${sql.param(input.groups)}::text[] AND created_at>=${since}`)
+  return z.object({ number: z.int().nullable() }).parse(rows[0]).number
+}
 export async function createRun(
   tx: Tx,
   s: Scope,
@@ -44,22 +67,23 @@ export async function createRun(
   const result = await tx.execute(sql`INSERT INTO data.discovery_run
     (workspace_id,organization_id,number,seeds,market,language,groups,sources,created_by,created_at,updated_at)
     VALUES(${s.site},${s.org},
-      (SELECT coalesce(max(number),0)+1 FROM data.discovery_run WHERE workspace_id=${s.site}),
+      data.next_discovery_run(${s.site}),
       ${JSON.stringify(input.seeds)}::jsonb,${input.market},${input.language},${sql.param(input.groups)}::text[],
       ${JSON.stringify(input.sources)}::jsonb,${s.actor},${now},${now})
-    RETURNING id,number,seeds,market,language,groups,sources,created_at,updated_at,enriched_at`)
+    RETURNING id,number,name,pinned,note,seeds,market,language,groups,sources,created_at,updated_at,enriched_at`)
   return Run.parse(result.rows[0])
 }
 
-const runColumns = sql`r.id,r.number,r.seeds,r.market,r.language,r.groups,r.sources,r.created_at,r.updated_at,r.enriched_at,
-  (SELECT count(*) FROM data.discovery_candidate c WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id) AS candidates,
+const runColumns = sql`r.id,r.number,r.name,r.pinned,r.note,r.seeds,r.market,r.language,r.groups,r.sources,r.created_at,r.updated_at,r.enriched_at,
+  (SELECT count(*) FROM data.discovery_candidate c WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS candidates,
+  (SELECT count(*) FROM data.discovery_candidate c WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND c.hidden) AS hidden,
   (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (SELECT 1 FROM data.discovery_metric m
     WHERE m.workspace_id=c.workspace_id AND m.market=r.market AND m.language=r.language AND m.key=c.key LIMIT 1) m
-    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id) AS measured,
+    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS measured,
   (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (SELECT 1 FROM data.discovery_metric m
     WHERE m.workspace_id=c.workspace_id AND m.market=r.market AND m.language=r.language AND m.key=c.key
       AND m.volume IS NOT NULL LIMIT 1) m
-    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id) AS with_volume`
+    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS with_volume`
 export async function runByNumber(tx: Tx, site: string, number: number) {
   const result = await tx.execute(
     sql`SELECT ${runColumns} FROM data.discovery_run r WHERE r.workspace_id=${site} AND r.number=${number}`,
@@ -77,9 +101,13 @@ const Listed = Run.extend({
   purchases: z.array(z.string()),
   found: z.array(z.object({ source: z.string(), found: z.coerce.number().int() })),
 })
-// One page of runs, newest first, with spending, purchase kinds and
-// candidates per source.
-export async function listRuns(tx: Tx, site: string, page = 1, pageSize = 100) {
+// One page of runs with spending, purchase kinds and candidates per source.
+// Pinned ones come first, then the newest.
+export async function listRuns(tx: Tx, site: string, page = 1, pageSize = 100, text?: string) {
+  const wanted = text
+    ? sql`r.workspace_id=${site} AND (${searchPosition(sql`r.name`, text)}>0
+        OR EXISTS(SELECT FROM jsonb_array_elements_text(r.seeds) x WHERE ${searchPosition(sql`x`, text)}>0))`
+    : sql`r.workspace_id=${site}`
   const result = await tx.execute(
     sql`SELECT ${runColumns},
       (SELECT coalesce(sum(t.charged_cents),0) FROM data.discovery_task t
@@ -87,14 +115,12 @@ export async function listRuns(tx: Tx, site: string, page = 1, pageSize = 100) {
       ARRAY(SELECT DISTINCT t.kind FROM data.discovery_task t WHERE t.workspace_id=r.workspace_id
         AND t.run_id=r.id AND t.kind<>'collect' AND t.accepted_at IS NOT NULL ORDER BY t.kind) AS purchases,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('source',x.s,'found',x.n) ORDER BY x.n DESC,x.s),'[]'::jsonb)
-        FROM (SELECT s,count(*) AS n FROM data.discovery_candidate c,unnest(c.sources) s
-          WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id GROUP BY s) x) AS found
-    FROM data.discovery_run r WHERE r.workspace_id=${site}
-    ORDER BY r.number DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
+        FROM (SELECT s,count(*) AS n FROM data.discovery_item c,unnest(c.sources) s
+          WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden GROUP BY s) x) AS found
+    FROM data.discovery_run r WHERE ${wanted}
+    ORDER BY r.pinned DESC,r.number DESC LIMIT ${pageSize} OFFSET ${(page - 1) * pageSize}`,
   )
-  const total = await tx.execute(
-    sql`SELECT count(*) AS n FROM data.discovery_run WHERE workspace_id=${site}`,
-  )
+  const total = await tx.execute(sql`SELECT count(*) AS n FROM data.discovery_run r WHERE ${wanted}`)
   return {
     total: z.coerce
       .number()
@@ -117,9 +143,29 @@ export async function updateRun(
     updated_at=greatest(updated_at,${now})
     WHERE workspace_id=${site} AND id=${id}`)
 }
-export async function deleteRun(tx: Tx, s: Scope, number: number) {
-  const result = await tx.execute(sql`SELECT data.delete_discovery_run(${s.site},${number}) AS value`)
-  return z.enum(['ok', 'not_found', 'busy']).parse(result.rows[0]?.value)
+// A name or a note is no new result: updated_at stays, so the stored enrichment stays current.
+export async function labelRun(
+  tx: Tx,
+  site: string,
+  id: string,
+  change: {
+    name?: string | null | undefined
+    pinned?: boolean | undefined
+    note?: string | null | undefined
+  },
+) {
+  const { name, pinned, note } = change
+  await tx.execute(sql`UPDATE data.discovery_run SET
+    note=${note === undefined ? sql`note` : sql`${note}::text`},
+    name=${name === undefined ? sql`name` : sql`${name}::text`},
+    pinned=${pinned === undefined ? sql`pinned` : sql`${pinned}`}
+    WHERE workspace_id=${site} AND id=${id}`)
+}
+export async function pinnedRuns(tx: Tx, site: string) {
+  const { rows } = await tx.execute(
+    sql`SELECT count(*)::int AS n FROM data.discovery_run WHERE workspace_id=${site} AND pinned`,
+  )
+  return z.int().parse(rows[0]?.n)
 }
 
 export type CandidateInput = {
@@ -145,7 +191,7 @@ export async function upsertCandidates(
     const result = await tx.execute(sql`WITH input AS (
       SELECT * FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb)
         AS x(key text,phrase text,words int,question text,sources text[],provenance jsonb)),
-    room AS (SELECT greatest(0,${limit}-count(*)) AS n FROM data.discovery_candidate WHERE workspace_id=${site} AND run_id=${run}),
+    room AS (SELECT greatest(0,${limit}-data.discovery_size(${run})) AS n),
     fresh AS (SELECT i.* FROM input i WHERE NOT EXISTS(SELECT FROM data.discovery_candidate c
       WHERE c.workspace_id=${site} AND c.run_id=${run} AND c.key=i.key) ORDER BY i.key LIMIT (SELECT n FROM room)),
     merged AS (UPDATE data.discovery_candidate c SET
@@ -181,11 +227,16 @@ const localColumns = ({ place }: CandidateFilter) =>
     : sql`,lv.volume AS lv_volume,lv.cpc_minor AS lv_cpc,${candidateState} AS lv_state,lv.measured_at AS lv_at`
 // The opportunity score of keyword-discovery-text.ts in SQL, with the same
 // floating point steps and Math.round (half up).
-const opportunitySql = sql`CASE WHEN m.volume IS NULL THEN NULL ELSE floor(
-    floor(least(1::float8,log(m.volume::float8+1)/5)*100+0.5)*0.5::float8
-    +(CASE WHEN m.difficulty IS NULL THEN 50 ELSE 100-m.difficulty END)*0.35::float8
-    +(CASE WHEN c.position IS NULL THEN 60 WHEN c.position<=3 THEN 20 WHEN c.position<=20 THEN 100 ELSE 60 END)*0.15::float8
+export const opportunityOf = (
+  volume: SQL,
+  difficulty: SQL,
+  position: SQL,
+) => sql`CASE WHEN ${volume} IS NULL
+  THEN NULL ELSE floor(floor(least(1::float8,log(${volume}::float8+1)/5)*100+0.5)*0.5::float8
+    +(CASE WHEN ${difficulty} IS NULL THEN 50 ELSE 100-${difficulty} END)*0.35::float8
+    +(CASE WHEN ${position} IS NULL THEN 60 WHEN ${position}<=3 THEN 20 WHEN ${position}<=20 THEN 100 ELSE 60 END)*0.15::float8
     +0.5)::int END`
+const opportunitySql = opportunityOf(sql`m.volume`, sql`m.difficulty`, sql`c.position`)
 
 const CandidateRow = z.object({
   key: z.string(),
@@ -196,6 +247,7 @@ const CandidateRow = z.object({
   provenance: z.array(z.record(z.string(), z.unknown())),
   created_at: z.coerce.number(),
   saved: z.boolean(),
+  hidden: z.boolean(),
   position: z.coerce.number().nullable(),
   position_url: z.string().nullable(),
   position_source: z.enum(['search_console', 'ranking']).nullable(),
@@ -212,7 +264,7 @@ const CandidateRow = z.object({
   local: KeywordLocal.optional(),
 })
 export type CandidateRow = z.infer<typeof CandidateRow>
-const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.provenance,c.created_at,c.saved,
+const candidateColumns = sql`c.key,c.phrase,c.words,c.question,c.sources,c.provenance,c.created_at,c.saved,c.hidden,
   c.position,c.position_url,c.position_source,c.topic,${metricColumns},${opportunitySql} AS opportunity`
 
 type Range = { min?: number | undefined; max?: number | undefined } | undefined
@@ -232,6 +284,8 @@ export type CandidateFilter = {
   // A purchase: only candidates it delivered.
   order?: string | undefined
   onlyNew?: boolean | undefined
+  // Only the hidden rows. Otherwise they are left out, unless one phrase is asked for.
+  hidden?: boolean | undefined
   onlyQuestions?: boolean | undefined
   // Question words such as "wie". A row matches one of them.
   questions?: string[] | undefined
@@ -261,6 +315,8 @@ function filters(q: CandidateFilter) {
   for (const term of q.exclude ?? []) parts.push(sql`strpos(c.key,${term})=0`)
   if (q.sources?.length) parts.push(sql`c.sources&&${sql.param(q.sources)}::text[]`)
   if (q.order) parts.push(sql`c.provenance @> ${JSON.stringify([{ order: q.order }])}::jsonb`)
+  if (q.hidden) parts.push(sql`c.hidden`)
+  else if (!q.exact) parts.push(sql`NOT c.hidden`)
   if (q.onlyNew) parts.push(sql`NOT c.saved`)
   if (q.onlyQuestions) parts.push(sql`c.question IS NOT NULL`)
   if (q.questions?.length) parts.push(sql`c.question=ANY(${sql.param(q.questions)}::text[])`)
@@ -298,7 +354,7 @@ function order(q: CandidateFilter) {
 }
 function filtered(site: string, run: RunRow, q: CandidateFilter) {
   return sql`SELECT ${candidateColumns}${localColumns(q)}${localRow(q, candidateState)}
-    FROM data.discovery_candidate c ${metricJoin(run)}${localJoin(run, q)}
+    FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}`
 }
 
@@ -326,22 +382,22 @@ export async function candidatePage(
   tx: Tx,
   site: string,
   run: RunRow,
-  q: CandidateFilter & { page: number; pageSize: number },
+  q: CandidateFilter & { page: number; pageSize: number; offset?: number | undefined },
 ) {
-  const offset = (q.page - 1) * q.pageSize
+  const offset = q.offset ?? (q.page - 1) * q.pageSize
   // f holds only the narrow columns that filters, sorts and facets need. The
   // full rows are read for the keys of the page alone.
   const result = await tx.execute(sql`WITH f AS MATERIALIZED (SELECT c.key,c.phrase,c.words,c.question,
       c.sources,c.saved,c.terms,c.created_at,c.position,m.volume,m.difficulty,m.cpc_minor,m.intent,
       ${opportunitySql} AS opportunity,
       ARRAY(SELECT DISTINCT e->>'order' FROM jsonb_array_elements(c.provenance) e WHERE e ? 'order') AS orders${localColumns(q)}
-      FROM data.discovery_candidate c ${metricJoin(run)}${localJoin(run, q)}
+      FROM data.discovery_item c ${metricJoin(run)}${localJoin(run, q)}
       WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND ${filters(q)}),
     p AS (SELECT f.key,row_number() OVER (ORDER BY ${order(q)}) AS ord FROM f WHERE ${tabs[q.tab]}
       ORDER BY ord LIMIT ${q.pageSize} OFFSET ${offset})
     SELECT (SELECT count(*) FROM f WHERE ${tabs[q.tab]}) AS total,
       (SELECT coalesce(jsonb_agg(to_jsonb(r)-'ord' ORDER BY r.ord),'[]'::jsonb) FROM
-        (SELECT ${candidateColumns}${localRow(q, candidateState)},p.ord FROM p CROSS JOIN LATERAL (SELECT * FROM data.discovery_candidate c
+        (SELECT ${candidateColumns}${localRow(q, candidateState)},p.ord FROM p CROSS JOIN LATERAL (SELECT * FROM data.discovery_item c
           WHERE c.run_id=${run.id} AND c.key=p.key AND c.workspace_id=${site} LIMIT 1) c ${metricJoin(run)}${localJoin(run, q)}) r) AS rows,
       ${
         q.place === undefined
@@ -376,7 +432,7 @@ export async function candidateList(tx: Tx, site: string, run: RunRow, q: Candid
 export async function candidatesByKey(tx: Tx, site: string, run: RunRow, keys: readonly string[]) {
   if (!keys.length) return []
   const result =
-    await tx.execute(sql`SELECT ${candidateColumns} FROM data.discovery_candidate c ${metricJoin(run)}
+    await tx.execute(sql`SELECT ${candidateColumns} FROM data.discovery_item c ${metricJoin(run)}
     WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.key=ANY(${sql.param([...keys])}::text[])
     ORDER BY c.key LIMIT ${candidateLimit}`)
   return z.array(CandidateRow).parse(result.rows)
@@ -403,8 +459,8 @@ export async function relatedCandidates(
       CASE WHEN c.provenance @> ${JSON.stringify([{ seed: row.phrase }])}::jsonb THEN 'seed'
         WHEN lower(c.phrase)=ANY(${sql.param(seeds.map((x) => x.toLowerCase()))}::text[]) THEN 'origin'
         ELSE 'topic' END AS via
-    FROM data.discovery_candidate c ${metricJoin(run)}
-    WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.key<>${row.key}
+    FROM data.discovery_item c ${metricJoin(run)}
+    WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.key<>${row.key} AND NOT c.hidden
       AND (c.provenance @> ${JSON.stringify([{ seed: row.phrase }])}::jsonb
         OR lower(c.phrase)=ANY(${sql.param(seeds.map((x) => x.toLowerCase()))}::text[])
         OR (${row.topic}::text IS NOT NULL AND c.topic=${row.topic}))) x
@@ -424,11 +480,11 @@ export async function positionHistory(tx: Tx, site: string, run: RunRow, normali
     .array(z.object({ observed_at: z.coerce.number(), position: z.coerce.number() }))
     .parse(result.rows)
 }
-// Keys and phrases of a run, oldest first, for quotes and the enrichment.
+// Keys and phrases of a run, for quotes and with the hidden ones for the enrichment.
 const Basic = z.object({ key: z.string(), phrase: z.string() })
-export async function candidateKeys(tx: Tx, site: string, run: string) {
+export async function candidateKeys(tx: Tx, site: string, run: string, hidden = false) {
   const result = await tx.execute(sql`SELECT key,phrase FROM data.discovery_candidate
-    WHERE workspace_id=${site} AND run_id=${run} ORDER BY key LIMIT ${candidateLimit}`)
+    WHERE workspace_id=${site} AND run_id=${run} AND (${hidden} OR NOT hidden) ORDER BY key LIMIT ${candidateLimit}`)
   return z.array(Basic).parse(result.rows)
 }
 
@@ -456,6 +512,7 @@ export async function storeEnrichment(
 const TopicRow = z.object({
   id: z.string(),
   name: z.string(),
+  own: z.boolean(),
   members: z.coerce.number().int(),
   volume: z.coerce.number().nullable(),
   measured: z.coerce.number().int(),
@@ -463,23 +520,22 @@ const TopicRow = z.object({
   best: z.coerce.number().nullable(),
   examples: z.array(z.string()),
 })
-// Topics of a run with their current metrics, in the stored order.
+// Topics of a run with their current metrics: its own ones, then the computed ones in the stored order.
 export async function topics(tx: Tx, site: string, run: RunRow) {
-  const result = await tx.execute(sql`SELECT t.id,t.name,count(c.key) AS members,sum(m.volume) AS volume,
+  const result = await tx.execute(sql`WITH t AS (
+      SELECT id,name,true AS own,row_number() OVER (ORDER BY created_at,id) AS rank FROM data.discovery_own_topic
+        WHERE workspace_id=${site} AND run_id=${run.id}
+      UNION ALL SELECT id,name,false,rank FROM data.discovery_topic WHERE workspace_id=${site} AND run_id=${run.id})
+    SELECT t.id,t.name,t.own,count(c.key) AS members,sum(m.volume) AS volume,
       count(m.volume) AS measured,round(avg(m.difficulty)) AS difficulty,min(c.position) AS best,
-      (SELECT coalesce(jsonb_agg(e.phrase ORDER BY e.v DESC,e.key COLLATE "C"),'[]'::jsonb) FROM
-        (SELECT c2.phrase,c2.key,coalesce(m2.volume,-1) AS v FROM data.discovery_candidate c2
-          LEFT JOIN LATERAL (SELECT m2.volume FROM data.discovery_metric m2 WHERE m2.workspace_id=c2.workspace_id
-            AND m2.market=${run.market} AND m2.language=${run.language} AND m2.key=c2.key LIMIT 1) m2 ON true
-          WHERE c2.workspace_id=${site} AND c2.run_id=${run.id} AND c2.topic=t.id
-          ORDER BY v DESC,c2.key COLLATE "C" LIMIT 5) e) AS examples
-    FROM data.discovery_topic t
-    JOIN data.discovery_candidate c ON c.workspace_id=t.workspace_id AND c.run_id=t.run_id AND c.topic=t.id
+      coalesce((array_agg(c.phrase ORDER BY m.volume DESC NULLS LAST,c.key COLLATE "C")
+        FILTER (WHERE c.key IS NOT NULL))[1:5],'{}') AS examples
+    FROM t LEFT JOIN data.discovery_item c
+      ON c.workspace_id=${site} AND c.run_id=${run.id} AND c.topic=t.id AND NOT c.hidden
     ${metricJoin(run)}
-    WHERE t.workspace_id=${site} AND t.run_id=${run.id}
-    GROUP BY t.id,t.name,t.rank ORDER BY t.rank LIMIT 500`)
-  const unassigned = await tx.execute(sql`SELECT count(*) AS n FROM data.discovery_candidate
-    WHERE workspace_id=${site} AND run_id=${run.id} AND topic IS NULL`)
+    GROUP BY t.id,t.name,t.own,t.rank HAVING t.own OR count(c.key)>0 ORDER BY t.own DESC,t.rank LIMIT 500`)
+  const unassigned = await tx.execute(sql`SELECT count(*) AS n FROM data.discovery_item
+    WHERE workspace_id=${site} AND run_id=${run.id} AND topic IS NULL AND NOT hidden`)
   return {
     topics: z.array(TopicRow).parse(result.rows),
     unassigned: z.coerce
@@ -487,6 +543,117 @@ export async function topics(tx: Tx, site: string, run: RunRow) {
       .int()
       .parse(unassigned.rows[0]?.n ?? 0),
   }
+}
+// Names of a run's topics.
+export async function topicNames(tx: Tx, site: string, run: string, ids: readonly string[]) {
+  if (!ids.length) return new Map<string, string>()
+  const { rows } = await tx.execute(sql`SELECT id,name FROM data.discovery_topic
+    WHERE workspace_id=${site} AND run_id=${run} AND id=ANY(${sql.param([...ids])}::text[])
+    UNION ALL SELECT id,name FROM data.discovery_own_topic
+    WHERE workspace_id=${site} AND run_id=${run} AND id=ANY(${sql.param([...ids])}::text[])`)
+  return new Map(
+    z
+      .array(z.object({ id: z.string(), name: z.string() }))
+      .parse(rows)
+      .map((row) => [row.id, row.name]),
+  )
+}
+// Keywords of a run per question word, with the five most searched ones.
+export async function questionWords(tx: Tx, site: string, run: RunRow) {
+  const { rows } = await tx.execute(sql`SELECT c.question AS word,count(*)::int AS count,
+      sum(m.volume)::bigint AS volume,count(m.volume)::int AS measured,max(m.measured_at) AS at,
+      (array_agg(c.phrase ORDER BY m.volume DESC NULLS LAST,c.key COLLATE "C"))[1:5] AS examples
+    FROM data.discovery_candidate c ${metricJoin(run)}
+    WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND c.question IS NOT NULL AND NOT c.hidden
+    GROUP BY c.question ORDER BY 2 DESC,c.question COLLATE "C" LIMIT 1000`)
+  return z
+    .array(
+      z.object({
+        word: z.string(),
+        count: z.int(),
+        volume: z.coerce.number().nullable(),
+        measured: z.int(),
+        at: z.coerce.number().nullable(),
+        examples: z.array(z.string()),
+      }),
+    )
+    .parse(rows)
+}
+// How many candidates of a run have a search volume, and the newest reading.
+// What a program does not get to see of a research, without one of all figures of the website.
+export const Held = z.array(z.enum(['keywords', 'figures', 'positions', 'search_console']))
+export async function gaps(tx: Tx, run: string | null) {
+  const { rows } = await tx.execute(sql`SELECT data.discovery_gaps(${run}) AS value`)
+  return Held.parse(rows[0]?.value)
+}
+// Of these phrases the keys whose figures exist but stay in the app.
+export async function heldFigures(tx: Tx, market: string, language: string, keys: string[]) {
+  const { rows } = await tx.execute(
+    sql`SELECT data.discovery_held(${market},${language},${sql.param(keys)}::text[]) AS value`,
+  )
+  return new Set(z.array(z.string()).parse(rows[0]?.value))
+}
+export async function measuredState(tx: Tx, site: string, run: RunRow) {
+  const { rows } = await tx.execute(sql`SELECT count(*)::int AS total,count(m.volume)::int AS known,
+      max(m.measured_at) AS at FROM data.discovery_candidate c ${metricJoin(run)}
+    WHERE c.workspace_id=${site} AND c.run_id=${run.id} AND NOT c.hidden`)
+  return z.object({ total: z.int(), known: z.int(), at: z.coerce.number().nullable() }).parse(rows[0])
+}
+const compared = {
+  new: sql`b.key IS NULL`,
+  gone: sql`a.key IS NULL`,
+  both: sql`a.key IS NOT NULL AND b.key IS NOT NULL`,
+}
+// When AI models last answered for a run.
+export async function fanoutAt(tx: Tx, site: string, run: string) {
+  const { rows } = await tx.execute(
+    sql`SELECT max(created_at) AS at FROM data.discovery_fanout WHERE workspace_id=${site} AND run_id=${run}`,
+  )
+  return z.coerce
+    .number()
+    .nullable()
+    .parse(rows[0]?.at ?? null)
+}
+// Two runs of one market side by side: a is the run, b the other one. What one of them hides is left out.
+export async function comparedRuns(
+  tx: Tx,
+  site: string,
+  run: RunRow,
+  other: RunRow,
+  q: { side: keyof typeof compared; limit: number; offset: number },
+) {
+  const of = (id: string) =>
+    sql`SELECT * FROM data.discovery_item WHERE workspace_id=${site} AND run_id=${id}`
+  const { rows } = await tx.execute(sql`WITH a AS (${of(run.id)}),b AS (${of(other.id)}),
+    pair AS MATERIALIZED (SELECT coalesce(a.key,b.key) AS key,coalesce(a.phrase,b.phrase) AS phrase,
+        coalesce(a.saved,b.saved) AS saved,coalesce(a.position,b.position) AS position,
+        (${compared.new}) AS is_new,(${compared.gone}) AS is_gone,(${compared.both}) AS is_both
+      FROM a FULL JOIN b ON b.key=a.key WHERE a.hidden IS NOT TRUE AND b.hidden IS NOT TRUE),
+    c AS MATERIALIZED (SELECT ${site}::uuid AS workspace_id,pair.* FROM pair WHERE ${sql.raw('is_' + q.side)}),
+    r AS MATERIALIZED (SELECT c.key,c.phrase,c.saved,m.volume,m.difficulty,m.measured_at,
+        ${opportunitySql} AS opportunity FROM c ${metricJoin(run)})
+    SELECT (SELECT jsonb_build_object('new',count(*) FILTER (WHERE is_new),'gone',count(*) FILTER (WHERE is_gone),
+        'both',count(*) FILTER (WHERE is_both)) FROM pair) AS sides,
+      (SELECT jsonb_build_object('known',count(volume),'at',max(measured_at)) FROM r) AS state,
+      (SELECT coalesce(jsonb_agg(to_jsonb(x)-'measured_at'-'ord' ORDER BY x.ord),'[]') FROM (
+        SELECT r.*,row_number() OVER (ORDER BY r.volume DESC NULLS LAST,r.key COLLATE "C") AS ord
+        FROM r ORDER BY ord LIMIT ${q.limit} OFFSET ${q.offset}) x) AS rows`)
+  return z
+    .object({
+      sides: z.object({ new: z.int(), gone: z.int(), both: z.int() }),
+      state: z.object({ known: z.int(), at: z.number().nullable() }),
+      rows: z.array(
+        z.object({
+          key: z.string(),
+          phrase: z.string(),
+          saved: z.boolean(),
+          volume: z.number().nullable(),
+          difficulty: z.number().nullable(),
+          opportunity: z.number().nullable(),
+        }),
+      ),
+    })
+    .parse(rows[0])
 }
 
 export type MetricInput = {
@@ -500,12 +667,14 @@ export type MetricInput = {
   trend: { month: string; volume: number }[]
   measuredAt: number
 }
+// A program does not see every stored figure, so it only adds missing ones (onlyMissing).
 export async function upsertMetrics(
   tx: Tx,
   site: string,
   market: string,
   language: string,
   rows: readonly MetricInput[],
+  { onlyMissing = false } = {},
 ) {
   // Suppliers list spellings such as "seo-tool" and "seo tool" as separate
   // rows with one key. One statement may write a key only once. The newest
@@ -534,11 +703,15 @@ export async function upsertMetrics(
         coalesce(trend,'[]'::jsonb),"measuredAt"
       FROM jsonb_to_recordset(${JSON.stringify(batch)}::jsonb) AS x(key text,phrase text,volume bigint,
         difficulty smallint,competition smallint,cpc_minor int,cpc_currency text,intent text,trend jsonb,"measuredAt" bigint)
-      ON CONFLICT (workspace_id,market,language,key) DO UPDATE SET phrase=excluded.phrase,volume=excluded.volume,
+      ON CONFLICT (workspace_id,market,language,key) ${
+        onlyMissing
+          ? sql`DO NOTHING`
+          : sql`DO UPDATE SET phrase=excluded.phrase,volume=excluded.volume,
         difficulty=excluded.difficulty,competition=excluded.competition,cpc_minor=excluded.cpc_minor,
         cpc_currency=excluded.cpc_currency,intent=excluded.intent,trend=excluded.trend,measured_at=excluded.measured_at
       WHERE (data.discovery_metric.measured_at,coalesce(data.discovery_metric.volume,-1))
-        <=(excluded.measured_at,coalesce(excluded.volume,-1))`)
+        <=(excluded.measured_at,coalesce(excluded.volume,-1))`
+      }`)
   }
 }
 export async function measuredSince(

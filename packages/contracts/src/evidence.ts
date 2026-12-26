@@ -823,6 +823,8 @@ export type DataSnapshot = z.infer<typeof DataSnapshot>
 const dataChange = z.enum(['improved', 'unchanged', 'worse'])
 export const DataEvidence = z.discriminatedUnion('state', [
   z.strictObject({ ...proofTime, state: z.literal('expired') }),
+  // The purchase does not cover the way a program reads it. The app shows it.
+  z.strictObject({ ...proofTime, state: z.literal('withheld') }),
   z.strictObject({
     ...proofTime,
     state: z.literal('retained'),

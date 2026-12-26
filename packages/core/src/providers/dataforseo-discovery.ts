@@ -11,6 +11,8 @@ import type { Transport } from './provider-http.ts'
 import { rejected } from './keyword-data-protocol.ts'
 import { metrics } from './keyword-data-values.ts'
 import { locationCodes, products, type ProductKey } from './dataforseo-products.ts'
+import type { Bought } from './dataforseo-call.ts'
+import { asksMarket, marketCall, type MarketRequest } from './dataforseo-orders.ts'
 
 // Request builders and response readers for the keyword discovery expansions
 // (DataForSEO Labs, live endpoints). One request carries exactly one task.
@@ -27,26 +29,34 @@ export type DiscoveryRequest =
   | { product: 'keywordIdeas'; keywords: string[]; limit: number }
   | { product: 'domainSnapshot'; domain: string; limit: number }
   | { product: 'gap'; domain: string; own: string; limit: number }
+// Everything an order of this engine can hold.
+export type PaidRequest = DiscoveryRequest | MarketRequest
 export type DiscoveryProductKey = DiscoveryRequest['product'] & ProductKey
 
 export function requestRows(request: DiscoveryRequest) {
   return request.product === 'metrics' ? request.keywords.length : request.limit
 }
 // Supplier maximum of one request: the request fee plus every possible row.
-export function maximumUsd(request: DiscoveryRequest) {
+export function maximumUsd(request: PaidRequest) {
+  if (asksMarket(request)) return marketCall(request).maximumUsd
   const { baseUsd, rowUsd } = products[request.product]
   return decimal(units(baseUsd) + units(rowUsd ?? '0') * BigInt(requestRows(request)), scale)
 }
 
-export function body(request: DiscoveryRequest, market: Pick<Market, 'market'>, language: string) {
-  const where = { location_code: locationCodes[market.market], language_code: language }
+const where = ({ market }: Pick<Market, 'market'>, language: string) => ({
+  location_code: locationCodes[market],
+  language_code: language,
+})
+export function body(request: PaidRequest, market: Pick<Market, 'market'>, language: string) {
+  const place = where(market, language)
+  if (asksMarket(request)) return [marketCall(request).payload(place)]
   switch (request.product) {
     case 'metrics':
-      return [{ ...where, keywords: request.keywords }]
+      return [{ ...place, keywords: request.keywords }]
     case 'relatedKeywords':
       return [
         {
-          ...where,
+          ...place,
           keyword: request.keyword,
           depth: 2,
           limit: request.limit,
@@ -54,15 +64,15 @@ export function body(request: DiscoveryRequest, market: Pick<Market, 'market'>, 
         },
       ]
     case 'keywordSuggestions':
-      return [{ ...where, keyword: request.keyword, limit: request.limit, include_seed_keyword: false }]
+      return [{ ...place, keyword: request.keyword, limit: request.limit, include_seed_keyword: false }]
     case 'keywordIdeas':
-      return [{ ...where, keywords: request.keywords, limit: request.limit }]
+      return [{ ...place, keywords: request.keywords, limit: request.limit }]
     case 'domainSnapshot':
-      return [{ ...where, target: request.domain, limit: request.limit, item_types: ['organic'] }]
+      return [{ ...place, target: request.domain, limit: request.limit, item_types: ['organic'] }]
     case 'gap':
       return [
         {
-          ...where,
+          ...place,
           target1: request.domain,
           target2: request.own,
           intersections: false,
@@ -75,13 +85,13 @@ export function body(request: DiscoveryRequest, market: Pick<Market, 'market'>, 
 
 // Build the transport payload and the evidence check from the same fields.
 export function discoveryOrder(
-  request: DiscoveryRequest,
+  request: PaidRequest,
   market: Pick<Market, 'market'>,
   language: string,
   tag: string,
 ) {
-  const sent = { ...body(request, market, language)[0]!, tag }
-  return { request, sent, tag }
+  const sent: Record<string, unknown> = { ...body(request, market, language)[0]!, tag }
+  return { request, sent, tag, market, language }
 }
 type Order = ReturnType<typeof discoveryOrder>
 
@@ -156,7 +166,16 @@ export type DiscoveredRow = {
   rank: number | null
 }
 export type DiscoveryReading =
-  | { ok: true; costUsd: string; rows: DiscoveredRow[]; receipt: ProviderReceipt }
+  | {
+      ok: true
+      costUsd: string
+      rows: DiscoveredRow[]
+      // Of a request without a research.
+      bought?: Bought
+      // The supplier took the order. Its result is fetched under this name.
+      ticket?: string
+      receipt: ProviderReceipt
+    }
   // costUsd '0': the supplier refused this request before it did any work.
   // problem: where an unreadable answer broke off, never its content.
   | {
@@ -170,6 +189,7 @@ export type DiscoveryReading =
 // Additional diagnostic fields may vary. Every sent parameter, including
 // the opaque tag and all limits, must be echoed by the right Labs method.
 function matches(order: Order, data: Record<string, unknown>) {
+  if (asksMarket(order.request)) return marketCall(order.request).matches(order.sent, data)
   const expected = { ...products[order.request.product].metadata, ...order.sent }
   return (
     Object.entries(expected).every(([key, v]) => isDeepStrictEqual(data[key], v)) &&
@@ -185,18 +205,26 @@ export async function discoveryReceipt(
   sentAt: number,
   prior?: ProviderReceipt,
   missing?: () => void,
+  found?: (ticket: string) => void,
 ) {
   const { request, tag } = order
   const [match] =
     (await findReceipts(send, products[request.product].path, [tag], sentAt, 'delivery', missing)) ?? []
+  const later = asksMarket(request) && marketCall(request).later
   if (
     !match ||
-    !['20000', '40102', '40106'].includes(match.status) ||
+    ![
+      ...['20000', '40102', '40106'],
+      // A taken order is on the list while the supplier still works.
+      ...(later ? ['20100', '40601', '40602'] : []),
+    ].includes(match.status) ||
     !matches(order, match.metadata) ||
     units(match.costUsd) > units(maximumUsd(request))
   )
     return null
   const bill = providerReceipt('dataforseo', match.id, match.costUsd)
+  // Taken orders can still be fetched, even when the answer to the order got lost.
+  if (later) found?.(match.id)
   if (
     (prior?.hash && prior.hash !== bill.hash) ||
     (prior?.usd && units(prior.usd) !== units(match.costUsd))
@@ -207,6 +235,7 @@ export async function discoveryReceipt(
 
 function matchesGroup(order: Order, group: z.infer<typeof resultGroup>) {
   const { request, sent } = order
+  if (asksMarket(request)) return false
   const count = group.items_count
   if (
     group.location_code !== sent.location_code ||
@@ -274,7 +303,7 @@ function rowsOf(order: Order, result: unknown, base: boolean): DiscoveredRow[] |
   return rows
 }
 
-export function read(raw: string, order: Order): DiscoveryReading {
+export function read(raw: string, order: Order, domain?: string): DiscoveryReading {
   let json: unknown
   const failure = { ok: false, costUsd: null } as const
   try {
@@ -290,8 +319,10 @@ export function read(raw: string, order: Order): DiscoveryReading {
   const [task] = data.tasks
   const { product } = order.request
   const code = task.status_code
+  const call = asksMarket(order.request) ? marketCall(order.request) : null
+  const paths = call?.paths ?? ['v3/' + products[product].path]
   if (
-    !isDeepStrictEqual(task.path, ['v3', ...products[product].path.split('/')]) ||
+    !paths.some((path) => isDeepStrictEqual(task.path, path.split('/'))) ||
     !matches(order, task.data) ||
     units(data.cost) !== units(task.cost)
   )
@@ -304,6 +335,17 @@ export function read(raw: string, order: Order): DiscoveryReading {
   // A term without observations is a delivered answer, but it cannot bill rows.
   const base = units(task.cost) <= units(products[product].baseUsd)
   const nothing = !task.result_count && (task.result === null || isDeepStrictEqual(task.result, []))
+  if (call?.later)
+    return code === 20100
+      ? { ok: true, costUsd: task.cost, rows: [], ticket: task.id, receipt }
+      : { ...pending, problem: 'envelope', code }
+  if (call && (nothing ? [20000, 40102].includes(code) : code === 20000)) {
+    const [first] = z.tuple([z.unknown()]).safeParse(task.result).data ?? [nothing ? null : undefined]
+    const bought = call.read(first, where(order.market, order.language), domain)
+    return bought
+      ? { ok: true, costUsd: task.cost, rows: [], bought, receipt }
+      : { ...failure, receipt, problem: 'result', code }
+  }
   if (base && nothing && (code === 40102 || (code === 20000 && expanding.has(product))))
     return { ok: true, costUsd: task.cost, rows: [], receipt }
   if (code !== 20000 || data.tasks_error || task.result_count !== 1)
@@ -312,4 +354,29 @@ export function read(raw: string, order: Order): DiscoveryReading {
   return rows
     ? { ok: true, costUsd: task.cost, rows, receipt }
     : { ...failure, receipt, problem: 'result', code }
+}
+
+// Of a taken order: 'waiting' while the supplier still works. Undefined: nothing can be read.
+export function readLater(raw: string, order: Order, ticket: string): Bought | 'waiting' | undefined {
+  const { request } = order
+  if (!asksMarket(request)) return
+  let json: unknown
+  try {
+    json = invoiceJson(raw)
+  } catch {
+    return 'waiting'
+  }
+  const task = reply.safeParse(json).data?.tasks[0]
+  if (!task || task.id !== ticket) return 'waiting'
+  // Handed over, in the queue, or a slip of the supplier that the next look may not meet.
+  if (task.status_code === 40601 || task.status_code === 40602 || task.status_code >= 50000)
+    return 'waiting'
+  const call = marketCall(request)
+  if (!call.matches(order.sent, task.data)) return
+  if (task.status_code === 40102) return call.read(null, where(order.market, order.language), undefined)
+  if (task.status_code !== 20000) return
+  const [first] = z.tuple([z.unknown()]).safeParse(task.result).data ?? []
+  return first === undefined
+    ? undefined
+    : call.read(first, where(order.market, order.language), undefined)
 }

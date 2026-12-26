@@ -43,6 +43,13 @@ export const agentLimits = {
 // The four base roles of the earlier product. Specialists filter a base role.
 export const AgentRole = z.enum(['strategist', 'watcher', 'maker', 'reviewer'])
 export type AgentRole = z.infer<typeof AgentRole>
+// The most one scheduled run may cost.
+export const runMaximumCents = {
+  strategist: 500,
+  watcher: 300,
+  maker: 500,
+  reviewer: 500,
+} as const satisfies Record<AgentRole, number>
 export const WorkType = z.enum([
   'content',
   'content.meta',

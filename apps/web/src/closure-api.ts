@@ -19,6 +19,7 @@ import { canAdminister, canWork, type Organization } from '@crawlfoundry/contrac
 import { errorLabel, read, RequestError } from './api.ts'
 import { useSessionPage, type Search } from './context.ts'
 import type { Label, Locale } from './messages.ts'
+import type { Binning } from './trash-api.ts'
 
 // What a command needs of an organization. One in the trash has no more than this.
 export type Team = Pick<Organization, 'organizationId' | 'name' | 'accessRevision' | 'revision'>
@@ -77,16 +78,18 @@ export const period = 30 * 86400000
 
 // One short confirmation. It outlives the page, because closing a website changes the
 // access of the session and the pages around it load again.
-export type Announcement = {
-  text: string
-  org?: string
-  place?: 'archive' | 'trash'
-  undo?: Target
-}
+export type Announcement =
+  | { text: string; org?: string; place?: 'archive' | 'trash'; undo?: Target }
+  // Something inside a website or organization went into its trash (trash-undo.tsx).
+  | { bin: Binning }
 let current: Announcement | undefined
+let leaving: ReturnType<typeof setTimeout> | undefined
 const listeners = new Set<() => void>()
+// It leaves on its own, wherever the person goes meanwhile.
 export function announce(next?: Announcement) {
   current = next
+  clearTimeout(leaving)
+  if (next) leaving = setTimeout(announce, 15_000)
   for (const listener of listeners) listener()
 }
 export const useAnnouncement = () =>

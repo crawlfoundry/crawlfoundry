@@ -24,6 +24,14 @@ The analysis compares the own website with the confirmed pool on the rankings me
 - AI overview, featured snippet and local pack are `null` while no list of the selection stored its element types.
 - Topics come from tracked keywords. Without topics the answer also groups by list and by shared main term.
 
+## Gaps and decisions
+
+`competitorInsightService` compares the saved figures of the confirmed pool and lists keyword and link gaps. It buys nothing.
+
+- A keyword gap is saved as a keyword, hidden, shown again or turned into a task of the Action Center. Hiding counts for the whole website and leaves saved lists as they are.
+- Several competitors are confirmed or hidden in one step. If one of them is refused, none changes.
+- A domain marked as ignored in the [link profile](backlinks.md#marks) also leaves the link gaps.
+
 ## Routes
 
 All routes start with `/api/v1/workspaces/{id}/competitors` and need `X-Crawl-Session` and `X-Crawl-Access`. Reading needs the keyword module, changing needs edit access. Unknown and foreign websites answer alike.

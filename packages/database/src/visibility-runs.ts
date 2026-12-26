@@ -1,6 +1,6 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
-import { OrganizationId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { OrganizationId, Revision, WorkspaceId } from '@crawlfoundry/contracts/access'
 import { DocumentId, Prompt, type Answer } from '@crawlfoundry/contracts/documents'
 import {
   Exploration,
@@ -12,7 +12,7 @@ import {
   VisibilityOffer,
   type VisibilityTerms,
 } from '@crawlfoundry/contracts/visibility'
-import { VisibilityOverview } from '@crawlfoundry/contracts/visibility-schedule'
+import { VisibilityOverview, VisibilityRunDetail } from '@crawlfoundry/contracts/visibility-schedule'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 import { files } from './history.ts'
@@ -125,9 +125,12 @@ export async function claim(
   tx: Tx,
   offers: readonly VisibilityOffer[],
   manual?: { scope: Scope; input: Run; offer: VisibilityOffer },
+  // The account that fetches the answers of Google. It is stored with the answer and never shown.
+  account?: string,
 ) {
+  const known = offers.map((o) => (o.provider.startsWith('google_') ? { ...o, account } : o))
   const r = await tx.execute(sql`SELECT data.take_visibility(
-    ${JSON.stringify(offers)}::jsonb,
+    ${JSON.stringify(known)}::jsonb,
     ${manual?.scope.site ?? null},
     ${manual?.input.prompt ?? null},
     ${manual?.input.version ?? null},
@@ -213,6 +216,11 @@ export async function overview(tx: Tx, s: Scope, account: string | null = null) 
   return VisibilityOverview.parse(r.rows[0]?.value)
 }
 
+export async function detail(tx: Tx, s: Scope, run: string) {
+  const r = await tx.execute(sql`SELECT jobs.visibility_run(${s.site},${run}) AS value`)
+  return VisibilityRunDetail.optional().parse(r.rows[0]?.value ?? undefined)
+}
+
 export async function startBatch(
   tx: Tx,
   s: Scope,
@@ -225,6 +233,21 @@ export async function startBatch(
   const r = await tx.execute(sql`SELECT jobs.start_visibility_batch(
     ${s.site},${request},${JSON.stringify(prompts)}::jsonb,${JSON.stringify(terms)}::jsonb,${maximumCents},${account}) AS status`)
   return z.enum(['ok', 'replay', 'conflict', 'limit', 'balance', 'closed']).parse(r.rows[0]?.status)
+}
+
+// Current answers to these questions, as far as the caller may read them, and runs that still ask.
+const Asked = z.array(
+  z.strictObject({
+    ...{ prompt: DocumentId, version: Revision },
+    answers: z.array(z.strictObject({ provider: VisibilityProvider, at: z.int() })),
+    open: z.array(z.strictObject({ provider: VisibilityProvider, run: z.uuid() })),
+  }),
+)
+export async function asked(tx: Tx, s: Scope, prompts: readonly DocumentId[], since: number) {
+  const r = await tx.execute(
+    sql`SELECT data.visibility_asked(${s.site},${sql.param([...prompts])}::uuid[],${since}) AS value`,
+  )
+  return Asked.parse(r.rows[0]?.value)
 }
 
 // Ends the single plans of a website in the transaction that saves its schedule.
@@ -255,7 +278,7 @@ export async function takeAsk(
   offers: readonly (Pick<
     VisibilityOffer,
     'provider' | 'model' | 'profile' | 'priceVersion' | 'eurPerUsd' | 'maximumUsd'
-  > & { payer: VisibilityTerms['payer']; maximumMicros: number })[],
+  > & { payer: VisibilityTerms['payer']; maximumMicros: number; account?: string })[],
 ) {
   const r = await tx.execute(
     sql`SELECT jobs.take_visibility_ask(${supplier},${run},${JSON.stringify(offers)}::jsonb) AS ticket`,

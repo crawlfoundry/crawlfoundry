@@ -2,6 +2,7 @@ import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { ExportAnalysis, CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
 import { DeviceSummary } from '@crawlfoundry/contracts/devices'
+import type { ExternalTargets } from '@crawlfoundry/contracts/external-links'
 import { OperationId } from '@crawlfoundry/contracts/access'
 import { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { AuditJobInput, type Operation, type AuditSummary } from '@crawlfoundry/contracts/audit'
@@ -30,6 +31,14 @@ export async function cleanup(db: Database) {
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT app.sweep_registration()`)
   })
+  // Programs that registered and never got a connection (agent_oauth.sql).
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT app.sweep_oauth()`)
+  })
+  // The record of calls by programs after 90 days (agent_connections.sql).
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT app.sweep_grant_calls()`)
+  })
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT billing.sweep_welcome()`)
   })
@@ -43,6 +52,10 @@ export async function cleanup(db: Database) {
   // Domain profile retention: 36 months of figures, raw documents compacted (domain_profile.sql).
   await db.process(async (tx) => {
     await tx.execute(sql`SELECT data.domain_maintain()`)
+  })
+  // The same for result pages, checks, trends and reviews bought without a research (market_retention.sql).
+  await db.process(async (tx) => {
+    await tx.execute(sql`SELECT data.market_maintain()`)
   })
   // Undecided requests, used codes and retired keys of connected installations.
   await db.process(async (tx) => {
@@ -340,6 +353,8 @@ export async function publish(
   render?: RenderSummary,
   // Rule set 13. Which pages the site crawl also fetched as desktop. See data.store_device.
   device?: DeviceSummary,
+  // Rule set 10. Every external address with its status. See data.store_external.
+  external?: ExternalTargets,
 ) {
   if (!job.dispatch) throw new Error('Missing capture time')
   if (interrupted && !details) throw new Error('Missing interim report')
@@ -399,6 +414,12 @@ export async function publish(
     await tx
       .transaction((inner) =>
         inner.execute(sql`SELECT data.store_device(${lease.id},${JSON.stringify(devices)}::jsonb)`),
+      )
+      .catch(() => undefined)
+  if (details && external && !interrupted)
+    await tx
+      .transaction((inner) =>
+        inner.execute(sql`SELECT data.store_external(${lease.id},${JSON.stringify(external)}::jsonb)`),
       )
       .catch(() => undefined)
   await tx.execute(

@@ -12,18 +12,25 @@ export class RequestError extends Error {
   readonly id: string | undefined
   // Only with conflict, e.g. already_sent when a paid request reached the supplier.
   readonly reason: ConflictReason | undefined
+  readonly crawlerMissing: boolean
   readonly retry: Retry
   // Seconds to wait with retry "later".
   readonly retryAfter: number | undefined
   constructor(
     code: RequestError['code'],
     id?: string,
-    detail: { reason?: ConflictReason; retry?: Retry; retryAfter?: number } = {},
+    detail: {
+      reason?: ConflictReason
+      retry?: Retry
+      retryAfter?: number
+      crawlerMissing?: boolean
+    } = {},
   ) {
     super(code)
     this.code = code
     this.id = id
     this.reason = detail.reason
+    this.crawlerMissing = detail.crawlerMissing ?? false
     this.retry =
       detail.retry ??
       (code === 'network' || code === 'proxy'
@@ -46,6 +53,10 @@ export class RequestError extends Error {
 export function retryOf(e: unknown): Retry {
   return e instanceof RequestError ? e.retry : 'now'
 }
+
+// Nothing delivers this data here. The app answers with the way to set it up, not with a retry.
+export const missingSource = (e: unknown) =>
+  e instanceof RequestError && e.code === 'not_configured' && !e.crawlerMissing
 
 // The last three refusals for "Report a problem": code, request ID, time and the
 // path of the view. Never a query, an answer text or an input.
@@ -88,6 +99,8 @@ export function errorLabel(e: unknown): Label {
       return 'limit'
     case 'spending_limit':
       return 'spendingLimit'
+    case 'not_shared':
+      return e.reason === 'consent_missing' ? 'notAllowedYet' : 'notShared'
     case 'mail_unavailable':
       return 'mailUnavailable'
     case 'rate_limited':
@@ -96,6 +109,8 @@ export function errorLabel(e: unknown): Label {
       return 'duplicate'
     case 'quotes_open':
       return 'quotesOpen'
+    case 'not_configured':
+      return e.crawlerMissing ? 'crawlerMissing' : 'notConfigured'
     case 'service_stopped':
       return 'serviceStopped'
     case 'too_large':
@@ -145,6 +160,9 @@ export async function read<S extends z.ZodType>(
     if (!problem.success) return proxy(response)
     const { error, requestId, reason, retry, retryAfter } = problem.data
     throw new RequestError(error, requestId, {
+      crawlerMissing:
+        error === 'not_configured' &&
+        !!problem.data.fields?.some(({ path, issue }) => path === 'crawler' && issue === 'not_running'),
       ...(reason ? { reason } : {}),
       ...(retry ? { retry } : {}),
       ...(retryAfter ? { retryAfter } : {}),

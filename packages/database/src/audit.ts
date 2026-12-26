@@ -1,3 +1,4 @@
+import { searchPosition } from './search-position.ts'
 import { and, asc, desc, eq, sql, type SQLWrapper } from 'drizzle-orm'
 import type { AuditId, OperationId, PackageId } from '@crawlfoundry/contracts/access'
 import {
@@ -271,12 +272,12 @@ export async function overview(tx: Tx, s: Scope) {
 // Merge at most one page per authorized workspace. Each statement still
 // runs under that workspace's ordinary RLS policy, including customer changes.
 export async function operationWindow(tx: Tx, s: Scope, query: JobQuery) {
-  const term = query.term?.toLowerCase()
+  const term = query.term
   const filters = and(
     eq(j.workspaceId, s.site),
     query.status ? eq(j.status, query.status) : undefined,
     term
-      ? sql`strpos(lower(concat_ws(' ',${j.id}::text,${s.organization}::text,${s.domain}::text,${workspaces.displayName},'Site Audit')),${term})>0`
+      ? sql`${searchPosition(sql`concat_ws(' ',${j.id}::text,${s.organization}::text,${s.domain}::text,${workspaces.displayName},'Site Audit')`, term)}>0`
       : undefined,
   )
   const priority = query.history

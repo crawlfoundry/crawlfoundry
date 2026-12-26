@@ -25,24 +25,36 @@ export type Subject = {
   market: string
   scope: { modules: { module: string }[] } & Record<string, unknown>
   simulated: boolean
-  // Only for a question inside the area of a customer. The server fills it.
+  // The website a question belongs to, or the one links are asked for. The server fills it.
   site?: string
+  // Whose check it becomes, chosen by a person who starts it without a website.
+  customer?: string
 }
 export async function stock(tx: Tx, team: string, subject: Subject) {
   const modules = subject.kind === 'links' ? subject.scope.modules.map((item) => item.module) : []
-  const current = await value(
-    tx,
-    sql`SELECT data.current_check(${team},${JSON.stringify(subject)}::jsonb) AS value`,
-  )
+  const input = JSON.stringify(subject)
+  const current = await value(tx, sql`SELECT data.current_check(${team},${input}::jsonb) AS value`)
   const websites: Record<string, unknown> = {}
   for (const module of modules) {
     const found = await value(
       tx,
-      sql`SELECT data.reusable_delivery(${team},${subject.domain},${module},${subject.simulated}) AS value`,
+      sql`SELECT data.reusable_delivery(${team},${subject.domain},${module},${subject.simulated},
+        data.check_client(${team},${input}::jsonb)) AS value`,
     )
     if (found) websites[module] = found
   }
   return CheckStock.parse({ current, websites })
+}
+// Orders under way for the links of this domain and customer. A second one would buy them twice.
+export async function running(tx: Tx, team: string, subject: Pick<Subject, 'domain' | 'site'>) {
+  return z
+    .array(z.uuid())
+    .parse(
+      await value(
+        tx,
+        sql`SELECT data.running_checks(${team},${JSON.stringify(subject)}::jsonb) AS value`,
+      ),
+    )
 }
 // The offer of purchaseOffer, frozen together with what it buys.
 export type CheckTerms = {
@@ -73,9 +85,20 @@ const Terms = z.strictObject({
   availableCents: z.int().nullable(),
   blocked: CheckQuote.shape.blocked,
 })
-export async function terms(tx: Tx, team: string, kind: CheckKind, channel: string, scope: string) {
+// site: only a program has to name it.
+export async function terms(
+  tx: Tx,
+  team: string,
+  kind: CheckKind,
+  channel: string,
+  scope: string,
+  site?: string,
+) {
   return Terms.parse(
-    await value(tx, sql`SELECT jobs.check_terms(${team},${kind},${channel},${scope}) AS value`),
+    await value(
+      tx,
+      sql`SELECT jobs.check_terms(${team},${kind},${channel},${scope},${site ?? null}) AS value`,
+    ),
   )
 }
 // The scope of the account in use now. Another one than that of the offer is a conflict.
@@ -143,11 +166,12 @@ export async function readPage(tx: Tx, team: string, number: number, module: str
     await value(tx, sql`SELECT data.read_check_page(${team},${number},${module},${page}) AS value`),
   )
 }
-export async function remove(tx: Tx, team: string, number: number) {
+// Whether every saved page of one part may leave in a file. Null: not visible.
+export async function released(tx: Tx, team: string, number: number, module: string) {
   return z
     .boolean()
     .nullable()
-    .parse(await value(tx, sql`SELECT data.remove_check(${team},${number}) AS value`))
+    .parse(await value(tx, sql`SELECT data.check_released(${team},${number},${module}) AS value`))
 }
 
 // Null: not visible. False: the check still runs.

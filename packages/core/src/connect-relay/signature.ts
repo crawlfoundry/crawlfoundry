@@ -14,6 +14,7 @@ export const contexts = {
   pair: 'connect-link-pair/v1',
   renew: 'connect-link-renew/v1',
   right: 'connect-link-right/v1',
+  use: 'connect-link-use/v1',
 } as const
 type Context = (typeof contexts)[keyof typeof contexts]
 // Sorted keys: reading a message may change the order of its fields, never its meaning.

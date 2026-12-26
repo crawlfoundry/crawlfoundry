@@ -1,67 +1,144 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
+import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   ReportSectionPart,
+  ReportSnapshot,
   ScheduleCommand,
   templateParts,
 } from '@crawlfoundry/contracts/shared-reports'
 import { sharedReports } from '@crawlfoundry/core'
 
-const base = {
-  delivery: randomUUID(),
-  cadence: 'monthly',
-  domain: 'garten.example',
+const workspaceId = WorkspaceId.parse(randomUUID())
+const period = { from: '2026-11-01', to: '2026-11-30' }
+type Section = { heading: string; part?: string; chapter?: string }
+const named = (...headings: string[]): Section[] => headings.map((heading) => ({ heading }))
+const base = (sections: Section[] = [], language = 'de') => ({
+  cadence: 'monthly' as const,
   title: 'Overview',
-  language: 'de',
-  layout: null,
-  intro: 'Monatsbericht',
-  period: { from: '2026-11-01', to: '2026-11-30' },
-  measurements: [],
-  audit: null,
-} as const
+  period,
+  template: { language, intro: 'Monatsbericht', sections },
+  brand: null,
+})
+const modules = [
+  'keywords',
+  'monitoring',
+  'googleSearch',
+  'competition',
+  'backlinks',
+  'visibility',
+  'reports',
+]
+type Readings = Record<string, unknown>
+const stored = (
+  readings: Readings = {},
+  { on = modules, latest = null as Record<string, unknown> | null } = {},
+) =>
+  ReportSnapshot.parse({
+    site: {
+      workspaceId,
+      domain: 'garten.example',
+      modules: on,
+      origin: null,
+      latest: latest && {
+        auditId: randomUUID(),
+        workspaceId,
+        domain: 'garten.example',
+        source: 'http',
+        health: 61,
+        levels: { error: 2, warning: 0, notice: 1 },
+        ...latest,
+      },
+    },
+    readings: {
+      window: period,
+      readAt: Date.parse('2026-12-01'),
+      local: [],
+      impact: { workspaceId, measurements: [] },
+      work: [],
+      ...readings,
+    },
+  })
+const connection = (feature: string, provider: string, fetchedAt: string, snapshot: object) => ({
+  [feature]: {
+    workspaceId,
+    feature,
+    stale: false,
+    source: {
+      provider,
+      restored: false,
+      createdAt: 1,
+      fetchedAt: Date.parse(fetchedAt),
+      receivedAt: Date.parse(fetchedAt),
+      failure: null,
+      snapshot,
+    },
+  },
+})
+const dates = (from: string, count: number) =>
+  Array.from({ length: count }, (_, i) =>
+    new Date(Date.parse(from) + i * 86400000).toISOString().slice(0, 10),
+  )
+const searchReport = (from: string, to: string, days: { date: string; clicks: number }[]) => ({
+  kind: 'search',
+  current: {
+    period: { from, to },
+    values: { clicks: 0, impressions: 0, position: null },
+    days,
+  },
+  previous: null,
+  groups: {},
+  partial: false,
+})
 
 await test('an edition without stored data stays empty', () => {
-  assert.equal(sharedReports.composeEdition({ ...base, measurements: [] }), null)
+  assert.equal(sharedReports.composeEdition(base(), stored()), null)
 })
 
 await test('a monthly edition compares the previous calendar month and notes gaps', () => {
   const day = (date: string) => ({ date, clicks: 5, impressions: 100, position: 4 })
-  const days = [
-    ...Array.from({ length: 31 }, (_, i) => day('2026-10-' + String(i + 1).padStart(2, '0'))),
-    ...Array.from({ length: 28 }, (_, i) => day('2026-11-' + String(i + 1).padStart(2, '0'))),
-  ]
-  const edition = sharedReports.composeEdition({
-    ...base,
-    measurements: [
-      {
-        feature: 'googleSearch',
-        fetchedAt: Date.parse('2026-12-03'),
-        kind: 'search',
-        measuredThrough: null,
-        currentTo: '2026-11-28',
-        days,
-      },
-    ],
-    audit: {
-      checkedAt: Date.parse('2026-11-20T10:00:00Z'),
-      pagesChecked: 12,
-      findingCount: 3,
-      warningCount: 1,
-      coverage: 'complete',
-      nextAction: 'review_findings',
-    },
-  })
+  const days = [...dates('2026-10-01', 31), ...dates('2026-11-01', 28)].map(day)
+  const audit = {
+    checkedAt: Date.parse('2026-11-20T10:00:00Z'),
+    pagesChecked: 12,
+    findingCount: 3,
+    warningCount: 1,
+    coverage: 'complete',
+    nextAction: 'review_findings',
+  }
+  const compose = (list: typeof days, to: string) =>
+    sharedReports.composeEdition(
+      base(),
+      stored(connection('googleSearch', 'gsc', '2026-12-03', searchReport('2026-10-01', to, list)), {
+        latest: audit,
+      }),
+    )
+  const edition = compose(days, '2026-11-28')
   assert.ok(edition)
   assert.equal(edition.title, 'Overview · November 2026')
-  const [audit, search] = edition.body.sections
-  assert.equal(audit?.date, '2026-11-20')
-  assert.match(audit?.text ?? '', /2 Fehler und eine Warnung/)
-  const clicks = search?.metrics?.find((metric) => metric.label === 'Klicks')
-  // An incomplete month has no comparison and says which days are missing.
-  assert.deepEqual(clicks, { label: 'Klicks', value: '140' })
-  assert.match(search?.text ?? '', /28 von 30 Tagen/)
-  assert.equal(search?.date, '2026-11-30')
+  const [first, second] = edition.body.sections
+  assert.equal(first?.date, '2026-11-20')
+  // The audit counts a notice apart from the warnings, and so does its report.
+  assert.match(first?.text ?? '', /2 Fehler und 0 Warnungen/)
+  assert.deepEqual(
+    first?.metrics?.map(({ value }) => value),
+    ['61/100', '12', '2', '0', '1'],
+  )
+  const clicks = second?.metrics?.find((metric) => metric.label === 'Klicks')
+  // An open month compares as many days of the month before and says which ones it has.
+  assert.deepEqual(clicks, { label: 'Klicks', value: '140', previous: '140', change: '0\u00a0%' })
+  assert.match(second?.text ?? '', /Vergleich mit 1\. Okt\. 2026 bis 28\. Okt\. 2026/)
+  assert.match(second?.text ?? '', /Messzeitraum 1\. Nov\. 2026 bis 28\. Nov\. 2026/)
+  assert.equal(second?.date, '2026-11-30')
+  // October has 31 days, so a complete November compares 150 with 155 clicks.
+  const complete = compose([...days, ...dates('2026-11-29', 2).map(day)], '2026-11-30')
+  assert.deepEqual(complete?.body.sections[1]?.metrics?.[0], {
+    label: 'Klicks',
+    value: '150',
+    previous: '155',
+    change: '-3,23\u00a0%',
+  })
 })
 
 await test('weekly days stop at Sunday', () => {
@@ -87,42 +164,53 @@ await test('weekly days stop at Sunday', () => {
   )
 })
 
-const input = { ...base, measurements: [] }
-const parts = {
-  modules: [
-    'keywords',
-    'monitoring',
-    'googleSearch',
-    'competition',
-    'backlinks',
-    'visibility',
-    'reports',
-  ],
-  template: [] as string[],
-  keywords: null,
-  competition: null,
-  backlinks: null,
-  visibility: null,
-  work: [],
-  impact: [],
-  vitals: null,
-} satisfies Parameters<typeof sharedReports.composeEdition>[1]
 const ranked = {
-  tracked: 12,
-  unconfirmed: 0,
-  measured: 10,
-  top: 4,
-  from: Date.parse('2026-11-03T08:00:00Z'),
-  to: Date.parse('2026-11-24T08:00:00Z'),
+  keywords: {
+    workspaceId,
+    tracked: 12,
+    unconfirmed: 0,
+    withSerp: 10,
+    topTen: 4,
+    positionPeriod: {
+      from: Date.parse('2026-11-03T08:00:00Z'),
+      to: Date.parse('2026-11-24T08:00:00Z'),
+    },
+  },
+}
+const link = (from: string, first: string | null, lost: string | null) => ({
+  from,
+  to: 'https://garten.example/haus',
+  anchor: null,
+  follow: true,
+  first,
+  lost,
+})
+const inventory = {
+  links: {
+    workspaceId,
+    body: {
+      kind: 'links',
+      domain: 'garten.example',
+      date: '2026-11-20',
+      partial: true,
+      links: [
+        link('https://a.example/1', '2026-11-05', null),
+        link('https://a.example/2', '2025-01-01', null),
+        link('https://b.example/1', '2025-01-01', null),
+        link('https://c.example/1', '2026-11-06', null),
+        link('https://c.example/2', '2025-01-01', null),
+        link('https://b.example/2', '2025-01-01', '2026-11-07'),
+      ],
+    },
+  },
 }
 
 await test('an edition follows the template sections and notes missing data', () => {
-  const edition = sharedReports.composeEdition(input, {
-    ...parts,
-    // Headings match in either language. A manual section cannot be refreshed.
-    template: ['Backlinks', 'Eigene Notiz', 'Rankings', 'Completed work', 'Rankings'],
-    keywords: ranked,
-  })
+  // Headings match in either language. A manual section cannot be refreshed.
+  const edition = sharedReports.composeEdition(
+    base(named('Backlinks', 'Eigene Notiz', 'Rankings', 'Completed work', 'Rankings')),
+    stored(ranked),
+  )
   assert.ok(edition)
   assert.deepEqual(
     edition.body.sections.map((s) => s.heading),
@@ -135,28 +223,66 @@ await test('an edition follows the template sections and notes missing data', ()
   assert.deepEqual(rankings?.metrics, [
     { label: 'Beobachtet', value: '12' },
     { label: 'Mit Suchergebnissen', value: '10' },
-    { label: 'Top 10', value: '4' },
+    { label: 'Keywords in den Top 10', value: '4' },
   ])
   assert.match(rankings?.text ?? '', /Für 10 von 12 beobachteten Keywords .* Bei 4 Keywords/)
   assert.equal(rankings?.date, '2026-11-24')
 })
 
 await test('a switched-off module drops its section and hints alone stay empty', () => {
-  const off = { ...parts, modules: parts.modules.filter((m) => m !== 'keywords') }
-  const template = ['Rankings', 'Wettbewerbsanalyse', 'Backlinks']
-  const withLinks = sharedReports.composeEdition(input, {
-    ...off,
-    template,
-    keywords: ranked,
-    backlinks: { date: '2026-11-20', partial: true, domains: 3, active: 5, recent: 2, lost: 1 },
-  })
+  const on = modules.filter((m) => m !== 'keywords')
+  const template = named('Rankings', 'Wettbewerbsanalyse', 'Backlinks')
+  const withLinks = sharedReports.composeEdition(
+    base(template),
+    stored({ ...ranked, ...inventory }, { on }),
+  )
   // Competition also needs the keyword module.
   assert.deepEqual(
     withLinks?.body.sections.map((s) => [s.heading, s.metrics?.map((m) => m.value)]),
     [['Backlinks', ['3', '5', '2', '1']]],
   )
   assert.match(withLinks?.body.sections[0]?.text ?? '', /nur einen Teil der Backlinks/)
-  assert.equal(sharedReports.composeEdition(input, { ...parts, template, keywords: null }), null)
+  assert.equal(sharedReports.composeEdition(base(template), stored()), null)
+})
+
+await test('a template with chapters repeats their tables, order and place', () => {
+  const ranks = {
+    moved: {
+      ...{ up: 1, down: 0, since: 'start' },
+      rows: [{ phrase: 'rosen', before: 8, now: 3, depth: 100 }],
+    },
+    near: { total: 0, rows: [] },
+    fresh: { total: 0, rows: [] },
+    lost: { total: 0, rows: [] },
+    cannibal: { total: 0, rows: [] },
+    serp: { analyzed: 0, features: [] },
+    timeline: [],
+  }
+  const chapters = ['summary', 'ai', 'links', 'nearFirst', 'movers', 'rankShare']
+  const template = chapters.map((chapter) => ({ heading: 'Eigener Titel', chapter }))
+  const compose = (on = modules) =>
+    sharedReports.composeEdition(base(template), stored({ ...ranked, ...inventory, ranks }, { on }))
+  const edition = compose()
+  // Answers are missing and say so. Details such as the threshold to page one only appear with data.
+  assert.deepEqual(
+    edition?.body.sections.map((s) => [s.chapter, !!s.table]),
+    [
+      ['summary', false],
+      ['ai', false],
+      ['links', true],
+      ['movers', true],
+      ['rankShare', false],
+    ],
+  )
+  assert.equal(
+    edition?.body.sections[1]?.text,
+    'Für diesen Zeitraum liegen keine gespeicherten Daten vor.',
+  )
+  assert.equal(edition?.body.depth, 'full')
+  assert.deepEqual(
+    compose(['keywords', 'reports'])?.body.sections.map((s) => s.chapter),
+    ['summary', 'movers', 'rankShare'],
+  )
 })
 
 await test('work, competition and answers count only what the period proves', () => {
@@ -170,16 +296,31 @@ await test('work, competition and answers count only what the period proves', ()
   })
   const task = (after: ReturnType<typeof evidence> | null, decidedAt = '2026-11-05') => ({
     kind: 'audit' as const,
+    packageId: randomUUID(),
+    workspaceId,
     decision: 'applied' as const,
     decidedAt: Date.parse(decidedAt),
+    state: after?.outcome ?? 'waiting',
     before: evidence('baseline', '2026-10-28'),
     after,
   })
+  const measured = (date: string, own: number | null, other: number | null) => ({
+    latest: { observedAt: Date.parse(date), ranks: [own, other] },
+  })
+  const prompt = randomUUID()
+  const answer = (date: string, mentioned: boolean, cited: boolean, model: string) => ({
+    id: randomUUID(),
+    prompt,
+    model,
+    provider: null,
+    origin: 'unknown',
+    observedAt: Date.parse(date),
+    mentioned,
+    cited,
+  })
   const edition = sharedReports.composeEdition(
-    { ...input, language: 'en' as const },
-    {
-      ...parts,
-      template: ['AI visibility', 'Wettbewerbsanalyse', 'Erledigte Arbeiten'],
+    base(named('AI visibility', 'Wettbewerbsanalyse', 'Erledigte Arbeiten'), 'en'),
+    stored({
       work: [
         task(evidence('fixed', '2026-11-12')),
         task(evidence('still_present', '2026-12-02')),
@@ -193,39 +334,27 @@ await test('work, competition and answers count only what the period proves', ()
           },
         },
       ],
-      competition: {
+      rival: {
         domain: 'rival.example',
         market: 'DE',
         language: 'de',
-        count: 3,
-        shown: 3,
-        total: 3,
-        shared: 2,
-        ahead: 1,
-        behind: 1,
-        onlyRival: 1,
-        from: Date.parse('2026-11-10'),
-        to: Date.parse('2026-11-12'),
+        results: {
+          total: 3,
+          rows: [
+            measured('2026-11-10', 1, 4),
+            measured('2026-11-11', 5, 2),
+            measured('2026-11-12', null, 3),
+          ],
+        },
       },
       visibility: {
-        total: 2,
-        domain: 'garten.example',
-        answers: [
-          {
-            observedAt: Date.parse('2026-11-08'),
-            response: 'Gartenwelt is good.',
-            brand: 'Gartenwelt',
-            citations: [],
-          },
-          {
-            observedAt: Date.parse('2026-11-09'),
-            response: 'Try Gartenwelten.',
-            brand: 'Gartenwelt',
-            citations: ['https://shop.garten.example/rosen'],
-          },
+        workspaceId,
+        observations: [
+          answer('2026-11-08', true, false, 'Gartenwelten'),
+          answer('2026-11-09', false, true, 'Other'),
         ],
       },
-    },
+    }),
   )
   assert.ok(edition)
   const [ai, rival, work] = edition.body.sections
@@ -243,7 +372,7 @@ await test('work, competition and answers count only what the period proves', ()
     { label: 'Rechecked over HTTP or HTTPS', value: '1' },
     { label: 'Confirmed fixed over HTTP or HTTPS', value: '1' },
   ])
-  assert.doesNotMatch(JSON.stringify(edition), /rosen|Gartenwelten|other\.example/)
+  assert.doesNotMatch(JSON.stringify(edition), /Gartenwelten|other\.example/)
 })
 
 await test('typed sections identify their part regardless of heading and only legacy templates fall back to headings', () => {
@@ -265,67 +394,57 @@ await test('typed sections identify their part regardless of heading and only le
     ]),
     ['backlinks', 'work'],
   )
-  const day = (date: string) => ({ date, clicks: 4, impressions: 40, position: 3 })
-  const visitDay = (date: string) => ({
-    date,
-    visitors: 2,
-    visits: 3,
-    views: 5,
-    bounce: 40,
-    duration: 20,
-  })
-  const november = Array.from({ length: 30 }, (_, i) => day('2026-11-' + String(i + 1).padStart(2, '0')))
-  const visitDays = Array.from({ length: 30 }, (_, i) =>
-    visitDay('2026-11-' + String(i + 1).padStart(2, '0')),
-  )
+  const days = dates('2026-10-25', 37)
+  const visits = { visitors: 2, visits: 3, views: 5, bounce: 40, duration: 20 }
+  const window = { from: '2026-10-25', to: '2026-11-30' }
   const edition = sharedReports.composeEdition(
-    {
-      ...base,
-      audit: {
-        checkedAt: Date.parse('2026-11-15T10:00:00Z'),
-        pagesChecked: 5,
-        findingCount: 1,
-        warningCount: 0,
-        coverage: 'complete',
-        nextAction: 'repeat_audit',
-      },
-      measurements: [
-        {
-          feature: 'monitoring',
-          fetchedAt: Date.parse('2026-12-01'),
-          kind: 'traffic',
-          measuredThrough: null,
-          currentTo: '2026-11-30',
-          days: visitDays,
+    base([
+      { part: 'rankings', heading: 'Keyword-Fortschritt' },
+      { part: 'visitors', heading: 'Besuche im Zeitraum' },
+      { part: 'vitals', heading: 'Ladegeschwindigkeit' },
+      { part: 'search', heading: 'Organische Klicks' },
+      { part: 'audit', heading: 'Technik-Check' },
+      { part: 'backlinks', heading: 'Verlinkungen' },
+      { heading: 'Backlinks' },
+    ]),
+    stored(
+      {
+        ...ranked,
+        ...connection('googleSearch', 'gsc', '2026-12-01', {
+          ...searchReport(
+            window.from,
+            window.to,
+            days.map((date) => ({ date, clicks: 4, impressions: 40, position: 3 })),
+          ),
+        }),
+        monitoring: {
+          ...connection('monitoring', 'umami', '2026-12-01', {
+            kind: 'traffic',
+            current: { period: window, values: visits, days: days.map((date) => ({ date, ...visits })) },
+            previous: null,
+            live: null,
+            vitals: null,
+            groups: {},
+            groupMetric: 'views',
+          })['monitoring'],
+          vitals: {
+            fetchedAt: Date.parse('2026-12-01'),
+            period,
+            vitals: { lcp: 1200, inp: 90, cls: 0.05, count: 10 },
+          },
         },
-        {
-          feature: 'googleSearch',
-          fetchedAt: Date.parse('2026-12-01'),
-          kind: 'search',
-          measuredThrough: null,
-          currentTo: '2026-11-30',
-          days: november,
-        },
-      ],
-    },
-    {
-      ...parts,
-      template: [
-        { part: 'rankings', heading: 'Keyword-Fortschritt' },
-        { part: 'visitors', heading: 'Besuche im Zeitraum' },
-        { part: 'vitals', heading: 'Ladegeschwindigkeit' },
-        { part: 'search', heading: 'Organische Klicks' },
-        { part: 'audit', heading: 'Technik-Check' },
-        { part: 'backlinks', heading: 'Verlinkungen' },
-        { heading: 'Backlinks' },
-      ],
-      keywords: ranked,
-      vitals: {
-        fetchedAt: Date.parse('2026-12-01'),
-        period: { from: '2026-11-01', to: '2026-11-30' },
-        vitals: { lcp: 1200, inp: 90, cls: 0.05, count: 10 },
       },
-    },
+      {
+        latest: {
+          checkedAt: Date.parse('2026-11-15T10:00:00Z'),
+          pagesChecked: 5,
+          findingCount: 1,
+          warningCount: 0,
+          coverage: 'complete',
+          nextAction: 'repeat_audit',
+        },
+      },
+    ),
   )
   assert.ok(edition)
   assert.deepEqual(
@@ -337,7 +456,7 @@ await test('typed sections identify their part regardless of heading and only le
   assert.equal(visitors?.metrics?.[0]?.value, '90')
   assert.equal(vitals?.metrics?.[0]?.value, '1,2 s')
   assert.equal(search?.metrics?.[0]?.value, '120')
-  assert.equal(audit?.metrics?.[0]?.value, '5')
+  assert.equal(audit?.metrics?.[1]?.value, '5')
   assert.equal(backlinks?.text, 'Für diesen Zeitraum liegen keine gespeicherten Daten vor.')
   assert.equal(ReportSectionPart.options.length, 9)
 })

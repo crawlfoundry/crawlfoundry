@@ -42,6 +42,8 @@ export const activityMessages = {
   actvTopicMoney: ['Geld und Grenzen', 'Money and limits'],
   actvTopicReports: ['Berichte', 'Reports'],
   actvTopicOrganization: ['Organisation', 'Organization'],
+  actvTopicPrograms: ['Verbundene Programme', 'Connected programs'],
+  actvProgram: ['Änderung über eine Verbindung', 'Change through a connection'],
   actvPerDay: ['Einträge je Tag', 'Entries per day'],
   actvChart: [
     'Einträge je Tag. Mit den Pfeiltasten wechselst du den Tag, mit Enter zeigst du nur diesen Tag.',

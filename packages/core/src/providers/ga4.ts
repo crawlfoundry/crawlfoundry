@@ -3,21 +3,17 @@ import { Day, type Window } from '@crawlfoundry/contracts/analytics'
 import { PagePath } from '@crawlfoundry/contracts/fetch'
 import type {
   AnalyticsValues,
+  Goals,
   Rankings,
   RealTime,
   TrafficReport,
 } from '@crawlfoundry/contracts/monitoring'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type { Destination } from '@crawlfoundry/contracts/sources'
+import type { GoalChoice } from '@crawlfoundry/contracts/visitor-goals'
 import { ProviderError } from '../sources.ts'
-import {
-  aiDays,
-  aiRowLimit,
-  aiSources,
-  aiVisits,
-  optionalAiVisits,
-  type AiReading,
-} from './ai-visits.ts'
+import { aiDays, aiRowLimit, aiSources, aiVisits, optional, type AiReading } from './ai-visits.ts'
+import { keyEventPage, readCourse, type KeyEventPage } from './ga4-course.ts'
 import { asJson, ProviderResponse, result, type Transport } from './provider-http.ts'
 import {
   batch,
@@ -82,6 +78,7 @@ const Row = z.object({
 type Row = z.infer<typeof Row>
 const Report = z.object({
   error: z.never().optional(),
+  metadata: z.object({ currencyCode: z.string().optional() }).optional(),
   rows: z.array(Row).max(500).optional(),
   metricHeaders: Header.optional(),
   dimensionHeaders: Header.optional(),
@@ -343,11 +340,161 @@ export function ga4(accessToken: string, send: Transport) {
     )
     const a = series(current, summary[0], summary[1]),
       b = series(previous, summary[2], summary[3])
-    return { current: a, previous: b, canReadLive, ids, reports }
+    return { current: a, previous: b, canReadLive, ids, reports, scope: dimensionFilter }
   }
-  async function history(target: string, website: string, windows: Windows) {
-    const { current, previous, reports } = await summaries(target, website, windows)
-    const ai = await optionalAiVisits(async () => {
+  // The events marked as key events. Null when the list is not readable: some properties
+  // allow their reports only.
+  async function keyEvents(target: string) {
+    const found = new Map<string, { once: boolean }>()
+    try {
+      await pages('/properties/' + target + '/keyEvents', keyEventPage, (page: KeyEventPage) => {
+        for (const { eventName, countingMethod } of page.keyEvents ?? [])
+          found.set(eventName, { once: countingMethod === 'ONCE_PER_SESSION' })
+      })
+    } catch (error) {
+      if (error instanceof ProviderResponse && error.status < 500 && error.status !== 429) return null
+      throw error
+    }
+    return found
+  }
+  type Reports = Awaited<ReturnType<typeof summaries>>['reports']
+  const named = ({ current, previous }: Windows) => [
+    { ...dateRange(current), name: 'current' },
+    { ...dateRange(previous), name: 'previous' },
+  ]
+  // Which visits reached a goal, bought something or searched. Without key events or a shop
+  // the values are zero, only a failed read is unknown.
+  async function readGoals(windows: Windows, reports: Reports): Promise<Goals> {
+    const list = (
+      dimensions: string[],
+      metrics: string[],
+      limit: number,
+      dateRanges: object[] = [dateRange(windows.current)],
+    ) => ({
+      dateRanges,
+      dimensions: dimensions.map((name) => ({ name })),
+      metrics: metrics.map((name) => ({ name })),
+      orderBys: [{ metric: { metricName: metrics[0] }, desc: true }],
+      limit: String(limit),
+    })
+    const sums = ['keyEvents', 'ecommercePurchases', 'purchaseRevenue']
+    const visits = ['sessions', 'keyEvents']
+    const channel = 'sessionDefaultChannelGroup'
+    const [total, events, channels, entries, pairs] = await reports([
+      { dateRanges: named(windows), metrics: sums.map((name) => ({ name })) },
+      list(['eventName'], ['keyEvents'], 200, named(windows)),
+      list([channel], visits, 50),
+      list(['landingPage'], visits, 200),
+      list(['landingPage', channel], ['sessions'], 500),
+    ])
+    const [searches] = await reports([list(['searchTerm'], ['eventCount'], 100)])
+    const totals = new Map(
+      rows(total, sums, ['dateRange']).map((row) => [row.dimensionValues?.[0]?.value, row]),
+    )
+    const both = (index: number) => ({
+      value: quantity(totals.get('current'), index, false) ?? 0,
+      before: quantity(totals.get('previous'), index, false) ?? 0,
+    })
+    // Variants of one address differ only behind the path. A visit has one first page.
+    function summed(entries: { key: string | null | undefined; visits: number; events: number }[]) {
+      const found = new Map<string, { visits: number; events: number }>()
+      for (const { key, visits, events } of entries) {
+        if (!key) continue
+        const known = found.get(key)
+        found.set(key, {
+          visits: visits + (known?.visits ?? 0),
+          events: events + (known?.events ?? 0),
+        })
+      }
+      return [...found]
+    }
+    const label = (row: Row, group: 'entry' | 'channel', at = 0) =>
+      groupLabel(group, row.dimensionValues?.[at]?.value ?? '', accessToken)
+    const visited = (report: Report | undefined, group: 'entry' | 'channel', dimension: string) =>
+      summed(
+        rows(report, visits, [dimension]).map((row) => ({
+          key: label(row, group),
+          visits: quantity(row, 0) ?? 0,
+          events: quantity(row, 1, false) ?? 0,
+        })),
+      )
+    const byEvent = new Map<string, { value: number; before: number }>()
+    for (const row of rows(events, ['keyEvents'], ['eventName', 'dateRange'])) {
+      const name = publicLabel(row.dimensionValues?.[0]?.value ?? '', accessToken)
+      const count = quantity(row, 0, false)
+      if (!name || !count) continue
+      const entry = byEvent.get(name) ?? { value: 0, before: 0 }
+      entry[row.dimensionValues?.[1]?.value === 'current' ? 'value' : 'before'] = count
+      byEvent.set(name, entry)
+    }
+    const currency = total?.metadata?.currencyCode
+    return {
+      events: both(0),
+      purchases: both(1),
+      revenue: currency && /^[A-Z]{3}$/.test(currency) ? { currency, ...both(2) } : null,
+      byEvent: [...byEvent]
+        .map(([name, counts]) => ({ name, ...counts }))
+        .sort((a, b) => b.value - a.value || a.name.localeCompare(b.name))
+        .slice(0, 100),
+      channels: visited(channels, 'channel', channel).map(([name, counts]) => ({ name, ...counts })),
+      entries: visited(entries, 'entry', 'landingPage').map(([path, counts]) => ({ path, ...counts })),
+      entryChannels: summed(
+        rows(pairs, ['sessions'], ['landingPage', channel]).map((row) => {
+          const [path, name] = [label(row, 'entry'), label(row, 'channel', 1)]
+          return {
+            key: path && name ? path + '\n' + name : null,
+            visits: quantity(row, 0) ?? 0,
+            events: 0,
+          }
+        }),
+      ).map(([key, { visits }]) => {
+        const [path = '', name = ''] = key.split('\n')
+        return { path, channel: name, visits }
+      }),
+      searches: rows(searches, ['eventCount'], ['searchTerm']).flatMap((row) => {
+        const term = publicLabel(row.dimensionValues?.[0]?.value ?? '', accessToken)
+        const count = quantity(row, 0)
+        return term && count ? [{ term, count }] : []
+      }),
+    }
+  }
+  async function breakdown(windows: Windows, reports: Reports, visitors: number | null) {
+    const groups: Rankings = {}
+    const keys = Object.keys(dimensions) as Group[]
+    // Name both ranges so each ranked row carries the period it belongs to even if Google reorders it.
+    for (let i = 0; i < keys.length; i += 5) {
+      const subset = keys.slice(i, i + 5)
+      const reportsByGroup = await reports(
+        subset.map((group) => ({
+          dateRanges: named(windows),
+          dimensions: [{ name: dimensions[group] }],
+          metrics: [{ name: 'totalUsers' }],
+          orderBys: [{ metric: { metricName: 'totalUsers' }, desc: true }],
+          limit: '200',
+        })),
+      )
+      subset.forEach((key, index) => {
+        const entries = new Map<string, number>(),
+          before = new Map<string, number>()
+        for (const row of rows(reportsByGroup[index], ['totalUsers'], [dimensions[key], 'dateRange'])) {
+          const label = groupLabel(key, row.dimensionValues?.[0]?.value ?? '', accessToken)
+          const range = row.dimensionValues?.[1]?.value
+          const count = quantity(row, 0)
+          if (!label || count === null) continue
+          if (range !== 'current' && range !== 'previous') invalid()
+          const group = range === 'current' ? entries : before
+          // Collapsed query variants can overlap. They must never be added as unique users.
+          if (group.has(label)) continue
+          group.set(label, count)
+        }
+        groups[key] = ranking(entries, before, visitors ?? 0)
+      })
+    }
+    return { groups, goals: await optional(() => readGoals(windows, reports)) }
+  }
+  async function history(target: string, website: string, windows: Windows, choice?: GoalChoice) {
+    const { current, previous, reports, scope } = await summaries(target, website, windows)
+    const ai = await optional(async () => {
       const metrics = [{ name: 'sessions' }]
       const orderBys = [{ metric: { metricName: 'sessions' }, desc: true }]
       const requests = (['sessionSource', 'landingPage'] as const).flatMap((name) =>
@@ -390,7 +537,39 @@ export function ga4(accessToken: string, send: Transport) {
         (raw) => groupLabel('entry', raw, accessToken),
       )
     })
-    return { kind: 'traffic' as const, current, previous, ai }
+    const parts = await optional(() => breakdown(windows, reports, current.values.visitors))
+    const course = choice && {
+      definition: choice.definition,
+      reading: await optional(() =>
+        readCourse(
+          {
+            send: request,
+            // Without indentation an answer is half as long.
+            url: data + target + ':batchRunReports?prettyPrint=false',
+            scope,
+            marked: () => keyEvents(target),
+            label: {
+              name: (raw) => publicLabel(raw, accessToken),
+              path: (raw) => groupLabel('entry', raw, accessToken),
+            },
+          },
+          windows,
+          choice,
+        ),
+      ),
+    }
+    return {
+      kind: 'traffic' as const,
+      current,
+      previous,
+      ai,
+      ...(course && { course }),
+      // A saved period has room for half a megabyte, mostly taken by very long addresses.
+      ...(parts &&
+        Buffer.byteLength(JSON.stringify(parts)) < 300_000 && {
+          breakdown: { ...parts, groupMetric: 'visitors' as const },
+        }),
+    }
   }
   async function report(target: string, website: string, now: number): Promise<TrafficReport> {
     const { current, previous } = dashboardWindows(lastDay(now), 30)
@@ -401,40 +580,7 @@ export function ga4(accessToken: string, send: Transport) {
       ids,
       reports,
     } = await summaries(target, website, { current, previous })
-    const groups: Rankings = {}
-    const keys = Object.keys(dimensions) as Group[]
-    // Name both ranges so each ranked row carries the period it belongs to even if Google reorders it.
-    for (let i = 0; i < keys.length; i += 5) {
-      const subset = keys.slice(i, i + 5)
-      const reportsByGroup = await reports(
-        subset.map((group) => ({
-          dateRanges: [
-            { ...dateRange(current), name: 'current' },
-            { ...dateRange(previous), name: 'previous' },
-          ],
-          dimensions: [{ name: dimensions[group] }],
-          metrics: [{ name: 'totalUsers' }],
-          orderBys: [{ metric: { metricName: 'totalUsers' }, desc: true }],
-          limit: '200',
-        })),
-      )
-      subset.forEach((key, index) => {
-        const entries = new Map<string, number>(),
-          before = new Map<string, number>()
-        for (const row of rows(reportsByGroup[index], ['totalUsers'], [dimensions[key], 'dateRange'])) {
-          const label = groupLabel(key, row.dimensionValues?.[0]?.value ?? '', accessToken)
-          const range = row.dimensionValues?.[1]?.value
-          const count = quantity(row, 0)
-          if (!label || count === null) continue
-          if (range !== 'current' && range !== 'previous') invalid()
-          const group = range === 'current' ? entries : before
-          // Collapsed query variants can overlap. They must never be added as unique users.
-          if (group.has(label)) continue
-          group.set(label, count)
-        }
-        groups[key] = ranking(entries, before, a.values.visitors ?? 0)
-      })
-    }
+    const { groups, goals } = await breakdown({ current, previous }, reports, a.values.visitors)
     // The running day is no part of the report. Its own tile reads it separately.
     const day = dayName(now)
     const running = {
@@ -452,6 +598,7 @@ export function ga4(accessToken: string, send: Transport) {
       previous: b,
       groups,
       groupMetric: 'visitors',
+      goals,
       live,
       vitals: null,
     }

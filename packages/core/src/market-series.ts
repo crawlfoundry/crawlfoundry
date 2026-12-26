@@ -7,8 +7,8 @@ import {
   QuoteMarketSeries,
 } from '@crawlfoundry/contracts/market-series'
 import {
+  automation,
   marketSeries,
-  settings,
   type Database,
   type Principal,
   type Scope,
@@ -65,7 +65,7 @@ async function runsUnderWww(tx: Tx, s: Scope, { domain, market }: QuoteMarketSer
 
 export function marketSeriesService(db: Database, source?: SupplierSource) {
   async function available(tx: Tx, s: Scope) {
-    if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+    if (!(await automation.manages(tx, s))) throw new Fault('forbidden')
     const supplier = supplierFor(source, s)
     if (
       supplier?.workspaceId === s.site &&

@@ -27,6 +27,18 @@ You decide whether its websites go along. If you choose only the client, they st
 
 It is switched off for now, automatically and by hand. When it is switched on, 30 days start again for everything that is already in the trash. The archive then shows the day beside each entry.
 
+## Single things of a website
+
+If you delete a keyword, a list, a report, a knowledge entry or a schedule, it stays in the trash of the website for 30 days. After that it is gone for good.
+
+- Right after deleting, **Undo** brings it back.
+- Later you open the trash with the icon at the top of the page of that area. It shows who deleted something, also when it was a connected program, and how many days are left.
+- What was deleted together stands together and comes back with one click.
+- Schedules and agents stay paused after that until you start them.
+- If something cannot come back, for example because its name is in use again, the reason and the next step stand beside it.
+
+Report templates and checks of other domains belong to the organization. They have a tab of their own there. Saved data of the domain overview and single link reports that you delete in their detail view are still gone at once. The window says so first.
+
 ## What holds a deletion
 
 - A website that is being [transferred](site-transfer.md) can be neither archived nor deleted. Withdraw the transfer first.

@@ -1,7 +1,7 @@
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
-import { Settings, Reader, type Preferences, type AccessRequest } from '@crawlfoundry/contracts/settings'
+import { Preferences, Settings, Reader, type AccessRequest } from '@crawlfoundry/contracts/settings'
 import { StorageError, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -10,6 +10,12 @@ export async function preferences(tx: Tx, s: Scope) {
   const value = result.rows[0]?.value
   if (!value) throw new StorageError('forbidden')
   return Settings.parse(value)
+}
+// Whether the caller may change what everybody relies on, such as the profile. Preferences
+// belong to a person, so this also answers for a connection (content_opening.sql).
+export async function manages(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT app.may_manage(${s.site}) AS value`)
+  return z.boolean().parse(result.rows[0]?.value)
 }
 // Whether the person is the operator of the installation and may set up a
 // missing data provider in place (blocked_contact.sql).
@@ -29,12 +35,22 @@ export async function blockedContact(tx: Tx, s: Scope, reason: 'provider' | 'rig
   const result = await tx.execute(sql`SELECT app.blocked_contact(${s.site},${reason}) AS value`)
   return BlockedContact.parse(result.rows[0]?.value ?? null)
 }
+// The same record without the figures only a person sees (website_opening.sql).
+export async function crawlDefaults(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT data.crawl_settings(${s.site}) AS value`)
+  const value = result.rows[0]?.value
+  if (!value) throw new StorageError('forbidden')
+  return Preferences.parse(value)
+}
 export async function save(tx: Tx, s: Scope, p: Preferences) {
+  return (await store(tx, s, p)) ? preferences(tx, s) : undefined
+}
+// False after a change in between.
+export async function store(tx: Tx, s: Scope, p: Preferences) {
   const result = await tx.execute(
     sql`SELECT app.save_preferences(${s.site},${p.revision},${p.name},${p.market},${p.language},${p.pageLimit},${JSON.stringify(p.crawl)}::jsonb) AS saved`,
   )
-  if (result.rows[0]?.saved !== true) return undefined
-  return preferences(tx, s)
+  return result.rows[0]?.saved === true
 }
 export async function register(tx: Tx, s: Scope, domain: string) {
   const result = await tx.execute(

@@ -2,8 +2,11 @@ import { Client, Pool } from 'pg'
 import { drizzle, type NodePgDatabase } from 'drizzle-orm/node-postgres'
 import { sql } from 'drizzle-orm'
 import { z } from 'zod'
+import type { AgentArea, AgentRight } from '@crawlfoundry/contracts/agent/common'
+import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import type { PgBoss } from 'pg-boss'
+import type { Scope } from './access.ts'
 import { schemaLevel } from './history.ts'
 import { marketApplication } from './market-wait.ts'
 import { connectQueue } from './queue.ts'
@@ -12,7 +15,17 @@ import { reportDatabase } from './log.ts'
 export type Tx = Parameters<Parameters<NodePgDatabase['transaction']>[0]>[0]
 export type Principal =
   | { kind: 'session'; sessionId: string; subject: string; name: string; expectedAccess?: string }
-  | { kind: 'mcp' | 'api'; digest: string; client: string; resource: string }
+  | {
+      kind: 'mcp' | 'api'
+      digest: string
+      client: string
+      resource: string
+      // What this call does, set only by the register of capabilities. SQL checks it
+      // against the rights of the connection (app.grant_opens). any reads across all
+      // areas that the connection may read and changes nothing (app.grant_reads).
+      area?: AgentArea | 'any'
+      right?: AgentRight
+    }
 type ConnectionOptions = {
   serviceMode?: ServiceMode
   url: string
@@ -32,6 +45,8 @@ export type Database = {
   readonly prepareRead?: () => Promise<Database['read']>
   readonly installationEpoch?: string
   readonly marketService?: 'configured' | 'missing'
+  // The usable price list of a website for keyword data, set by keywordOrderService.
+  readonly keywordRates?: (s: Scope) => RateCard | undefined
   entry: <T>(run: (tx: Tx) => Promise<T>) => Promise<T>
   read: <T>(actor: Principal, run: (tx: Tx) => Promise<T>) => Promise<T>
   write: <T>(actor: Principal, run: (tx: Tx, queue: PgBoss) => Promise<T>) => Promise<T>
@@ -43,8 +58,8 @@ export type Database = {
 
 export class StorageError extends Error {
   readonly code: 'unauthorized' | 'forbidden' | 'limit_reached' | 'unavailable' | 'recovery_required'
-  constructor(code: StorageError['code']) {
-    super(code)
+  constructor(code: StorageError['code'], options?: ErrorOptions) {
+    super(code, options)
     this.code = code
   }
 }
@@ -144,7 +159,7 @@ export async function openDatabase(options: ConnectionOptions): Promise<Database
         // Row security, a revoked privilege or an access guard (CF403) refuses the
         // write. A limit backstop raises CF409. A violated CHECK (23514) is a
         // programming error: it is logged and stays an internal error.
-        if (state === '42501' || state === 'CF403') throw new StorageError('forbidden')
+        if (state === '42501' || state === 'CF403') throw new StorageError('forbidden', { cause: error })
         if (state === 'CF409') throw new StorageError('limit_reached')
         if (state === '23514') reportDatabase('database.check_violation', error)
         if (attempt >= 3 || !(state === '40001' || state === '40P01')) throw error

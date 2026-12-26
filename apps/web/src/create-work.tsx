@@ -22,9 +22,6 @@ export const dataTitle = {
   market: 'acTitleRanking',
   spam: 'acTitleSpam',
 } as const satisfies Record<DataSource, Label>
-export function dataDeadline(task: DataWorkPackage) {
-  return Math.min(task.before.expiresAt, task.after?.expiresAt ?? Infinity)
-}
 
 export function useDataWork() {
   const { client, site } = usePage()

@@ -274,6 +274,11 @@ input::placeholder {
   --plot-color: var(--viz-source-search-clicks);
   --soft: var(--viz-source-search-clicks-soft);
 }
+[data-viz='bing'] {
+  --tone: var(--viz-domain-7);
+  --plot-color: var(--viz-domain-7);
+  --soft: color-mix(in srgb, var(--viz-domain-7) 14%, var(--surface));
+}
 [data-viz='rankings'] {
   --tone: var(--viz-source-rankings);
   --plot-color: var(--viz-source-rankings);

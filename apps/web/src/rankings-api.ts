@@ -18,10 +18,18 @@ import {
   RankingCompetitors,
   RankingMovers,
   RankingQuery,
+  RankingSuggestions,
   RankingSummary,
   RankingTable,
   RankingTimeline,
+  SuggestionQuery,
+  AheadStarted,
+  LossDetail,
+  LossDetailQuery,
+  LossQuery,
+  RankingLosses,
   type AddCompetitor,
+  type CompareAhead,
   type HistoryQuery,
   type RemoveCompetitor,
   type RemoveView,
@@ -60,6 +68,20 @@ export function rankingsApi(session: string, { workspaceId, accessRevision }: Si
         ),
         KeywordHistory,
       ),
+    // The keywords that lost places, one page, and what may be behind one of them.
+    losses: (json: z.input<typeof LossQuery>, signal?: AbortSignal) =>
+      read(route.losses.$post({ param, json: LossQuery.parse(json) }, init(signal)), RankingLosses),
+    loss: (json: z.input<typeof LossDetailQuery>, signal?: AbortSignal) =>
+      read(
+        route.losses.detail.$post({ param, json: LossDetailQuery.parse(json) }, init(signal)),
+        LossDetail,
+      ),
+    // Free: opens the public pages that rank ahead.
+    compareAhead: (keywordId: string, json: CompareAhead) =>
+      read(
+        route.keywords[':keywordId'].ahead.$post({ param: { workspaceId, keywordId }, json }),
+        AheadStarted,
+      ),
     competitors: (json: z.input<typeof CompetitorQuery>, signal?: AbortSignal) =>
       read(
         route.competitors.$post({ param, json: CompetitorQuery.parse(json) }, init(signal)),
@@ -74,8 +96,14 @@ export function rankingsApi(session: string, { workspaceId, accessRevision }: Si
         ),
         CompetitorTimeline,
       ),
-    // One binding quote per order of at most 100 keywords. Each is confirmed
-    // with the keyword orders client (Idempotency-Key per quote).
+    // Keywords of the saved domain profile. Reading them is free.
+    suggestions: (json: z.input<typeof SuggestionQuery>, signal?: AbortSignal) =>
+      read(
+        route.suggestions.$post({ param, json: SuggestionQuery.parse(json) }, init(signal)),
+        RankingSuggestions,
+      ),
+    // One binding quote per order of at most 100 keywords. They are confirmed
+    // with the keyword orders client.
     measurePrice: (json: z.input<typeof MeasurePriceRequest>) =>
       read(route.measure.price.$post({ param, json: MeasurePriceRequest.parse(json) }), MeasurePrice),
     measureQuotes: (json: z.input<typeof MeasureRequest>) =>

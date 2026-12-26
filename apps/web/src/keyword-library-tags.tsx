@@ -6,6 +6,7 @@ import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useSiteQuery } from './feature-state.tsx'
 import { colorKey } from './keyword-lists-dialogs.tsx'
+import { useBinned } from './trash-api.ts'
 
 export function useKeywordTags(enabled = true) {
   const { client, site } = usePage()
@@ -57,11 +58,13 @@ export function TagsDialog({
   tags: KeywordTag[]
   canEdit: boolean
   close: () => void
-  done: (message: string) => void
+  // Without a message the change is announced elsewhere.
+  done: (message?: string) => void
 }) {
   const { t, client, locale, data, site } = usePage()
   const canDelete = managesSite(data, site)
   const command = useCommand('kw-tags')
+  const binned = useBinned()
   const [name, setName] = useState('')
   const [color, setColor] = useState<LookColor>('blue')
   const [editing, edit] = useState<{ id: KeywordTag['id']; name: string }>()
@@ -141,7 +144,10 @@ export function TagsDialog({
                       onClick={() =>
                         command.run(
                           () => client.deleteKeywordTag(tag.id),
-                          () => done(t('klTagDeleted', { name: tag.name })),
+                          () => {
+                            binned({ kind: 'keywords.tag', items: [tag.id], name: tag.name })
+                            done()
+                          },
                         )
                       }
                     />

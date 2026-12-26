@@ -521,6 +521,8 @@ await test('MCP OAuth 2.1 end-to-end flow, PKCE, refresh rotation, reuse revocat
           response_type: 'code',
           code_challenge: challenge,
           code_challenge_method: 'S256',
+          // Without a scope a program asks for a connection (tests/db/agent-oauth.test.ts).
+          scope: 'audit:read',
           resource: t.origin + '/mcp',
         }).toString(),
       { redirect: 'manual' },
@@ -673,6 +675,8 @@ await test('MCP OAuth 2.1 end-to-end flow, PKCE, refresh rotation, reuse revocat
           response_type: 'code',
           code_challenge: challenge,
           code_challenge_method: 'S256',
+          // Without a scope a program asks for a connection (tests/db/agent-oauth.test.ts).
+          scope: 'audit:read',
           resource: t.origin + '/mcp',
         }).toString(),
       { redirect: 'manual' },

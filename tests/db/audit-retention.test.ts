@@ -112,6 +112,17 @@ await test('data.compact keeps full, reduced and summary runs and the separate r
     // complete run is the fourth newest and keeps everything too.
     const whole: string[] = []
     for (let i = 0; i < 11; i++) whole.push((await run(a, 3)).audit)
+    // Only public crawls check external links, so three of these get their list here. It stays
+    // exactly as long as the single links: of the three only with the newest complete run.
+    const listed = async () => {
+      const found = await t.admin.query<{ audit_id: string }>(
+        'SELECT audit_id FROM data.audit_link_run WHERE external IS NOT NULL AND audit_id=ANY($1::uuid[])',
+        [whole],
+      )
+      return found.rows.map((row) => row.audit_id).toSorted()
+    }
+    await t.admin.query("UPDATE data.audit_link_run SET external='[]' WHERE links_removed_at IS NULL")
+    assert.deepEqual(await listed(), whole.slice(-3).toSorted())
     for (let i = 0; i < 3; i++) whole.push((await run(a, 30)).audit)
     const coverage = await t.admin.query<{ coverage: string }>(
       'SELECT coverage FROM data.audit WHERE id=ANY($1::uuid[]) ORDER BY checked_at',
@@ -132,6 +143,7 @@ await test('data.compact keeps full, reduced and summary runs and the separate r
         ...Array<Tier>(4).fill('none'),
       ],
     )
+    assert.deepEqual(await listed(), whole.slice(10, 11))
     // A run without details keeps its summary for trend charts.
     assert.ok(newest.every((id) => kept.get(id)?.stats))
     // One recheck and two exports keep their details, outside the ten slots.

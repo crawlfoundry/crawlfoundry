@@ -4,15 +4,25 @@ import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { accountRoutes } from './routes/account.ts'
 import { closureRoutes } from './routes/closures.ts'
+import { trashRoutes } from './routes/trash.ts'
 import { googleRoutes } from './routes/google.ts'
 import { indexMonitorRoutes } from './routes/index-monitor.ts'
-import { indexSchedule } from './index-schedule.ts'
-import { websiteSources, googleAccounts, googleFinder, indexMonitors } from '@crawlfoundry/core'
+import { indexSchedule, webmasterSchedule } from './index-schedule.ts'
+import {
+  googleAccounts,
+  googleFinder,
+  indexMonitors,
+  offerMeasurement,
+  websiteSources,
+} from '@crawlfoundry/core'
+import { bingService, chromeSpeedService, indexPingService, offerWebmasters } from '@crawlfoundry/core'
 import { logged } from '@crawlfoundry/core/log'
+import { offerProjects } from '@crawlfoundry/core/repository-change'
 import { adapters, type ProviderOptions } from '@crawlfoundry/core/providers'
 import { collector } from './collector.ts'
 import { sourceRoutes } from './routes/sources.ts'
-import { Hono, type MiddlewareHandler } from 'hono'
+import { agentRequestBytes } from '@crawlfoundry/contracts/agent/common'
+import { Hono, type Context, type MiddlewareHandler } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { exportBytes } from '@crawlfoundry/contracts/audit'
 import { connectAgentBytes } from '@crawlfoundry/contracts/connect'
@@ -20,12 +30,23 @@ import type { Database } from '@crawlfoundry/database'
 import {
   addresses,
   admitMarketSeries,
+  areaScheduleService,
   digest,
   Fault,
+  keywordOrderService,
+  purchaseService,
+  type RateLookup,
+  marketSeriesService,
+  offerExamples,
+  offerSchedules,
   needsSetup,
   signupService,
 } from '@crawlfoundry/core'
-import { bearer, readerGuard, type Sessions } from './auth.ts'
+import { bearer, readerGuard, resolveMcpActor, type Sessions } from './auth.ts'
+import { openCaller } from './capabilities/execute.ts'
+import { capabilities } from './capabilities/index.ts'
+import { downloadRoutes } from './capabilities/downloads.ts'
+import { capabilityRoutes } from './capabilities/rest.ts'
 import { codeFor, problem, requestContext, respond } from './transport.ts'
 import { MapProfile } from '@crawlfoundry/contracts/documents'
 import { auditInsightsRoutes } from './routes/audit-insights.ts'
@@ -35,6 +56,10 @@ import { auditCrawlLogRoutes } from './routes/audit-crawl-log.ts'
 import { auditImageRoutes } from './routes/audit-image.ts'
 import type { FetchPage } from '@crawlfoundry/contracts/fetch'
 import { auditPerformanceRoutes } from './routes/audit-performance.ts'
+import { bingCallback } from './bing-callback.ts'
+import { bingRoutes } from './routes/bing.ts'
+import { chromeSpeedRoutes } from './routes/chrome-speed.ts'
+import { indexNowRoutes } from './routes/index-now.ts'
 import { auditRoutes } from './routes/audit.ts'
 import { sessionRoutes, type DemoLogin } from './routes/session.ts'
 import type { Services } from './services.ts'
@@ -46,6 +71,7 @@ import { documentRoutes } from './routes/documents.ts'
 import { visibilityJobs } from './visibility.ts'
 import { marketReaderRoutes } from './routes/market-reader.ts'
 import { measurementReaderRoutes } from './routes/measurement-reader.ts'
+import { visitorGoalRoutes } from './routes/visitor-goals.ts'
 import { organizationRoutes } from './routes/organizations.ts'
 import { accessRequestRoutes } from './routes/access-requests.ts'
 import { sharedReportRoutes } from './routes/shared-reports.ts'
@@ -53,7 +79,11 @@ import { keywordRoutes } from './routes/keywords.ts'
 import { placeRoutes } from './routes/places.ts'
 import { businessRoutes } from './routes/businesses.ts'
 import { localVolumeRoutes } from './routes/local-volume.ts'
+import { resultPageRoutes } from './routes/result-pages.ts'
 import { keywordDiscoveryRoutes } from './routes/keyword-discovery.ts'
+import { evaluationRoutes } from './routes/evaluations.ts'
+import { evaluationService } from '@crawlfoundry/core/evaluations'
+import { reviewAnswers } from '@crawlfoundry/core/review-answers'
 import { rankingRoutes } from './routes/rankings.ts'
 import { competitorRoutes } from './routes/competitors.ts'
 import { domainProfileRoutes } from './routes/domain-profile.ts'
@@ -72,7 +102,12 @@ import { taskRoutes } from './routes/tasks.ts'
 import { companyRoutes } from './routes/company.ts'
 import { backlinkRoutes } from './routes/backlinks.ts'
 import { domainCheckRoutes } from './routes/domain-checks.ts'
-import { keywordDiscoveryService, type DiscoveryDeps } from '@crawlfoundry/core'
+import {
+  keywordDiscoveryService,
+  offerResearch,
+  offerVisibility,
+  type DiscoveryDeps,
+} from '@crawlfoundry/core'
 import { connectRoutes } from './routes/connect-test.ts'
 import { headerBalanceService } from '@crawlfoundry/core'
 import type { ConnectTest, LiveConnect } from '@crawlfoundry/core'
@@ -106,8 +141,11 @@ import { hostedProvider, providerRoutes } from './routes/providers.ts'
 import { connectCloudService, sellsConnect } from '@crawlfoundry/core/connect-cloud'
 import { connectService } from '@crawlfoundry/core/connect-installation'
 import { connectCloudRoutes, connectInstallationRoutes } from './routes/connect.ts'
+import { loadDisplays } from './displays.ts'
 import { events } from './events.ts'
 import { mcp } from './mcp.ts'
+import { connectionRoutes } from './routes/connections.ts'
+import { purchaseRoutes } from './routes/purchases.ts'
 import { oauthEndpoints } from './oauth.ts'
 import { oauthApiRoutes } from './routes/oauth.ts'
 import { webFiles } from './static.ts'
@@ -167,6 +205,7 @@ export type ServerOptions = {
   }
 }
 export const release = '0.0.2'
+const mcpPath = /^\/mcp(?:\/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/
 // Populated at build time from the explicitly tested web predecessors.
 declare const CF_COMPATIBLE_WEB: string
 const compatible = typeof CF_COMPATIBLE_WEB === 'string' ? CF_COMPATIBLE_WEB : ''
@@ -310,12 +349,60 @@ export async function createApp(options: ServerOptions) {
             })
         }, 60000)
       : undefined
-  const protocol = mcp(services, origin, release, guard)
+  const rates =
+    options.cloudCard ??
+    (connect?.side === 'local'
+      ? connect.rates
+      : { profile: () => hub.keywordProfile(), rates: hub.rates })
+  // Programs read keywords like the app, bound to the supplier whose terms allow it.
+  const shared = keywordOrderService(db, rates).db
+  const meter = installationMeter(db)
+  const research: DiscoveryDeps = {
+    profile: () => (options.discovery?.models ? hub.profile() : { ...hub.profile(), ai: {} }),
+    autocomplete: () =>
+      options.discovery?.autocomplete ??
+      hub.suggestions(
+        options.providers?.suggestionsEnabled === true && options.providers.suggestionDirect
+          ? { direct: options.providers.suggestionDirect }
+          : undefined,
+      ),
+    meter,
+    hosted: hub.hosted,
+    channel: (scope) =>
+      db.serviceMode === 'cloud'
+        ? 'cloud'
+        : (hub.rates(scope)?.channel ?? hub.keywordProfile()?.channel ?? 'selfhost'),
+    send: options.discovery?.send,
+  }
+  const getRates: RateLookup = (s) =>
+    options.cloudCard ?? (connect?.side === 'local' ? connect.rates : hub.lookupRates(s))
+  const purchases = purchaseService(
+    db,
+    {
+      keywordRates: rates,
+      research,
+      supplier: hub.supplier,
+      schedules: {
+        getRates,
+        getMarket: hub.lookupMarket,
+        getVisibility: (...asked) => visibility.scheduleTerms(...asked),
+      },
+      questions: () => visibility,
+      marketSupplier: hub.supplier,
+      checkAccounts: hub.checkAccount,
+    },
+    origin,
+  )
+  offerProjects(shared, services.repository)
+  offerExamples(db, hub.onlyExamples)
+  offerExamples(shared, hub.onlyExamples)
+  const bound = { db: shared, purchases }
+  const protocol = mcp(services, bound, origin, release, guard, await loadDisplays(webRoot))
   const app = new Hono()
   app.use('*', requestContext)
   app.onError((error, c) => {
-    if (c.req.path === '/mcp' && codeFor(error) === 'unauthorized') {
-      const resourceMetadata = `${origin}/.well-known/oauth-protected-resource/mcp`
+    if (mcpPath.test(c.req.path) && codeFor(error) === 'unauthorized') {
+      const resourceMetadata = `${origin}/.well-known/oauth-protected-resource${c.req.path}`
       const header = c.req.header('Authorization')
       c.header(
         'WWW-Authenticate',
@@ -378,7 +465,7 @@ export async function createApp(options: ServerOptions) {
       const pairing = from === undefined && c.req.path === computerPairPath
       if (
         from !== origin &&
-        c.req.path !== '/mcp' &&
+        !mcpPath.test(c.req.path) &&
         !publicOAuthPost &&
         !pairing &&
         !c.req.header('Authorization')
@@ -399,9 +486,19 @@ export async function createApp(options: ServerOptions) {
     bodyLimit({ maxSize, onError: (c) => problem(c, new Fault('too_large')) })
   const normal = bounded(65536),
     documents = bounded(2097152),
-    records = bounded(1048576),
+    records = bounded(agentRequestBytes),
     conversation = bounded(connectAgentBytes),
     large = bounded(exportBytes)
+  // A text for a website may come from a program. Only the key of a connection opens the
+  // larger limit, and nothing of the body is read before the key is known.
+  async function sendsText({ req }: Context) {
+    const talks = mcpPath.test(req.path)
+    if (!talks && !/^\/api\/v1\/sites\//.test(req.path)) return false
+    if (req.method === 'GET' || !req.header('Authorization')) return false
+    if (Number(req.header('Content-Length') ?? Infinity) <= 65536) return false
+    const actor = talks ? await resolveMcpActor(db, req.raw, origin) : bearer(req.raw, 'api', origin)
+    return (await openCaller(bound, actor, origin)) !== undefined
+  }
   const limitBody: MiddlewareHandler = async (c, next) => {
     if (
       c.req.method === 'POST' &&
@@ -417,9 +514,12 @@ export async function createApp(options: ServerOptions) {
     // A conversation of the simulated relay. A live relay keeps the small limit.
     if (connect?.side === 'cloud' && connect.agents && c.req.path === '/api/v1/connect-test')
       return conversation(c, next)
-    return normal(c, next)
+    return ((await sendsText(c)) ? records : normal)(c, next)
   }
   app.use('*', limitBody)
+  // Before every other route: a connection may share a path with the browser.
+  app.route('/', capabilityRoutes(services, bound, origin, capabilities))
+  app.route('/', downloadRoutes(services, bound, origin))
   if (connect) app.route('/', connectRoutes(services, connect))
   checkSimulations(options, allowed)
   const signup = signupService(db, sourceKey, origin, options.proxyAddress)
@@ -447,6 +547,7 @@ export async function createApp(options: ServerOptions) {
   app.route('/', addressRoutes(services))
   app.route('/', welcomeRoutes(services, db, sourceKey, options))
   app.route('/', accountRoutes(services, Boolean(demo), origin))
+  app.route('/', trashRoutes(services))
   app.route('/', closureRoutes(services, sourceKey, Boolean(demo)))
   app.route('/', auditRoutes(services, hub.supplier))
   app.route('/', auditInsightsRoutes(services))
@@ -455,12 +556,18 @@ export async function createApp(options: ServerOptions) {
   app.route('/', auditCrawlLogRoutes(services))
   app.route('/', auditImageRoutes(services, options.imagePreview))
   app.route('/', auditPerformanceRoutes(services))
+  const speed = chromeSpeedService(db, { key: () => hub.profile().chrome?.key, send })
+  app.route('/', chromeSpeedRoutes(services, speed))
+  const ping = indexPingService(db, { send })
+  app.route('/', indexNowRoutes(services, ping))
+  const bing = bingService(db, origin, sourceKey, { app: () => hub.profile().bing, send })
+  app.route('/', bingRoutes(services, bing))
+  app.route(
+    '/',
+    bingCallback(services, (headers) => auth.actor(headers), bing),
+  )
+  offerWebmasters(shared, { speed, ping, bing })
   app.route('/', settingsRoutes(services, origin))
-  const rates =
-    options.cloudCard ??
-    (connect?.side === 'local'
-      ? connect.rates
-      : { profile: () => hub.keywordProfile(), rates: hub.rates })
   app.route(
     '/',
     placeRoutes(services, () => !!hub.checkAccount()),
@@ -477,28 +584,31 @@ export async function createApp(options: ServerOptions) {
     ),
   )
   const visibility = visibilityJobs(db, options.providers?.visibility, undefined, sourceKey)
-  const meter = installationMeter(db)
+  // AI visibility names its assistants and their prices to its capabilities.
+  offerVisibility(shared, visibility)
+  const localRates = hub.rates
+  offerSchedules(shared, {
+    getRates: (s) =>
+      options.cloudCard ?? (connect?.side === 'local' ? connect.rates : hub.lookupRates(s)),
+    operatorPrices: visibility.schedulePrices,
+    getMarket: hub.lookupMarket,
+    getVisibility: visibility.scheduleTerms,
+    areas: areaScheduleService(
+      shared,
+      (scope) => (typeof localRates === 'function' ? localRates(scope) : localRates),
+      options.cloudCard,
+    ),
+    series: marketSeriesService(shared, hub.supplier),
+  })
   const answers = installationVisibility(hub.profile(), options.providers)
   if (Object.keys(answers).length) visibility.configure(answers, meter)
   hub.subscribe((next) => visibility.configure(installationVisibility(next, options.providers), meter))
-  const discovery = keywordDiscoveryService(db, {
-    profile: () => (options.discovery?.models ? hub.profile() : { ...hub.profile(), ai: {} }),
-    autocomplete: () =>
-      options.discovery?.autocomplete ??
-      hub.suggestions(
-        options.providers?.suggestionsEnabled === true && options.providers.suggestionDirect
-          ? { direct: options.providers.suggestionDirect }
-          : undefined,
-      ),
-    meter,
-    hosted: hub.hosted,
-    channel: (scope) =>
-      db.serviceMode === 'cloud'
-        ? 'cloud'
-        : (hub.rates(scope)?.channel ?? hub.keywordProfile()?.channel ?? 'selfhost'),
-    send: options.discovery?.send,
-  })
-  app.route('/', keywordDiscoveryRoutes(services, discovery))
+  // The capabilities of research reach the same service through the database of their call.
+  offerResearch(shared, research)
+  app.route('/', keywordDiscoveryRoutes(services, keywordDiscoveryService(db, research)))
+  const replies = reviewAnswers(db, { hub, send })
+  app.route('/', evaluationRoutes(services, evaluationService(db, research), replies))
+  app.route('/', resultPageRoutes(services, research))
   app.route('/', rankingRoutes(services, rates))
   // The analysis reads the rankings measurement of the same keyword profile as rankings.
   app.route('/', competitorRoutes(services, hub.supplier, rates))
@@ -536,9 +646,12 @@ export async function createApp(options: ServerOptions) {
   )
   app.route('/', marketReaderRoutes(services))
   app.route('/', measurementReaderRoutes(services))
+  app.route('/', visitorGoalRoutes(services))
   app.route('/', sourceRoutes(services, sources))
-  app.route('/', googleRoutes(services, google, googleFinder(db, google, sources)))
+  const finder = googleFinder(db, google, sources)
+  app.route('/', googleRoutes(services, google, finder))
   const watch = indexMonitors(db, google, options.providers)
+  offerMeasurement(shared, { finder, sources, watch })
   app.route('/', indexMonitorRoutes(services, watch))
   app.route('/', mailRoutes(services, mailKey(sourceKey)))
   app.route('/', operatorUserRoutes(services, origin))
@@ -551,7 +664,7 @@ export async function createApp(options: ServerOptions) {
     '/',
     automationRoutes(
       services,
-      (s) => options.cloudCard ?? (connect?.side === 'local' ? connect.rates : hub.lookupRates(s)),
+      getRates,
       visibility.schedulePrices,
       hub.lookupMarket,
       visibility.scheduleTerms,
@@ -591,10 +704,17 @@ export async function createApp(options: ServerOptions) {
     await auth.actor(c.req.raw.headers)
     return respond(c, MapProfile, map, 200)
   })
-  app.route('/', oauthEndpoints(services, origin))
+  app.route(
+    '/',
+    oauthEndpoints(services, origin, { visitor, named: options.proxyAddress === true, key: sourceKey }),
+  )
   app.route('/', oauthApiRoutes(services))
+  app.route('/', connectionRoutes(services, origin))
+  app.route('/', purchaseRoutes(services, purchases))
   app.get('/api/v1/events', (c) => updates.stream(c))
-  app.post('/mcp', async (c) => {
+  // /mcp/<customer> serves connections of this one customer.
+  const talk = async (c: Context) => {
+    if (!mcpPath.test(c.req.path)) throw new Fault('not_found')
     let raw: unknown
     try {
       raw = await c.req.json<unknown>()
@@ -602,11 +722,14 @@ export async function createApp(options: ServerOptions) {
       throw new Fault('invalid_request')
     }
     return protocol.post(c.req.raw, raw)
-  })
-  app.all('/mcp', (c) => {
+  }
+  const postOnly = (c: Context) => {
+    if (!mcpPath.test(c.req.path)) throw new Fault('not_found')
     c.header('Allow', 'POST')
     return c.body(null, 405)
-  })
+  }
+  app.post('/mcp', talk).post('/mcp/:customer', talk)
+  app.all('/mcp', postOnly).all('/mcp/:customer', postOnly)
   // The app is private. Public report links must never be crawled either.
   app.get('/robots.txt', (c) => c.text('User-agent: *\nDisallow: /\n'))
   app.get('/health', async (c) => {
@@ -650,6 +773,9 @@ export async function createApp(options: ServerOptions) {
         }, 5000)
       : undefined
   const indexLanes = indexSchedule(watch, options, halt.signal, logged('schedule.index_failed'))
+  const webmasterLanes = webmasterSchedule(
+    ...([{ bing, speed }, options, halt.signal, logged('schedule.webmasters_failed')] as const),
+  )
   // Settings saved in another process apply here within seconds.
   let reloading: Promise<unknown> | undefined
   const providerTimer = setInterval(() => {
@@ -706,6 +832,7 @@ export async function createApp(options: ServerOptions) {
         models.close(),
         running,
         indexLanes.close(),
+        webmasterLanes.close(),
         auditSlot,
         settling,
         visibility.close(),

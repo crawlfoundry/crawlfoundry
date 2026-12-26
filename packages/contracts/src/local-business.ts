@@ -33,6 +33,10 @@ export function findBusiness(places: readonly MapsIdentity[], { cid, placeId }: 
   return places.findIndex((place) => place.placeId === placeId)
 }
 
+// Names a listing in an address or a list.
+export const listingKey = ({ cid, placeId }: MapsIdentity) =>
+  cid !== null ? 'c' + cid : placeId !== null ? 'p' + placeId : null
+
 export const LocalBusinessId = z.uuid().toLowerCase().brand<'LocalBusiness'>()
 export type LocalBusinessId = z.infer<typeof LocalBusinessId>
 // The stored ID keeps a series together. Name, CID and Place ID may change.
@@ -155,4 +159,23 @@ export function readMapsReference(raw: string): MapsIdentity | null {
     [...cids][0] ?? query.get('cid'),
     [...ids][0] ?? query.get('query_place_id') ?? named ?? null,
   )
+}
+
+// A long Google Maps address also names the place and its position. Both only fill
+// the form, the identity comes from readMapsReference.
+export function readMapsDetails(raw: string) {
+  const path = URL.parse(raw.trim())?.pathname ?? ''
+  const positions = Array.from(path.matchAll(/!3d(-?\d{1,2}(?:\.\d+)?)!4d(-?\d{1,3}(?:\.\d+)?)/g))
+  const only = positions.length === 1 ? positions[0] : undefined
+  const lat = Number(only?.[1])
+  const lon = Number(only?.[2])
+  const position = only && Math.abs(lat) <= 90 && lon >= -180 && lon < 180 ? { lat, lon } : null
+  const label = /\/maps\/place\/([^/@]+)/.exec(path)?.[1]?.replaceAll('+', ' ')
+  let name = ''
+  try {
+    name = label ? decodeURIComponent(label) : ''
+  } catch {
+    // A damaged address still identifies the place. The person types its name.
+  }
+  return { name: name.replace(/\s+/gu, ' ').trim().slice(0, 120), position }
 }

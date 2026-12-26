@@ -56,7 +56,8 @@ type Saved<T extends LinkReportType> = {
 type Excerpt = { parts: number; rows: number }
 type Observations = {
   reports: { [T in LinkReportType]: Saved<T>[] }
-  links: (MarketLinks & { date: string; excerpt?: Excerpt })[]
+  // gone: the list names them itself as links that no longer stand.
+  links: (MarketLinks & { date: string; excerpt?: Excerpt; gone: MarketLinks['links'] })[]
 }
 
 export function sort(
@@ -84,14 +85,16 @@ export function sort(
         const parsed = MarketLinks.safeParse(page.body)
         return parsed.success && parsed.data.domain === domain ? [parsed.data] : []
       })
+      const rows = once(
+        read.flatMap((page) => page.links),
+        (link) => link.from + '\n' + link.to,
+      )
       if (read[0])
         links.push({
           ...read[0],
           ...sizeOf(row, read),
-          links: once(
-            read.flatMap((page) => page.links),
-            (link) => link.from + '\n' + link.to,
-          ),
+          links: rows.filter((link) => !link.lost),
+          gone: rows.filter((link) => link.lost),
         })
       continue
     }
@@ -535,7 +538,7 @@ function insights(read: Read, upTo: string, growthFrom: BacklinkPoint[] | null):
   return { strongShare, topAnchorShare: anchorLinks ? top / anchorLinks : null, growth }
 }
 
-function map(read: Read) {
+export function map(read: Pick<Read, 'at' | 'data'> & { window: { current: { from: string } } }) {
   const { reports } = read.data
   const current = newest(reports.referrers, read.at)
   if (!current) return { rows: [], lost: null }
@@ -740,9 +743,13 @@ export function readView(read: Read, market: Market, workspaceId: WorkspaceId): 
   const totalsDoc = newest(reports.linkTotals, at)
   const totals = totalsOf(totalsDoc)
   const shape = course(read)
-  // The state before the period: a saved overview, else the first point of the course.
-  const earlierTotals = totalsOf(before(reports.linkTotals, window.current.from))
+  // The state before the period: a saved overview, else the first point of the course, else the
+  // first overview saved within the period.
   const first = shape?.points.find((p) => p.links !== null)
+  const earlierTotals = totalsOf(
+    before(reports.linkTotals, window.current.from) ??
+      (first ? undefined : reports.linkTotals.findLast((list) => totals && list.date < totals.date)),
+  )
   const beforeTotals =
     earlierTotals ??
     (first && first.links !== null

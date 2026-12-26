@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { z } from 'zod'
 import { ProviderResponse, type Transport, type ProviderOptions } from '@crawlfoundry/core/providers'
+import type { GoogleVisits, Question } from './google-visits.ts'
 
 const scope = {
   gsc: 'https://www.googleapis.com/auth/webmasters.readonly',
@@ -37,6 +38,8 @@ export function googleFixture() {
     // fixture-gsc-b. A number is the status of a refusal with an optional reason.
     accounts?: Record<string, { sites: string[] } | { refuse: number; reason?: string }>
     expired?: Set<string>
+    // Every visit of a website instead of a few fixed sums.
+    visits?: GoogleVisits
   } = { empty: false, badScope: false, down: false, noRefresh: false }
   const property = 'sc-domain:garten.example'
   const url = 'https://garten.example/rosen'
@@ -246,6 +249,14 @@ export function googleFixture() {
         ],
       })
     if (path.endsWith(':runRealtimeReport')) return '{}'
+    if (path.endsWith('/keyEvents')) {
+      if (state.visits?.refused) throw new ProviderResponse(403)
+      return JSON.stringify(state.visits?.keyEvents ?? {})
+    }
+    if (path.endsWith(':batchRunReports') && state.visits) {
+      const { requests } = JSON.parse(body ?? '{}') as { requests: Question[] }
+      return JSON.stringify({ reports: requests.map(state.visits.answer) })
+    }
     if (path.endsWith(':batchRunReports')) {
       const batch = z
         .object({ requests: z.array(z.object({ dimensions: z.array(z.unknown()).optional() })) })

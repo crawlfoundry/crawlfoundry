@@ -9,6 +9,7 @@ import {
   changes,
   compared,
   shareOfVoice,
+  stakes,
   tally,
   thinned,
   type Pair,
@@ -144,4 +145,40 @@ await test('a long period leaves out measurements but keeps the first and the la
   assert.ok(kept.length <= 120 && kept.length >= 90, String(kept.length))
   assert.equal(thinned(list.slice(0, 5)).length, 5)
   assert.deepEqual(thinned([]), [])
+})
+
+await test('work pays off on an important topic with a weak share, by answers and by searches', () => {
+  const row = (
+    topic: string | null,
+    answers: number,
+    share: number | null,
+    searches: number | null,
+  ) => ({
+    ...{ topic, answers, share },
+    demand: { searches },
+  })
+  const rows = [
+    row('Beete', 60, 10, 100),
+    row('Balkon', 10, 10, 900),
+    row('Rosen', 40, 24, 900),
+    row('Kübel', 10, 5, null),
+    row('Neu', 60, null, 900),
+    row(null, 200, 0, null),
+  ]
+  const of = stakes(rows, 30)
+  assert.deepEqual(rows.map(of), [
+    ['answers'],
+    ['searches'],
+    // Exactly a fifth below the average counts as weak.
+    ['answers', 'searches'],
+    [],
+    [],
+    [],
+  ])
+  // A little below the average is no reason, and neither is a share nobody can compare.
+  assert.deepEqual(stakes(rows, 29)(row('Rosen', 40, 24, 900)), [])
+  assert.deepEqual(rows.map(stakes(rows, null)), [[], [], [], [], [], []])
+  // Without any known volume only the answers decide.
+  const silent = [row('Beete', 60, 10, null), row('Balkon', 20, 40, null)]
+  assert.deepEqual(silent.map(stakes(silent, 30)), [['answers'], []])
 })

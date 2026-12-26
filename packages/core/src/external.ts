@@ -4,6 +4,12 @@ import {
   type ExternalProof,
   type HttpFacts,
 } from '@crawlfoundry/contracts/evidence'
+import {
+  externalRangeLimit,
+  ExternalState,
+  externalTargetLimit,
+  type ExternalTargets,
+} from '@crawlfoundry/contracts/external-links'
 import { ExternalUrl } from '@crawlfoundry/contracts/fetch'
 import { proofLimit } from '@crawlfoundry/contracts/page-relations'
 import { check } from './rules.ts'
@@ -77,6 +83,45 @@ export function applyExternal(
     return { ...page, facts: next, issues: check(next, details.ruleVersion) }
   })
   return CrawlData.parse({ ...details, pages })
+}
+// The full list of a run for storage. Variants that differ only in their query share one
+// address, which keeps the worst answer. A result without an answer counts as unverified.
+export function externalTargets(
+  targets: readonly (readonly string[])[],
+  results: ReadonlyMap<string, ExternalResult>,
+): ExternalTargets {
+  const order = (state: ExternalState) => ExternalState.options.indexOf(state)
+  const found = new Map<
+    string,
+    { state: number; status: number | null; pages: number; last: number; ranges: number[] }
+  >()
+  let room = externalRangeLimit
+  for (const [page, urls] of targets.entries())
+    for (const url of urls) {
+      const parsed = URL.parse(url)
+      if (!parsed) continue
+      const address = parsed.origin + parsed.pathname
+      const result = results.get(url)
+      const state = order(result?.state ?? 'unchecked')
+      const status = result?.status ?? null
+      const entry = found.get(address)
+      if (!entry) {
+        if (found.size >= externalTargetLimit) continue
+        found.set(address, { state, status, pages: 1, last: page, ranges: room > 0 ? [page, page] : [] })
+        room--
+        continue
+      }
+      if (state < entry.state) Object.assign(entry, { state, status })
+      if (entry.last === page) continue
+      entry.last = page
+      entry.pages++
+      if (entry.ranges.at(-1) === page - 1) entry.ranges[entry.ranges.length - 1] = page
+      else if (room > 0) {
+        entry.ranges.push(page, page)
+        room--
+      }
+    }
+  return [...found].map(([url, { state, status, pages, ranges }]) => [url, state, status, pages, ranges])
 }
 // Rule set 12. Writes the http probe outcome (host-rules.ts) into the facts of each probed page (by report index) and
 // derives its issues again. Other pages stay unchanged.

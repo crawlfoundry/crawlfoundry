@@ -175,7 +175,8 @@ function RequestForm({ organization, needed, close }: Request) {
 
 // Outside of the table or purchase form it opens from, so neither their styles
 // nor their submit apply.
-const RequestDialog = (props: Request) => createPortal(<RequestForm {...props} />, document.body)
+export const SpendingRequest = (props: Request) =>
+  createPortal(<RequestForm {...props} />, document.body)
 
 // The way to more from the own row of the team list.
 export function MoreSpending({ organization }: { organization: Organization }) {
@@ -186,40 +187,25 @@ export function MoreSpending({ organization }: { organization: Organization }) {
       <Button variant="link" onClick={() => setOpen(true)}>
         {t('spAskMore')}
       </Button>
-      {open && <RequestDialog organization={organization} close={() => setOpen(false)} />}
+      {open && <SpendingRequest organization={organization} close={() => setOpen(false)} />}
     </>
   )
 }
 
 const isRefused = (error: unknown) => error instanceof RequestError && error.code === 'spending_limit'
 
-// Next to a buy button: when the person's own allowance is the obstacle, says so,
-// names who can change it and offers the request. Any other obstacle keeps the
-// notice given as children. Pass the price that did not fit, the error, or both.
-// available is the smallest rest of every limit and the balance: when it is below
-// the own rest, a higher allowance would not help.
-export function OwnLimit({
-  organizationId,
-  needed,
-  available,
-  error,
-  refused = isRefused(error),
-  close,
-  children,
-}: {
+type Obstacle = {
   // Only where the page lists orders of other organizations.
   organizationId?: string | undefined
   needed?: number | undefined
   available?: number | null | undefined
-  error?: unknown
   // The purchase already stopped at spending_limit and no longer has the error.
   refused?: boolean | undefined
-  close?: () => void
-  children?: ReactNode
-}) {
+}
+// The person's own allowance, when it is what a purchase does not fit into, and who can change it.
+export function useOwnLimit({ organizationId, needed, available, refused = false }: Obstacle) {
   const { t, locale, data } = useSessionPage()
   const page = useContext(PageContext)
-  const [open, setOpen] = useState(false)
   const organizations = data.directory?.organizations ?? []
   const payer = organizationId ?? page?.site.organizationId
   const organization = payer
@@ -236,7 +222,7 @@ export function OwnLimit({
     rest !== null &&
     rest !== undefined &&
     (refused || (rest < (needed ?? 0) && rest <= (available ?? rest)))
-  if (!own || !organization || !short) return children
+  if (!own || !organization || !short) return undefined
   const name = own.approver?.name
   const limited = own.spending.mode === 'limited' ? own.spending.maximumCents : 0
   const change = own.request
@@ -244,6 +230,32 @@ export function OwnLimit({
     : name
       ? t(limited ? 'spWhoMore' : 'spWho', { name })
       : t('spNobody')
+  return { organization, own, rest, name, limited, change }
+}
+
+// Next to a buy button: when the person's own allowance is the obstacle, says so,
+// names who can change it and offers the request. Any other obstacle keeps the
+// notice given as children. Pass the price that did not fit, the error, or both.
+// available is the smallest rest of every limit and the balance: when it is below
+// the own rest, a higher allowance would not help.
+export function OwnLimit({
+  organizationId,
+  needed,
+  available,
+  error,
+  refused = isRefused(error),
+  close,
+  children,
+}: Obstacle & {
+  error?: unknown
+  close?: () => void
+  children?: ReactNode
+}) {
+  const { t, locale } = useSessionPage()
+  const [open, setOpen] = useState(false)
+  const limit = useOwnLimit({ organizationId, needed, available, refused })
+  if (!limit) return children
+  const { own, rest, name, limited, change } = limit
   return (
     <>
       <Notice
@@ -273,7 +285,11 @@ export function OwnLimit({
         }
       />
       {open && (
-        <RequestDialog organization={organization} needed={needed} close={() => setOpen(false)} />
+        <SpendingRequest
+          organization={limit.organization}
+          needed={needed}
+          close={() => setOpen(false)}
+        />
       )}
     </>
   )

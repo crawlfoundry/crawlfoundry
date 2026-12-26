@@ -16,7 +16,9 @@ A document from a selection, a page or a filtered table calls itself an excerpt.
 
 Before every export the server checks whether the data may leave the app. If one part is not permitted, no file is created. Your own imports, free link lists and values from Search Console and website analytics need no approval.
 
-In a self-hosted installation, a signed-in person may export data that was bought with the operator's own account. For access through the API or MCP, for reuse in another website and for data of a hosted service, the operator needs an approval that matches the agreement with the provider.
+In a self-hosted installation, a signed-in person may export data that was bought with the operator's own account. For access through the API or MCP the administrator confirms once that the contract with the provider allows it, with a [box in the window of the provider](providers.md#connected-programs). For reuse in another website and for data of a hosted service, the operator needs an approval that matches the agreement with the provider.
+
+Data bought through [Connect](connect.md#programs-reports-and-exports) needs no approval of your own. Crawl Foundry states what its agreement allows, and your installation follows that.
 
 Whoever sees data can also copy it from the browser. Withdrawing an approval does not bring back copies. Limit membership and shared reports accordingly.
 
@@ -43,5 +45,7 @@ The first command returns the ID and the expiry. `scope.json` contains all of th
 | `recipient`                     | For `api` and `mcp` the access key, for `report` and `export` the client, for `reuse` the target website, for `app` the original website |
 | `reference`                     | UUID you give the agreement                                                                                                              |
 | `expiresAt`                     | End in UTC milliseconds, at most 24 hours ahead                                                                                          |
+
+`organic` covers the result pages of saved keywords, looked-up result pages and their course over twelve months.
 
 An approval is never extended automatically and gives nobody access or the right to buy. After a restore it no longer applies.

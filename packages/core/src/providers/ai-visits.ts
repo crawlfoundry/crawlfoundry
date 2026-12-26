@@ -88,7 +88,7 @@ export function aiVisits(
 }
 
 // An addition to the totals. Its failure must not cost the whole measurement.
-export async function optionalAiVisits(read: () => Promise<AiVisits>) {
+export async function optional<T>(read: () => Promise<T>) {
   try {
     return await read()
   } catch (error) {

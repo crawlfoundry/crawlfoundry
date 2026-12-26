@@ -35,6 +35,17 @@ export function workspaceQuery<S extends z.ZodType>(
     return schema.parse(result)
   })
 }
+// For services that need the state of access their page was loaded with. Only the
+// register declares an area, and SQL checks its right with every statement, so a
+// connection passes here. A key of one website never does.
+export function requireAccess(actor: Principal) {
+  if (actor.kind === 'session' ? !actor.expectedAccess : !actor.area) throw new Fault('forbidden')
+}
+// Who starts a purchase: a person, or a program whose call buys. SQL takes an order of
+// a program only within a confirmed preview (jobs.note_agent_order).
+export function requireBuyer(actor: Principal) {
+  if (actor.kind !== 'session' && actor.right !== 'buy') throw new Fault('forbidden')
+}
 // Preconditions from an already authorized view can only narrow current access.
 function checkAccess(actor: Principal, scope: Scope) {
   if (

@@ -45,6 +45,12 @@ AI answers have a line and a source of their own:
 
 A [run of AI visibility](visibility.md) never costs more than the confirmed maximum, even when it uses both sources. Agents and writing still use your own keys.
 
+## Programs, reports and exports
+
+[Programs connected through the API or MCP](mcp.md) use data from Connect like data of your own account. They see the price, buy within their budget and read what was bought. The budget, the limits of this installation and the limit of the payer apply together.
+
+Crawl Foundry states for each kind of data whether programs, reports, exports and other websites may use it. Your installation fetches this statement every few minutes, so there is nothing to set up. A new permission also covers data you bought before and costs nothing. If a permission ends, programs no longer get this data. People still see it in the app.
+
 ## What is transferred
 
 Crawl Foundry receives the address of your installation, the phrases, domains or questions to AI models you look up with country, language and device, and an order number. Names of users, clients and websites are not sent. Crawl Foundry deletes results as soon as your installation has collected them, otherwise after seven days at the latest. The receipt of the purchase is kept.
@@ -57,6 +63,7 @@ Crawl Foundry receives the address of your installation, the phrases, domains or
 | Waiting for you                 | The installation was restored from a backup. Confirm that the former one no longer runs.                                                                                  |
 | Active twice                    | Two copies of the same installation buy at the same time. Purchases are paused. Stop the copy that should not keep running and choose **Connect again** in the other one. |
 | Paused                          | An owner of the paying organization has paused purchases. They release them under **Connected installations**.                                                            |
+| A program gets `not_shared`     | Crawl Foundry has not allowed this use yet, or your installation has not asked since. Update the installation and open **Admin area** → **Connect** once.                 |
 | A purchase is **under review**  | The outcome is still open. The amount stays reserved for at most 24 hours and is then settled by the actual result. Do not order again until then.                        |
 
 ### Why nothing is bought

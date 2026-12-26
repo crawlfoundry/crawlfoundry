@@ -43,7 +43,7 @@ await test('a member with write access crawls the workspace website without owne
     // Without a reporting fetch service a crawl cannot start.
     await assert.rejects(
       startSiteCrawl(t.app, editor, a, randomUUID(), { pageLimit: 500 }),
-      /unavailable/,
+      /not_configured/,
     )
     await work.markSiteCrawl(worker, true)
     assert.deepEqual(await siteCrawlStatus(t.app, reader, a), {

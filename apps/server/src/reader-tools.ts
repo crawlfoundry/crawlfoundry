@@ -393,9 +393,11 @@ export function knowledge(target: z.output<typeof KnowledgeInput>): KnowledgeOut
     case 'search':
       return {
         ...head,
-        hits: searchKnowledge(need(target.query, 'invalid_request'), {
-          limit: target.limit ?? 10,
-        }).map(({ kind, id, topic, title, snippet }) => ({ kind, id, topic, title, snippet })),
+        // The notice above names the copied collection. Own guides are no part of it.
+        hits: searchKnowledge(need(target.query, 'invalid_request'), { limit: 100 })
+          .filter(({ own }) => !own)
+          .slice(0, target.limit ?? 10)
+          .map(({ kind, id, topic, title, snippet }) => ({ kind, id, topic, title, snippet })),
       }
   }
 }

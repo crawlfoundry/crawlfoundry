@@ -76,12 +76,19 @@ export function Trends({
   events,
   tools,
   plain = false,
+  engine,
+  tiles = true,
 }: {
   data: PeriodSeries
   events?: ChartEvents | undefined
   tools?: ReactNode
   // Tiles and chart only: the chart itself shows gaps and the covered part.
   plain?: boolean
+  // One of two search engines side by side: its card names it, both show the same metric.
+  engine?:
+    | { id: 'search' | 'bing'; name: string; metric: Measure; select: (metric: Measure) => void }
+    | undefined
+  tiles?: boolean
 }) {
   const { t, locale } = usePage()
   const google = data.kind === 'search'
@@ -97,13 +104,16 @@ export function Trends({
     : current.visitors == null && current.visits != null
       ? 'visitors'
       : 'visits'
-  const [selection, select] = useState<Measure>()
+  const [own, choose] = useState<Measure>()
+  const { metric: selection, select } = engine ?? { metric: own, select: choose }
   const [showPrior, switchDays] = useState(false)
   const [expanded, expand] = useState(false)
+  // The course of a website starts with its visits, which goals and channels are counted by.
+  const order = plain && !google ? (['visits', ...keys] as const) : keys
   const selected =
     selection && keys.includes(selection)
       ? selection
-      : (keys.find((k) => current[k] != null) ?? (google ? 'clicks' : 'visitors'))
+      : (order.find((k) => current[k] != null) ?? (google ? 'clicks' : 'visitors'))
   const daily = days(data.current)
   const earlier = prior && days(prior)
   const pending = t('msNotDelivered')
@@ -130,11 +140,16 @@ export function Trends({
   // Days that are not delivered yet are open, not missing.
   const delivered = measured.filter((p) => !p.note)
   const missing = delivered.filter((p) => p.value === null).length
-  const chartName = t('msTrend', { metric: t(metrics[selected]) })
+  const named = (text: string) => (engine ? engine.name + ' · ' + text : text)
+  const chartName = named(t('msTrend', { metric: t(metrics[selected]) }))
+  const viz = engine?.id ?? (google ? 'search' : 'visitors')
   function format(metric: Measure, value: number | null | undefined) {
     if (value == null) return '–'
     if (metric === 'duration')
       return Math.floor(Math.round(value) / 60) + ':' + String(Math.round(value) % 60).padStart(2, '0')
+    // Side by side every place and rate carries one digit, as in the table below.
+    if (engine && (metric === 'ctr' || metric === 'position'))
+      return metricValue(metric, Math.round(value * 10) / 10, locale, t)
     return metricValue(metric, value, locale, t)
   }
   function coverageNotes() {
@@ -221,61 +236,63 @@ export function Trends({
 
   return (
     <>
-      <div
-        className="measure-grid monitor-metrics"
-        data-viz={google ? 'search' : 'visitors'}
-        role="group"
-        aria-label={t('msDetails')}
-      >
-        {keys
-          .filter((k) => k !== secondary)
-          .map((key, i) => {
-            const values = daily.flatMap(({ values }) => {
-              const value = values?.[key]
-              return value == null ? [] : [value]
-            })
-            const delta = change(key, current[key], previous[key])
-            const rising = (values.at(-1) ?? 0) >= (values[0] ?? 0)
-            const good =
-              delta == null ? rising !== lowerFirst(key) : key === 'bounce' ? delta <= 0 : delta >= 0
-            return (
-              <Button
-                key={key}
-                variant="row"
-                aria-pressed={key === selected}
-                onClick={() => select(key)}
-              >
-                <span className="monitor-name">
-                  {t(metrics[key])}
-                  {i === 0 && <small>{google ? 'Search Console' : 'Analytics'}</small>}
-                </span>
-                <span className="monitor-value">
-                  <span className="figure">{format(key, current[key])}</span>
-                  {key === 'duration' && current[key] != null && <small>{t('msMinutes')}</small>}
-                  {current[key] == null && <small>{t('msUnavailable')}</small>}
-                  {!google && i === 0 && data.current.availableFrom && (
-                    <small
-                      title={t('gpAvailableFrom', {
-                        date: formatDay(data.current.availableFrom, locale),
-                      })}
-                    >
-                      {formatDay(data.current.availableFrom, locale, false)} –{' '}
-                      {formatDay(data.current.period.to, locale, false)}
-                    </small>
-                  )}
-                </span>
-                <span className={'monitor-foot ' + (good ? 'up' : 'down')}>
-                  <Difference metric={key} now={current[key]} previous={previous[key]} />
-                  {values.length > 1 && values.length === daily.length && (
-                    <Trend label={t(metrics[key])} values={values} reverse={key === 'position'} />
-                  )}
-                </span>
-              </Button>
-            )
-          })}
-      </div>
+      {tiles && (
+        <div
+          className="measure-grid monitor-metrics"
+          data-viz={viz}
+          role="group"
+          aria-label={named(t('msDetails'))}
+        >
+          {keys
+            .filter((k) => k !== secondary)
+            .map((key, i) => {
+              const values = daily.flatMap(({ values }) => {
+                const value = values?.[key]
+                return value == null ? [] : [value]
+              })
+              const delta = change(key, current[key], previous[key])
+              const rising = (values.at(-1) ?? 0) >= (values[0] ?? 0)
+              const good =
+                delta == null ? rising !== lowerFirst(key) : key === 'bounce' ? delta <= 0 : delta >= 0
+              return (
+                <Button
+                  key={key}
+                  variant="row"
+                  aria-pressed={key === selected}
+                  onClick={() => select(key)}
+                >
+                  <span className="monitor-name">
+                    {t(metrics[key])}
+                    {i === 0 && !engine && <small>{google ? 'Search Console' : 'Analytics'}</small>}
+                  </span>
+                  <span className="monitor-value">
+                    <span className="figure">{format(key, current[key])}</span>
+                    {key === 'duration' && current[key] != null && <small>{t('msMinutes')}</small>}
+                    {current[key] == null && <small>{t('msUnavailable')}</small>}
+                    {!google && i === 0 && data.current.availableFrom && (
+                      <small
+                        title={t('gpAvailableFrom', {
+                          date: formatDay(data.current.availableFrom, locale),
+                        })}
+                      >
+                        {formatDay(data.current.availableFrom, locale, false)} –{' '}
+                        {formatDay(data.current.period.to, locale, false)}
+                      </small>
+                    )}
+                  </span>
+                  <span className={'monitor-foot ' + (good ? 'up' : 'down')}>
+                    <Difference metric={key} now={current[key]} previous={previous[key]} />
+                    {!engine && values.length > 1 && values.length === daily.length && (
+                      <Trend label={t(metrics[key])} values={values} reverse={key === 'position'} />
+                    )}
+                  </span>
+                </Button>
+              )
+            })}
+        </div>
+      )}
       <Panel
-        title={chartName}
+        title={!engine && chartName}
         className="monitor-plot"
         tools={
           secondary || tools ? (
@@ -309,7 +326,7 @@ export function Trends({
         {missing < delivered.length && (
           <TimeChart
             key={selected}
-            source={selected === 'position' ? 'rankings' : google ? 'search' : 'visitors'}
+            source={!engine && selected === 'position' ? 'rankings' : viz}
             events={events}
             title={chartName}
             series={{

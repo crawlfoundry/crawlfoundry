@@ -319,6 +319,14 @@ dialog:has(.ktg) {
 .kc-views .btn span:nth-child(2) {
   flex: 1;
 }
+.kc-views li {
+  display: flex;
+}
+.kc-views .btn.icon-only {
+  flex: none;
+  width: auto;
+  color: var(--sub);
+}
 .kc-views .btn:hover {
   background: var(--inset);
 }

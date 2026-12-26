@@ -14,7 +14,8 @@ import {
 import { digest } from '@crawlfoundry/core'
 import type { ApprovedChange } from '@crawlfoundry/core/github-forge'
 import { repositoryService } from '@crawlfoundry/core/repository'
-import { taskSource } from '@crawlfoundry/core/repository-change'
+import { readTaskFiles, siteProject, taskSource } from '@crawlfoundry/core/repository-change'
+import { claimWork, submitResult, withdrawResult } from '@crawlfoundry/core/task-work'
 import { claimTask, proposeTask, releaseTask, TaskBoard } from '@crawlfoundry/core/tasks'
 import { agents, type Principal } from '@crawlfoundry/database'
 import * as store from '@crawlfoundry/database/repository'
@@ -391,6 +392,47 @@ await test('a person connects a repository and one approval brings an agent chan
     assert.equal(review.rest[0]?.path, file)
     assert.match(review.rest[0].after, /<p>Rabatt<\/p>/)
     assert.doesNotMatch(review.rest[0].before, /Rabatt/)
+    assert.equal(hub.writes.length, 0)
+  })
+
+  await ctx.test('an own connection hands in files for the same approval', async () => {
+    const { id } = await task(t, a)
+    const read = (held: string, selected = {}) =>
+      readTaskFiles(t.app, editor, a, github.reader, held, selected)
+    await assert.rejects(read(id), conflict)
+    assert.equal((await siteProject(t.app, editor, a))?.root, 'web')
+    assert.equal(await siteProject(t.app, owner, b), null)
+    await assert.rejects(siteProject(t.app, other, a))
+    const { runId } = await claimWork(t.app, editor, a, id, { key: randomUUID() })
+    const { base } = await read(id)
+    const { files } = await read(runId, { base, paths: [file] })
+    assert.equal(files[0]?.path, file)
+    await assert.rejects(readTaskFiles(t.app, owner, a, github.reader, runId), conflict)
+    const key = randomUUID()
+    const submit = (path: string, content = page('Eigener Titel')) =>
+      submitResult(t.app, editor, a, runId, {
+        kind: 'instruction',
+        summary: 'Eigener Titel',
+        briefVersion: 1,
+        body: { steps: ['Titel ändern'], pages: [] },
+        change: { base, files: [{ path, content }] },
+        key,
+      })
+    await assert.rejects(submit('other/index.html'), invalid)
+    await assert.rejects(submit(file, 'password: "geheim1234"'), invalid)
+    const { status, proposalId } = await submit(file)
+    assert.equal(status, 'ready')
+    assert.deepEqual(await submit(file), { status: 'same', proposalId })
+    const act = async (body: unknown) => json(RepositoryResult, await request(base_(id), body))
+    const { review, state } = await act({ action: 'review', proposalId })
+    assert.ok(review?.token)
+    assert.equal(state, 'review')
+    // Looking at a result does not hold it back.
+    await withdrawResult(t.app, editor, a, id, proposalId)
+    const kept = await t.admin.query('SELECT 1 FROM data.change_files WHERE proposal_id=$1', [
+      proposalId,
+    ])
+    assert.equal(kept.rowCount, 0)
     assert.equal(hub.writes.length, 0)
   })
 

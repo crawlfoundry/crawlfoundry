@@ -90,6 +90,10 @@ await test('the state of a list names the earliest useful attempt', () => {
   }
   assert.equal(placeList(undefined, now).state, 'none')
   assert.equal(placeList(row, now).retryAt, row.requested_at + 900000)
+  // Nobody answers after three attempts. The next request has an effect later.
+  assert.equal(placeList({ ...row, requested_at: now - 360000 }, now).state, 'requested')
+  const lost = placeList({ ...row, requested_at: now - 420000 }, now)
+  assert.deepEqual([lost.state, lost.reason, lost.retryAt], ['failed', 'unavailable', now + 480000])
   assert.deepEqual(placeList({ ...row, requested_at: now - 900000 }, now), {
     state: 'failed',
     reason: 'unavailable',

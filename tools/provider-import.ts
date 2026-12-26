@@ -37,6 +37,8 @@ const labels: Record<ProviderImportOutcome['kind'], string> = {
   anthropic: 'Anthropic',
   perplexity: 'Perplexity',
   openrouter: 'OpenRouter',
+  crux: 'Chrome UX Report',
+  bing: 'Bing Webmaster Tools',
 }
 const areaNames = ['keywords', 'domains', 'links', 'ai-search'] as const
 // Rows per order for the domain overview and backlinks, as in the operator view.

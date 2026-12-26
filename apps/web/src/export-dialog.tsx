@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { Button, ChoiceCard, Dialog, Icon, Segments, Share } from '@crawlfoundry/ui'
 import type { ReportBrand } from '@crawlfoundry/contracts/documents'
-import { effectiveBrand } from '@crawlfoundry/contracts/shared-reports'
+import { effectiveBrand, neutralBrand } from '@crawlfoundry/contracts/shared-reports'
 import './export-dialog.css'
 import { usePage } from './context.ts'
 import { deliveryApi } from './reports-api.ts'
@@ -301,21 +301,6 @@ export function ExportDialog<R>({
       )}
     </Dialog>
   )
-}
-
-export function neutralBrand(organization: string): ReportBrand {
-  const letters = organization.match(/[\p{L}\p{N}]+/gu)?.map((word) => word.slice(0, 1)) ?? []
-  return {
-    agency: organization,
-    initials: (letters.join('') || 'CF').slice(0, 2).toUpperCase(),
-    contact: null,
-    footer: null,
-    primary: '#1f4e5f',
-    accent: '#e08a3c',
-    font: 'modern',
-    logoLight: null,
-    logoDark: null,
-  }
 }
 
 function Group({ title, note, children }: { title: string; note?: string; children: ReactNode }) {

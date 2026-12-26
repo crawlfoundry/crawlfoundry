@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
-import { changeAccount, importKeywords, personalAccount } from '@crawlfoundry/core'
+import { changeAccount, importKeywords, personalAccount, trashService } from '@crawlfoundry/core'
 import { keywordDiscovery as store } from '@crawlfoundry/database'
 import { setup } from '../setup.ts'
 import { candidateFilter, refreshEnrichment } from '../../packages/core/src/keyword-discovery-enrich.ts'
@@ -171,19 +171,21 @@ await test('discovery stays inside its workspace and organization', async () => 
   await assert.rejects(
     t.app.write(owner, (tx) => tx.execute(sql`UPDATE data.discovery_task SET state='completed'`)),
   )
-  // A run with open work stays, a finished one goes with everything in it.
+  // A run with open work stays, a finished one moves to the trash with everything in it.
   const q = await w.discovery.quote(owner, a, 1, { kind: 'metrics' })
   await w.confirm(owner, a, 1, q)
   assert.equal(await code(() => w.discovery.remove(owner, a, 1)), 'conflict')
   await w.drain()
-  assert.deepEqual(await w.discovery.remove(owner, a, 1), { deleted: true })
+  const removed = await w.discovery.remove(owner, a, 1)
+  assert.equal(removed.deleted, true)
+  assert.match(String(removed.trash), /^[0-9a-f-]{36}$/)
   assert.equal(await code(() => w.discovery.get(owner, a, 1)), 'not_found')
   assert.equal(await code(() => w.discovery.remove(owner, a, 1)), 'not_found')
-  const left = await t.admin.query<{ n: number }>(
-    'SELECT (SELECT count(*) FROM data.discovery_candidate WHERE workspace_id=$1)::int AS n',
-    [a],
-  )
-  assert.equal(left.rows[0]?.n, 0)
+  assert.equal((await w.discovery.list(owner, a)).total, 0)
+  const trash = trashService(t.app)
+  const [entry] = (await trash.list(owner, a, { kinds: ['research.run'] })).items
+  await trash.restore(owner, a, { ids: [entry!.id] })
+  assert.ok((await w.discovery.candidates(owner, a, 1, {})).total > 0)
 })
 
 await test('metrics are bought once with consent and one confirmation key', buyMetricsOnce)
@@ -401,10 +403,13 @@ await test('detail, question filter, competitor price, receipt and purchase pref
     before.rows,
   )
   await denied('other → price a', () => w.discovery.price(other, a, 1, { kind: 'competitor' }))
-  // The receipt names the area and the quoted items, never the supplier.
+  // The receipt names the area and the quoted items, never the supplier or what it charges us.
   const receipt = await w.discovery.receipt(owner, a, 1, quote.id)
   assert.equal(receipt.area, 'keyword_data')
-  assert.deepEqual(receipt.items, quote.lines)
+  assert.deepEqual(
+    receipt.items,
+    quote.lines.map(({ id, quantity }) => ({ id, quantity })),
+  )
   assert.equal(receipt.chargedCents, (await w.discovery.orders(owner, a, 1)).orders[0]?.chargedCents)
   assert.ok(!JSON.stringify(receipt).toLowerCase().includes('dataforseo'))
   assert.equal(await code(() => w.discovery.receipt(owner, a, 1, randomUUID())), 'not_found')
@@ -448,7 +453,7 @@ await test('detail, question filter, competitor price, receipt and purchase pref
   )
 })
 
-await test('retention: expired quotes go, a site keeps 20 runs, quotes are rate limited', async () => {
+await test('retention: expired quotes go, a site keeps 100 runs, quotes are rate limited', async () => {
   await using t = await setup()
   await using w = await world(t)
   const { a, owner } = t.fixture
@@ -468,20 +473,39 @@ await test('retention: expired quotes go, a site keeps 20 runs, quotes are rate 
   for (let i = 0; i < 21; i++)
     outcomes.push(await code(() => w.discovery.quote(owner, a, 1, { kind: 'metrics' })))
   assert.ok(outcomes.includes('rate_limited'))
-  // Runs with open work stay. Once the collection finished, the oldest go.
-  for (let i = 0; i < 21; i++)
-    await w.discovery.create(owner, a, {
-      seeds: ['tee ' + String(i)],
-      market: 'DE',
-      language: 'de',
-      groups: ['base'],
-    })
-  assert.equal((await w.discovery.list(owner, a)).runs.length, 21)
+  // The website is full: run 1 is finished, run 2 still collects, 3 to 100 are finished.
+  const start = (seed: string) =>
+    w.discovery.create(owner, a, { seeds: [seed], market: 'DE', language: 'de', groups: ['base'] })
+  assert.equal((await start('tee')).number, 2)
+  await t.admin.query(
+    `INSERT INTO data.discovery_run SELECT (jsonb_populate_record(r,
+       jsonb_build_object('id',gen_random_uuid(),'number',n,'created_at',r.created_at+n,
+       'updated_at',r.updated_at+n))).*
+     FROM data.discovery_run r CROSS JOIN generate_series(3,100) n WHERE r.workspace_id=$1 AND r.number=1`,
+    [a],
+  )
+  await w.discovery.update(owner, a, 4, { name: 'Sortiment', pinned: true })
+  const numbers = async () => {
+    const { total, runs } = await w.discovery.list(owner, a)
+    return { total, kept: runs.map((r) => r.number) }
+  }
+  // The oldest run goes unless it is pinned or has open work, then one more stays until the
+  // work is done. Pinned runs come first.
+  for (const seed of ['tee eins', 'tee zwei', 'tee drei']) await start(seed)
+  let { total, kept } = await numbers()
+  assert.equal(total, 101)
+  assert.deepEqual([kept[0], kept[1], kept.at(-1)], [4, 103, 5])
+  assert.deepEqual(
+    [1, 3, 5].map((n) => kept.includes(n)),
+    [false, false, true],
+  )
   await w.drain()
-  await w.discovery.create(owner, a, { seeds: ['tee'], market: 'DE', language: 'de', groups: ['base'] })
-  const numbers = (await w.discovery.list(owner, a)).runs.map((r) => r.number)
-  assert.equal(numbers.length, 20)
-  assert.equal(Math.min(...numbers), 4)
+  await start('tee vier')
+  ;({ total, kept } = await numbers())
+  assert.deepEqual(
+    [total, kept.includes(4), kept.includes(5), kept.includes(6)],
+    [100, true, false, true],
+  )
 })
 
 await test('a page of 5,000 candidates is filtered, sorted and paged in the database', async () => {

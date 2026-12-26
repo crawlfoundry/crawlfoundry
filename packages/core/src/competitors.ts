@@ -1,4 +1,4 @@
-import type { z } from 'zod'
+import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { PublicPage } from '@crawlfoundry/contracts/keywords'
 import { reportKind, type MarketReport } from '@crawlfoundry/contracts/market-reports'
@@ -47,7 +47,7 @@ import { supplierFor, type SupplierSource } from './providers/market-supplier.ts
 // keyword module see it, editors change it. Row security repeats both in SQL.
 
 const day = 86400000
-function entry(row: competitors.PoolRow): PoolEntry {
+export function poolEntry(row: competitors.PoolRow): PoolEntry {
   return {
     host: row.host,
     label: row.label,
@@ -74,7 +74,7 @@ export function competitorPoolService(db: Database) {
   const result = (actor: Principal, id: WorkspaceId, host: string) =>
     moduleQuery('keywords', db, actor, WorkspaceId.parse(id), PoolResult, async (tx, s) => {
       const row = await competitors.entry(tx, s, host)
-      return { workspaceId: s.site, entry: row ? entry(row) : null }
+      return { workspaceId: s.site, entry: row ? poolEntry(row) : null }
     })
   return {
     list(actor: Principal, id: WorkspaceId, input: PoolQuery) {
@@ -87,7 +87,7 @@ export function competitorPoolService(db: Database) {
           page: q.page,
           pageSize: poolPageSize,
           total: page.counts[q.state],
-          items: page.items.map(entry),
+          items: page.items.map(poolEntry),
           counts: page.counts,
           limit: poolLimit,
           canManage: s.writable,
@@ -160,6 +160,23 @@ export function competitorAnalysisService(
     schema: S,
     load: (tx: Tx, s: Scope) => Promise<z.input<S> | undefined>,
   ) => moduleQuery('keywords', db, actor, WorkspaceId.parse(id), schema, load)
+  // Both sides must be the own website or confirmed pool hosts. Any other
+  // host answers like an unknown one.
+  async function compared(tx: Tx, s: Scope, q: z.output<typeof DuelQuery>, most: number) {
+    const own = rankings.ownHost(s.domain)
+    const side = async (domain: string) => {
+      const host = poolHost(domain)
+      if (host === own) return null
+      if (!(await analysis.confirmedHost(tx, s, host))) throw new Fault('not_found')
+      return host
+    }
+    // The own website always stands on the left.
+    const [first, second] = poolHost(q.b) === own ? [q.b, q.a] : [q.a, q.b]
+    const a = await side(first)
+    const b = await side(second)
+    return { ...(await analysis.duel(tx, s, q, a, b, most)), a: a ?? own, b: b ?? own }
+  }
+  type Compared = Awaited<ReturnType<typeof compared>>
   return {
     analysis(actor: Principal, id: WorkspaceId, input: AnalysisQuery) {
       const q = AnalysisQuery.parse(input)
@@ -214,33 +231,32 @@ export function competitorAnalysisService(
       })
     },
 
-    // Both sides must be the own website or confirmed pool hosts. Any other
-    // host answers like an unknown one.
+    // Every keyword of a duel, for a file.
+    duelPoints(actor: Principal, id: WorkspaceId, input: DuelQuery, most: number) {
+      const q = DuelQuery.parse(input)
+      return read(actor, id, z.custom<Pick<Compared, 'a' | 'b' | 'points'>>(), (tx, s) =>
+        compared(tx, s, q, most),
+      )
+    },
     duel(actor: Principal, id: WorkspaceId, input: DuelQuery) {
       const q = DuelQuery.parse(input)
       return read(actor, id, CompetitorDuel, async (tx, s) => {
-        const own = rankings.ownHost(s.domain)
-        const side = async (domain: string) => {
-          const host = poolHost(domain)
-          if (host === own) return null
-          if (!(await analysis.confirmedHost(tx, s, host))) throw new Fault('not_found')
-          return host
-        }
-        // The own website always stands on the left.
-        const [first, second] = poolHost(q.b) === own ? [q.b, q.a] : [q.a, q.b]
-        const a = await side(first)
-        const b = await side(second)
-        const data = await analysis.duel(tx, s, q, a, b, duelPointLimit)
+        const data = await compared(tx, s, q, duelPointLimit)
         return {
           workspaceId: s.site,
           period: q.period,
-          a: a ?? own,
-          b: b ?? own,
+          a: data.a,
+          b: data.b,
+          day: data.day === null ? null : rankings.isoDay(data.day),
           total: data.total,
           points: data.points,
           changes: data.changes,
           pages: data.pages.filter((p) => PublicPage.safeParse(p.url).success),
-          recent: data.recent.map((r) => ({ ...r, day: rankings.isoDay(r.day) })),
+          recent: data.recent.map(({ before, ...r }) => ({
+            ...r,
+            day: rankings.isoDay(r.day),
+            before: { ...before, day: rankings.isoDay(before.day) },
+          })),
         }
       })
     },

@@ -23,7 +23,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         import {usePurchases} from './keyword-discovery-buy.tsx'
         import {ActionBar} from './keyword-discovery-actions.tsx'
         const page={data:{identity:{session:'test'}},site:{workspaceId:'${randomUUID()}',accessRevision:'one',canStart:true},generation:1,locale:'de',path:'/keywords',search:{},t:translator('de'),feed:{getSnapshot:()=>({generation:1})}}
-        const run={id:'${randomUUID()}',number:7,state:'ready',candidates:1,measured:0,market:'DE',language:'de',seeds:['Rosen']}
+        const run={id:'${randomUUID()}',number:7,state:'ready',candidates:1,measured:0,market:'DE',language:'de',seeds:['Rosen'],name:null,pinned:false}
         const town={place:undefined,shown:undefined,choice:null,button:null,note:null,notice:null,dialog:null,buy:undefined}
         const root=createRoot(document.body)
         const key=['account','test',1]
@@ -60,6 +60,8 @@ await test('Discovery charges only the reviewed price after an explicit click', 
       lost = false
     let paused: Promise<void> | undefined
     let refused = false
+    // What the server answers instead of a price.
+    let refusal: 'not_configured' | 'unavailable' | undefined
     const orders: { id: string; cents: number; key: string | undefined; quiet: string | undefined }[] =
       []
     let kind: QuoteDiscovery['kind'] = 'metrics'
@@ -156,6 +158,11 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         selections.push(QuoteDiscovery.parse(req.postDataJSON()))
         quotes++
         await paused
+        if (refusal)
+          return route.fulfill({
+            status: refusal === 'unavailable' ? 503 : 409,
+            json: { error: refusal, requestId: randomUUID() },
+          })
         const value = preview()
         if (!free && (req.headers()['x-crawl-discovery-preview'] !== value.previewId || value.blocked))
           return route.fulfill({ status: 409, json: { error: 'conflict', requestId: randomUUID() } })
@@ -178,6 +185,7 @@ await test('Discovery charges only the reviewed price after an explicit click', 
       selections.length = 0
       remaining = 100
       changed = free = lost = refused = false
+      refusal = undefined
       paused = undefined
       cents = 3
       kind = next
@@ -235,6 +243,30 @@ await test('Discovery charges only the reviewed price after an explicit click', 
         )
       },
     )
+    await t.test('a missing data source opens its hint, an outage only offers another try', async () => {
+      const hint = page.getByRole('dialog', { name: 'Käufe nicht verfügbar' })
+      for (const quiet of [true, false]) {
+        await setup('metrics', quiet)
+        refusal = 'not_configured'
+        await start.click()
+        if (!quiet) await confirm.click()
+        await hint.getByText(/keine Marktdaten gekauft werden/).waitFor()
+        assert.equal(await page.getByRole('alert').count(), 0)
+        assert.equal(await dialog.count(), 1)
+        await hint.getByRole('button', { name: 'Schließen' }).last().click()
+        await hint.waitFor({ state: 'detached' })
+        assert.equal(orders.length, 0)
+      }
+      await setup()
+      refusal = 'unavailable'
+      await start.click()
+      await page
+        .getByRole('alert')
+        .getByText(/antwortet nicht/)
+        .waitFor()
+      assert.equal(await dialog.count(), 0)
+      assert.equal(orders.length, 0)
+    })
     await t.test('invalidated and refreshing account data cannot grant permission', async () => {
       for (const action of ['invalidate', 'refetch'] as const) {
         await setup()

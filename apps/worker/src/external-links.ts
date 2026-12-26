@@ -13,7 +13,8 @@ import {
   linkPath,
   type FetchPage,
 } from '@crawlfoundry/contracts/fetch'
-import { applyExternal, type ExternalResult } from '@crawlfoundry/core/worker'
+import type { ExternalTargets } from '@crawlfoundry/contracts/external-links'
+import { applyExternal, externalTargets, type ExternalResult } from '@crawlfoundry/core/worker'
 
 // Definite answers of earlier runs, per organization, in this worker's memory only.
 // The key is a hash of organization and address, so the map holds no addresses.
@@ -67,7 +68,7 @@ export async function externalStatus(
   progress?: (checked: number, total: number) => void,
   // The organization of the run. Without it nothing is reused.
   tenant?: string,
-): Promise<CrawlData> {
+): Promise<{ details: CrawlData; external: ExternalTargets }> {
   const chosen: string[] = []
   const seen = new Set<string>()
   for (const list of targets)
@@ -76,8 +77,12 @@ export async function externalStatus(
       seen.add(url)
       if (chosen.length < externalLinkLimit) chosen.push(url)
     }
-  if (!chosen.length) return applyExternal(details, targets, new Map())
   const results = new Map<string, ExternalResult>()
+  const outcome = () => ({
+    details: applyExternal(details, targets, results),
+    external: externalTargets(targets, results),
+  })
+  if (!chosen.length) return outcome()
   for (const url of chosen) {
     const known = recall(tenant, url)
     if (known) results.set(url, known)
@@ -174,5 +179,5 @@ export async function externalStatus(
     await pass([...again.values()], externalLinkRetryTimeout, true)
   }
   signal.throwIfAborted()
-  return applyExternal(details, targets, results)
+  return outcome()
 }

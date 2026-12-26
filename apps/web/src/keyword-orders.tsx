@@ -156,7 +156,7 @@ function OrderDialog({
   close,
   validUntil,
 }: OrderProps & { close: () => void }) {
-  const { client, t, site, locale, path, linked } = usePage()
+  const { client, t, site, locale, path } = usePage()
   const { run, busy, error, dismiss, retryable } = useCommand()
   const mixed = new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
   const tracked = rows.every((row) => row.tracked)
@@ -345,11 +345,11 @@ function OrderDialog({
         : simulated
           ? t('koConfirmTest')
           : quote.maximumCents > 0
-            ? t('koCharge', { price: euro(quote.maximumCents, locale) })
+            ? t(quote.channel === 'connect' ? 'cnBuyFor' : 'koCharge', {
+                price: euro(quote.maximumCents, locale),
+              })
             : quote.channel === 'selfhost'
-              ? linked && quote.availability?.budget
-                ? t('cnBuyFor', { price: euro(quote.availability.budget.maximumCents, locale) })
-                : t('koConfirmExternal')
+              ? t('koConfirmExternal')
               : t('koConfirmFree'))
     return (
       <div className="actions end">

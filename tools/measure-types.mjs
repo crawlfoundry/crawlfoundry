@@ -50,7 +50,7 @@ try {
   config.compilerOptions.paths = paths
   await writeFile(join(home, 'tsconfig.base.json'), JSON.stringify(config))
   measure('cold')
-  const catalog = join(home, 'apps/web/src/messages.ts')
+  const catalog = join(home, 'apps/web/src/shell-messages.ts')
   const original = await readFile(catalog, 'utf8')
   const changed = original.replace("'Dashboard'", "'Overview'")
   if (changed === original) throw new Error('Missing UI label')

@@ -13,6 +13,7 @@ import {
   TextArea,
 } from '@crawlfoundry/ui'
 import { Window } from '@crawlfoundry/contracts/analytics'
+import { deadline } from '@crawlfoundry/contracts/task-work'
 import {
   DocumentTitle,
   Report,
@@ -24,22 +25,21 @@ import { periodSteps } from './period.ts'
 import { Pages, useSave } from './documents.tsx'
 import { translator, type Label, type Locale } from './messages.ts'
 import { ReportPage } from './shared-reports-document.tsx'
-import { sourceName } from './source-info.tsx'
 import {
+  completedWork,
+  measurementSource,
   periodLabel,
   reportParts,
   reportPeriod,
   reportSections,
-  reportWork,
-  type Part,
-  type Readings,
-} from './reports-data.ts'
+  type ReportPart,
+  type ReportReadings,
+} from '@crawlfoundry/contracts/shared-reports'
+import { calendarDay } from '@crawlfoundry/contracts/monitoring'
 import { useReportReadings } from './reports-readings.tsx'
 import { useWorkPackage } from './agent-plans-package.ts'
-import { deadline } from './action-data.ts'
 import { useExpired } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import { iso } from './reports-period.ts'
 
 type Layout = NonNullable<Report['layout']>
 type Sources = ReturnType<typeof useReportReadings>
@@ -131,7 +131,7 @@ const partLabels = {
   backlinks: 'blTitle',
   competition: 'competition',
   vitals: 'rpVitals',
-} as const satisfies Record<Part['key'], Label>
+} as const satisfies Record<ReportPart['key'], Label>
 
 export function CreateReport() {
   const { search } = usePage()
@@ -145,19 +145,19 @@ function TaskReport() {
   const [language, setLanguage] = useState<Locale>(locale)
   const task = query.data
   const expired = useExpired(task ? deadline(task) : Infinity)
-  const data: Readings = {
-    readAt: Date.now(),
-    span: search.zeit ?? '30',
-    work: task && !expired && !query.isError ? [task] : [],
-  }
+  const work = task && !expired && !query.isError ? [task] : []
+  const data = { readAt: Date.now(), span: search.zeit ?? '30', work } satisfies ReportReadings
   // A task report covers its own work, from the decision to the recheck. The
   // period of complete days belongs to source readings and would hide a recheck
   // finished today or a decision older than the chosen span.
   const period =
     task?.decidedAt != null && task.after?.state === 'retained'
-      ? { from: iso(task.decidedAt), to: iso(Math.max(task.decidedAt, task.after.checkedAt)) }
+      ? {
+          from: calendarDay(task.decidedAt),
+          to: calendarDay(Math.max(task.decidedAt, task.after.checkedAt)),
+        }
       : undefined
-  const part = reportWork(site, data, period)[0]?.checked
+  const part = completedWork(site, data, period)[0]?.checked
     ? reportParts({ ...site, latest: null }, data, language, '', { period }).find(
         (part) => part.key === 'work',
       )
@@ -223,13 +223,13 @@ function ReportLanguage({
 }
 
 function WebsiteReport() {
-  const { site, t, locale, search, href } = usePage()
+  const { t, locale, search, href } = usePage()
   const sources = useReportReadings()
+  const { site } = sources
   const [language, setLanguage] = useState<Locale>(locale)
   const [changes, setChanges] = useState(false)
-  const [hidden, hide] = useState<Part['key'][]>(['work'])
-  const provider = sources.readings.monitoring?.source?.provider
-  const name = provider ? sourceName(translator(language), provider) : ''
+  const [hidden, hide] = useState<ReportPart['key'][]>(['work'])
+  const name = measurementSource(sources.readings.monitoring?.source?.provider, language)
   const available = reportParts(site, sources.readings, language, name)
   // Keep the editor mounted while switching to another period or refreshing
   // a source so typed text survives a temporarily empty result.
@@ -303,7 +303,7 @@ function WebsiteReport() {
                   {key === 'work' && part && (
                     <details>
                       <summary>{t('rpEvidence')}</summary>
-                      {reportWork(site, sources.readings).map(
+                      {completedWork(site, sources.readings).map(
                         ({ task, source, applied, checked }, index) => {
                           const date = checked ?? applied
                           return (

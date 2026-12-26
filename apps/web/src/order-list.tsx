@@ -251,6 +251,7 @@ const service = {
   marketLinks: 'backlinks',
   visibility: 'visibility',
   companyBrief: 'content',
+  reviewAnswer: 'content',
   localVolume: 'rankings',
 } as const
 const serviceOf = (order: Order) =>

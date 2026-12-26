@@ -25,7 +25,8 @@ const view = z.strictObject({
 })
 const preferences = z.strictObject({
   views: z.array(view),
-  hidden: z.array(Rule).max(Rule.options.length),
+  // Rules hidden in this browser before exceptions moved to the server.
+  hidden: z.array(Rule).max(Rule.options.length).optional(),
 })
 const refresh = 'cf.audit.preferences'
 function subscribe(changed: () => void) {
@@ -36,7 +37,7 @@ function subscribe(changed: () => void) {
     window.removeEventListener(refresh, changed)
   }
 }
-const empty: z.infer<typeof preferences> = { views: [], hidden: [] }
+const empty: z.infer<typeof preferences> = { views: [] }
 function decode(value: string | null) {
   if (!value) return empty
   try {
@@ -46,9 +47,33 @@ function decode(value: string | null) {
   }
 }
 
-export function useAuditPreferences() {
+function useStorageKey() {
   const { data, site } = usePage()
-  const key = ['cf.audit', data.identity.subject, site.workspaceId, site.accessRevision].join('.')
+  return ['cf.audit', data.identity.subject, site.workspaceId, site.accessRevision].join('.')
+}
+export function useLocalHidden() {
+  const key = useStorageKey()
+  const read = () => {
+    try {
+      return decode(localStorage.getItem(key))
+    } catch {
+      return empty
+    }
+  }
+  return {
+    get rules() {
+      return read().hidden ?? []
+    },
+    forget() {
+      const { views } = read()
+      if (views.length) localStorage.setItem(key, JSON.stringify({ views }))
+      else localStorage.removeItem(key)
+    },
+  }
+}
+
+export function useAuditPreferences() {
+  const key = useStorageKey()
   const [error, setError] = useState(false)
   const stored = useSyncExternalStore(subscribe, () => {
     try {
@@ -71,27 +96,6 @@ export function useAuditPreferences() {
     }
   }
   return { ...current, write, error }
-}
-
-export function RuleVisibility({ rule }: { rule: Rule }) {
-  const { t } = usePage()
-  const { hidden, write, error } = useAuditPreferences()
-  const muted = hidden.includes(rule)
-  // Hiding is no longer offered. Rules hidden earlier can still be shown again.
-  if (!muted) return null
-  return (
-    <>
-      <Button
-        variant="ghost"
-        title={t('auHideNote')}
-        aria-description={t('auHideNote')}
-        onClick={() => write({ hidden: hidden.filter((r) => r !== rule) })}
-      >
-        {t('auUnhideRule')}
-      </Button>
-      {error && <Notice tone="amber" title={t('auStorageUnavailable')} />}
-    </>
-  )
 }
 
 export function SavedViews({ lens }: { lens: NonNullable<Search['auditLens']> }) {

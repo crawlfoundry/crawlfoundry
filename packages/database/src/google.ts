@@ -10,13 +10,14 @@ import {
   GoogleAccount,
   type GoogleChange,
   type GoogleProvider,
-  type GoogleRequest,
+  LoginPurpose,
   type Forget,
 } from '@crawlfoundry/contracts/google'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
-export async function begin(tx: Tx, s: Scope, input: GoogleRequest, digest: string) {
+type LoginRequest = { provider: LoginPurpose } & ({ label: string; shared: boolean } | { renew: string })
+export async function begin(tx: Tx, s: Scope, input: LoginRequest, digest: string) {
   if ('renew' in input) {
     await tx.execute(
       sql`SELECT app.begin_google_renewal(${s.site},${input.provider},${digest},${input.renew})`,
@@ -28,6 +29,7 @@ export async function begin(tx: Tx, s: Scope, input: GoogleRequest, digest: stri
   )
 }
 const Pending = GoogleDraft.extend({
+  provider: LoginPurpose,
   site: WorkspaceId,
   org: OrganizationId,
   stamp: Version.shape.accessRevision,
@@ -40,7 +42,7 @@ export async function finish(tx: Tx, digest: string) {
 export async function register(
   tx: Tx,
   s: Scope,
-  provider: GoogleProvider,
+  provider: LoginPurpose,
   id: string,
   digest: string,
   sealed: string,
@@ -50,7 +52,7 @@ export async function register(
 export async function renew(
   tx: Tx,
   s: Scope,
-  provider: GoogleProvider,
+  provider: LoginPurpose,
   id: string,
   digest: string,
   sealed: string,

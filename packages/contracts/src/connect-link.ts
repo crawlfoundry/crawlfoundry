@@ -94,6 +94,19 @@ export const DataRight = z.strictObject({
   export: z.boolean(),
 })
 export type DataRight = z.infer<typeof DataRight>
+// Ways on which purchased data may leave the installation. The agreement of the
+// supplier is with Crawl Foundry, so only the relay knows them. The newest
+// statement about a product counts, for all its purchases over this link.
+export const DataUse = z.strictObject({
+  link: id,
+  product,
+  at: z.int().positive(),
+  // api, mcp, report, export and reuse. A later relay may name more.
+  uses: z.array(z.string().regex(/^[a-z]{2,20}$/)).max(20),
+  // When the agreement ends, as far as it is known now.
+  until: z.int().positive().nullable(),
+})
+export type DataUse = z.infer<typeof DataUse>
 
 // Every call after the pairing. The envelope {link, installation, key, epoch,
 // nonce, at, call} is signed, the reply is signed with a pinned relay key.
@@ -108,6 +121,9 @@ export const maxParts = 2000
 const part = z.int().min(1).max(maxParts)
 export const LinkCall = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('status'), confirmedEpoch: z.boolean().optional() }),
+  // Its own call, because neither side accepts a field it does not know. A relay
+  // from before answers 400, an installation from before never asks.
+  z.strictObject({ action: z.literal('uses') }),
   z.strictObject({ action: z.literal('rotate'), publicKey }),
   z.strictObject({ action: z.literal('leave') }),
   z.strictObject({ action: z.literal('price'), usd: z.array(usd).min(1).max(50) }),
@@ -164,6 +180,10 @@ export const LinkStatus = z.strictObject({
   nextRelayKey: publicKey.nullable(),
 })
 export type LinkStatus = z.infer<typeof LinkStatus>
+export const LinkUses = z.strictObject({
+  uses: z.array(z.strictObject({ use: DataUse, signature })).max(100),
+})
+export type LinkUses = z.infer<typeof LinkUses>
 
 export const Envelope = z.strictObject({
   link: id,
@@ -215,7 +235,8 @@ export const OpenReply = z.discriminatedUnion('state', [
   refused,
 ])
 export const PartReply = z.discriminatedUnion('state', [
-  z.strictObject({ state: z.literal('answered'), answer: z.string(), costUsd: z.string() }),
+  // costUsd: nobody reads it. Services send '0' as long as older installations insist on it.
+  z.strictObject({ state: z.literal('answered'), answer: z.string(), costUsd: z.string().optional() }),
   z.strictObject({ state: z.literal('pending') }),
   // Nothing was delivered, so this part costs nothing.
   // `free`: the supplier charged nothing either, so the same request may be sent again.

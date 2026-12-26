@@ -15,12 +15,20 @@ import {
   SetSiteCap,
   SiteCap,
   StartTask,
-  StopResult,
   TaskAssigned,
   TaskAssignmentOptions,
   TaskDetail,
   TaskImpact,
 } from '@crawlfoundry/contracts/agents'
+import {
+  CreateTask,
+  FinishTask,
+  StopResult,
+  TaskApproved,
+  TaskChanged,
+  TaskCreated,
+  UpdateTask,
+} from '@crawlfoundry/contracts/task-work'
 import { Fault } from '@crawlfoundry/core'
 import { setSiteCap } from '@crawlfoundry/core/agents'
 import { agentImpact, changeTaskImpact, taskImpact } from '@crawlfoundry/core/agent-impact'
@@ -34,7 +42,6 @@ import {
   ProposerIssued,
   ProposerRevoked,
   StartResult,
-  TaskApproved,
   TaskBoard,
   TaskRemoved,
   addInstruction,
@@ -52,6 +59,7 @@ import {
   taskBoard,
   taskDetail,
 } from '@crawlfoundry/core/tasks'
+import { createTask, finishTask, restoreTask, updateTask } from '@crawlfoundry/core/task-work'
 import type { Services } from '../services.ts'
 import { z } from 'zod'
 import { input, respond, type FailureStatus } from '../transport.ts'
@@ -92,6 +100,23 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
           await taskBoard(db, await session(c.req.raw), site(c.req.param('workspaceId'))),
           200,
         ),
+      )
+      // A task from a finding of another area. The same matter opens it only once.
+      .post(
+        '/tasks',
+        validator('json', (raw) => input(CreateTask, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskCreated,
+            await createTask(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
       )
       .get('/tasks/:packageId', async (c) =>
         respond(
@@ -138,6 +163,56 @@ export function taskRoutes({ db, actor }: Services, origin: string, repositoryCh
           ),
           200,
         ),
+      )
+      // The priority and, for managers, the responsible person.
+      .patch(
+        '/tasks/:packageId',
+        validator('json', (raw) => input(UpdateTask, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskChanged,
+            await updateTask(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // Brings a removed or deferred task back.
+      .post('/tasks/:packageId/restore', async (c) =>
+        respond(
+          c,
+          TaskChanged,
+          await restoreTask(
+            db,
+            await session(c.req.raw),
+            site(c.req.param('workspaceId')),
+            task(c.req.param('packageId')),
+          ),
+          200,
+        ),
+      )
+      // Marks a task without evidence as done or opens it again.
+      .post(
+        '/tasks/:packageId/finish',
+        validator('json', (raw) => input(FinishTask, raw)),
+        async (c) =>
+          respond(
+            c,
+            TaskChanged,
+            await finishTask(
+              db,
+              await session(c.req.raw),
+              site(c.req.param('workspaceId')),
+              task(c.req.param('packageId')),
+              c.req.valid('json').done,
+            ),
+            200,
+          ),
       )
       // {quote: true} returns the cap, {maximumCents, key} wakes the agent.
       .post(

@@ -15,7 +15,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { workspaceQuery, workspaceCommand, Fault } from './access.ts'
+import { requireBuyer, workspaceQuery, workspaceCommand, Fault } from './access.ts'
 
 export function getModules(db: Database, actor: Principal, id: WorkspaceId) {
   if (actor.kind !== 'session') throw new Fault('forbidden')
@@ -49,8 +49,14 @@ export function arrangeOverview(
   })
 }
 
+// Keys of one website never reach a module. A connection does with the area and
+// right of its call, and app.module_site decides which pairs are open.
+function admits(actor: Principal) {
+  if (actor.kind !== 'session' && !(actor.area && actor.right)) throw new Fault('forbidden')
+}
+
 // The second snapshot also covers queries that waited while a feature was
-// withdrawn. Interactive modules do not expand an existing reader grant.
+// withdrawn.
 export async function moduleQuery<S extends z.ZodType>(
   feature: Feature | readonly [Feature, ...Feature[]],
   db: Database,
@@ -59,7 +65,7 @@ export async function moduleQuery<S extends z.ZodType>(
   schema: S,
   load: (tx: Tx, s: Scope) => Promise<z.input<S> | undefined>,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  admits(actor)
   const workspace = WorkspaceId.parse(id)
   if (db.prepareRead) db = { ...db, read: await db.prepareRead() }
   // Another change to the same website, such as a finished order, only repeats the
@@ -91,7 +97,7 @@ export function moduleCommand<T>(
   id: WorkspaceId,
   run: (tx: Tx, s: Scope, queue: Database['queue']) => Promise<T>,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  admits(actor)
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s, queue) => {
     await modules.lock(tx, s, feature)
     return run(tx, s, queue)
@@ -106,7 +112,7 @@ export function purchaseCommand<T>(
   id: WorkspaceId,
   run: (tx: Tx, s: Scope, queue: Database['queue']) => Promise<T>,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  requireBuyer(actor)
   return workspaceCommand(db, actor, WorkspaceId.parse(id), async (tx, s, queue) => {
     await modules.lockBuyer(tx, s)
     await modules.lock(tx, s, feature)

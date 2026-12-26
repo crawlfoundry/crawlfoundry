@@ -1,13 +1,19 @@
-import type {
-  Comparison,
-  ComparisonRow,
-  ComparisonQuery,
-  Detail,
-  Market,
-  Statistics,
+import {
+  shared,
+  standing,
+  type Comparison,
+  type ComparisonRow,
+  type ComparisonQuery,
+  type ComparisonSnapshot as Snapshot,
+  type Detail,
+  type Market,
+  type Standing,
+  type Statistics,
+  rivalScore,
 } from '@crawlfoundry/contracts/keywords'
 import { domainHelp, readDomainInput } from './domain-input.ts'
 import { belongsTo } from './backlinks-data.ts'
+export { rivalScore as score, shared, standing, type Standing } from '@crawlfoundry/contracts/keywords'
 
 // The ranking projection includes subdomains. Overlapping domains can refer to the same organic hit.
 export function overlaps(host: string, domains: readonly string[]) {
@@ -124,7 +130,6 @@ export function rankedPages(detail: Detail, comparison: Comparison, row: Compari
     : null
 }
 
-type Snapshot = ComparisonRow['latest'] & { observed?: boolean[] }
 // Imported results carry neither a saved keyword ID nor a tracking setting.
 export type MeasuredRow = {
   latest: Snapshot
@@ -205,17 +210,6 @@ export function topTenGaps(rows: ComparisonRow[]) {
     .map(({ row }) => row)
 }
 
-export function standing({ ranks, observed }: Snapshot, rival: number, anchor = 0) {
-  if (observed?.[anchor] === false || observed?.[rival] === false) return 'dmUncertain'
-  const own = ranks[anchor]
-  const other = ranks[rival]
-  if (own == null) return other == null ? 'dmNeither' : 'dmOnlyRival'
-  if (other == null) return 'dmOnlyUs'
-  if (own === other) return 'dmEqual'
-  return own < other ? 'dmAhead' : 'dmBehind'
-}
-
-export type Standing = ReturnType<typeof standing>
 export type Scope =
   | Standing
   | 'dmShared'
@@ -243,10 +237,6 @@ export function inScope({ latest }: MeasuredRow, scope: Scope, rival: number) {
   return scope === 'dmShared' ? shared(status) : scope === status
 }
 
-export function shared(status: Standing) {
-  return status === 'dmAhead' || status === 'dmBehind' || status === 'dmEqual'
-}
-
 export type MatchGroup = 'dmFound' | 'dmShared' | 'dmGaps' | 'dmExclusive'
 
 // Keep the chosen reference independent of the competitor focused below the table.
@@ -259,25 +249,6 @@ export function comparisonMatches(data: DomainSample, index: number, anchor: num
     const status = standing(row.latest, index, anchor)
     return group === 'dmShared' ? shared(status) : status === 'dmOnlyRival'
   })
-}
-
-export function score(rows: MeasuredRow[], rival: number, anchor = 0) {
-  const counts = {
-    dmShared: 0,
-    dmOnlyRival: 0,
-    dmOnlyUs: 0,
-    dmAhead: 0,
-    dmBehind: 0,
-    dmNeither: 0,
-    dmEqual: 0,
-  }
-  for (const { latest } of rows) {
-    const status = standing(latest, rival, anchor)
-    if (status === 'dmUncertain') continue
-    counts[status]++
-    if (shared(status)) counts.dmShared++
-  }
-  return counts
 }
 
 export function rankBand(
@@ -321,7 +292,7 @@ export function movements(rows: ComparisonRow[], domain: number) {
 export function headToHead({ domains, rows }: DomainSample, anchor = 0) {
   return domains.map((domain, index) => {
     const { top3, top10, top20, top50, top100 } = distribution(rows, index)
-    const pair = index === anchor ? null : score(rows, index, anchor)
+    const pair = index === anchor ? null : rivalScore(rows, index, anchor)
     const known = pair && pair.dmShared + pair.dmOnlyRival + pair.dmOnlyUs + pair.dmNeither > 0
     return {
       domain,

@@ -44,6 +44,7 @@ import {
   useBacklinks,
 } from './backlinks-state.ts'
 import { mergedQuery, MergedList, SourcesCard } from './backlinks-merged.tsx'
+import { useBinned } from './trash-api.ts'
 
 // The entry of the backlink page (E1): choose a domain and the parts of a fetch,
 // reopen earlier fetches and read the own website's sources merged into one list.
@@ -304,6 +305,7 @@ function ChecksCard({
   const { t, locale } = usePage()
   const api = useBacklinks()
   const command = useCommand('backlinks-remove')
+  const binned = useBinned()
   const [page, setPage] = useState(1)
   const [doomed, setDoomed] = useState<BacklinkCheck>()
   const list = checks.checks
@@ -370,7 +372,13 @@ function ChecksCard({
                 onClick={() =>
                   command.run(
                     () => api.removeCheck({ domain: doomed.domain, date: doomed.date }),
-                    () => {
+                    ({ trash }) => {
+                      binned({
+                        kind: 'backlinks.snapshot',
+                        entries: trash,
+                        name: doomed.domain + ', ' + longDay(doomed.date, locale),
+                        count: 1,
+                      })
                       setDoomed(undefined)
                       removed()
                     },

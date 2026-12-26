@@ -3,8 +3,8 @@ import { Segments } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
 import {
+  dailyMoves,
   historySeries,
-  linkChangeRows,
   linkDayRows,
   linkHistoryRows,
   monthsBack,
@@ -13,7 +13,7 @@ import {
   withinMonths,
   yearOverYear,
   type HistoryPoint,
-} from './domain-view-data.ts'
+} from '@crawlfoundry/contracts/domain-view'
 import { TimeChart, type Plot } from './domain-view-charts.tsx'
 import { Card, Legend, Missing, Num, Renew, Row, useMonthNote } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
@@ -393,14 +393,8 @@ function LinkRow({ shared }: { shared: Shared }) {
 function DailyRow({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
   const days = withinDays(linkDayRows(shared.docs), shared.span)
-  const changes = withinDays(linkChangeRows(shared.docs), shared.span)
+  const { rows: changes, byDomain, gained, lost } = dailyMoves(shared.docs, shared.span)
   const dayText = (day: string, long?: boolean) => formatDay(day, locale, !!long)
-  const sum = (pick: (r: (typeof changes)[number]) => number | undefined) =>
-    changes.reduce((s, r) => s + (pick(r) ?? 0), 0)
-  // Domains when the index states them, links otherwise.
-  const byDomain = changes.some((r) => r.newDomains !== undefined)
-  const gained = byDomain ? sum((r) => r.newDomains) : sum((r) => r.newLinks)
-  const lost = byDomain ? sum((r) => r.lostDomains) : sum((r) => r.lostLinks)
   return (
     <Row>
       {days.length < 2 ? (

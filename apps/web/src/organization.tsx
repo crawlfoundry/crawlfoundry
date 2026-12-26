@@ -38,6 +38,12 @@ const OrganizationFunds = screenModule<React.ComponentProps<typeof Funds>>(() =>
 const SharedReports = screenModule<OrganizationPage>(() =>
   import('./shared-reports.tsx').then((m) => m.SharedReports),
 )
+const ProgramPage = screenModule<{ organization: Organization; number: number }>(() =>
+  import('./program-page.tsx').then((m) => m.ProgramPage),
+)
+const OrganizationTrash = screenModule<{ organization: Organization }>(() =>
+  import('./trash.tsx').then((m) => m.OrganizationTrash),
+)
 const Team = screenModule<React.ComponentProps<typeof TeamPage>>(() =>
   import('./team.tsx').then((m) => m.Team),
 )
@@ -49,6 +55,7 @@ const sections: Partial<Record<Route, { fetch: () => Promise<unknown> | undefine
   '/org/rechnungen': CustomerInvoices,
   '/org/berichte': SharedReports,
   '/org/team': Team,
+  '/org/papierkorb': OrganizationTrash,
 }
 
 function Balance(page: OrganizationPage) {
@@ -152,7 +159,7 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
     1,
     !customer,
   ).query
-  type OrgRoute = Extract<Route, '/org' | `/org/${string}`>
+  type OrgRoute = Exclude<Extract<Route, '/org' | `/org/${string}`>, '/org/papierkorb'>
   const tabs: { id: OrgRoute; label: string }[] = []
   function add(id: OrgRoute, key: Label) {
     tabs.push({ id, label: t(key) })
@@ -214,6 +221,12 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
   useEffect(() => {
     if (reportSite) go('/berichte', { site: reportSite.workspaceId }, true)
   }, [reportSite, go])
+  if (path === '/org/papierkorb')
+    return (
+      <Suspense fallback={<Loading label={t('loading')} />}>
+        <OrganizationTrash t={t} organization={o} />
+      </Suspense>
+    )
   if (!selected && reportSite) return null
   if (!selected)
     return (
@@ -269,6 +282,13 @@ export function OrganizationHub({ organization: o }: { organization: Organizatio
     </Suspense>
   )
   if (client) return content
+  // One connected program is a page of its own beside the settings.
+  if (settings && page.search.s === 'agents' && page.search.agent && o.role === 'owner' && !o.archived)
+    return (
+      <Suspense fallback={<Loading label={t('loading')} />}>
+        <ProgramPage t={t} organization={o} number={page.search.agent} />
+      </Suspense>
+    )
   if (settings) return <OrganizationSettingsFrame organization={o}>{content}</OrganizationSettingsFrame>
   return (
     <div className="stack org-area">

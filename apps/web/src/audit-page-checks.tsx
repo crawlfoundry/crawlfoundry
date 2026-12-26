@@ -10,7 +10,7 @@ import {
   ruleChecked,
   severityCounts,
   type CheckGroup,
-} from './audit-page-facts.ts'
+} from '@crawlfoundry/contracts/audit-export'
 
 // label names the passed check, issue the failed one.
 type Check = { label: string; issue: string; failed: boolean; tone: Tone }

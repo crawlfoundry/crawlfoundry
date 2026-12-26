@@ -67,14 +67,14 @@ await test('visitors connect Matomo, Plausible and Cloudflare and distinguish mi
       name,
     )
     assert.equal(await metrics.getByText('Nicht messbar', { exact: true }).count(), cloud ? 2 : 0)
-    await metrics
-      .getByRole('button', { pressed: true, name: plausible ? /^Besucher / : /^Besuche / })
-      .waitFor()
+    // The course starts with the visits, wherever their number stands.
+    await visible('Besuche je Tag')
     const secondary = page.locator('.visitor-chart-tools button')
     assert.match(await secondary.innerText(), plausible ? /Besuche\s*4/ : /Besucher\s*Nicht messbar/)
-    await secondary.click()
-    await visible(plausible ? 'Besuche je Tag' : 'Besucher je Tag')
-    await metrics.getByRole('button', { name: plausible ? /^Besucher / : /^Besuche / }).click()
+    assert.equal(await secondary.getAttribute('aria-pressed'), String(plausible))
+    if (!plausible) await secondary.click()
+    else await metrics.getByRole('button', { name: /^Besucher / }).click()
+    await visible('Besucher je Tag')
     const live = await page.locator('.feature-values strong').allInnerTexts()
     assert.deepEqual(
       live,

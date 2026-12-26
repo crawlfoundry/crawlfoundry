@@ -177,6 +177,12 @@ await test('a failed MCP tool call has the problem shape, advice and a reference
     assert.equal(log.lines[0]?.event, 'tool_unavailable')
     assert.equal(log.lines[0]?.level, 'warn')
     assert.equal(log.lines[0]?.error, undefined)
+    // What nobody set up is no matter of time.
+    const missing = toolFailure(new Fault('not_configured'), 'research_preview')
+    assert.deepEqual([missing.structuredContent.status, missing.structuredContent.retry], [409, 'no'])
+    assert.equal(missing.structuredContent.retryAfter, undefined)
+    assert.match(missing.content[0]?.text ?? '', /operator of this installation has to set up/)
+    assert.doesNotMatch(missing.content[0]?.text ?? '', /Retry after/)
     log.lines.length = 0
     const defect = withLogContext({ requestId: '0b8d4c3e-7a61-4f0e-9a4b-1c2d3e4f5a6b' }, () =>
       toolFailure(new TypeError(secret), 'read_audit'),

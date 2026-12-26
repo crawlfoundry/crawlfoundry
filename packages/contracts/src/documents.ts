@@ -4,6 +4,8 @@ import type { Feature } from './modules.ts'
 import { WebsiteDomain, Preferences } from './settings.ts'
 import { SearchExport, VisitorExport, Day, Window } from './analytics.ts'
 import { Market, PublicPage } from './keywords.ts'
+import { contrastOnWhite, textContrast } from './contrast.ts'
+import { DocumentId } from './document-id.ts'
 import { DomainSnapshot, SnapshotInfo } from './market-snapshots.ts'
 import { Link, MarketLink, PublicAddress, shortText } from './market-link.ts'
 import { AreaInfo, AreaMeasurement } from './area-measurement.ts'
@@ -18,15 +20,20 @@ import {
   TargetReportDocument,
 } from './market-reports.ts'
 import { isTargetLinkReport, isTargetReport } from './target-report.ts'
+export * from './contrast.ts'
+export * from './document-id.ts'
 export * from './market-snapshots.ts'
 export * from './market-link.ts'
 export * from './area-measurement.ts'
+export * from './area-figures.ts'
 export * from './local-business.ts'
 export * from './maps-measurement.ts'
+export * from './maps-figures.ts'
+export * from './local-results.ts'
+export * from './area-now.ts'
 export * from './search-operators.ts'
+export * from './link-list.ts'
 
-export const DocumentId = z.uuid().toLowerCase().brand<'Document'>()
-export type DocumentId = z.infer<typeof DocumentId>
 export const plainText = (max: number) =>
   z
     .string()
@@ -68,6 +75,8 @@ export const Competitor = z.strictObject({
   domain: WebsiteDomain,
   // The name people use. AI answers name a brand, rarely its domain.
   brand: shortText(120).optional(),
+  // Other spellings of this name. Without a name they count for nothing.
+  names: z.array(shortText(120)).max(20).optional(),
   market: Preferences.shape.market,
   note: plainText(600).nullable(),
 })
@@ -102,7 +111,9 @@ export const Profile = z.strictObject({
 })
 export type Profile = z.infer<typeof Profile>
 const noteMeta = {
-  category: z.enum(['brand', 'audience', 'offer', 'tone', 'goal', 'fact', 'rule', 'other']).optional(),
+  category: z
+    .enum(['brand', 'audience', 'offer', 'tone', 'goal', 'decision', 'fact', 'rule', 'other'])
+    .optional(),
   chamber: z.enum(['client', 'competitor', 'industry']).optional(),
   validFrom: Day.optional(),
   validUntil: Day.optional(),
@@ -160,6 +171,8 @@ export const ReportTable = z
     // Column indexes holding numbers, aligned right.
     numeric: z.array(z.int().min(0).max(5)).max(6),
     rows: z.array(z.array(shortText(300)).min(1).max(6)).max(25),
+    // Set when the table holds fewer rows than there are.
+    total: z.int().positive().optional(),
   })
   .refine((t) => t.rows.every((row) => row.length === t.columns.length))
 export type ReportTable = z.infer<typeof ReportTable>
@@ -183,15 +196,6 @@ export type ReportChart = z.infer<typeof ReportChart>
 // color carries text and must reach 4.5:1. An accent below 4.5:1 only fills areas, and
 // its text falls back to the main color.
 const hex = z.string().regex(/^#[0-9a-f]{6}$/)
-export function contrastOnWhite(color: string) {
-  const channel = (i: number) => {
-    const c = parseInt(color.slice(1 + i * 2, 3 + i * 2), 16) / 255
-    return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
-  }
-  const l = 0.2126 * channel(0) + 0.7152 * channel(1) + 0.0722 * channel(2)
-  return 1.05 / (l + 0.05)
-}
-export const textContrast = 4.5
 // PNG, JPEG or WebP only. An SVG could carry script into the public report.
 const logo = z
   .string()
@@ -216,6 +220,7 @@ export const ReportBrand = z
   })
   .refine((b) => contrastOnWhite(b.primary) >= textContrast, { path: ['primary'] })
 export type ReportBrand = z.infer<typeof ReportBrand>
+export const reportSectionLimit = 20
 export const Report = z.strictObject({
   ...reportStyle,
   brand: ReportBrand.optional(),
@@ -261,10 +266,12 @@ export const Report = z.strictObject({
         text: plainText(10000),
         source: shortText(240),
         date: Day,
+        // Where the links of the section come from. Only the server says so (report-origin.ts).
+        links: z.enum(['own', 'bought']).optional(),
       }),
     )
     .min(1)
-    .max(20),
+    .max(reportSectionLimit),
 })
 export type Report = z.infer<typeof Report>
 

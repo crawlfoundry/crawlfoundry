@@ -9,6 +9,7 @@ export const purchaseProducts = [
   'areaMaps',
   'domainSnapshot',
   'marketLinks',
+  'businessProfiles',
   'visibility',
   'visibility_app',
   'agent',

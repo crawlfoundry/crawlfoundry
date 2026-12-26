@@ -58,6 +58,21 @@ Die Apps gibt es nicht im Prompt Explorer, nicht für einzelne Fragen und nicht 
 - Die Veränderung zum Zeitraum davor erscheint, wenn mindestens 90 Prozent der Fragen in beiden Zeiträumen bei denselben Assistenten gemessen wurden. Sie steht in Prozentpunkten.
 - Wettbewerber stehen getrennt da, sobald du sie eingetragen hast. Bestätigte Domains aus der Wettbewerbsanalyse kannst du übernehmen.
 
+## Themen vergleichen
+
+**KI-Sichtbarkeit → Themen** fasst Fragen zusammen, die zum selben Gebiet gehören. Oben siehst du deinen Anteil an allen Nennungen gegenüber deinen Wettbewerbern, im Verlauf und jetzt. Ein Klick auf ein Thema in der Tabelle zeigt beides nur für dieses Thema.
+
+Zwei Zahlen sagen, wie wichtig ein Thema ist. Sie werden nie vermischt:
+
+- **Gewicht** ist der Anteil des Themas an allen gezählten Antworten. Genau so stark zählt es in „Marke genannt“ der Übersicht. Mehr Fragen oder mehr Assistenten zu einem Thema erhöhen sein Gewicht.
+- **Suchen im Monat** zählt die Suchvolumen der Keywords aus deiner Keyword-Datenbank zusammen, die dasselbe Thema tragen oder genauso heißen wie eine Frage. Ohne solches Keyword steht dort „nicht bekannt“. Diese Ansicht kauft nichts dazu.
+
+Eine Zielscheibe steht dort, wo sich Arbeit lohnt: Dein Anteil liegt mindestens ein Fünftel unter deinem Schnitt, und das Thema hat mindestens so viele Antworten oder Suchen wie ein durchschnittliches Thema.
+
+Mit dem Stern markierst du Themen, die dir wichtig sind, zum Beispiel ein kleines Thema mit viel Umsatz. Danach kannst du sortieren und mit **Nur wichtige** filtern. Gewicht, Anteil und Zielscheibe ändern sich dadurch nicht. Beim Umbenennen bleibt der Stern erhalten. Legst du Themen zusammen und eines davon ist wichtig, ist es auch das neue.
+
+Themen benennst du direkt in der Tabelle um. Wähle mehrere aus, um sie zusammenzulegen oder das Thema zu entfernen. Die Fragen und Antworten bleiben dabei erhalten, und direkt danach kannst du die Änderung rückgängig machen. Über **Marke** legst du fest, wie Antworten dich und deine Wettbewerber schreiben. Das Neuzählen ist kostenlos.
+
 ## Exportieren
 
 **Exportieren** speichert Zitate und Antworten als CSV, Antworten auch als JSON. Eine Anfrage ohne Antwort steht mit ihrem Grund da und zählt nie als „nicht genannt“. Manche Anbieter erlauben für ihre Antworten keine Weitergabe, zum Beispiel Google und die Apps. Ist eine davon in der Auswahl, entsteht keine Datei. Wähle dann eine andere Herkunft oder einen anderen Anbieter.

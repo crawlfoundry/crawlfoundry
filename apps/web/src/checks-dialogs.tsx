@@ -24,6 +24,7 @@ import { useCommand } from './feature-state.tsx'
 import { administered, SiteDialog } from './new-site.tsx'
 import { euro } from './order-money.tsx'
 import { useEngineName } from './tools-parts.tsx'
+import { useBinned } from './trash-api.ts'
 
 export const day = (date: string, locale: string) =>
   new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeZone: 'UTC' }).format(Date.parse(date))
@@ -45,6 +46,7 @@ export function OfferDialog({
   request,
   team,
   terms,
+  client,
   open,
   close,
   children,
@@ -53,6 +55,8 @@ export function OfferDialog({
   request: CheckRequest
   team: Organization
   terms: CheckTerms
+  // The name of the client the check is for.
+  client?: string | undefined
   // Shows the check of this number, a stored one or the one just bought.
   open: (number: number) => void
   close: () => void
@@ -147,6 +151,12 @@ export function OfferDialog({
                   <dt>{t(payerLabel(offer.payer))}</dt>
                   <dd>{team.name}</dd>
                 </div>
+                {client && (
+                  <div>
+                    <dt>{t('siteCustomer')}</dt>
+                    <dd>{client}</dd>
+                  </div>
+                )}
                 {offer.free.length > 0 && (
                   <div>
                     <dt>{t('ckReused')}</dt>
@@ -304,6 +314,7 @@ export function RemoveDialog({
   const { t } = useSessionPage()
   const service = useChecksApi(team)
   const command = useCommand('check-remove')
+  const binned = useBinned()
   return (
     <Dialog
       title={t('ckRemove')}
@@ -313,7 +324,7 @@ export function RemoveDialog({
       closeLabel={t('close')}
     >
       <div className="dc-dialog">
-        <p>{t('ckRemoveAsk', { name: leadOf(entry), team: team.name })}</p>
+        <p>{t('ckTrashAsk', { name: leadOf(entry), team: team.name })}</p>
         {command.problem}
         <div className="dc-actions">
           <Button onClick={close}>{t('cancel')}</Button>
@@ -321,9 +332,22 @@ export function RemoveDialog({
             variant="primary"
             icon="trash"
             disabled={command.pending}
-            onClick={() => command.run(() => service.remove(entry.number), removed)}
+            onClick={() =>
+              command.run(
+                () => service.remove(entry.number),
+                () => {
+                  binned({
+                    kind: entry.kind === 'links' ? 'backlinks.check' : 'ai_visibility.check',
+                    items: [String(entry.number)],
+                    name: leadOf(entry),
+                    at: { org: team.organizationId },
+                  })
+                  removed()
+                },
+              )
+            }
           >
-            {t('ckRemove')}
+            {t('ckTrash')}
           </Button>
         </div>
       </div>

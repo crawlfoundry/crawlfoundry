@@ -52,6 +52,15 @@ export function useOrganizationViews(only?: string) {
   return { views, pending, failed, clientOf }
 }
 
+// The clients of an organization whose websites this person sees.
+export function useSiteClients(organizationId: string) {
+  const { clientOf } = useOrganizationViews(organizationId)
+  return useMemo(
+    () => [...new Map([...clientOf.values()].map((client) => [client.id, client])).values()],
+    [clientOf],
+  )
+}
+
 // One command for the organization of this view. Afterwards the session and the
 // view show the new state, also when another change came first.
 export function organizationPage<T extends OrgView>(

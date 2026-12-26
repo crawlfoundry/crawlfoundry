@@ -12,38 +12,28 @@ import type {
   TrendFigure,
 } from '@crawlfoundry/contracts/domain-profile'
 import type { PoolState } from '@crawlfoundry/contracts/competitors'
-import { platformHosts, poolHost } from '@crawlfoundry/contracts/competitors'
-import { belongsTo } from '@crawlfoundry/contracts/market-snapshots'
+import { poolHost } from '@crawlfoundry/contracts/competitors'
 import { RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useProfileApi } from './domain-profile-api.ts'
 import { useTargetLists, type TargetLists } from './target-lists.ts'
-import { targetDocs, targetRanked } from './domain-view-target.ts'
-import {
-  formats,
-  linkRow,
-  totalsRow as figureTotals,
-  useFigures,
-  usePoolApi,
-} from './competitors-data.ts'
+import { targetDocs, targetRanked } from '@crawlfoundry/contracts/domain-view-target'
+import { formats, useFigures, usePoolApi } from './competitors-data.ts'
+import { fieldOf, rivalCandidates } from '@crawlfoundry/contracts/domain-field'
 import {
   blockCard,
   blockNames,
   blockOf,
   emptyDocs,
   lineKey,
-  linkSummary,
   moduleCard,
   presentParts,
   readDocs,
-  rivalRows,
   showOverview,
-  totalsRow,
   type Block,
   type CardStatus,
   type Docs,
-  type FieldEntry,
-} from './domain-view-data.ts'
+} from '@crawlfoundry/contracts/domain-view'
 
 // Everything a tab of the domain overview reads: the saved modules of the
 // domain profile, the state of each block, prices, the compared competitors and
@@ -131,9 +121,7 @@ export function useShared(domain: string, market: Market, span: number, target?:
       ? 'hidden'
       : (comparison.data?.domains.find((d) => poolHost(d.domain) === poolHost(host))?.pool ?? undefined)
   const canManagePool = !!comparison.data?.canManage
-  const rivals = rivalRows(docs)
-    .filter((r) => !platformHosts.some((p) => belongsTo(r.domain, p)) && !belongsTo(r.domain, domain))
-    .sort((a, b) => (b.intersections ?? 0) - (a.intersections ?? 0))
+  const rivals = rivalCandidates(docs, domain)
 
   // State of every module: ready, running, failed with its reason or missing
   // with its price. Polled only while something runs.
@@ -205,32 +193,7 @@ export function useShared(domain: string, market: Market, span: number, target?:
 
   // Field: the domain and the compared competitors, with their own saved figures.
   const figures = useFigures(compared, market, { from: today }, compared.length > 0, undefined)
-  const self = totalsRow(docs)?.organic
-  const links = linkSummary(docs)
-  const field: FieldEntry[] = [
-    {
-      domain,
-      self: true,
-      keywords: self?.keywords ?? docs.ranked?.total ?? null,
-      traffic: self?.traffic ?? docs.ranked?.traffic ?? null,
-      authority: links?.rank === undefined ? null : Math.round(links.rank / 10),
-      domains: links?.domains ?? null,
-    },
-    ...compared.map((host) => {
-      const r = rivals.find((x) => x.domain === host)
-      const f = figures.figures.get(host)
-      const own = figureTotals(f)?.organic
-      const l = linkRow(f)
-      return {
-        domain: host,
-        self: false,
-        keywords: own?.keywords ?? r?.full?.organic?.keywords ?? null,
-        traffic: own?.traffic ?? r?.full?.organic?.traffic ?? null,
-        authority: l?.rank === undefined ? null : Math.round(l.rank / 10),
-        domains: l?.domains ?? null,
-      }
-    }),
-  ]
+  const field = fieldOf(domain, docs, compared, figures.figures)
 
   const [order, setOrder] = useState<OrderLine[]>()
   const refetch = () => {

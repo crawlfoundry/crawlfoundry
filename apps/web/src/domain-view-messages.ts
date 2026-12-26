@@ -486,6 +486,7 @@ export const domainViewMessages = {
   dvStandCurrent: ['Alle Bereiche sind aktuell.', 'All sections are current.'],
   dvRunningSince: ['Läuft seit {time}', 'Running since {time}'],
   dvRunningShort: ['Läuft', 'Running'],
+  dvRunningFetch: ['Abruf läuft', 'Fetch running'],
   dvRunningInfo: [
     'Der Abruf läuft. Bei großen Käufen dauert es länger, weil alles nacheinander abgerufen wird.',
     'The fetch is running. Large purchases take longer, since everything is fetched in turn.',

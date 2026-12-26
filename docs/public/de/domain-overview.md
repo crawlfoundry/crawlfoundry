@@ -14,6 +14,16 @@ Die Domain-Übersicht zeigt, wie eine Domain in der Google-Suche dasteht. Beim �
 
 Traffic ist eine Schätzung aus Position und Suchvolumen. Bei deiner eigenen Website stehen im Überblick auch gemessene Besucher und Suchklicks zum Vergleich. Die Autorität reicht von 0 bis 100: ab 60 stark, ab 30 mittel, darunter schwach.
 
+## Viele Domains auf einmal prüfen
+
+Der Reiter **Prüfungen** enthält die Massenprüfung. Sie vergleicht bis zu 1.000 Domains oder Seiten nach Besuchern, Keywords, Autorität, verweisenden Domains, Backlinks und Spam-Wert, jeweils mit dem Tag der Prüfung.
+
+1. Wähle **Neue Prüfung** und die Domains: Wettbewerber, Linkpartner, Backlinks, Keyword-Lücken, frühere Prüfungen oder Ergebnisseiten. Einfügen geht ebenfalls.
+2. Wähle die Werte und gib der Liste einen Namen. Prüfungen mit demselben Namen werden eine Liste.
+3. Prüfe den Preis und bestätige. Noch aktuelle Werte werden kostenlos wiederverwendet.
+
+**Alle erneut prüfen** und die Leiste bei einer Auswahl starten eine Prüfung, in der die Domains schon eingetragen sind. Die **Punktwolke** zeigt dieselben Domains nach Autorität und Besuchern. Oben rechts stehen die, die sich für den Linkaufbau lohnen, und **Für Linkaufbau merken** kennzeichnet sie auch in deinen Link-Lücken.
+
 ## Einen Ordner oder eine Seite ansehen
 
 Gib statt einer Domain eine Adresse wie `example.com/blog` ein und wähle den Umfang: die ganze Domain, nur den Hostnamen, einen Ordner oder eine einzelne Seite. Domain-Übersicht und Backlinks zeigen dann nur die gespeicherten Zeilen dieses Teils. Das ist kostenlos und ruft nichts ab.
@@ -28,7 +38,7 @@ Gib statt einer Domain eine Adresse wie `example.com/blog` ein und wähle den Um
 **Alles abrufen** holt alle fehlenden oder veralteten Bereiche auf einmal, **Abrufen** einen einzelnen. Der Dialog zeigt vorher jeden Bereich mit Zeilen und Preis. Noch aktuelle Bereiche werden kostenlos wiederverwendet. Bestätige mit **Kostenpflichtig abrufen**.
 
 - Eine Website mit und ohne www. zählt als dieselbe Domain. Die Werte gelten für ein Land auf dem Desktop, Links weltweit.
-- Listen sind Ausschnitte bis zur gewählten Zeilenzahl. Gesamtwerte kommen vom Anbieter und zählen alles.
+- Listen sind Ausschnitte bis zur gewählten Zeilenzahl. Keyword-Listen beginnen mit den Keywords, die den meisten Traffic bringen. Gesamtwerte kommen vom Anbieter und zählen alles.
 - Ein Monatsverlauf umfasst ab Werk zwölf Monate. Er beginnt für Rankings im Oktober 2020 und für Links im Januar 2019. Fehlende Monate bleiben leer.
 - Eine Aktualisierung kostet den vollen Preis, auch wenn sich nichts geändert hat.
 
@@ -46,7 +56,7 @@ Unter **Domain-Zeitpläne** planen Verwalter einen wöchentlichen oder monatlich
 
 ## Verlorene Links melden lassen
 
-Öffne auf der Seite **Backlinks** das Uhr-Symbol und richte eine wöchentliche oder monatliche Prüfung ein. Jede Website hat eine. Jeder Lauf ruft die Liste der Domains ab, die auf deine Website verlinken. Du legst einen Höchstbetrag je Lauf und je Monat fest, und ein teurerer Lauf startet nicht. Dafür braucht der Betreiber ein eigenes [Anbieterkonto](providers.md). Eine Liste vom selben Tag wird ohne Kosten verwendet.
+Öffne auf der Seite **Backlinks** das Uhr-Symbol und richte eine wöchentliche oder monatliche Prüfung ein. Jede Website hat eine. Jeder Lauf ruft die Liste der Domains ab, die auf deine Website verlinken. Ein Höchstbetrag je Lauf, je Monat und insgesamt bis zum Ende ist aus dem Preis vorbelegt, und ein teurerer Lauf startet nicht. Dafür braucht der Betreiber ein eigenes [Anbieterkonto](providers.md). Eine Liste vom selben Tag wird ohne Kosten verwendet.
 
 Gemeldet wird, wenn wichtige Domains nicht mehr auf dich verlinken. Wichtig ist eine Domain mit einer Autorität ab 30, die nicht nur mit Nofollow verlinkt und deren Spam-Wert unter 60 liegt. Du legst fest, ab wie vielen verlorenen Domains die Meldung kommt. Jeder Verlust meldet einmal.
 

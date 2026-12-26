@@ -12,7 +12,11 @@ import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
 import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { VisibilityFailure } from '@crawlfoundry/contracts/orders'
+import { ReportSendFailure } from '@crawlfoundry/contracts/shared-reports'
 import { operatorReasons } from '@crawlfoundry/contracts/reasons'
+import { SourceFailure } from '@crawlfoundry/contracts/sources'
+import { PingIssue } from '@crawlfoundry/contracts/index-ping'
+import { LinkCheckReason } from '@crawlfoundry/contracts/link-checks'
 import { noticeOperator } from '@crawlfoundry/core/worker'
 import { setup, type TestSystem } from '../setup.ts'
 
@@ -24,6 +28,20 @@ const checks = [
   { table: 'data.visibility_run', name: 'visibility_run_bound', values: VisibilityFailure.options },
   { table: 'app.mail_outbox', name: 'mail_outbox_bound', values: MailFailure.options },
   { table: 'data.market_place_load', name: 'market_place_failure', values: PlaceFailure.options },
+  { table: 'data.link_check_row', name: 'link_check_row_bound', values: LinkCheckReason.options },
+  {
+    ...{ table: 'data.serp_benchmark_page', name: 'serp_benchmark_page_bound' },
+    values: LinkCheckReason.options,
+  },
+  {
+    ...{ table: 'data.site_comparison_page', name: 'site_comparison_page_bound' },
+    values: LinkCheckReason.options,
+  },
+  { table: 'app.report_send', name: 'report_send_failure', values: ReportSendFailure.options },
+  { table: 'data.chrome_speed', name: 'chrome_speed_reason', values: SourceFailure.options },
+  { table: 'data.bing_site', name: 'bing_site_failure', values: SourceFailure.options },
+  { table: 'data.index_ping', name: 'index_ping_reason', values: PingIssue.options },
+  { table: 'data.index_ping_batch', name: 'index_ping_batch_reason', values: PingIssue.options },
 ]
 
 async function failedOrder(t: TestSystem, failure: string | null, state = 'failed') {

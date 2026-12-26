@@ -9,6 +9,7 @@ import {
   PairRequest,
   StopReason,
   type DataRight,
+  type DataUse,
   type LinkChange,
   type LinkStatus,
   type PairDecision,
@@ -108,6 +109,8 @@ export function relayStore(db: Database) {
     leave: (c: Caller) => call<string>(sql`billing.connect_link_leave(${c.link}::uuid,${c.key})`),
     status: (c: Caller, offers: object[]) =>
       call<LinkRow>(sql`billing.connect_link_status(${by(c)},${json(offers)})`),
+    uses: (c: Caller, offers: object[]) =>
+      call<DataUse[]>(sql`billing.connect_link_uses(${by(c)},${json(offers)})`),
     open: (
       c: Caller,
       o: {

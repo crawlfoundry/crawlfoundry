@@ -36,7 +36,12 @@ function useTracked(scope: string) {
 
 // The purchases to show: everything still running in this research and what this
 // tab bought until it is closed. ended reports each order once when it finishes.
-export function usePurchaseStatus(scope: string, orders: readonly DiscoveryOrder[], ended: () => void) {
+type Watched = Pick<DiscoveryOrder, 'id' | 'state'>
+export function usePurchaseStatus<Order extends Watched>(
+  scope: string,
+  orders: readonly Order[],
+  ended: () => void,
+) {
   const tracked = useTracked(scope)
   const [hidden, setHidden] = useState<string[]>([])
   const before = useRef<{ scope: string; ids: Set<string> }>({ scope, ids: new Set() })
@@ -57,7 +62,7 @@ export function usePurchaseStatus(scope: string, orders: readonly DiscoveryOrder
       .filter((order) => (active(order) || tracked.ids.includes(order.id)) && !hidden.includes(order.id))
       .slice(0, 3),
     track: tracked.add,
-    close: (order: DiscoveryOrder) => {
+    close: (order: Order) => {
       if (active(order)) {
         tracked.add(order.id)
         setHidden((ids) => [...ids, order.id])

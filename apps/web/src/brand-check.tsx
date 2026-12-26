@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { Prompt } from '@crawlfoundry/contracts/documents'
+import type { BrandReport } from '@crawlfoundry/contracts/visibility-export'
 import { Badge, Button, Field, Icon, Notice, Panel, Select } from '@crawlfoundry/ui'
 import { RequestError, workspaceApi } from './api.ts'
 import { brandOfDomain } from './brand-input.ts'
@@ -9,11 +10,9 @@ import { displayDate, useSessionPage } from './context.ts'
 import { SelectedWebsite } from './destination.tsx'
 import { ResultPanel } from './feature-state.tsx'
 import { AddPrompt } from './visibility-editor.tsx'
-import { brandReport, type BrandReport } from './brand-check-data.ts'
 
 function Measurements({ report, site }: { report: BrandReport; site: WorkspaceOverview }) {
   const { t, locale, openSite } = useSessionPage()
-  const partial = report.promptTotal > report.prompts || report.rowTotal > report.rows
   return (
     <Panel
       className="bc-report"
@@ -24,39 +23,36 @@ function Measurements({ report, site }: { report: BrandReport; site: WorkspaceOv
         </span>
       }
     >
-      {report.promptTotal > report.prompts && (
-        <Notice
-          tone="amber"
-          title={t('visPage', { shown: report.prompts, total: report.promptTotal })}
-        />
-      )}
-      {report.rowTotal > report.rows && (
-        <Notice tone="amber" title={t('visLimited', { shown: report.rows, total: report.rowTotal })} />
-      )}
       {report.models.length ? (
         <>
           {report.models.map((row) => (
-            <details key={row.name}>
+            <details key={row.model}>
               <summary>
-                <bdi>{row.name}</bdi>
-                <meter min={0} max={row.total} value={row.mentions} aria-hidden="true" />
-                <span>{t('bcRatio', { shown: row.mentions, total: row.total })}</span>
+                <bdi>{row.model}</bdi>
+                <meter min={0} max={row.answers} value={row.mentioned} aria-hidden="true" />
+                <span>{t('bcRatio', { shown: row.mentioned, total: row.answers })}</span>
                 <strong>
-                  {(row.mentions / row.total).toLocaleString(locale, {
+                  {(row.mentioned / row.answers).toLocaleString(locale, {
                     style: 'percent',
                     maximumFractionDigits: 1,
                   })}
                 </strong>
               </summary>
               <div className="feature-list">
-                {row.evidence.map(({ prompt, answer }) => (
+                {row.answers > row.evidence.length && (
+                  <Notice
+                    tone="amber"
+                    title={t('visLimited', { shown: row.evidence.length, total: row.answers })}
+                  />
+                )}
+                {row.evidence.map(({ question, ...answer }) => (
                   <div className="bc-answer" key={answer.id}>
                     <div className="stack compact">
                       <strong>
-                        <bdi>{prompt.body.text}</bdi>
+                        <bdi>{question.text}</bdi>
                       </strong>
                       <div className="sub">
-                        {prompt.body.market} · {prompt.body.language.toUpperCase()} ·{' '}
+                        {question.market} · {question.language.toUpperCase()} ·{' '}
                         {displayDate(answer.observedAt, locale)}
                       </div>
                       <div className="feature-row">
@@ -73,7 +69,7 @@ function Measurements({ report, site }: { report: BrandReport; site: WorkspaceOv
                     </div>
                     <Button
                       variant="link"
-                      onClick={() => openSite(site, '/ki/prompts', { entry: prompt.id })}
+                      onClick={() => openSite(site, '/ki/prompts', { entry: answer.prompt })}
                     >
                       {t('bcEvidence')}
                       <Icon name="next" />
@@ -89,7 +85,7 @@ function Measurements({ report, site }: { report: BrandReport; site: WorkspaceOv
         <Notice
           icon="bot"
           title={t('bcNone')}
-          description={t(partial ? 'bcExcerpt' : 'bcMissing')}
+          description={t(report.waiting ? 'ztCounting' : 'bcMissing')}
           action={
             <Button variant="link" onClick={() => openSite(site, '/ki/prompts')}>
               {t('bcExisting')}
@@ -116,14 +112,12 @@ function Answers({ brand, site, asked }: { brand: string; site: WorkspaceOvervie
     retry: false,
     gcTime: 0,
     queryFn: async ({ signal }) => {
-      const stored = await workspaceApi(data.identity.session, site).visibility(
-        { page: 1, brand },
-        signal,
-      )
-      const result = brandReport(stored, site.workspaceId, brand)
-      if (!result) throw new RequestError('proxy')
-      return result
+      const report = await workspaceApi(data.identity.session, site).brandReport(brand, signal)
+      if (report.workspaceId !== site.workspaceId || report.brand !== brand)
+        throw new RequestError('proxy')
+      return report
     },
+    refetchInterval: ({ state }) => (state.data?.waiting ? 5000 : false),
   })
   return (
     <ResultPanel query={query}>{(report) => <Measurements site={site} report={report} />}</ResultPanel>

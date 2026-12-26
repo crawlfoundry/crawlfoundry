@@ -23,6 +23,8 @@ import {
   type AreaSchedule,
 } from '@crawlfoundry/contracts/documents'
 import { RequestError } from './api.ts'
+import { MeasureBar } from './area-now.tsx'
+import type { MeasureMemory } from './area-now-data.ts'
 import { usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { periodStart } from './period.ts'
@@ -44,6 +46,7 @@ import { AreaSetupDialog } from './area-setup.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { MapsCatalog } from './maps-tracking.tsx'
 import { useAreaTabs } from './area-tabs.ts'
+import { BusinessProfiles } from './business-profiles.tsx'
 
 type Range = { from: string; to: string }
 type PickRecord = (id: string | undefined) => void
@@ -65,7 +68,8 @@ function useAreaIndex(range: Range, page: number, series?: AreaRecord, text = ''
         }),
   } as const
   return useSiteQuery(
-    ['documents', input],
+    // The same question keeps its rows while the website has a newer revision.
+    ['documents', { part: JSON.stringify(input) }],
     async (signal) => {
       const index = await client.browse(input, signal)
       if (index.workspaceId !== site.workspaceId) throw new RequestError('proxy')
@@ -164,7 +168,7 @@ function Devices({
   )
 }
 
-type Filters = { domain: string; point: string; band: Band; page: number }
+type Filters = { domain: string; point: string; band: Band; page: number; measure: MeasureMemory }
 type View = {
   current: AreaRecord
   body: AreaMeasurement
@@ -259,19 +263,47 @@ function Measurement({ current, body, entries, range, choose, filters, update, o
         </div>
         {point ? (
           <>
-            <ResultPanel query={series}>
-              {({ entries: dates, total }) => (
-                <AreaTimeline
-                  dates={dates.map((row) => ({ id: row.id, observedAt: row.area.observedAt }))}
-                  selected={current.id}
-                  choose={chooseDate}
-                  page={page}
-                  total={total}
-                  change={(page) => update({ page })}
-                />
-              )}
-            </ResultPanel>
+            {series.isPending ? (
+              // The open measurement is known before its series, so the row keeps its height.
+              <AreaTimeline
+                dates={[{ id: current.id, observedAt: area.observedAt }]}
+                selected={current.id}
+                choose={chooseDate}
+                page={1}
+                total={1}
+                change={() => undefined}
+              />
+            ) : (
+              <ResultPanel query={series}>
+                {({ entries: dates, total }) => (
+                  <AreaTimeline
+                    dates={dates.map((row) => ({ id: row.id, observedAt: row.area.observedAt }))}
+                    selected={current.id}
+                    choose={chooseDate}
+                    page={page}
+                    total={total}
+                    change={(page) => update({ page })}
+                  />
+                )}
+              </ResultPanel>
+            )}
             <AreaMap
+              measure={
+                onSchedule && (
+                  <MeasureBar
+                    shown={{
+                      id: current.id,
+                      observedAt: area.observedAt,
+                      device: area.market.device,
+                    }}
+                    series={series.data?.entries.map((row) => row.id)}
+                    memory={filters.measure}
+                    remember={(measure) => update({ measure })}
+                    setup={onSchedule}
+                    choose={chooseDate}
+                  />
+                )
+              }
               delta={delta}
               previous={baseline}
               current={current}
@@ -334,12 +366,15 @@ function Catalog({ range }: { range: Range }) {
   const [page, show] = useState(1)
   const [importing, open] = useState(false)
   const [setup, setSetup] = useState<SetupModal | null>(null)
-  const [filters, setFilters] = useState<Filters>({ domain: '', point: '', band: 'all', page: 1 })
+  const [filters, setFilters] = useState<Filters>(() => ({
+    ...{ domain: '', point: '', band: 'all', page: 1 },
+    measure: { since: Date.now() },
+  }))
   const [text, searchTerms] = useState('')
   const query = useAreaIndex(range, page, undefined, text)
   const id = search.areaDoc ?? query.data?.entries[0]?.id
   const record = useSiteQuery(
-    ['area', id, range],
+    ['area', id, { part: JSON.stringify(range) }],
     async (signal) => {
       const key = DocumentId.safeParse(id)
       if (!key.success) return null
@@ -364,12 +399,10 @@ function Catalog({ range }: { range: Range }) {
         throw new RequestError('conflict')
       return { current: { ...doc, area }, body: doc.body }
     },
-    Boolean(id && query.isSuccess),
+    Boolean(id && query.isSuccess && !query.isPlaceholderData),
   )
   // Without a term in the period there is nothing to choose or search.
   const bare = query.data?.total === 0 && !text.trim() && page === 1 && !id
-  // The empty state then carries the primary action.
-  const vacant = query.isSuccess && !id && !text.trim()
   const choose: PickRecord = (areaDoc) => go(path, { ...search, areaDoc })
   const tabs = useAreaTabs()
   return (
@@ -381,12 +414,7 @@ function Catalog({ range }: { range: Range }) {
           site.canStart && (
             <div className="feature-row">
               {canManage && (
-                <Button
-                  variant={vacant ? 'plain' : 'primary'}
-                  icon="clock"
-                  title={t('arSetupNew')}
-                  onClick={() => setSetup({ kind: 'new' })}
-                >
+                <Button icon="clock" title={t('arSetupNew')} onClick={() => setSetup({ kind: 'new' })}>
                   {t('arPlan')}
                 </Button>
               )}
@@ -548,6 +576,15 @@ function Catalog({ range }: { range: Range }) {
 }
 
 export function AreaTracking() {
+  const { site, search } = usePage()
+  return search.arSurface === 'profiles' ? (
+    <BusinessProfiles key={site.workspaceId + '/' + site.accessRevision} />
+  ) : (
+    <Measurements />
+  )
+}
+
+function Measurements() {
   const { site, search } = usePage()
   const now = Date.now()
   const range = { from: day(periodStart(search.zeit ?? '30', now)), to: day(now) }

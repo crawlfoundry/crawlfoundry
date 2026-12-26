@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { CandidateQuery } from '@crawlfoundry/contracts/keyword-discovery'
+import { aiModels } from '@crawlfoundry/contracts/research'
 import {
-  aiModels,
   candidateQuery,
   clearFilters,
   filtered,

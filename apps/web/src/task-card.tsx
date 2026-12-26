@@ -2,20 +2,28 @@ import { useState, type ReactNode } from 'react'
 import type { Operation } from '@crawlfoundry/contracts/audit'
 import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
 import type { Requester } from '@crawlfoundry/contracts/agents'
+import {
+  deadline,
+  requesterOf,
+  startable,
+  taskSource,
+  type AnyTask,
+  type FreeTask,
+} from '@crawlfoundry/contracts/task-work'
 import { ActionMenu, Button, Icon, type SymbolName } from '@crawlfoundry/ui'
 import { errorLabel, RequestError } from './api.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
 import { useCommand, useExpired } from './evidence.tsx'
-import { finding, requesterOf, startable } from './action-data.ts'
+import { finding } from './action-data.ts'
 import { liveState, MakerLine } from './action-live.tsx'
 import type { Publication } from './repository-api.ts'
 import { initials, requesterName, when } from './agents-labels.ts'
-import { dataDeadline, dataReading, dataTitle } from './create-work.tsx'
+import { dataReading, dataTitle } from './create-work.tsx'
 import { TaskDialogs, type TaskDialog } from './task-dialogs.tsx'
 import type { Label, Translate } from './messages.ts'
 
-type Work = ActionPackage | DataWorkPackage
+type Work = AnyTask
 type Tone = 'warn' | 'info' | 'good' | 'quiet' | 'bad'
 export type CardState = { label: string; tone: Tone; icon: SymbolName }
 
@@ -30,6 +38,7 @@ export function taskLine(t: Translate, task: Work) {
   return detail ? title + ' · ' + detail : title
 }
 function describe(t: Translate, task: Work) {
+  if (!('workspaceId' in task)) return { title: task.goal ?? t('acTask'), detail: task.pages[0] ?? null }
   if (task.kind === 'data') {
     const value = task.before.state === 'retained' ? task.before.snapshot : null
     const subject =
@@ -74,7 +83,9 @@ export function cardState(
     const approved = 'assignment' in task && task.assignment?.approvedAt
     return work.proposed || approved
       ? { label: t('acApproveResultShort'), tone: 'warn', icon: 'check' }
-      : { label: t('acApproveStartShort'), tone: 'warn', icon: 'play' }
+      : work.asks
+        ? { label: t('acQuestionShort'), tone: 'warn', icon: 'help' }
+        : { label: t('acApproveStartShort'), tone: 'warn', icon: 'play' }
   }
   if (run?.status === 'queued' || run?.status === 'running')
     return { label: t('acRecheckRunning'), tone: 'info', icon: 'activity' }
@@ -88,6 +99,8 @@ export function cardState(
         : { label: t('acWaitingStart'), tone: 'warn', icon: 'clock' }
     case 'waiting':
       return { label: t('acWaitingCrawl'), tone: 'quiet', icon: 'clock' }
+    case 'done':
+      return { label: t('acDone'), tone: 'good', icon: 'check' }
     case 'fixed':
     case 'improved':
       return {
@@ -134,7 +147,11 @@ export function RequesterLine({
         {requester.kind === 'agent' ? (
           initials(name)
         ) : (
-          <Icon name={requester.kind === 'user' ? 'user' : 'audit'} />
+          <Icon
+            name={
+              requester.kind === 'user' ? 'user' : requester.kind === 'connection' ? 'plug' : 'audit'
+            }
+          />
         )}
       </span>
       {name}
@@ -220,7 +237,8 @@ function NextStep({
         {t('acStartAgent')}
       </Button>
     )
-  if (task.kind !== 'data' || !task.agentWork?.proposed || !managesSite(data, site)) return null
+  if (taskSource(task) === 'audit' || taskSource(task) === 'search') return null
+  if (!task.agentWork?.proposed || !managesSite(data, site)) return null
   return (
     <Button
       className="ac-next"
@@ -247,21 +265,27 @@ function LiveLines({ task, change }: { task: Work; change: Publication | undefin
   return <MakerLine agentId={maker} cents={change?.spentCents ?? null} />
 }
 
+// Somebody works on it, for the team or through a connection.
+const stoppable = (task: Work) => task.agentWork?.lane === 'working'
+const stopItem = (act: () => void): Item => ({ label: 'acStopRun', icon: 'close', act })
+function useTaskPage(task: Work) {
+  const { site, search, openSite } = usePage()
+  return () => openSite(site, '/action', { task: task.packageId, action: search.action })
+}
+
 export function TaskCard({
   task,
   run,
   ...live
-}: { task: ActionPackage; run?: Operation | undefined } & Live) {
-  const { t, locale, data, site, search, openSite } = usePage()
+}: { task: ActionPackage | FreeTask; run?: Operation | undefined } & Live) {
+  const { t, locale, data, site } = usePage()
+  const page = useTaskPage(task)
   const [dialog, show] = useState<TaskDialog>()
   const { title, detail } = taskTitle(t, task)
   const goes = goesLive(task, live)
   const active =
     site.canStart &&
-    (goes
-      ? undecided(live)
-      : task.state !== 'expired' && task.state !== 'declined' && task.state !== 'fixed')
-  const page = () => openSite(site, '/action', { task: task.packageId, action: search.action })
+    (goes ? undecided(live) : !['expired', 'declined', 'fixed', 'done'].includes(task.state))
   const removal: Item = {
     label: 'acRemoveMenu',
     icon: 'close',
@@ -273,6 +297,7 @@ export function TaskCard({
     ...(active
       ? [{ label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') } as const]
       : []),
+    ...(stoppable(task) && site.canStart ? [stopItem(() => show('stop'))] : []),
     ...(active && managesSite(data, site) ? [removal] : []),
   ]
   return (
@@ -291,12 +316,13 @@ export function TaskCard({
   )
 }
 
-// Stored data work has no page of its own. Its card carries every action.
+// A card of stored data work carries every action. Its page shows the history.
 export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live) {
   const { t, locale, data, site, client } = usePage()
+  const page = useTaskPage(task)
   const [dialog, show] = useState<TaskDialog>()
   const command = useCommand('data-' + task.packageId)
-  const expired = useExpired(dataDeadline(task))
+  const expired = useExpired(deadline(task))
   const shown: DataWorkPackage = expired ? { ...task, state: 'expired' } : task
   const { title, detail } = taskTitle(t, shown)
   const reading = shown.state === 'expired' ? null : dataReading(t, locale, task)
@@ -315,6 +341,7 @@ export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live
       : shown.state === 'open'
         ? [
             { label: 'acAddInstruction', icon: 'edit', act: () => show('instruction') },
+            ...(stoppable(shown) ? [stopItem(() => show('stop'))] : []),
             { label: 'manual', icon: 'check', act: () => change('applied') },
             ...removal,
           ]
@@ -328,7 +355,7 @@ export function DataTaskCard({ task, ...live }: { task: DataWorkPackage } & Live
         detail={detail}
         reading={reading}
         by={goes ? <LiveLines task={task} change={live.change} /> : <RequesterLine task={task} />}
-        open={goes ? live.review : undefined}
+        open={goes ? live.review : page}
         state={
           command.error !== undefined ? (
             <span className="ac-state bad" role="alert">

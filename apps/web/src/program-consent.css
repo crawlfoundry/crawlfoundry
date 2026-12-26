@@ -1,0 +1,299 @@
+/* The three levels side by side */
+.choice-table {
+  table-layout: fixed;
+  font-size: 13.5px;
+}
+.choice-table :is(th, td) {
+  position: relative;
+  height: 38px;
+  padding: 6px 4px;
+  border-top: 1px solid var(--line);
+  text-align: center;
+  overflow-wrap: normal;
+}
+.choice-table th[scope='row'],
+.choice-table td:first-child {
+  width: auto;
+  padding-inline-start: 0;
+  text-align: start;
+  font-size: inherit;
+  font-weight: 400;
+  color: var(--fg);
+}
+.choice-table thead td {
+  background: none;
+}
+.choice-table thead :is(th, td) {
+  width: 19%;
+  height: 52px;
+  border-top: 0;
+}
+.choice-table thead td:first-child {
+  width: 43%;
+}
+.choice-table thead label {
+  display: grid;
+  align-content: center;
+  height: 100%;
+  font-size: 12.5px;
+  font-weight: 560;
+  line-height: 1.35;
+  hyphens: auto;
+  cursor: pointer;
+}
+.choice-table thead label::after,
+.choice-table td > label {
+  content: '';
+  position: absolute;
+  inset: 0;
+  cursor: pointer;
+}
+.choice-table input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.choice-table :is(th, td)[data-on] {
+  background: var(--teal-bg);
+  color: var(--teal);
+}
+.choice-table thead th[data-on] {
+  border-radius: 10px 10px 0 0;
+  box-shadow: inset 0 2px 0 var(--primary);
+}
+.choice-table tr:last-child td[data-on] {
+  border-radius: 0 0 10px 10px;
+}
+.choice-table thead th:has(:focus-visible) {
+  outline: 3px solid var(--teal);
+  outline-offset: -3px;
+}
+.choice-table thead th:not([data-on], [data-off]):hover label {
+  color: var(--fg);
+}
+.choice-table [data-off] {
+  color: var(--sub);
+}
+.choice-table [data-off] :is(label, label::after) {
+  cursor: not-allowed;
+}
+.choice-table td {
+  font-size: 12.5px;
+}
+.choice-table td svg {
+  display: block;
+  margin-inline: auto;
+  color: var(--teal);
+}
+.choice-table td[data-off] svg {
+  color: var(--sub);
+}
+
+/* Confirm a sign-in */
+.va-entry {
+  padding-block: 32px;
+}
+.va-entry .va-wrap {
+  width: min(1120px, 100%);
+}
+.va-entry .login h1 {
+  font-size: 24px;
+  letter-spacing: -0.03em;
+}
+.va-entry p {
+  margin: 0;
+  line-height: 1.55;
+  text-wrap: pretty;
+}
+.va-who {
+  text-align: center;
+}
+.va-who .btn.link {
+  min-height: 0;
+  padding: 0;
+  margin-inline-start: 6px;
+}
+.va-answer {
+  display: grid;
+  gap: 18px;
+}
+.va-helpers {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 8px;
+  line-height: 1.5;
+}
+.va-two {
+  display: grid;
+  grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr);
+  overflow: hidden;
+}
+.va-left,
+.va-right {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 28px 32px;
+  min-width: 0;
+}
+.va-left {
+  justify-content: space-between;
+}
+.va-right {
+  border-inline-start: 1px solid var(--line);
+  background: var(--inset);
+}
+.va-right h2 {
+  margin: 0;
+  font-size: 15px;
+}
+/* Where the program leads. The same room for a known and an unknown one. */
+.va-origin {
+  display: flex;
+  gap: 12px;
+  min-height: 86px;
+  padding: 11px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  background: var(--inset);
+}
+.va-origin > svg {
+  flex: none;
+  margin-top: 3px;
+  color: var(--sub);
+}
+.va-origin > div {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+}
+.va-origin h1 {
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: -0.01em;
+  overflow-wrap: anywhere;
+}
+.va-origin p {
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.va-origin[data-place='foreign'] {
+  border-color: var(--viz-warn);
+  background: var(--viz-warn-soft);
+}
+.va-origin[data-place='foreign'] > svg {
+  color: var(--viz-warn-text);
+}
+.va-say-all {
+  display: grid;
+  gap: 8px;
+}
+/* Free room stands above the words of the agreement, so they stay at the button. */
+.va-words {
+  margin-top: auto !important;
+}
+.va-words .va-steady > span {
+  align-self: end;
+}
+.va-go {
+  display: grid;
+  gap: 10px;
+}
+.va-go .btn {
+  min-height: 44px;
+}
+.va-go .btn.primary {
+  font-size: 15px;
+}
+.va-sum {
+  display: block;
+  margin: 0;
+  border-top: 1px solid var(--line);
+}
+.va-sum > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 8px 0;
+  border-bottom: 1px solid var(--line);
+}
+.va-sum dt {
+  flex: none;
+}
+.va-sum dd {
+  margin: 0;
+  min-width: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.va-sum > div:first-child dd {
+  font-size: 20px;
+  line-height: 28px;
+  letter-spacing: -0.02em;
+}
+.va-sum[data-none] dd {
+  color: var(--sub);
+}
+.va-tech {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  margin: 0;
+}
+.va-tech dd {
+  margin: 0 0 12px;
+  overflow-wrap: anywhere;
+}
+.va-tech code {
+  font-size: 12.5px;
+}
+
+@container (max-width: 860px) {
+  .va-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .va-right {
+    border-inline-start: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+@container (max-width: 560px) {
+  .va-entry {
+    padding: 20px 12px;
+  }
+  .va-left,
+  .va-right {
+    padding: 20px 16px;
+  }
+}
+@media (max-width: 560px) {
+  /* An own amount may need a second line. */
+  .va-go .btn.primary {
+    min-height: 56px;
+    padding-inline: 6px;
+    font-size: 14px;
+  }
+  .va-origin {
+    min-height: 130px;
+  }
+  .choice-table :is(th, td) {
+    height: 52px;
+  }
+  .choice-table thead :is(th, td) {
+    width: 22%;
+    padding-inline: 1px;
+  }
+  .choice-table thead td:first-child {
+    width: 34%;
+  }
+  .choice-table thead label {
+    font-size: 11px;
+    letter-spacing: -0.01em;
+  }
+}

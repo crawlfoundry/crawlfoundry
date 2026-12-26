@@ -37,6 +37,16 @@ The result separates observed search queries, which the model really sent, from 
 
 If an answer is lost, the order stays open and stops further purchases of this run. The maximum keeps counting for up to 24 hours. [Check the invoice](invoice-check.md) instead of buying again.
 
+## Search trends
+
+The **Search trends** tab shows when people search for a phrase. Enter phrases or pick saved keywords, check the price under **Load** and confirm. Stored values are free.
+
+- **Table** lists the season, the change on the year and when to start. Sort in the column heads, **Prepare soon** keeps what is due now or next month.
+- **Schedule** shows the same phrases on the months ahead: when to prepare, when to be online and when the season runs.
+- Select a phrase to open its keyword in the keyword database. A phrase you have not saved shows its figures and can be saved for free.
+
+A season needs at least two years of monthly searches. With fewer the page says so instead of guessing.
+
 ## Search volume of a town or region
 
 Choose a place above the table of the keyword database or of a search. A column then shows the search volume there beside the national figure. Trend and cost per click also change to the place, difficulty and intent always apply to the whole country. Click prices of a place are in US dollars.
@@ -61,9 +71,13 @@ Keywords with common word stems form topics. The opportunity runs from 0 to 100 
 
 ## Save and keep
 
-Saved keywords go to the keyword database together with metrics you have bought. That is possible for German and English. For French and Spanish use the CSV export.
+Saved keywords go to the keyword database together with metrics you have bought. You take over selected keywords or all matches of the current filter. A keyword that is already there keeps its topic, tags, status, target page and note. It only gets the list and the tracking in rankings in addition, if you choose them. That is possible for German and English. For French and Spanish use the CSV export.
 
-A website keeps its 20 latest runs. Older ones are deleted when you start a new one, unless an order is still open. Amounts and receipts remain for the invoice check, without search terms or answers. Only people who may edit the website see orders and receipts.
+In the keyword database you can request metrics for up to 1,000 selected keywords at once. The preview names the maximum for the whole request, and one confirmation covers it. Behind it are orders of up to 100 keywords. If an order cannot start, for example because the balance is used up, the remaining ones are not charged and you can check them again.
+
+A website keeps its 100 latest research runs. Older ones are deleted when you start a new one, unless an order is still open. Under “Earlier research” you can name a run or pin it. Up to 50 pinned runs stay, even when they are older.
+
+If you delete a research run, a keyword, a list or a view, it stays in the [trash](closing.md) for 30 days and is then deleted for good. If you add a deleted keyword again within that time, its metrics, positions, lists and tags come back. Amounts and receipts remain for the invoice check, without search terms or answers. Only people who may edit the website see orders and receipts.
 
 ## AI questions in your own installation
 

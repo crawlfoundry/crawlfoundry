@@ -31,6 +31,7 @@ const line = z
       'discovery',
       'area',
       'brief',
+      'review_answer',
       'local_volume',
       ...Measurement.options,
     ]),

@@ -44,6 +44,8 @@ export class ProviderResponse extends ProviderError {
   // Only known kinds. undefined also means that the answer could not be read.
   readonly kind: 'invalid_request_error' | 'card_error' | 'idempotency_error' | undefined
   readonly diagnostic: ReturnType<typeof diagnostic>
+  // The sign-in service does not know this installation. No person can mend that by signing in.
+  readonly clientRefused: boolean
   constructor(status: number, reply?: string) {
     super(
       status === 403
@@ -54,11 +56,12 @@ export class ProviderResponse extends ProviderError {
             ? 'quota'
             : status >= 500
               ? 'unavailable'
-              : 'invalid',
+              : numbered(reply),
     )
     this.status = status
     this.kind = kindOf(reply)
     this.diagnostic = diagnostic(reply)
+    this.clientRefused = /"error"\s*:\s*"(?:invalid|unauthorized)_client"/.test(reply ?? '')
   }
 }
 
@@ -82,6 +85,13 @@ function refusal(raw?: string): SourceFailure {
     /* An unreadable refusal stays a refusal. */
   }
   return 'access'
+}
+
+// Bing answers every refusal with 400 and a number (ApiErrorCode of its Webmaster API).
+function numbered(raw?: string): SourceFailure {
+  const code = /^\s*\{\s*"ErrorCode"\s*:\s*(\d{1,3})\b/.exec(raw ?? '')?.[1]
+  if (code === '4' || code === '5') return 'quota'
+  return code && ['3', '6', '10', '13', '14'].includes(code) ? 'access' : 'invalid'
 }
 
 // A remote error may echo a credential, customer input or an entire URL.

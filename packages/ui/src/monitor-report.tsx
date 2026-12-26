@@ -1,11 +1,20 @@
-import { useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useId, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode } from 'react'
 
 export type ChartEvents = { label: string; byDay: ReadonlyMap<string, string> }
 // `note` says why a day has no value, such as a day the source has not delivered yet.
 export type SeriesPoint = { date: string; value: number | null; note?: string | undefined }
 type Series = { label: string; points: SeriesPoint[] }
 // What the main line measures. It fixes the colour of the chart.
-export type ChartSource = 'visitors' | 'search' | 'rankings' | 'backlinks' | 'audit' | 'ai'
+export type ChartSource = 'visitors' | 'search' | 'bing' | 'rankings' | 'backlinks' | 'audit' | 'ai'
+
+// A part of the days to look at: drag across the chart or move the two ends below it.
+export type ChartSection = {
+  // Positions of its first and last point. From the first to the last point: nothing chosen.
+  from: number
+  to: number
+  change: (from: number, to: number) => void
+  labels: { from: string; to: string }
+}
 
 // Use four equal intervals. With discrete counts even the smallest scale has
 // integer ticks, so 0 and 1 never get duplicated on a quiet day.
@@ -14,6 +23,114 @@ function chartCeiling(peak: number, fractional: boolean) {
   const power = 10 ** Math.floor(Math.log10(max))
   const ceiling = ([1, 2, 4, 5, 8, 10].find((k) => k * power >= max) ?? 10) * power
   return fractional ? ceiling : Math.ceil(ceiling / 4) * 4
+}
+
+type Ends = readonly [from: number, to: number]
+function positionAt(e: PointerEvent<HTMLInputElement>, length: number) {
+  const box = e.currentTarget.getBoundingClientRect()
+  const point = ((e.clientX - box.left) * (length - 1)) / Math.max(1, box.width)
+  return Math.max(0, Math.min(length - 1, Math.round(point)))
+}
+// Moves the ends of a section. The caller only learns where they stay.
+function useSection(section: ChartSection | undefined, length: number) {
+  const drag = useRef<number>(undefined)
+  const [draft, setDraft] = useState<Ends>()
+  useLayoutEffect(() => setDraft(undefined), [section?.from, section?.to, length])
+  const ends: Ends | undefined =
+    section && length > 1 ? (draft ?? [section.from, section.to]) : undefined
+  const commit = () => {
+    if (!section || !draft) return
+    if (draft[0] === section.from && draft[1] === section.to) setDraft(undefined)
+    else section.change(...draft)
+  }
+  const start = (e: PointerEvent<HTMLInputElement>) => {
+    if (!ends || e.button > 0) return
+    e.currentTarget.setPointerCapture(e.pointerId)
+    drag.current = positionAt(e, length)
+  }
+  const move = (point: number) => {
+    const first = drag.current
+    if (first !== undefined) setDraft([Math.min(first, point), Math.max(first, point)])
+  }
+  const end = (e: PointerEvent<HTMLInputElement>) => {
+    const first = drag.current
+    drag.current = undefined
+    if (first === undefined) return
+    // A click alone chooses nothing.
+    if (e.type === 'pointerup' && positionAt(e, length) !== first) commit()
+    else setDraft(undefined)
+  }
+  return { ends, set: setDraft, commit, start, move, end }
+}
+function SectionCut({
+  part,
+  last,
+  x,
+  width,
+  height,
+}: {
+  part: Ends | undefined
+  last: number
+  x: (index: number) => number
+  width: number
+  height: number
+}) {
+  if (!part) return null
+  const [from, to] = part
+  if (from === 0 && to === last) return null
+  return (
+    <g className="daily-cut" aria-hidden="true">
+      <rect x={0} y={-4} width={x(from)} height={height + 8} />
+      <rect x={x(to)} y={-4} width={Math.max(0, width - x(to))} height={height + 8} />
+      <line x1={x(from)} x2={x(from)} y1={0} y2={height} />
+      <line x1={x(to)} x2={x(to)} y1={0} y2={height} />
+    </g>
+  )
+}
+function SectionEnds({
+  part: { ends, set, commit },
+  section,
+  points,
+  date,
+}: {
+  part: ReturnType<typeof useSection>
+  section: ChartSection | undefined
+  points: SeriesPoint[]
+  date: (date: string) => string
+}) {
+  if (!ends || !section) return null
+  const last = points.length - 1
+  const [from, to] = ends
+  const share = (index: number) => (100 * index) / last + '%'
+  return (
+    <div className="daily-section">
+      <i aria-hidden="true" style={{ left: share(from), right: share(last - to) }} />
+      {(['from', 'to'] as const).map((side) => {
+        const value = side === 'from' ? from : to
+        return (
+          <input
+            key={side}
+            type="range"
+            // Where both ends meet at the right edge only the left one can still move.
+            className={side === 'from' && value > last / 2 ? 'front' : undefined}
+            min={0}
+            max={last}
+            step={1}
+            value={value}
+            aria-label={section.labels[side]}
+            aria-valuetext={date(points[value]?.date ?? '')}
+            onChange={(e) => {
+              const next = e.currentTarget.valueAsNumber
+              set(side === 'from' ? [Math.min(next, to), to] : [from, Math.max(next, from)])
+            }}
+            onPointerUp={commit}
+            onKeyUp={commit}
+            onBlur={commit}
+          />
+        )
+      })}
+    </div>
+  )
 }
 
 export function TimeChart({
@@ -35,6 +152,7 @@ export function TimeChart({
   legend = true,
   source,
   rows,
+  section,
 }: {
   title: string
   series: Series
@@ -60,6 +178,7 @@ export function TimeChart({
   // Further lines of the one tooltip, such as bars below the chart sharing the hover.
   // With them the tooltip names the day once as its title and each line by its series.
   rows?: ((index: number) => ReactNode) | undefined
+  section?: ChartSection | undefined
 }) {
   const fill = useId()
   const frame = useRef<HTMLDivElement>(null)
@@ -77,6 +196,7 @@ export function TimeChart({
     return () => resize.disconnect()
   }, [])
   const length = series.points.length
+  const part = useSection(section, length)
   const lines = previous && previous.points.length === length ? [series, previous] : [series]
   const extra = others.filter((s) => s.points.length === length)
   const max = chartCeiling(
@@ -125,10 +245,12 @@ export function TimeChart({
   })
   const note = events?.byDay.get(series.points[index]?.date ?? '')
   // The soft area belongs to the main line alone and never to a comparison of websites.
+  // Days at the end that are not delivered yet stay open.
+  const end = series.points.findLastIndex((p) => p.value !== null)
   const filled =
     (area || (!reverse && extra.length === 0)) &&
-    length > 1 &&
-    series.points.every((p) => p.value !== null)
+    end > 0 &&
+    series.points.every((p, i) => i > end || p.value !== null)
   return (
     <div className={'daily-plot monitor-chart' + (extra.length ? ' versus' : '')} data-viz={source}>
       <div className="daily-scale" aria-hidden="true">
@@ -200,7 +322,7 @@ export function TimeChart({
               )}
               {filled && k === 0 && (
                 <path
-                  d={path(s) + ' L' + width + ' ' + height + ' L0 ' + height + ' Z'}
+                  d={path(s) + ' L' + x(end) + ' ' + height + ' L0 ' + height + ' Z'}
                   fill={'url(#' + fill + ')'}
                 />
               )}
@@ -230,6 +352,7 @@ export function TimeChart({
               )}
             </g>
           ))}
+          <SectionCut part={part.ends} last={length - 1} x={x} width={width} height={height} />
         </svg>
         {length > 0 && (
           <input
@@ -250,10 +373,13 @@ export function TimeChart({
               if (e.pointerType === 'mouse') setHover(undefined)
             }}
             onPointerMove={(e) => {
-              const box = e.currentTarget.getBoundingClientRect()
-              const point = ((e.clientX - box.left) * (length - 1)) / Math.max(1, box.width)
-              setHover(Math.max(0, Math.min(length - 1, Math.round(point))))
+              const point = positionAt(e, length)
+              setHover(point)
+              part.move(point)
             }}
+            onPointerDown={part.start}
+            onPointerUp={part.end}
+            onPointerCancel={part.end}
           />
         )}
         {active && (
@@ -295,6 +421,7 @@ export function TimeChart({
             ) : null,
           )}
         </div>
+        <SectionEnds part={part} section={section} points={series.points} date={date} />
       </div>
       {legend && (
         <div className="feature-row daily-labels">

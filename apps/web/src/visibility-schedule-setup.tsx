@@ -40,7 +40,10 @@ export function useSaveSchedule(page: VisibilitySchedulePage, done: () => void) 
     command.run<AutomationSchedule>(
       () =>
         schedule
-          ? automationApi.update(session, access, site.workspaceId, schedule.id, input)
+          ? automationApi.update(session, access, site.workspaceId, schedule.id, {
+              ...input,
+              version: schedule.version,
+            })
           : automationApi.create(session, access, site.workspaceId, {
               ...input,
               toolKind: 'visibility',
@@ -282,13 +285,12 @@ function Receipt({ page, draft, change }: Form) {
         value={draft.monthCap === '' ? amountText(p.monthCents) : draft.monthCap}
         change={(monthCap) => change({ monthCap })}
       />
-      {p.totalCents !== null && !p.problem && (
-        <p className="vs-sum">
-          {t('vsTotalCap', {
-            amount: euro(p.totalCents, locale),
-            date: formatDay(p.endDate, locale),
-          })}
-        </p>
+      {p.totalCents !== null && (
+        <Amount
+          label={t('vsTotalUntil', { date: formatDay(p.endDate, locale) })}
+          value={draft.totalCap === '' ? amountText(p.totalCents) : draft.totalCap}
+          change={(totalCap) => change({ totalCap })}
+        />
       )}
       <div className="vs-item">
         <span>{t('vsPayer')}</span>
@@ -344,6 +346,7 @@ export function ScheduleSetup({
       rhythm: p.rhythm,
       capPerRunCents: p.runCents,
       capPerMonthCents: p.monthCents,
+      ...(p.totalCents !== null && { capTotalCents: p.totalCents }),
       ...(schedule?.state === 'ended' && { state: 'active' as const }),
     })
   }

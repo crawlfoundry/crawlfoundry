@@ -2,8 +2,9 @@ import { z } from 'zod'
 import { AuditId, OrganizationId, UrlId, WorkspaceId } from './access.ts'
 import { AuditSummary, RunRetention } from './audit.ts'
 import { CrawlPath } from './fetch.ts'
-import { RepeatedLink, Rule, ruleLevel, ruleSeverity } from './evidence.ts'
-export { ruleComparable } from './audit-rules.ts'
+import { RepeatedLink, Rule, ruleLevel, ruleSeverity, type RuleLevel } from './evidence.ts'
+import { ruleComparable } from './audit-rules.ts'
+export { ruleComparable }
 
 const amount = z.int().nonnegative()
 const share = z.int().min(0).max(100)
@@ -256,6 +257,8 @@ export const CommonCounts = z.strictObject({
   errorPages: amount,
   affected: amount,
   health: share.nullable(),
+  // Findings by the level a person sees (ruleLevel). warnings above has the notices in it.
+  levels: z.strictObject({ error: amount, warning: amount, notice: amount }),
 })
 export type CommonCounts = z.infer<typeof CommonCounts>
 export const CommonPages = z.strictObject({
@@ -344,3 +347,93 @@ export const OrganizationAudits = z.strictObject({
     .max(5000),
 })
 export type OrganizationAudits = z.infer<typeof OrganizationAudits>
+
+// Readings of the stored counts shared by the app and the server.
+// Oldest first, only runs with stored counts.
+export function measuredRuns(runs: RunPoint[]) {
+  return runs
+    .flatMap((run) => (run.stats ? [{ ...run, stats: run.stats }] : []))
+    .sort((a, b) => a.checkedAt - b.checkedAt)
+}
+
+export const httpErrors = (stats: TrendStats) => stats.http.clientError + stats.http.serverError
+
+type Ruled = Pick<RunPoint, 'findingCount' | 'warningCount' | 'ruleVersion'> & {
+  stats: { rules?: Record<string, number> | undefined } | null
+}
+// Findings per level of the given runs over the rules each of them checked like
+// `newest` (ruleComparable, data.rule_matches). A rule only a newer rule set checks
+// is left out, so new rules never count as growth. `fresh` lists the rules with
+// findings in `newest` that the comparison leaves out. Runs without rule counts
+// keep their stored totals with notices among the warnings.
+export function comparison(runs: Ruled[], newest: Ruled) {
+  const ruled = runs.filter((run) => run.stats?.rules && run.ruleVersion != null)
+  const known = newest.stats?.rules !== undefined && newest.ruleVersion != null
+  const keep = (rule: Rule) =>
+    !known || ruled.every((run) => ruleComparable(run.ruleVersion, newest.ruleVersion, rule))
+  const levels = (run: Ruled): LevelCounts =>
+    run.stats?.rules && run.ruleVersion != null
+      ? levelCounts(run.stats.rules, keep)
+      : { error: run.findingCount - run.warningCount, warning: run.warningCount, notice: 0 }
+  const fresh = Object.keys(newest.stats?.rules ?? {}).flatMap((key) => {
+    const rule = Rule.safeParse(key).data
+    return rule && !keep(rule) ? [rule] : []
+  })
+  return { keep, levels, fresh }
+}
+
+// Status of the internal link structure score from its three shares.
+export function structureScore(structure: NonNullable<TrendStats['structure']>) {
+  const score = Math.round((structure.hierarchy + structure.distribution + structure.density) / 3)
+  const weakest = (['hierarchy', 'distribution', 'density'] as const).reduce((low, key) =>
+    structure[key] < structure[low] ? key : low,
+  )
+  return { score, weakest, level: grade(score) }
+}
+export const grade = (value: number) =>
+  value >= 80 ? ('good' as const) : value >= 50 ? ('fair' as const) : ('weak' as const)
+export const healthLevel = (value: number) =>
+  value >= 90 ? ('good' as const) : value >= 70 ? ('fair' as const) : ('weak' as const)
+
+// Rules with findings, most severe and most frequent first. Equal counts of one
+// severity share a rank. Keys of a newer rule set are skipped.
+const levelOrder: readonly RuleLevel[] = ['error', 'warning', 'info']
+export type RankedRule = { rule: Rule; severity: RuleLevel; count: number; rank: number }
+export function rankRules(rules: Partial<Record<string, number>>): RankedRule[] {
+  const rows = Rule.options
+    .flatMap((rule) => {
+      const count = rules[rule]
+      return count ? [{ rule, severity: ruleLevel(rule), count }] : []
+    })
+    .sort((a, b) =>
+      a.severity === b.severity
+        ? b.count - a.count
+        : levelOrder.indexOf(a.severity) - levelOrder.indexOf(b.severity),
+    )
+  return rows.map((row) => ({
+    ...row,
+    rank: rows.findIndex((other) => row.severity === other.severity && row.count === other.count) + 1,
+  }))
+}
+// The run a finding's change refers to: the newest comparable one before it.
+export function trendBaseline(prior: readonly AuditSummary[] | undefined) {
+  const run = prior?.[0]
+  return run && (run.coverage === 'complete' || run.source === 'export') ? run : undefined
+}
+export const FindingMove = z.enum(['new', 'up', 'down', 'same', 'gone'])
+export type FindingMove = z.infer<typeof FindingMove>
+export function findingMove(count: number, delta: number): FindingMove {
+  if (!count) return 'gone'
+  if (delta === count) return 'new'
+  return delta > 0 ? 'up' : delta < 0 ? 'down' : 'same'
+}
+// Findings of the earlier run without one now, with their negative change.
+export function goneRules(
+  now: Partial<Record<string, number>>,
+  before: Partial<Record<string, number>>,
+) {
+  return Rule.options.flatMap((rule) => {
+    const count = before[rule]
+    return count && !now[rule] ? [{ rule, delta: -count }] : []
+  })
+}

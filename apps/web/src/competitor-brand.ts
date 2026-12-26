@@ -17,12 +17,15 @@ export function competitorBody(
   brand: string,
   market: Competitor['market'],
   note: string,
+  // Other spellings stay as they are while the name does.
+  before?: Pick<Competitor, 'domain' | 'brand' | 'names'>,
 ): Competitor {
   const name = brand.trim()
   return {
     kind: 'competitor',
     domain,
     ...(name ? { brand: name } : {}),
+    ...(before?.names && before.domain === domain && before.brand === name && { names: before.names }),
     market,
     note: note.trim() || null,
   }

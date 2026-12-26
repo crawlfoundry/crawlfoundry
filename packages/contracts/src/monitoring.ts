@@ -1,10 +1,11 @@
 import { z } from 'zod'
 import { Day, Window, SearchValue, SearchDimension, VisitorDimension } from './analytics.ts'
 import { aiServices } from './ai-services.ts'
-import { shortText } from './documents.ts'
+import { shortText } from './market-link.ts'
 import { PeriodBinding } from './settings.ts'
 export { PeriodBinding }
 export * from './period-data.ts'
+export * from './measured-period.ts'
 
 export const AnalyticsProvider = z.enum([
   'tracking',
@@ -118,6 +119,30 @@ export function vitalReading(vitals: Vitals, metric: VitalMetric) {
   const p75 = (detail ? count : vitals.count) === 0 ? null : (vitals[metric] ?? null)
   return { p75, count }
 }
+// Key events (conversions), purchases and searches on the website, from Google Analytics.
+const moved = { value: z.number().nonnegative(), before: z.number().nonnegative().nullable() }
+const visited = { visits: z.int().nonnegative(), events: z.number().nonnegative() }
+export const Goals = z.strictObject({
+  events: z.strictObject(moved),
+  purchases: z.strictObject(moved),
+  // In the currency of the property, never converted.
+  revenue: z.strictObject({ currency: z.string().regex(/^[A-Z]{3}$/), ...moved }).nullable(),
+  byEvent: z.array(z.strictObject({ name: shortText(100), ...moved })).max(100),
+  channels: z.array(z.strictObject({ name: shortText(100), ...visited })).max(50),
+  entries: z.array(z.strictObject({ path: shortText(500), ...visited })).max(200),
+  // How visits to the first page came to the website.
+  entryChannels: z
+    .array(
+      z.strictObject({
+        path: shortText(500),
+        channel: shortText(100),
+        visits: z.int().nonnegative(),
+      }),
+    )
+    .max(500),
+  searches: z.array(z.strictObject({ term: shortText(100), count: z.int().positive() })).max(100),
+})
+export type Goals = z.infer<typeof Goals>
 export const TrafficReport = z.strictObject({
   kind: z.literal('traffic'),
   measuredThrough: z.int().positive().optional(),
@@ -125,6 +150,8 @@ export const TrafficReport = z.strictObject({
   previous: Series.nullable(),
   groups: Rankings,
   events: z.array(Ranked).max(100).optional(),
+  // Null: this read failed while the rest arrived. Missing for sources without goals.
+  goals: Goals.nullable().optional(),
   byPage: z
     .array(AnalyticsValues.extend({ path: shortText(500) }))
     .max(10)
@@ -260,6 +287,13 @@ export const GoogleReport = z.strictObject({
     .max(2500)
     .optional(),
   groups: z.partialRecord(SearchGroup, z.array(SearchResult).max(5000)),
+  gone: z
+    .partialRecord(
+      z.enum(['query', 'page']),
+      z.array(SearchValue.safeExtend({ name: SearchResult.shape.name })).max(500),
+    )
+    .optional()
+    .describe('Top previous-only rows by clicks. Each list requires a complete previous breakdown.'),
   // Older snapshots hold each dimension for the whole period only.
   daily: z.partialRecord(SearchDailyGroup, SearchDaily).optional(),
   partial: z.boolean(),
@@ -301,3 +335,9 @@ export const PeriodSeries = z.discriminatedUnion('kind', [
   }),
 ])
 export type PeriodSeries = z.infer<typeof PeriodSeries>
+// The totals and days of a stored report without its lists.
+const [traffic, search] = PeriodSeries.options
+export const StoredTraffic = traffic.omit({ breakdown: true, ai: true })
+export const StoredSearch = search.omit({ breakdown: true })
+export const StoredSeries = z.discriminatedUnion('kind', [StoredTraffic, StoredSearch])
+export type StoredSeries = z.infer<typeof StoredSeries>

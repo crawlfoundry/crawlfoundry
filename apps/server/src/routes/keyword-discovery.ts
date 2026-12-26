@@ -22,7 +22,10 @@ import {
   DiscoveryPrice,
   DiscoveryQuote,
   DiscoveryReceipt,
+  EditCandidates,
+  EditedCandidates,
   ExtendRun,
+  UpdateRun,
   FanoutMatrix,
   FanoutModels,
   SearchConsoleStarts,
@@ -40,7 +43,14 @@ import {
   Topics,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
-import { cancelOrder, Fault, type KeywordDiscovery } from '@crawlfoundry/core'
+import {
+  balanceDiscovery,
+  cancelOrder,
+  Fault,
+  researchEdits,
+  withoutSupplier,
+  type KeywordDiscovery,
+} from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, respondDownload, type FailureStatus } from '../transport.ts'
 
@@ -113,7 +123,24 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
           200,
         ),
       )
-      // Deletes a run with candidates, orders and topics. Open work is a conflict.
+      // Name and pin.
+      .patch(
+        '/runs/:number',
+        validator('json', (raw) => input(UpdateRun, raw)),
+        async (c) =>
+          respond(
+            c,
+            RunSummary,
+            await discovery.update(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      // Moves a run to the trash for 30 days. Open work is a conflict.
       .delete('/runs/:number', async (c) =>
         respond(
           c,
@@ -179,18 +206,25 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
       .post(
         '/runs/:number/price',
         validator('json', (raw) => input(PriceDiscovery, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             DiscoveryPrice,
-            await discovery.price(
-              await actor(c.req.raw),
-              site(c.req.param('workspaceId')),
-              run(c.req.param('number')),
-              c.req.valid('json'),
+            await withoutSupplier(
+              db,
+              user,
+              await discovery.price(
+                user,
+                site(c.req.param('workspaceId')),
+                run(c.req.param('number')),
+                c.req.valid('json'),
+              ),
+              balanceDiscovery,
             ),
             200,
-          ),
+          )
+        },
       )
       .get('/runs/:number/orders/:id/receipt', async (c) =>
         respond(
@@ -247,6 +281,23 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
           200,
         ),
       )
+      // Hides rows or shows them again.
+      .patch(
+        '/runs/:number/candidates',
+        validator('json', (raw) => input(EditCandidates, raw)),
+        async (c) =>
+          respond(
+            c,
+            EditedCandidates,
+            await researchEdits(db).edit(
+              await actor(c.req.raw),
+              site(c.req.param('workspaceId')),
+              run(c.req.param('number')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
       .post(
         '/runs/:number/save',
         validator('json', (raw) => input(SaveCandidates, raw)),
@@ -266,35 +317,49 @@ export function keywordDiscoveryRoutes({ db, actor }: Services, discovery: Keywo
       .post(
         '/runs/:number/preview',
         validator('json', (raw) => input(QuoteDiscovery, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             DiscoveryPreview,
-            await discovery.preview(
-              await actor(c.req.raw),
-              site(c.req.param('workspaceId')),
-              run(c.req.param('number')),
-              c.req.valid('json'),
+            await withoutSupplier(
+              db,
+              user,
+              await discovery.preview(
+                user,
+                site(c.req.param('workspaceId')),
+                run(c.req.param('number')),
+                c.req.valid('json'),
+              ),
+              balanceDiscovery,
             ),
             200,
-          ),
+          )
+        },
       )
       .post(
         '/runs/:number/quotes',
         validator('json', (raw) => input(QuoteDiscovery, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             DiscoveryQuote,
-            await discovery.quote(
-              await actor(c.req.raw),
-              site(c.req.param('workspaceId')),
-              run(c.req.param('number')),
-              c.req.valid('json'),
-              input(DiscoveryPreviewId.optional(), c.req.header(discoveryPreviewHeader)),
+            await withoutSupplier(
+              db,
+              user,
+              await discovery.quote(
+                user,
+                site(c.req.param('workspaceId')),
+                run(c.req.param('number')),
+                c.req.valid('json'),
+                input(DiscoveryPreviewId.optional(), c.req.header(discoveryPreviewHeader)),
+              ),
+              balanceDiscovery,
             ),
             200,
-          ),
+          )
+        },
       )
       // Stops a running order. Answered requests are charged, the rest is released.
       .post('/orders/:id/cancel', async (c) =>

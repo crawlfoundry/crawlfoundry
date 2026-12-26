@@ -24,6 +24,7 @@ const labels = {
   offer: 'knOffer',
   tone: 'knTone',
   goal: 'knGoal',
+  decision: 'knDecision',
   fact: 'knFact',
   rule: 'knRule',
   other: 'knOther',

@@ -62,6 +62,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
+import { GoalCourse, type GoalChoice } from '@crawlfoundry/contracts/visitor-goals'
 import { ProviderError } from './fault.ts'
 import { Fault, workspaceCommand } from './access.ts'
 import type { ImpactRequest } from './impact-reading.ts'
@@ -119,7 +120,8 @@ export type SourceRuntime = {
     span: DashboardSpan,
     authorize: () => Promise<boolean>,
     match?: { page?: string | undefined; query?: string | undefined },
-  ) => Promise<PeriodSeries>
+    goals?: GoalChoice,
+  ) => Promise<PeriodSeries & { course?: GoalCourse }>
   vitals?: (input: SourceRead, now: number, path: string) => Promise<Vitals | null>
 }
 export function connectionKey(signing: string, epoch: string) {
@@ -159,7 +161,7 @@ export function problem(error: unknown): SourceFailure {
   return error instanceof z.ZodError ? 'invalid' : 'unavailable'
 }
 export async function manage(tx: Tx, s: Scope) {
-  if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
+  if (!(await settings.manages(tx, s))) throw new Fault('forbidden')
   return { site: s.site, org: s.org, domain: s.domain, customer: s.customer, actor: s.actor }
 }
 // PostgreSQL bounds the text representation of each saved period to 512 KiB.
@@ -237,7 +239,7 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     const module = SourceFeature.parse(feature)
     return moduleQuery(module, db, actor, site, SourceState, async (tx, s) => {
       const source = await sources.status(tx, s, module)
-      const { canManage } = await settings.preferences(tx, s)
+      const canManage = await settings.manages(tx, s)
       const canRefresh =
         canManage &&
         !!source &&
@@ -377,14 +379,25 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     const span = 30
     const claim = await daily.takePeriod(db, ticket, span)
     if (!claim) return
-    const { lease, through, measuredAt } = claim
+    const { lease, through, measuredAt, goals } = claim
     const authorize = async () =>
       !signal.aborted && (await daily.periodActive(db, ticket, lease)) && !signal.aborted
-    let received: PeriodSeries | SourceFailure
+    let received: sources.ReceivedPeriod | SourceFailure
     try {
       const record = await readSource(ticket, ticket.identity, ticket.id, ticket, authorize)
-      const series = await runtime.period(record, through, measuredAt, span, authorize)
-      received = boundPeriod(checkedPeriod(series, { feature, through, span }))
+      const { course, ...series } = await runtime.period(
+        record,
+        through,
+        measuredAt,
+        span,
+        authorize,
+        undefined,
+        goals ?? undefined,
+      )
+      received = {
+        series: boundPeriod(checkedPeriod(series, { feature, through, span })),
+        course: course && GoalCourse.parse(course),
+      }
     } catch (error) {
       received = problem(error)
     }
@@ -425,8 +438,8 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     })
     if (ticket === 'quota') return { ...(await saved()), issue: 'quota' as const }
     if (ticket === 'cached') return saved()
-    const { through, measuredAt, lease, stamp, id } = ticket
-    let received: PeriodSeries | SourceFailure
+    const { through, measuredAt, lease, stamp, id, goals } = ticket
+    let received: sources.ReceivedPeriod | SourceFailure
     try {
       if (!runtime.period || sourceFeature(ticket.provider) !== feature) throw new ProviderError('setup')
       const authorize = () =>
@@ -434,12 +447,18 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
           sources.continuePeriod(tx, s, query, lease, stamp),
         )
       const record = await readSource(actor, identity, id, ticket, authorize)
-      const data = checkedPeriod(
-        await runtime.period(record, through, measuredAt, query.span, authorize, ticket.match),
-        { feature, through, span: query.span },
+      const { course, ...series } = await runtime.period(
+        record,
+        through,
+        measuredAt,
+        query.span,
+        authorize,
+        ticket.match,
+        goals ?? undefined,
       )
+      const data = checkedPeriod(series, { feature, through, span: query.span })
       if (query.selection && data.breakdown) throw new ProviderError('invalid')
-      received = boundPeriod(data)
+      received = { series: boundPeriod(data), course: course && GoalCourse.parse(course) }
     } catch (error) {
       received = problem(error)
     }
@@ -601,14 +620,19 @@ export function websiteSources(db: Database, runtime: SourceRuntime) {
     fetchedAt?: number,
     pending?: () => Promise<boolean>,
   ) {
+    const find = async (tx: Tx, s: Scope) => {
+      const identity = await manage(tx, s)
+      const ticket = await sources.visitorTicket(tx, s, feature, id)
+      if (!ticket || (fetchedAt !== undefined && ticket.fetchedAt !== fetchedAt))
+        throw new Fault('conflict')
+      return { identity, ticket }
+    }
+    // Nothing is stored, so a connection that may only read can ask the source too.
+    const found = z.custom<Awaited<ReturnType<typeof find>>>()
     const load = () =>
-      moduleCommand(feature, db, actor, site, async (tx, s) => {
-        const identity = await manage(tx, s)
-        const ticket = await sources.visitorTicket(tx, s, feature, id)
-        if (!ticket || (fetchedAt !== undefined && ticket.fetchedAt !== fetchedAt))
-          throw new Fault('conflict')
-        return { identity, ticket }
-      })
+      actor.kind === 'session'
+        ? moduleCommand(feature, db, actor, site, find)
+        : moduleQuery(feature, db, actor, site, found, find)
     const { identity, ticket } = await load()
     const authorize = async () =>
       (!pending || (await pending())) && (await load()).ticket.stamp === ticket.stamp

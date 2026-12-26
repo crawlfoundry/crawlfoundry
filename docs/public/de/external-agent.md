@@ -1,6 +1,8 @@
 # Agenten auf dem eigenen Computer oder Server
 
-Es gibt zwei Wege. Verbinde einen Computer mit deinem eigenen KI-Konto oder lass ein Modell auf eigener Hardware Vorschläge schreiben. In beiden Fällen gibst du jedes Ergebnis frei und Crawl Foundry berechnet nichts.
+Du arbeitest schon mit Claude Code, Codex oder Gemini CLI? Am einfachsten [verbindest du das Programm](mcp-actions.md) und sagst „Arbeite meine Aufgaben ab“. Die beiden Wege auf dieser Seite kommen ohne geöffnetes Programm aus.
+
+Verbinde einen Computer mit deinem eigenen KI-Konto oder lass ein Modell auf eigener Hardware Vorschläge schreiben. In beiden Fällen gibst du jedes Ergebnis frei und Crawl Foundry berechnet nichts.
 
 ## Das eigene KI-Konto auf dem Computer nutzen
 

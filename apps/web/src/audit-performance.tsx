@@ -3,7 +3,6 @@ import { useQueries } from '@tanstack/react-query'
 import type { SourceState } from '@crawlfoundry/contracts/sources'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import type { AuditId, UrlId } from '@crawlfoundry/contracts/access'
-import { VitalMetric, type Vitals } from '@crawlfoundry/contracts/monitoring'
 import {
   labPages,
   performancePageSize,
@@ -11,18 +10,23 @@ import {
   type PerformanceRow,
   type PerformanceSummary,
 } from '@crawlfoundry/contracts/audit-performance'
-import { Badge, Button, DataTable, Notice, Panel, Segments, Select, State } from '@crawlfoundry/ui'
-import { displayVital, vitalRating } from './audit-vitals.ts'
-import { VitalDetailView, VitalStatus } from './visitor-vitals.tsx'
-import { coreMetrics, vitalLabels } from './visitor-vitals-data.ts'
-import { useAuditSearch } from './audit-state.tsx'
+import {
+  Badge,
+  Button,
+  DataTable,
+  Notice,
+  PageTools,
+  Panel,
+  Segments,
+  Select,
+  State,
+} from '@crawlfoundry/ui'
 import { usePage, displayDate } from './context.ts'
-import { range } from './analytics-labels.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
-import { PerformanceGroups } from './audit-performance-groups.tsx'
-import { previousAccount } from './source-measurement.ts'
-import { measuredWindow } from './monitor-report-data.ts'
+import { DeviceToggle } from './audit-devices.tsx'
+import { FieldData, measuresVisitors } from './audit-visitor-measurement.tsx'
+import { RealVisitors, speedKnown, useChromeSpeed } from './chrome-speed.tsx'
 import { Columns, Meter, type Slice, type Tone } from './audit-statistics-charts.tsx'
 import {
   distributionColumns,
@@ -62,42 +66,80 @@ type Sort = 'elapsed' | 'html' | 'blocking' | 'resources' | 'score' | 'lcp' | 'p
 type Table = { lab: boolean; sort: Sort; page: number }
 const view = 25
 
+export type SpeedView = 'lab' | 'real'
+// The lab and real visitors have a view each. Without a choice the tab opens with the visitors
+// as soon as somebody measured them. Undefined: still being found out.
+export function useSpeedView(
+  active: boolean,
+  { run, source }: { run: boolean; source: SourceState['source'] | undefined },
+): SpeedView | undefined {
+  const { search } = usePage()
+  const speed = useChromeSpeed(active)
+  if (!active) return undefined
+  if (search.spView) return search.spView
+  if (measuresVisitors(source)) return 'real'
+  if (speed.isPending) return undefined
+  return speedKnown(speed.data) || (!run && speed.data?.ready) ? 'real' : 'lab'
+}
+export function SpeedTools({ view }: { view: SpeedView | undefined }) {
+  const { t, search, openSite, site } = usePage()
+  return (
+    <PageTools end={<DeviceToggle all={view === 'real'} />}>
+      <Segments<SpeedView | ''>
+        label={t('csViews')}
+        value={view ?? ''}
+        options={[
+          { value: 'lab', label: t('csLab') },
+          { value: 'real', label: t('csReal') },
+        ]}
+        change={(next) =>
+          openSite(site, '/audit', {
+            ...search,
+            page: undefined,
+            device: next === 'lab' && search.device === 'all' ? undefined : search.device,
+            spView: next || undefined,
+          })
+        }
+      />
+    </PageTools>
+  )
+}
+
 export function AuditPerformance({
   run,
   source,
+  view,
   canRefresh = false,
 }: {
   source: SourceState['source']
+  view: SpeedView
   canRefresh?: boolean
   run?: AuditSummary | null
 }) {
   const { t } = usePage()
-  const summary = usePerformance(run?.auditId as AuditId, { part: 'summary' }, !!run)
+  const lab = view === 'lab' && run ? run : null
+  const summary = usePerformance(run?.auditId as AuditId, { part: 'summary' }, !!lab)
   const [table, setTable] = useState<Table>({ lab: false, sort: 'elapsed', page: 1 })
-  // Field data of the connected website needs no crawl, so it shows before the first run.
-  if (!run)
+  // Real visitors need no crawl, so they show before the first run.
+  if (!lab)
     return (
-      <div className="stack as-root pf-root">
+      <RealVisitors run={run} measured={measuresVisitors(source)}>
         <FieldData source={source} canRefresh={canRefresh} />
-      </div>
+      </RealVisitors>
     )
   const missing = summary.error instanceof RequestError && summary.error.code === 'not_found'
   const data = summary.data?.summary
   return (
     <div className="stack as-root pf-root">
       {missing || (data && !data.recorded && !data.lab.measured) ? (
-        <>
-          <Quiet text={t('pfNoData')} />
-          <FieldData source={source} canRefresh={canRefresh} />
-        </>
+        <Quiet text={t('pfNoData')} />
       ) : !data ? (
         <QueryState query={summary} />
       ) : (
         <>
-          <Lab auditId={run.auditId} summary={data} show={setTable} />
-          <FieldData source={source} canRefresh={canRefresh} />
+          <Lab auditId={lab.auditId} summary={data} show={setTable} />
           <AllPages summary={data} />
-          <PageTable auditId={run.auditId} summary={data} table={table} change={setTable} />
+          <PageTable auditId={lab.auditId} summary={data} table={table} change={setTable} />
         </>
       )}
     </div>
@@ -886,102 +928,5 @@ function PageTable({
         </div>
       )}
     </Panel>
-  )
-}
-
-function recorded(vitals: Vitals, metric: VitalMetric) {
-  if (vitalRating(vitals, metric)) return true
-  const samples = vitals.details?.[metric]
-  return (
-    samples &&
-    samples.count !== 0 &&
-    (samples.devices?.length || samples.daily?.some((day) => day.p75 !== null))
-  )
-}
-
-// Visitor field data is optional. It appears only when the connected monitoring has samples.
-function FieldData({ source, canRefresh }: { source: SourceState['source']; canRefresh: boolean }) {
-  const { site, openSite, t, locale, search } = usePage()
-  const change = useAuditSearch()
-  const data = source?.snapshot?.kind === 'traffic' ? source.snapshot : null
-  const vitals = data?.vitals
-  const metrics = vitals?.details ? VitalMetric.options : coreMetrics
-  const first = vitals ? metrics.find((metric) => recorded(vitals, metric)) : undefined
-  if (!data || !vitals || !first || source?.restored || previousAccount(source)) {
-    if (!site.modules?.includes('monitoring')) return null
-    // Three states: no source, a source without Web Vitals yet, measurements (below).
-    const connected = !!source && !source.restored && !previousAccount(source)
-    return (
-      <Panel
-        className="pf-quiet"
-        title={t('auBrowserData')}
-        tools={
-          <Badge tone={connected ? 'blue' : 'neutral'}>
-            {t(connected ? 'pfFieldConnected' : 'pfFieldDisconnected')}
-          </Badge>
-        }
-      >
-        <p className="sub">
-          {t(connected ? 'auVitNoSamples' : 'auVitNoneHint')}{' '}
-          <Button variant="link" onClick={() => openSite(site, '/uebersicht', { tab: 'besucher' })}>
-            {t(connected ? 'auVitShow' : 'msMonitorSetup')}
-          </Button>
-        </p>
-      </Panel>
-    )
-  }
-  const selected = VitalMetric.safeParse(search.filter).data ?? first
-  const period = measuredWindow(data.current)
-  return (
-    // A plain panel: a link inside a summary would nest two controls.
-    <section className="panel pf-field">
-      <header className="panel-title">
-        <h2>{t('pfField')}</h2>
-        <span className="sub">
-          {range(t, locale, period)}
-          {source?.fetchedAt && ' · ' + t('auUpdated', { date: displayDate(source.fetchedAt, locale) })}
-        </span>
-        <Button
-          variant="link"
-          icon="right"
-          onClick={() => openSite(site, '/uebersicht', { tab: 'besucher' })}
-        >
-          {t('auVitShow')}
-        </Button>
-      </header>
-      <div className="stack compact pf-field-body">
-        {source?.failure && <Notice tone="amber" icon="warning" title={t('auVitStale')} />}
-        <div
-          className={'audit-vitals' + (vitals.details ? ' detailed' : '')}
-          role="group"
-          aria-label={t('auVitMetric')}
-        >
-          {metrics.map((metric) => {
-            const value = vitals[metric]
-            const measured = vitalRating(vitals, metric) !== null && value != null
-            return (
-              <Button
-                key={metric}
-                variant="row"
-                className="audit-measure"
-                aria-pressed={selected === metric}
-                onClick={() => change({ filter: metric, page: search.page })}
-              >
-                <span className="audit-measure-head">
-                  <strong>{metric.toUpperCase()}</strong>
-                  {measured && <VitalStatus metric={metric} value={value} />}
-                </span>
-                <span className="sub">{t(vitalLabels[metric])}</span>
-                <strong className="figure">
-                  {measured ? displayVital(metric, value, locale) : t('vvNoValue')}
-                </strong>
-              </Button>
-            )
-          })}
-        </div>
-        <VitalDetailView metric={selected} vitals={vitals} period={period} />
-        {source && <PerformanceGroups source={source} canRefresh={canRefresh} metric={selected} />}
-      </div>
-    </section>
   )
 }

@@ -1,6 +1,6 @@
 import type { GoogleReport, SavedPeriod, SearchResult } from '@crawlfoundry/contracts/monitoring'
 import { Button } from '@crawlfoundry/ui'
-import { searchWorkIndex } from './content-data.ts'
+import { searchWorkIndex } from '@crawlfoundry/contracts/content-signals'
 import { usePage } from './context.ts'
 import { LoadProblem, useCommand, useExpired } from './evidence.tsx'
 import { selectedSpan } from './period.ts'

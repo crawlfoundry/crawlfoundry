@@ -177,8 +177,13 @@ await test('deleting a day takes its parts along, a named part goes alone', asyn
   const shop = await saveTarget(t, 'targetReferrers', folder('/shop'))
   const words = await saveTarget(t, 'targetKeywords', folder('/blog'))
   await saveBody(t, a, 'marketLinks', 0, { origin: 'snapshot', total: 0, links: [] })
+  // The trash holds lists without an order under the ID of their document.
   const left = async () =>
-    (await t.admin.query<{ id: string }>('SELECT id FROM data.document')).rows.map((row) => row.id)
+    (
+      await t.admin.query<{ id: string }>(
+        'SELECT id FROM data.document WHERE id::text NOT IN (SELECT item FROM app.trash_entry)',
+      )
+    ).rows.map((row) => row.id)
   const one = { domain, date: date(), target: folder('/blog') }
   await assert.rejects(links.removeCheck(reader, a, one), { code: 'forbidden' })
   assert.equal((await links.removeCheck(owner, a, one)).removed, 1)

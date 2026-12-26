@@ -18,6 +18,7 @@ import {
   ScheduleId,
   ScheduleRhythm,
   type ScheduleState,
+  type MetricsScopeConfig,
   type TrackingScopeConfig,
   UnifiedScheduleRow,
   type CreateScheduleInput,
@@ -182,6 +183,14 @@ const ClaimResult = z.discriminatedUnion('decision', [
     organizationId: OrganizationId,
     scheduleName: z.string(),
   }),
+  // Looks at stored measurements. Completed at once like the index checks.
+  z.strictObject({
+    decision: z.literal('admit_watch'),
+    runId: AutomationRunId,
+    workspaceId: WorkspaceId,
+    organizationId: OrganizationId,
+    scheduleName: z.string(),
+  }),
   z.strictObject({
     decision: z.literal('completed'),
     runId: AutomationRunId,
@@ -222,6 +231,8 @@ export const CompletedRunNotificationPayload = z.strictObject({
 })
 export type CompletedRunNotificationPayload = z.infer<typeof CompletedRunNotificationPayload>
 
+const Language = z.enum(['de', 'en'])
+
 export const ScheduleNotificationContext = z.strictObject({
   scheduleId: ScheduleId,
   scheduleName: z.string(),
@@ -232,6 +243,8 @@ export const ScheduleNotificationContext = z.strictObject({
   createdBy: z.string(),
   rules: CompletedRunNotificationPayload.shape.rules,
   memberEmails: z.record(z.string(), z.string()),
+  // Only members who chose a language.
+  memberLanguages: z.record(z.string(), Language),
 })
 export type ScheduleNotificationContext = z.infer<typeof ScheduleNotificationContext>
 
@@ -242,6 +255,7 @@ export const PendingDigestItem = z.strictObject({
   domain: z.string(),
   recipientUserId: z.string(),
   recipientEmail: z.string(),
+  language: Language,
   scheduleId: ScheduleId,
   scheduleName: z.string(),
   event: NotificationItem.shape.event,
@@ -372,6 +386,8 @@ export async function createSchedule(
     state: input.state ?? 'active',
     capPerRunCents: input.capPerRunCents ?? null,
     capPerMonthCents: input.capPerMonthCents ?? null,
+    // AI questions keep the total with their approval.
+    capTotalCents: input.toolKind === 'visibility' ? null : (input.capTotalCents ?? null),
   }
   const result = await tx.execute(
     sql`SELECT jobs.create_automation_schedule(${s.site},${JSON.stringify(payload)}::jsonb,${nextRunAt},${estimatedCents},${JSON.stringify(rules)}::jsonb,${monthStart},${monthEnd}) AS value`,
@@ -388,14 +404,18 @@ export async function updateSchedule(
   estimatedCents: number | null,
   monthStart: number,
   monthEnd: number,
+  // Someone agreed to the limits again, so the total starts from now.
+  renew = false,
 ): Promise<AutomationSchedule | null> {
-  const payload: Record<string, unknown> = {}
+  const payload: Record<string, unknown> = { renew }
   if (input.name !== undefined) payload.name = input.name
   if (input.scope !== undefined) payload.scope = input.scope
   if (input.rhythm !== undefined) payload.rhythm = input.rhythm
   if (input.state !== undefined) payload.state = input.state
   if (input.capPerRunCents !== undefined) payload.capPerRunCents = input.capPerRunCents
   if (input.capPerMonthCents !== undefined) payload.capPerMonthCents = input.capPerMonthCents
+  if (input.capTotalCents !== undefined && input.scope?.kind !== 'visibility')
+    payload.capTotalCents = input.capTotalCents
   const hasRules = input.rules !== undefined
   const rules = input.rules ?? []
   const result = await tx.execute(
@@ -417,6 +437,21 @@ export async function setScheduleState(
     sql`SELECT jobs.set_automation_state(${s.site},${id},${state},${nextRunAt},${monthStart},${monthEnd}) AS value`,
   )
   return AutomationSchedule.nullable().parse(result.rows[0]?.value ?? null)
+}
+
+// Without a version the row is only taken. 'conflict': someone changed it since.
+export async function lockSchedule(tx: Tx, s: Scope, id: ScheduleId, version: number | undefined) {
+  const result = await tx.execute(
+    sql`SELECT jobs.lock_automation_schedule(${s.site},${id},${version ?? null}) AS value`,
+  )
+  return z.enum(['ok', 'conflict', 'not_found']).parse(result.rows[0]?.value)
+}
+
+// Its runs stay. 30 days in the trash, then only they are left.
+// A person who manages the website, or a connection of such a person.
+export async function manages(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT jobs.manages_schedules(${s.site}) AS value`)
+  return result.rows[0]?.value === true
 }
 
 export async function deleteSchedule(tx: Tx, s: Scope, id: ScheduleId): Promise<boolean> {
@@ -664,6 +699,9 @@ export const AlertFacts = z.strictObject({
   scheduleName: z.string(),
   toolKind: AutomationToolKind,
   status: z.enum(['completed', 'failed']),
+  finishedAt: z.int().nonnegative().nullable(),
+  // A newer run already reported the present state.
+  stale: z.boolean(),
   costCents: z.int().nonnegative().nullable(),
   reason: z.string().nullable(),
   summary: z.record(z.string(), z.unknown()).nullable(),
@@ -820,6 +858,19 @@ export async function pendingDigests(db: Database, atMs: number): Promise<Pendin
 export async function markDigestSent(tx: Tx, ids: string[], mailed: boolean): Promise<void> {
   if (ids.length === 0) return
   await tx.execute(sql`SELECT app.mark_automation_digest_sent(${sql.param(ids)}::uuid[],${mailed})`)
+}
+
+// The keywords whose bought figures a schedule keeps up to date. due: only those that are too old.
+export async function metricKeywords(
+  tx: Tx,
+  workspaceId: WorkspaceId,
+  scope: MetricsScopeConfig,
+  due: boolean,
+): Promise<Keyword[]> {
+  const result = await tx.execute(
+    sql`SELECT jobs.automation_metric_keywords(${workspaceId},${JSON.stringify(scope)}::jsonb,${due}) AS value`,
+  )
+  return z.array(Keyword).parse(result.rows[0]?.value ?? [])
 }
 
 // Every keyword the scope names, local ones included. Nothing is cut silently.

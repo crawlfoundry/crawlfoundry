@@ -1,3 +1,4 @@
+import type { Payer } from '@crawlfoundry/contracts/agent/purchases'
 import type { ServiceMode } from '@crawlfoundry/contracts/provider-settings'
 import {
   isAppProvider,
@@ -5,7 +6,8 @@ import {
   type VisibilityProvider,
   type VisibilityTerms,
 } from '@crawlfoundry/contracts/visibility'
-import { scale, units } from './amount.ts'
+import { decimal, scale, units } from './amount.ts'
+import { Fault } from './fault.ts'
 import { markupPercent, type PurchaseChannel } from './wallet-purchase.ts'
 
 export function salesChannel(mode: ServiceMode | undefined): PurchaseChannel {
@@ -61,6 +63,18 @@ export function answerPrice(offer: VisibilityOffer, channel: PurchaseChannel) {
   }
 }
 
+// Who gets the money, as programs name it. An own account is billed by its supplier.
+export const paidThrough = (offer: VisibilityOffer): Payer =>
+  offer.via === 'connect' ? 'connect' : payerOf(offer) === 'operator' ? 'supplier' : 'wallet'
+const euros = (micros: number) => decimal(BigInt(micros), 1_000_000n)
+// Prices of one answer. An invoice in US dollars is named in US dollars.
+export function unitPrices(offer: VisibilityOffer, channel: PurchaseChannel) {
+  const { estimatedUsd, maximumUsd } = offer
+  if (paidThrough(offer) === 'supplier') return { usual: estimatedUsd ?? '0', most: maximumUsd ?? '0' }
+  const { estimatedMicros, maximumMicros } = answerPrice(offer, channel)
+  return { usual: euros(estimatedMicros), most: euros(maximumMicros) }
+}
+
 // Null when a chosen provider has no price at the moment.
 export function visibilityTerms(
   available: readonly VisibilityOffer[],
@@ -78,3 +92,20 @@ export function visibilityTerms(
   const markup = payer === 'wallet' ? (100 + markupPercent[channel]) / 100 : 1
   return { payer, priceVersion, markup, lines }
 }
+
+// Which assistant cannot be asked, and why.
+export const refused = (issue: string, provider?: VisibilityProvider) =>
+  new Fault('invalid_request', {
+    fields: [{ path: provider ? 'providers.' + provider : 'providers', issue }],
+  })
+export const fromGoogle = (provider: VisibilityProvider) => provider.startsWith('google_')
+// Whose data the answers are, as in billing.order_needs. Models are asked under their own terms.
+export const needsOf = (providers: readonly VisibilityProvider[], account: string | null) =>
+  (
+    [
+      ['visibility', fromGoogle],
+      ['visibility_app', isAppProvider],
+    ] as const
+  ).flatMap(([product, sends]) =>
+    providers.some(sends) ? [{ supplier: 'dataforseo', product, account: account ?? '' }] : [],
+  )

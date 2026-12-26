@@ -37,7 +37,7 @@ Use the same selection for a recheck.
 
 ## Connect your data
 
-- **Overview → Google Search** connects Search Console. Sign in with Google and confirm the matching property.
+- **Overview → Search** connects Search Console. Sign in with Google and confirm the matching property.
 - **Overview → Visitors** starts the built-in tracking or connects Umami, Google Analytics, Matomo, Plausible or Cloudflare Web Analytics.
 - **Organization → Settings → Connections** lists all accounts with their last successful fetch.
 
@@ -58,6 +58,11 @@ Paid data needs an account of the installation or your balance. Every purchase s
 ## Report to clients
 
 Under **Reports**, choose **Check coverage** first. Every source ends on its own last measured day. Then create the report, review it and share it. Saved reports keep their figures and dates. **Completed work** counts confirmed corrections and their latest recheck.
+
+- Save chapters, order and design as a **template** and start the next report from it. All websites of the organization can use it.
+- Load a finished report as HTML, CSV, Excel or JSON, and as PDF if the operator enabled the [renderer](renderer.md).
+- Send it now or at a later time. Addresses that an agent or a program names for the first time wait until you confirm them once.
+- A deleted report stays in the trash for 30 days. Its links stop at once and work again after you restore it.
 
 Under **Organization → Balance** you find [the monthly statement per client](billing-report.md).
 

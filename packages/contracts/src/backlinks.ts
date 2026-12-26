@@ -74,6 +74,15 @@ export type BacklinkOrigin = z.infer<typeof BacklinkOrigin>
 
 export const LinkState = z.enum(['active', 'new', 'lost'])
 export type LinkState = z.infer<typeof LinkState>
+// What a person decided about a linking domain (link-insights.ts, market_insights.sql).
+export const LinkFlag = z.enum(['important', 'ignored'])
+export type LinkFlag = z.infer<typeof LinkFlag>
+export const LinkNote = z
+  .string()
+  .trim()
+  .min(1)
+  .max(500)
+  .refine((text) => !/\p{Cc}/u.test(text.replaceAll('\n', '')))
 export const AnchorKind = z.enum(['brand', 'topic', 'url', 'generic', 'empty'])
 export type AnchorKind = z.infer<typeof AnchorKind>
 export const ScorePart = z.enum(['strength', 'quality', 'diversity', 'momentum'])
@@ -291,6 +300,11 @@ export const BacklinkTableQuery = BacklinkQuery.safeExtend({
   text: z.string().trim().max(200).default(''),
   page: z.int().min(1).max(10000).default(1),
   size: z.union([z.literal(10), z.literal(25), z.literal(50), z.literal(100)]).default(25),
+  // Domains and links from this authority on, domains up to this spam value and domains
+  // with a mark. open: without one.
+  minAuthority: score.optional(),
+  maxSpam: score.optional(),
+  mark: z.enum(['open', ...LinkFlag.options]).optional(),
   // One saved page of a list that is longer than the view, for an export of all rows.
   // It comes at once, so page and size do not apply.
   part: z.int().min(1).max(1000).optional(),
@@ -315,6 +329,7 @@ const DomainRow = z.strictObject({
   broken: count.nullable(),
   // The own website's other sources that know the domain too.
   origins: z.array(BacklinkOrigin).max(3).optional(),
+  mark: z.strictObject({ flag: LinkFlag.nullable(), note: LinkNote.nullable() }).optional(),
 })
 const LinkRow = z.strictObject({
   from: PublicPage,
@@ -383,6 +398,10 @@ const tablePage = {
   // The saved list fetched for this target, when the rows come from it. It names no lost link.
   fetched: z.strictObject({ id: z.uuid(), type: TargetLinkReportType }).optional(),
   excerpt: Excerpt.optional(),
+  // What the overview counts for the whole domain. A saved list can name fewer.
+  overview: z
+    .strictObject({ date: Day, domains: count.nullable(), links: count, brokenPages: count.nullable() })
+    .optional(),
 }
 export const BacklinkTable = z.discriminatedUnion('table', [
   z.strictObject({ table: z.literal('domains'), ...tablePage, rows: z.array(DomainRow).max(1000) }),
@@ -482,6 +501,8 @@ export const BacklinkCheckRemoved = z.strictObject({
   domain: WebsiteDomain,
   date: Day,
   removed: count,
+  // The entries of the trash that hold them.
+  trash: z.array(z.uuid()),
 })
 
 export const mergedFilters = ['all', 'multi', 'single', 'visits', 'conflict'] as const
@@ -546,6 +567,8 @@ export const BacklinkMerged = z.strictObject({
     }),
     visits: z.strictObject({
       connected: z.boolean(),
+      // The program may not read the visitors.
+      denied: z.literal(true).optional(),
       // What the visitor source counts per referrer.
       metric: z.enum(['visitors', 'visits', 'views']).nullable(),
       from: Day.nullable(),

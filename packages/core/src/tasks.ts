@@ -6,7 +6,6 @@ import {
   AddInstruction,
   AgentId,
   AgentRunId,
-  AgentWork,
   ApproveTask,
   AssignTask,
   BriefSummary,
@@ -27,7 +26,6 @@ import {
   RunsView,
   StartQuote,
   StartTask,
-  TaskApproved,
   TaskAssigned,
   TaskAssignmentOptions,
   TaskDetail,
@@ -35,10 +33,12 @@ import {
   WakeId,
   type ActorRef,
   type Agent,
+  type AgentWork,
   type Lane,
   type Requester,
   type StoredBrief,
 } from '@crawlfoundry/contracts/agents'
+import { TaskApproved, TaskBoard } from '@crawlfoundry/contracts/task-work'
 import { readerKeyPrefix } from '@crawlfoundry/contracts/settings'
 import {
   agentModels,
@@ -48,6 +48,7 @@ import {
   repositoryRead,
   settings,
   spending,
+  taskWork,
   type Database,
   type Principal,
   type Scope,
@@ -72,8 +73,7 @@ import {
 } from './providers/agent-models.ts'
 export { cloudInstruction, InstructionRequest, InstructionResult } from './cloud-instruction.ts'
 
-// Tasks of the Action Center (ADR 0012). Only signed-in sessions read and
-// change them. The raw brief stays on the server, the page sees its summary.
+// Tasks of the Action Center (ADR 0012). Work of a connection is in task-work.ts. The raw brief stays on the server, the page sees its summary.
 // Start now and Approve change money or results and run only for a session.
 
 type Known = agents.AgentRecords['agents'][number]
@@ -105,6 +105,7 @@ export function requester(
       ? { kind: 'agent', agentId: agent.agentId, type: agent.type }
       : { kind: 'source', source: 'agent' }
   }
+  if (ref.startsWith('proposer:')) return { kind: 'connection' }
   if (ref.startsWith('user:')) return { kind: 'user', mine: ref.slice(5) === subject }
   const source = OriginKind.safeParse(ref.slice(7))
   return { kind: 'source', source: ref.startsWith('source:') && source.success ? source.data : 'agent' }
@@ -134,108 +135,131 @@ export function lane(work: {
   return work.plannedAt === null ? 'review' : 'planned'
 }
 
-function planned(agentId: AgentId | null | undefined, team: agents.AgentRecords, now: number) {
+function planned(agentId: AgentId | null | undefined, team: agents.SiteAgents, now: number) {
   const agent = team.agents.find((a) => a.agentId === agentId)
   return agent ? scheduledStart(team, agent, now) : null
 }
 const subject = (actor: Principal) => (actor.kind === 'session' ? actor.subject : null)
 
-// Board: agent work of every task that an agent, a wake or a dismissal touched.
-export const TaskBoard = z.strictObject({
-  workspaceId: WorkspaceId,
-  tasks: z.array(AgentWork.extend({ packageId: PackageId })).max(5000),
-})
-export type TaskBoard = z.infer<typeof TaskBoard>
+// Agent work of every task that somebody besides the plan touched, with the
+// stored state behind it.
+export async function agentWork(tx: Tx, s: Scope, actor: Principal, now: number) {
+  const site = await agents.siteAgents(tx, s)
+  const changes = new Map((await publications(tx, s)).map((row) => [row.packageId, stageOf(row, now)]))
+  const stored = await agents.taskOverlay(tx, s)
+  const work = new Map<PackageId, AgentWork>()
+  for (const t of stored) {
+    if (
+      !t.briefed &&
+      !t.steps.count &&
+      !t.wake &&
+      !t.running &&
+      t.proposal === null &&
+      t.deferredUntil === null &&
+      t.priority === 'normal'
+    )
+      continue
+    const plannedAt = planned(t.assignment?.agent ?? t.agentId, site, now)
+    work.set(t.packageId, {
+      requester: requester(t.requester, site.agents, subject(actor)),
+      ...(t.assignment ? { assignment: t.assignment } : {}),
+      briefVersion: t.briefVersion,
+      steps: t.steps,
+      lane: lane({
+        decided: false,
+        ...t,
+        plannedAt,
+        publication: changes.get(t.packageId) ?? null,
+      }),
+      ...(t.proposal === 'ready' && { proposed: true as const }),
+      ...(t.waitingForUser && t.proposal !== 'ready' && { asks: true as const }),
+      ...(t.implemented && { implemented: true as const }),
+      ...(plannedAt === null ? {} : { plannedAt }),
+      ...(t.deferredUntil === null ? {} : { deferredUntil: t.deferredUntil }),
+      ...(t.priority !== 'normal' && { priority: t.priority }),
+    })
+  }
+  return { stored, work }
+}
+export { TaskBoard }
 export function taskBoard(db: Database, actor: Principal, site: WorkspaceId) {
   return moduleQuery('agents', db, actor, WorkspaceId.parse(site), TaskBoard, async (tx, s) => {
-    const now = Date.now()
-    const overview = await agents.overview(tx, s.org)
-    const team = overview.agents
-    const changes = new Map((await publications(tx, s)).map((row) => [row.packageId, stageOf(row, now)]))
-    const tasks = (await agents.taskOverlay(tx, s))
-      .filter(
-        (t) =>
-          t.briefVersion > 0 ||
-          t.steps.count > 0 ||
-          t.wake ||
-          t.running ||
-          t.proposal !== null ||
-          t.deferredUntil !== null,
-      )
-      .map((t) => {
-        const plannedAt = planned(t.assignment?.agent ?? t.agentId, overview, now)
-        return {
-          packageId: t.packageId,
-          requester: requester(t.requester, team, subject(actor)),
-          ...(t.assignment ? { assignment: t.assignment } : {}),
-          briefVersion: t.briefVersion,
-          steps: t.steps,
-          lane: lane({
-            decided: false,
-            ...t,
-            plannedAt,
-            publication: changes.get(t.packageId) ?? null,
-          }),
-          ...(t.proposal === 'ready' && { proposed: true as const }),
-          ...(plannedAt === null ? {} : { plannedAt }),
-          ...(t.deferredUntil === null ? {} : { deferredUntil: t.deferredUntil }),
-        }
-      })
-    return { workspaceId: s.site, tasks }
+    const { work } = await agentWork(tx, s, actor, Date.now())
+    return {
+      workspaceId: s.site,
+      tasks: [...work].map(([packageId, w]) => ({ packageId, ...w })),
+      free: await taskWork.free(tx, s),
+    }
   })
 }
 
+export async function readDetail(
+  tx: Tx,
+  s: Scope,
+  actor: Principal,
+  record: agents.TaskRecord,
+  now: number,
+): Promise<TaskDetail> {
+  const site = await agents.siteAgents(tx, s)
+  const team = site.agents
+  const known = [...team, ...record.agents.filter((a) => !team.some((t) => t.agentId === a.agentId))]
+  const assignment = record.brief?.body.assignment ?? null
+  const progress = taskProgress(record.steps)
+  const worker = assignment && known.find((a) => a.agentId === assignment.agent)
+  const plannedAt = planned(assignment?.agent ?? record.brief?.agentId, site, now)
+  const [change] = await publications(tx, s, record.packageId)
+  return {
+    workspaceId: s.site,
+    packageId: record.packageId,
+    revision: s.revision,
+    requester: requester(record.origin.requester, known, subject(actor)),
+    worker:
+      assignment && worker
+        ? {
+            agentId: worker.agentId,
+            type: worker.type,
+            name: worker.name,
+            provider: assignment.provider,
+            model: assignment.model,
+            chosenBy: assignment.chosenBy,
+          }
+        : null,
+    briefVersion: record.brief?.version ?? 0,
+    summary: briefSummary(record.brief),
+    stated: (record.brief?.body.evidence ?? []).flatMap(({ source, label, value, url }) =>
+      source === 'stated' ? { label, value, url } : [],
+    ),
+    steps: record.steps.slice(-200),
+    handedBack: progress.handbacks,
+    proposal: record.proposal,
+    runs: record.runs.slice(0, 20),
+    wake: record.wake,
+    dismissal: record.dismissal,
+    lane: lane({
+      decided: record.decision !== null,
+      proposal:
+        record.proposal?.state === 'ready' || record.proposal?.state === 'approved'
+          ? record.proposal.state
+          : null,
+      waitingForUser: progress.waitingForUser,
+      wake: record.wake !== null,
+      running: record.runs.some((r) => ['queued', 'running', 'claimed'].includes(r.state)),
+      plannedAt,
+      publication: change ? stageOf(change, now) : null,
+    }),
+    priority: record.priority,
+    results: record.results,
+    links: record.links,
+    connections: record.connections,
+    order: record.order,
+    previous: record.previous,
+  }
+}
 export function taskDetail(db: Database, actor: Principal, site: WorkspaceId, task: PackageId) {
   const id = PackageId.parse(task)
   return moduleQuery('agents', db, actor, WorkspaceId.parse(site), TaskDetail, async (tx, s) => {
     const record = await agents.taskRecord(tx, s, id)
-    if (!record) return undefined
-    const now = Date.now()
-    const overview = await agents.overview(tx, s.org)
-    const team = overview.agents
-    const known = [...team, ...record.agents.filter((a) => !team.some((t) => t.agentId === a.agentId))]
-    const assignment = record.brief?.body.assignment ?? null
-    const progress = taskProgress(record.steps)
-    const worker = assignment && known.find((a) => a.agentId === assignment.agent)
-    const plannedAt = planned(assignment?.agent ?? record.brief?.agentId, overview, now)
-    const [change] = await publications(tx, s, id)
-    return {
-      workspaceId: s.site,
-      packageId: record.packageId,
-      revision: s.revision,
-      requester: requester(record.origin.requester, known, subject(actor)),
-      worker:
-        assignment && worker
-          ? {
-              agentId: worker.agentId,
-              type: worker.type,
-              name: worker.name,
-              provider: assignment.provider,
-              model: assignment.model,
-              chosenBy: assignment.chosenBy,
-            }
-          : null,
-      briefVersion: record.brief?.version ?? 0,
-      summary: briefSummary(record.brief),
-      steps: record.steps.slice(-200),
-      handedBack: progress.handbacks,
-      proposal: record.proposal,
-      runs: record.runs.slice(0, 20),
-      wake: record.wake,
-      dismissal: record.dismissal,
-      lane: lane({
-        decided: record.decision !== null,
-        proposal:
-          record.proposal?.state === 'ready' || record.proposal?.state === 'approved'
-            ? record.proposal.state
-            : null,
-        waitingForUser: progress.waitingForUser,
-        wake: record.wake !== null,
-        running: record.runs.some((r) => ['queued', 'running', 'claimed'].includes(r.state)),
-        plannedAt,
-        publication: change ? stageOf(change, now) : null,
-      }),
-    }
+    return record ? readDetail(tx, s, actor, record, Date.now()) : undefined
   })
 }
 
@@ -515,7 +539,7 @@ export function addInstruction(
   const id = PackageId.parse(task)
   const input = AddInstruction.parse(raw)
   return moduleCommand('agents', db, actor, WorkspaceId.parse(site), async (tx, s) => {
-    const result = await agents.addInstruction(tx, s, id, input.text, input.key)
+    const result = await agents.addInstruction(tx, s, id, input.text, input.key, input.replyTo)
     if (result.status === 'not_found') throw new Fault('not_found')
     if (result.status === 'invalid') throw new Fault('invalid_request')
     if (result.status === 'limit_reached') throw new Fault('limit_reached')

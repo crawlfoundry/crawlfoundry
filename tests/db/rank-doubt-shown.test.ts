@@ -6,7 +6,7 @@ import { test } from 'node:test'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
 import { Library } from '@crawlfoundry/contracts/keywords'
 import { RankingMovers, RankingTable } from '@crawlfoundry/contracts/rankings'
-import { addReading, readDocument, sharedReports, storeDocument } from '@crawlfoundry/core'
+import { addReading, readDocument, reports, sharedReports, storeDocument } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { agents, listScopes } from '@crawlfoundry/database'
 import { connect, modern, readHeaders } from '../client.ts'
@@ -129,6 +129,14 @@ await test('an open doubt is neither a winner nor new, in the lists, the counts 
     lists: twice([['Nelke'], [], [], []]),
     table: ['Nelke'],
   })
+  const { readings } = await reports.snapshot(db, fixture.owner, fixture.a, {
+    period: selection.period,
+  })
+  assert.deepEqual(readings.ranks?.moved, {
+    ...{ up: 1, down: 0, since: 'start' },
+    rows: [{ phrase: 'Nelke', before: 14, now: 9, depth: 10 }],
+  })
+  assert.equal(readings.ranks.fresh.total, 0)
 })
 
 for (const language of ['de', 'en'] as const)

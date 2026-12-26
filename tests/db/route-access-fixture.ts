@@ -37,7 +37,9 @@ const memberships = {
   operator: undefined,
 } as const
 
-export async function signIn(t: TestSystem): Promise<Record<Exclude<Person, 'guest'>, Session>> {
+export async function signIn(
+  t: Pick<TestSystem, 'admin' | 'fixture'>,
+): Promise<Record<Exclude<Person, 'guest'>, Session>> {
   const { org, a, owner, other } = t.fixture
   const added = {} as Record<keyof typeof memberships, Session>
   for (const [name, card] of Object.entries(memberships) as [

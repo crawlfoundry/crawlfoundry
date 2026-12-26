@@ -6,6 +6,8 @@ import { RemoveDocument, useDocument, useDocuments, useSave } from './documents.
 import { ResultPanel } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
 import { type Entry } from './knowledge-data.ts'
+import type { Company } from './company-profile-api.ts'
+import { CompanyDialog } from './company-profile.tsx'
 import { KnowledgeEditor, type Editing } from './knowledge-editor.tsx'
 import { KnowledgeLibrary } from './knowledge-library.tsx'
 import { category, scopeLabel, status, validity } from './knowledge-index.ts'
@@ -16,6 +18,7 @@ function isEntry(record: Stored): record is Entry {
 }
 
 type Actions = { manage: boolean; edit: (target: Editing) => void }
+type Library = Pick<Actions, 'edit'> & { review: (company: Company) => void }
 function Details({ entry, manage, edit, back }: Actions & { entry: Entry; back: () => void }) {
   const { t, locale, site } = usePage()
   const { body } = entry
@@ -178,7 +181,7 @@ function Read({ id, profile, ...actions }: Actions & { id: string; profile: bool
   )
 }
 
-function Entries({ edit }: Pick<Actions, 'edit'>) {
+function Entries({ edit, review }: Library) {
   const { search, site, t } = usePage()
   const options = useSiteOptions()
   const profiles = useDocuments('profile')
@@ -196,7 +199,7 @@ function Entries({ edit }: Pick<Actions, 'edit'>) {
             ) ? (
               <Notice title={t('notAvailable')} alert />
             ) : id === undefined ? (
-              <KnowledgeLibrary edit={edit} manage={canManage} profile={items[0]} />
+              <KnowledgeLibrary edit={edit} review={review} manage={canManage} profile={items[0]} />
             ) : (
               <Read edit={edit} manage={canManage} id={id} profile={items[0]?.id === id} />
             )
@@ -210,6 +213,14 @@ function Entries({ edit }: Pick<Actions, 'edit'>) {
 export function Knowledge() {
   const { site } = usePage()
   const [editing, edit] = useState<Editing>()
+  const [company, review] = useState<Company>()
   if (editing && site.canStart) return <KnowledgeEditor target={editing} close={() => edit(undefined)} />
-  return <Entries edit={edit} />
+  return (
+    <>
+      <Entries edit={edit} review={review} />
+      {company && (
+        <CompanyDialog company={company} close={() => review(undefined)} start={() => undefined} />
+      )}
+    </>
+  )
 }

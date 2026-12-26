@@ -5,9 +5,10 @@ import { sql } from 'drizzle-orm'
 import type { TestSystem } from '../setup.ts'
 
 type System = Pick<TestSystem, 'admin' | 'app' | 'epoch'>
+type Rows = Pick<TestSystem, 'admin'> & { epoch: string }
 
 // Search Console of one website, connected with the account of one member.
-export async function connectSearch(t: System, site: WorkspaceId, user: string, target?: string) {
+export async function connectSearch(t: Rows, site: WorkspaceId, user: string, target?: string) {
   const account = randomUUID()
   const source = randomUUID()
   await t.admin.query(
@@ -29,7 +30,7 @@ export async function connectSearch(t: System, site: WorkspaceId, user: string, 
 
 // The watch as a manager starts it, with a list as the worker and Google deliver it.
 export async function watchPages(
-  t: System,
+  t: Rows,
   site: WorkspaceId,
   source: string,
   paths: readonly string[],

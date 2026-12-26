@@ -10,6 +10,7 @@ import { LoadProblem } from './evidence.tsx'
 import {
   leads,
   type Area,
+  useCheckClients,
   useOwnSites,
   type Form,
   Lead,
@@ -62,6 +63,7 @@ function Start({
   const { t } = useSessionPage()
   const { team, teams, open, choose } = payers
   const sites = useOwnSites(team)
+  const clients = useCheckClients(team, area)
   const [draft, setDraft] = useState<Draft>({
     ...emptyDraft,
     lead: question,
@@ -89,6 +91,7 @@ function Start({
   const form: Form = {
     kind,
     sites,
+    clients,
     draft,
     change: (part) => {
       setDraft((before) => ({ ...before, ...part }))

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Cents } from '@crawlfoundry/contracts/access'
 import type { CreateScheduleInput } from '@crawlfoundry/contracts/automation'
-import { automationService, cancelOrder, importKeywords } from '@crawlfoundry/core'
+import { automationService, cancelOrder, importKeywords, scheduleService } from '@crawlfoundry/core'
 import { processAutomationDelivery, reconcileAutomationCompletions } from '@crawlfoundry/core/worker'
 import { listScopes, type Database } from '@crawlfoundry/database'
 import { exampleRates } from '../keyword-orders.ts'
@@ -289,25 +289,19 @@ await test('automation checks the live slot, caller and remaining authorization'
         },
       }
       const existing = await svc.createSchedule(creator, a, input)
-      assert.partialDeepStrictEqual(await svc.costPreview(creator, a, input), {
-        mode: 'quota',
-        sitePlannedThisMonth: 2,
-        siteLimit: 1,
-        accountPlannedThisMonth: 2,
-        accountLimit: 1,
-        exceedsAccountQuota: true,
-        exceedsSiteQuota: true,
+      const plans = scheduleService(t.app, { automation: svc })
+      const { scope, rhythm } = input
+      const second = await plans.preview(creator, a, { tool: 'audit', scope, rhythm })
+      assert.partialDeepStrictEqual(second, {
+        previewId: null,
+        problems: ['quota'],
+        quota: { sitePlanned: 2, siteLimit: 1, accountPlanned: 2, accountLimit: 1, exceeded: true },
       })
-      assert.partialDeepStrictEqual(
-        await svc.costPreview(creator, a, { ...input, excludeScheduleId: existing.id }),
-        {
-          mode: 'quota',
-          sitePlannedThisMonth: 1,
-          accountPlannedThisMonth: 1,
-          exceedsAccountQuota: false,
-          exceedsSiteQuota: false,
-        },
-      )
+      const edited = await plans.preview(creator, a, { scheduleId: existing.id, scope, rhythm })
+      assert.partialDeepStrictEqual(edited, {
+        problems: [],
+        quota: { sitePlanned: 1, accountPlanned: 1, exceeded: false },
+      })
     },
   )
 })

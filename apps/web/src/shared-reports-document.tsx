@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Badge, BrandFrame, Button, DataTable, Notice, type ChartSource } from '@crawlfoundry/ui'
 import type { Report, ReportChapter } from '@crawlfoundry/contracts/documents'
-import type { ReportPreview } from '@crawlfoundry/contracts/shared-reports'
+import {
+  periodLabel,
+  type ReportMetric as Metric,
+  type ReportPreview,
+} from '@crawlfoundry/contracts/shared-reports'
 import { translator, type Locale, type Translate } from './messages.ts'
 import { BrandMark, brandStyle } from './report-brand.tsx'
 import { formatDay } from './analytics-labels.ts'
-import { periodLabel, type Metric } from './reports-data.ts'
 import { ReportChartView, ReportTableView } from './report-chart.tsx'
 
 // What a chapter measures. Its charts take that colour, as everywhere in the product.

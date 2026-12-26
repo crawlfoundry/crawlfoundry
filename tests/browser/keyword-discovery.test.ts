@@ -15,7 +15,7 @@ const shots = '.agent-work/staging/kd-rework/shots/'
 const shot = (page: Page, name: string) =>
   page.screenshot({
     path: shots + name + '.png',
-    fullPage: !/^(detail|purchase|save|receipt|delete|filters|limit|raise|selection)/.test(name),
+    fullPage: !/^(detail|purchase|save|receipt|delete|edit|filters|limit|raise|selection)/.test(name),
   })
 async function theme(page: Page, dark: boolean) {
   await page.evaluate((d) => {
@@ -191,10 +191,15 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   assert.match((await link.getAttribute('rel')) ?? '', /noopener/)
   assert.equal(await link.getAttribute('title'), 'https://alpenrad.example/leasing/')
   assert.equal((await link.innerText()).trim(), '/leasing/')
-  // The cards stay open in a run in one row, the head keeps icons only and has no tabs.
+  // The cards stay open in a run in one row, the head keeps icons only. Its tabs lead to the
+  // other pages of the research, a run has none of its own.
   assert.equal(await main.locator('.kd-card').count(), 5)
   assert.deepEqual(await cardRows('run cards'), [5])
-  assert.equal(await main.locator('nav.tabs').count(), 0)
+  assert.deepEqual(await main.locator('nav.tabs').getByRole('link').allInnerTexts(), [
+    'Ideen',
+    'Ergebnisseiten',
+    'Suchtrends',
+  ])
   assert.equal(await main.locator('.kd-expand, .kd-collapse, .kd-bar').count(), 0)
   await main.getByRole('button', { name: /400 Keywords ohne Kennzahlen/ }).waitFor()
   const head = main.locator('.page-actions')
@@ -202,7 +207,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   assert.equal(await head.getByText('Keyword-Liste prüfen').count(), 0)
   assert.deepEqual(
     await head.locator('.btn').evaluateAll((all) => all.map((b) => b.getAttribute('aria-label'))),
-    ['Datenbank öffnen', 'Recherche #7 löschen'],
+    ['Papierkorb', 'Datenbank öffnen', 'Recherche #7 löschen'],
   )
   await shot(page, 'results-light')
 
@@ -435,6 +440,27 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   assert.equal(fake.saved.length, 1)
   assert.equal(await main.locator('.table-filters').count(), 1)
 
+  // Hidden rows leave the table, and a filter of their own brings them back.
+  const hiddenOnes = main.getByRole('button', { name: /^Ausgeblendet/ })
+  assert.equal(await hiddenOnes.count(), 0)
+  const unwanted = await table.locator('tbody tr').first().locator('button.kd-phrase').innerText()
+  const select = () => table.locator('tbody tr').first().getByRole('checkbox').check()
+  await select()
+  await actions.getByRole('button', { name: 'Ausblenden' }).click()
+  await main.getByText('1 Keyword ausgeblendet').waitFor()
+  await hiddenOnes.waitFor()
+  assert.equal(await table.getByRole('button', { name: unwanted, exact: true }).count(), 0)
+  await hiddenOnes.click()
+  await table.getByRole('button', { name: unwanted, exact: true }).waitFor()
+  assert.equal(await table.locator('tbody tr').count(), 1)
+  await select()
+  await shot(page, 'selection-hidden-light')
+  await verifyLayout(page, 'hidden')
+  await actions.getByRole('button', { name: 'Wieder zeigen' }).click()
+  await main.getByText('1 Keyword wieder sichtbar').waitFor()
+  await main.getByRole('button', { name: /^Alle/ }).first().click()
+  await table.getByRole('button', { name: unwanted, exact: true }).waitFor()
+
   // Purchase dialog: product modal with the price on the button.
   await main.getByRole('button', { name: /400 Keywords ohne Kennzahlen/ }).click()
   await dialog.getByText('1,80 €').first().waitFor()
@@ -591,6 +617,24 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await page.setViewportSize({ width: 375, height: 812 })
   await verifyLayout(page, 'runs 375')
   await page.setViewportSize({ width: 1440, height: 940 })
+  // A name replaces the seeds in the list, a pin marks the run.
+  await earlier.getByRole('button', { name: 'Recherche #7 bearbeiten' }).click()
+  await dialog.getByRole('textbox', { name: 'Name' }).fill('Sortiment Frühjahr')
+  await dialog.getByRole('textbox', { name: 'Notiz' }).fill('Für das Frühjahr')
+  await dialog.getByRole('checkbox', { name: 'Anheften' }).check()
+  await shot(page, 'edit-light')
+  await accessibility(page)
+  await dialog.getByRole('button', { name: 'Speichern', exact: true }).click()
+  await dialog.waitFor({ state: 'hidden' })
+  assert.deepEqual(fake.shelf, {
+    name: 'Sortiment Frühjahr',
+    pinned: true,
+    note: 'Für das Frühjahr',
+  })
+  await earlier.getByText('Sortiment Frühjahr', { exact: true }).waitFor()
+  await earlier.getByText('Angeheftet').waitFor({ state: 'attached' })
+  await level('named run')
+  await shot(page, 'runs-named-light')
   await earlier.getByRole('link').first().click()
   await page.waitForURL((url) => url.pathname.endsWith('/keywords/r/7'))
 
@@ -598,7 +642,7 @@ await test('keyword research: start page, one table, filters, purchases, detail 
   await main.getByRole('button', { name: 'Recherche #7 löschen' }).click()
   await dialog.getByRole('heading', { name: 'Recherche #7 löschen?' }).waitFor()
   await shot(page, 'delete-light')
-  await dialog.getByRole('button', { name: 'Endgültig löschen' }).click()
+  await dialog.getByRole('button', { name: 'Löschen', exact: true }).click()
   await page.waitForURL((url) => url.pathname.endsWith('/keywords'))
   assert.deepEqual(fake.deleted, [7])
 

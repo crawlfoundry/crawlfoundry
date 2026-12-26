@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import type { BrowserContext, Page, Route } from 'playwright'
 import { Detail, KeywordRow, Library } from '@crawlfoundry/contracts/keywords'
-import { KeywordOrder, KeywordOrders, KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
+import {
+  BatchOrders,
+  ConfirmBatch,
+  KeywordOrder,
+  KeywordOrders,
+  KeywordQuote,
+} from '@crawlfoundry/contracts/keyword-orders'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { CompetitorPool, PoolResult } from '@crawlfoundry/contracts/competitors'
 import { product } from './product.ts'
@@ -29,6 +35,8 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
     // Own provider access: the balance pays nothing, the provider cost is in USD.
     operator: false,
     changeQuote: undefined as ((quote: KeywordQuote) => KeywordQuote) | undefined,
+    // The first order of a batch the server refuses.
+    refuseFrom: undefined as number | undefined,
     orders: [] as KeywordOrder[],
     quotes: [] as { targets: unknown[]; cents: number }[],
     confirmed: [] as { body: Record<string, unknown>; key: string | null }[],
@@ -237,6 +245,22 @@ function keywords(workspaceId: string, organizationId: string, release: string) 
         ),
       )
     }
+    if (path === 'orders/batch') {
+      const key = request.headers()['idempotency-key'] ?? null
+      const { orders } = ConfirmBatch.parse(body)
+      const accepted = orders.slice(0, fake.refuseFrom).map((entry) => {
+        fake.confirmed.push({ body: entry, key })
+        const { id, items, depth, maximumCents, externalUsd } = quotes.get(entry.id)!
+        return { ...order(id, items.length, 'queued'), depth, maximumCents, externalUsd }
+      })
+      const open = orders.slice(accepted.length).map(({ id }) => id)
+      return json(
+        BatchOrders.parse({
+          ...{ workspaceId, orders: accepted, state: open.length ? 'partial' : 'accepted' },
+          ...(open.length && { open, reason: 'limit_reached' }),
+        }),
+      )
+    }
     if (path === 'orders' && method === 'POST') {
       fake.confirmed.push({ body, key: request.headers()['idempotency-key'] ?? null })
       const offered = quotes.get(String(body.id))
@@ -330,24 +354,38 @@ async function preview(context: BrowserContext, total: () => number, release: st
     route.fulfill({
       headers: { 'X-Crawl-Release': release },
       json: {
-        mode: 'cents',
-        pricePerRunCents: total() * cents,
-        itemCount: total(),
-        cachedCount: 0,
-        capPerRunCents: null,
-        capPerMonthCents: null,
-        payerName: 'Demo',
+        previewId: randomUUID(),
+        expiresAt: Date.now() + 300_000,
+        scheduleId: null,
+        tool: 'tracking',
+        name: 'Rankings',
+        scope: null,
+        rhythm: null,
+        frequency: 'daily',
+        chosen: [],
+        next: [],
+        runs: 365,
+        currency: 'EUR',
+        paidFrom: 'wallet',
+        payer: 'Demo',
         availableCents: 100000,
-        monthSpentCents: 0,
-        monthPlannedCents: 0,
-        thisScheduleMonthCents: 0,
-        runsInMonth: 1,
-        priceValidUntil: null,
-        rateVersion: 1,
-        nextDates: [],
-        exceedsRunCap: false,
-        exceedsMonthCap: false,
-        exceedsBalance: false,
+        expected: {
+          perRunCents: total() * cents,
+          thisMonthCents: total() * cents,
+          runsThisMonth: 1,
+          items: total(),
+          reusedItems: 0,
+          priceVersion: 1,
+        },
+        limits: {
+          perRunCents: 2 * total() * cents,
+          perMonthCents: 62 * total() * cents,
+          totalCents: 730 * total() * cents,
+          maximumRuns: null,
+        },
+        tightest: null,
+        quota: null,
+        problems: [],
       },
     }),
   )

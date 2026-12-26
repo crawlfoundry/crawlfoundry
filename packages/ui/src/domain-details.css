@@ -478,11 +478,11 @@ dialog:has(.dv-list-dialog) {
 .dv-fit .dv-table tbody tr {
   height: var(--dv-fit-row, auto);
 }
-/* The head carries tabs, period, domain, schedules and the refresh price in one
-   row: the period buttons keep only their text width. */
+/* The head carries six tabs, period, domain, schedules and the refresh price in one
+   row: the period buttons keep little more than their text width. */
 .dv .page-head .period-picker .segment .btn {
   min-width: 0;
-  padding-inline: 0.6rem;
+  padding-inline: 0.35rem;
 }
 /* Purchase dialog: only buyable sections are rows, nothing scrolls sideways. */
 .dv-buy table {

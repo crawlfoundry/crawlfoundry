@@ -24,20 +24,22 @@ export function useDevices(auditId: AuditId | undefined, enabled = true) {
   )
 }
 
-// The compact switch in the Site Audit header row.
-export function DeviceToggle() {
+// The compact switch in the Site Audit header row. all: real visitors are also known without
+// their kind of device.
+export function DeviceToggle({ all = false }: { all?: boolean }) {
   const { t, search, openSite, site } = usePage()
   const device = useDevice()
   return (
     <Segments
       label={t('dvToggle')}
-      value={device}
+      value={all && search.device === 'all' ? 'all' : device}
       options={[
+        ...(all ? [{ value: 'all' as const, label: t('csAll') }] : []),
         { value: 'mobile', label: t('dvMobile') },
         { value: 'desktop', label: t('dvDesktop') },
       ]}
       change={(value) =>
-        openSite(site, '/audit', { ...search, device: value === 'desktop' ? 'desktop' : undefined })
+        openSite(site, '/audit', { ...search, device: value === 'mobile' ? undefined : value })
       }
     />
   )

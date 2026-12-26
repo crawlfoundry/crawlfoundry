@@ -46,7 +46,8 @@ export async function buyMissing(
       if (error.code === 'limit_reached') return { ordered, stop: 'budget' }
       if (error.code === 'spending_limit')
         return { ordered, stop: 'budget', limit: { workspaceId, refused: true } }
-      if (['conflict', 'unavailable'].includes(error.code)) return { ordered, stop: 'changed' }
+      if (['conflict', 'unavailable', 'not_configured'].includes(error.code))
+        return { ordered, stop: 'changed' }
       throw error
     }
     if (!quote.documentId && !quote.pending) {

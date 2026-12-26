@@ -1,6 +1,12 @@
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { LinkStatus, PairCall, SignedCall, type LinkCall } from '@crawlfoundry/contracts/connect-link'
+import {
+  LinkStatus,
+  LinkUses,
+  PairCall,
+  SignedCall,
+  type LinkCall,
+} from '@crawlfoundry/contracts/connect-link'
 import { logError, logEvent } from '@crawlfoundry/core/log'
 import {
   contexts,
@@ -81,10 +87,19 @@ export function createRelay({
     })
   }
 
+  async function uses(caller: Caller) {
+    const stated = await store.uses(caller, shop.offers())
+    return LinkUses.parse({
+      uses: stated.map((use) => ({ use, signature: signed(config.identity, contexts.use, use) })),
+    })
+  }
+
   async function run(caller: Caller, call: LinkCall) {
     switch (call.action) {
       case 'status':
         return status(caller, call.confirmedEpoch === true)
+      case 'uses':
+        return uses(caller)
       case 'rotate':
         return { state: await store.rotate(caller, keyHash(call.publicKey), call.publicKey) }
       case 'leave':

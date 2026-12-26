@@ -260,7 +260,7 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
     assert.equal((await svc.listWorkspaceSchedules(editor, a)).siteQuota.siteLimit, 1)
 
     // 11. The owner deletes the schedule after the approval of its finished run
-    // expired. The completed run keeps its result and only loses the link.
+    // expired. The completed run keeps its result and still names its schedule.
     await t.admin.query('BEGIN')
     await t.admin.query('ALTER TABLE jobs.operation DISABLE TRIGGER current_public_https_approval')
     await t.admin.query('UPDATE jobs.operation SET owner_verified_at=1 WHERE id=$1', [operationId])
@@ -272,7 +272,8 @@ await test('a due Site Audit schedule starts the same website crawl as the New c
       'SELECT status,automation_schedule_id AS schedule FROM jobs.operation WHERE id=$1',
       [operationId],
     )
-    assert.deepEqual(kept.rows[0], { status: 'completed', schedule: null })
+    assert.deepEqual(kept.rows[0], { status: 'completed', schedule: schedule.id })
+    assert.equal((await svc.listWorkspaceSchedules(owner, a)).items.length, 0)
   } finally {
     await worker.close()
     website.close()
@@ -399,6 +400,27 @@ await test('a plain cf_app connection gets nothing from schedules', async () => 
         assert.ok(
           (await attempt('SELECT app.claim_site_crawl($1,gen_random_uuid())', [a])) instanceof Error,
         )
+        // Not even with the organization and the action of a request, which only a sign-in fills.
+        for (const action of ['read', 'start']) {
+          await app.query(`SELECT set_config('cf.org',$1,true),set_config('cf.action',$2,true)`, [
+            t.fixture.org,
+            action,
+          ])
+          for (const [statement, id] of [
+            ['SELECT app.automation_members($1)', a],
+            ['SELECT jobs.automation_schedules($1,0,1)', a],
+            ['SELECT jobs.unified_schedules($1,0,1)', a],
+            ['SELECT jobs.automation_runs_in_window($1,0,1)', a],
+            [`SELECT jobs.lock_automation_payer($1,gen_random_uuid())`, a],
+            ['SELECT app.schedule_notification_context($1)', schedule.id],
+            ['SELECT jobs.claim_automation_slot($1,1)', schedule.id],
+            [`SELECT jobs.advance_automation_schedule($1,1,1,'{}')`, schedule.id],
+            [`SELECT jobs.note_automation_run($1,1,'{}')`, schedule.id],
+            ['SELECT jobs.set_automation_run_requester($1)', runId],
+          ])
+            assert.ok((await attempt(statement!, [id])) instanceof Error, statement)
+        }
+        await app.query(`SELECT set_config('cf.org','',true),set_config('cf.action','',true)`)
         assert.ok((await attempt('SELECT jobs.complete_automation_runs($1)', [now])) instanceof Error)
         assert.ok(
           (await attempt(`SELECT app.site_crawl_approval($1,$2)`, [a, editor.subject])) instanceof Error,

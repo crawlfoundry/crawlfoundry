@@ -122,6 +122,8 @@ await test('the hard page corpus renders in a real browser: decisions, findings 
     () => Promise.resolve(browser),
     { ...poolOptions({}, 4), slots: 3 },
     () => undefined,
+    // Other tests fill the memory of the machine.
+    () => undefined,
   )
   pool.adopt(browser)
   const server = await serve(socket, pool)

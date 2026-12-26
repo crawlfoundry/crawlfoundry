@@ -231,12 +231,8 @@
           "tableFrom": "access_request",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -245,12 +241,8 @@
           "tableFrom": "access_request",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "approver_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approver_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -259,12 +251,8 @@
           "tableFrom": "access_request",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "decided_by"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["decided_by"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -273,14 +261,8 @@
           "tableFrom": "access_request",
           "tableTo": "membership",
           "schemaTo": "app",
-          "columnsFrom": [
-            "requester_id",
-            "organization_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "organization_id"
-          ],
+          "columnsFrom": ["requester_id", "organization_id"],
+          "columnsTo": ["user_id", "organization_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -426,12 +408,8 @@
           "tableFrom": "account",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -441,10 +419,7 @@
         "account_providerId_accountId_unique": {
           "name": "account_providerId_accountId_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "providerId",
-            "accountId"
-          ]
+          "columns": ["providerId", "accountId"]
         }
       },
       "policies": {},
@@ -488,12 +463,8 @@
           "tableFrom": "appearance",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -539,12 +510,8 @@
           "tableFrom": "assignment",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -553,14 +520,8 @@
           "tableFrom": "assignment",
           "tableTo": "membership",
           "schemaTo": "app",
-          "columnsFrom": [
-            "user_id",
-            "organization_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "organization_id"
-          ],
+          "columnsFrom": ["user_id", "organization_id"],
+          "columnsTo": ["user_id", "organization_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -568,11 +529,7 @@
       "compositePrimaryKeys": {
         "assignment_user_id_organization_id_target_pk": {
           "name": "assignment_user_id_organization_id_target_pk",
-          "columns": [
-            "user_id",
-            "organization_id",
-            "target"
-          ]
+          "columns": ["user_id", "organization_id", "target"]
         }
       },
       "uniqueConstraints": {},
@@ -610,12 +567,8 @@
           "tableFrom": "audit_preferences",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -679,12 +632,8 @@
           "tableFrom": "audit_progress",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -693,12 +642,8 @@
           "tableFrom": "audit_progress",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -707,12 +652,8 @@
           "tableFrom": "audit_progress",
           "tableTo": "intent",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "effect_id"
-          ],
-          "columnsTo": [
-            "effect_id"
-          ],
+          "columnsFrom": ["effect_id"],
+          "columnsTo": ["effect_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -758,12 +699,8 @@
           "tableFrom": "customer",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -773,10 +710,7 @@
         "customer_organization_id_id_unique": {
           "name": "customer_organization_id_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "organization_id",
-            "id"
-          ]
+          "columns": ["organization_id", "id"]
         }
       },
       "policies": {},
@@ -884,12 +818,8 @@
           "tableFrom": "audit_edge",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -898,16 +828,8 @@
           "tableFrom": "audit_edge",
           "tableTo": "audit_page",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "audit_id",
-            "src"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "audit_id",
-            "ordinal"
-          ],
+          "columnsFrom": ["workspace_id", "audit_id", "src"],
+          "columnsTo": ["workspace_id", "audit_id", "ordinal"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -916,16 +838,8 @@
           "tableFrom": "audit_edge",
           "tableTo": "audit_page",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "audit_id",
-            "dst"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "audit_id",
-            "ordinal"
-          ],
+          "columnsFrom": ["workspace_id", "audit_id", "dst"],
+          "columnsTo": ["workspace_id", "audit_id", "ordinal"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -933,12 +847,7 @@
       "compositePrimaryKeys": {
         "audit_edge_audit_id_src_dst_placement_pk": {
           "name": "audit_edge_audit_id_src_dst_placement_pk",
-          "columns": [
-            "audit_id",
-            "src",
-            "dst",
-            "placement"
-          ]
+          "columns": ["audit_id", "src", "dst", "placement"]
         }
       },
       "uniqueConstraints": {},
@@ -1004,13 +913,37 @@
           "name": "workspace_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         },
         "organization_id": {
           "name": "organization_id",
           "type": "uuid",
           "primaryKey": false,
           "notNull": true
+        },
+        "preset": {
+          "name": "preset",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "label": {
+          "name": "label",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
         },
         "kind": {
           "name": "kind",
@@ -1075,19 +1008,60 @@
           "default": 0
         }
       },
-      "indexes": {},
+      "indexes": {
+        "access_grant_connection_request": {
+          "name": "access_grant_connection_request",
+          "columns": [
+            {
+              "expression": "user_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "request_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"app\".\"access_grant\".\"customer_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "access_grant_connections": {
+          "name": "access_grant_connections",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "customer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"app\".\"access_grant\".\"customer_id\" is not null and not \"app\".\"access_grant\".\"revoked\"",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
       "foreignKeys": {
         "access_grant_workspace_id_workspace_id_fk": {
           "name": "access_grant_workspace_id_workspace_id_fk",
           "tableFrom": "access_grant",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1096,12 +1070,8 @@
           "tableFrom": "access_grant",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1110,14 +1080,18 @@
           "tableFrom": "access_grant",
           "tableTo": "membership",
           "schemaTo": "app",
-          "columnsFrom": [
-            "user_id",
-            "organization_id"
-          ],
-          "columnsTo": [
-            "user_id",
-            "organization_id"
-          ],
+          "columnsFrom": ["user_id", "organization_id"],
+          "columnsTo": ["user_id", "organization_id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "access_grant_organization_id_customer_id_customer_organization_id_id_fk": {
+          "name": "access_grant_organization_id_customer_id_customer_organization_id_id_fk",
+          "tableFrom": "access_grant",
+          "tableTo": "customer",
+          "schemaTo": "app",
+          "columnsFrom": ["organization_id", "customer_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1127,18 +1101,17 @@
         "access_grant_token_hash_unique": {
           "name": "access_grant_token_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token_hash"
-          ]
+          "columns": ["token_hash"]
         },
         "access_grant_user_id_workspace_id_request_id_unique": {
           "name": "access_grant_user_id_workspace_id_request_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "user_id",
-            "workspace_id",
-            "request_id"
-          ]
+          "columns": ["user_id", "workspace_id", "request_id"]
+        },
+        "access_grant_customer": {
+          "name": "access_grant_customer",
+          "nullsNotDistinct": false,
+          "columns": ["id", "organization_id", "customer_id"]
         }
       },
       "policies": {},
@@ -1149,7 +1122,11 @@
         },
         "read_only": {
           "name": "read_only",
-          "value": "\"app\".\"access_grant\".\"scope\"='audit:read' and \"app\".\"access_grant\".\"maximum_cents\"=0"
+          "value": "\"app\".\"access_grant\".\"maximum_cents\"=0 and \"app\".\"access_grant\".\"scope\"=case when \"app\".\"access_grant\".\"customer_id\" is null then 'audit:read' else \"app\".\"access_grant\".\"kind\" end"
+        },
+        "connection_kind": {
+          "name": "connection_kind",
+          "value": "case when \"app\".\"access_grant\".\"customer_id\" is null then \"app\".\"access_grant\".\"workspace_id\" is not null and num_nonnulls(\"app\".\"access_grant\".\"preset\",\"app\".\"access_grant\".\"label\",\"app\".\"access_grant\".\"created_at\")=0 else \"app\".\"access_grant\".\"workspace_id\" is null and num_nulls(\"app\".\"access_grant\".\"preset\",\"app\".\"access_grant\".\"label\",\"app\".\"access_grant\".\"created_at\")=0 and \"app\".\"access_grant\".\"preset\" in ('view','work','buy','custom') and length(\"app\".\"access_grant\".\"label\") between 1 and 80 end"
         }
       },
       "isRLSEnabled": false
@@ -1251,12 +1228,8 @@
           "tableFrom": "https_approval",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1265,12 +1238,8 @@
           "tableFrom": "https_approval",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1280,10 +1249,7 @@
         "https_approval_workspace_id_version_unique": {
           "name": "https_approval_workspace_id_version_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "version"
-          ]
+          "columns": ["workspace_id", "version"]
         }
       },
       "policies": {},
@@ -1417,12 +1383,8 @@
           "tableFrom": "installation",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "operator_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operator_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1544,12 +1506,8 @@
           "tableFrom": "intent",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1558,12 +1516,8 @@
           "tableFrom": "intent",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1573,9 +1527,7 @@
         "intent_effect_id_unique": {
           "name": "intent_effect_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "effect_id"
-          ]
+          "columns": ["effect_id"]
         }
       },
       "policies": {},
@@ -1677,12 +1629,8 @@
           "tableFrom": "invitation",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1691,12 +1639,8 @@
           "tableFrom": "invitation",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "issuer"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["issuer"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1706,17 +1650,12 @@
         "invitation_token_hash_unique": {
           "name": "invitation_token_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token_hash"
-          ]
+          "columns": ["token_hash"]
         },
         "one_invite": {
           "name": "one_invite",
           "nullsNotDistinct": false,
-          "columns": [
-            "organization_id",
-            "email"
-          ]
+          "columns": ["organization_id", "email"]
         }
       },
       "policies": {},
@@ -1750,12 +1689,8 @@
           "tableFrom": "market_reader",
           "tableTo": "access_grant",
           "schemaTo": "app",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1796,12 +1731,8 @@
           "tableFrom": "measurement_reader",
           "tableTo": "access_grant",
           "schemaTo": "app",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -1809,10 +1740,7 @@
       "compositePrimaryKeys": {
         "measurement_reader_grant_id_feature_pk": {
           "name": "measurement_reader_grant_id_feature_pk",
-          "columns": [
-            "grant_id",
-            "feature"
-          ]
+          "columns": ["grant_id", "feature"]
         }
       },
       "uniqueConstraints": {},
@@ -1918,12 +1846,8 @@
           "tableFrom": "membership",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -1932,12 +1856,8 @@
           "tableFrom": "membership",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -1945,10 +1865,7 @@
       "compositePrimaryKeys": {
         "membership_user_id_organization_id_pk": {
           "name": "membership_user_id_organization_id_pk",
-          "columns": [
-            "user_id",
-            "organization_id"
-          ]
+          "columns": ["user_id", "organization_id"]
         }
       },
       "uniqueConstraints": {},
@@ -2171,12 +2088,8 @@
           "tableFrom": "operation",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2185,12 +2098,8 @@
           "tableFrom": "operation",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2199,12 +2108,8 @@
           "tableFrom": "operation",
           "tableTo": "https_approval",
           "schemaTo": "app",
-          "columnsFrom": [
-            "https_approval_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["https_approval_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2213,12 +2118,8 @@
           "tableFrom": "operation",
           "tableTo": "public_https_approval",
           "schemaTo": "app",
-          "columnsFrom": [
-            "public_https_approval_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["public_https_approval_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2227,12 +2128,8 @@
           "tableFrom": "operation",
           "tableTo": "compute_price",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "compute_version"
-          ],
-          "columnsTo": [
-            "version"
-          ],
+          "columnsFrom": ["compute_version"],
+          "columnsTo": ["version"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2242,18 +2139,12 @@
         "operation_result_id_unique": {
           "name": "operation_result_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "result_id"
-          ]
+          "columns": ["result_id"]
         },
         "operation_workspace_id_id_result_id_unique": {
           "name": "operation_workspace_id_id_result_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "id",
-            "result_id"
-          ]
+          "columns": ["workspace_id", "id", "result_id"]
         }
       },
       "policies": {},
@@ -2347,6 +2238,12 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "grant_id": {
+          "name": "grant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {
@@ -2411,12 +2308,8 @@
           "tableFrom": "organization_event",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2553,12 +2446,8 @@
           "tableFrom": "audit_page",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2567,14 +2456,8 @@
           "tableFrom": "audit_page",
           "tableTo": "audit",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "audit_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "audit_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -2583,14 +2466,8 @@
           "tableFrom": "audit_page",
           "tableTo": "url_ref",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "url_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "url_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2598,22 +2475,14 @@
       "compositePrimaryKeys": {
         "audit_page_workspace_id_audit_id_ordinal_pk": {
           "name": "audit_page_workspace_id_audit_id_ordinal_pk",
-          "columns": [
-            "workspace_id",
-            "audit_id",
-            "ordinal"
-          ]
+          "columns": ["workspace_id", "audit_id", "ordinal"]
         }
       },
       "uniqueConstraints": {
         "audit_page_workspace_id_url_id_audit_id_unique": {
           "name": "audit_page_workspace_id_url_id_audit_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "url_id",
-            "audit_id"
-          ]
+          "columns": ["workspace_id", "url_id", "audit_id"]
         }
       },
       "policies": {},
@@ -2798,12 +2667,8 @@
           "tableFrom": "public_https_approval",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -2812,12 +2677,8 @@
           "tableFrom": "public_https_approval",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2827,10 +2688,7 @@
         "public_https_approval_workspace_id_version_unique": {
           "name": "public_https_approval_workspace_id_version_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "version"
-          ]
+          "columns": ["workspace_id", "version"]
         }
       },
       "policies": {},
@@ -2921,12 +2779,8 @@
           "tableFrom": "public_https_schedule",
           "tableTo": "public_https_approval",
           "schemaTo": "app",
-          "columnsFrom": [
-            "approval_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approval_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -2936,9 +2790,7 @@
         "public_https_schedule_request_id_unique": {
           "name": "public_https_schedule_request_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "request_id"
-          ]
+          "columns": ["request_id"]
         }
       },
       "policies": {},
@@ -3038,12 +2890,8 @@
           "tableFrom": "public_https_slot",
           "tableTo": "public_https_schedule",
           "schemaTo": "app",
-          "columnsFrom": [
-            "approval_id"
-          ],
-          "columnsTo": [
-            "approval_id"
-          ],
+          "columnsFrom": ["approval_id"],
+          "columnsTo": ["approval_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3052,12 +2900,8 @@
           "tableFrom": "public_https_slot",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3067,17 +2911,12 @@
         "public_https_slot_operation_id_unique": {
           "name": "public_https_slot_operation_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "operation_id"
-          ]
+          "columns": ["operation_id"]
         },
         "public_https_slot_approval_id_planned_at_unique": {
           "name": "public_https_slot_approval_id_planned_at_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "approval_id",
-            "planned_at"
-          ]
+          "columns": ["approval_id", "planned_at"]
         }
       },
       "policies": {},
@@ -3144,12 +2983,8 @@
           "tableFrom": "request",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3157,12 +2992,7 @@
       "compositePrimaryKeys": {
         "request_organization_id_actor_command_key_pk": {
           "name": "request_organization_id_actor_command_key_pk",
-          "columns": [
-            "organization_id",
-            "actor",
-            "command",
-            "key"
-          ]
+          "columns": ["organization_id", "actor", "command", "key"]
         }
       },
       "uniqueConstraints": {},
@@ -3314,12 +3144,8 @@
           "tableFrom": "audit",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3328,12 +3154,8 @@
           "tableFrom": "audit",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3342,16 +3164,8 @@
           "tableFrom": "audit",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "workspace_id",
-            "operation_id",
-            "id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id",
-            "result_id"
-          ],
+          "columnsFrom": ["workspace_id", "operation_id", "id"],
+          "columnsTo": ["workspace_id", "id", "result_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3361,25 +3175,17 @@
         "audit_operation_id_unique": {
           "name": "audit_operation_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "operation_id"
-          ]
+          "columns": ["operation_id"]
         },
         "audit_workspace_id_id_unique": {
           "name": "audit_workspace_id_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
+          "columns": ["workspace_id", "id"]
         },
         "audit_workspace_id_revision_unique": {
           "name": "audit_workspace_id_revision_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "revision"
-          ]
+          "columns": ["workspace_id", "revision"]
         }
       },
       "policies": {},
@@ -3502,12 +3308,8 @@
           "tableFrom": "session",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "userId"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["userId"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3517,9 +3319,7 @@
         "session_token_unique": {
           "name": "session_token_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token"
-          ]
+          "columns": ["token"]
         }
       },
       "policies": {},
@@ -3700,12 +3500,8 @@
           "tableFrom": "site_transfer",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "target"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["target"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3714,12 +3510,8 @@
           "tableFrom": "site_transfer",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3728,12 +3520,8 @@
           "tableFrom": "site_transfer",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -3743,16 +3531,12 @@
         "site_transfer_token_hash_unique": {
           "name": "site_transfer_token_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "token_hash"
-          ]
+          "columns": ["token_hash"]
         },
         "site_transfer_workspace_id_unique": {
           "name": "site_transfer_workspace_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id"
-          ]
+          "columns": ["workspace_id"]
         }
       },
       "policies": {},
@@ -3902,12 +3686,8 @@
           "tableFrom": "edge_template",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -3916,16 +3696,8 @@
           "tableFrom": "edge_template",
           "tableTo": "audit_page",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "audit_id",
-            "src"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "audit_id",
-            "ordinal"
-          ],
+          "columnsFrom": ["workspace_id", "audit_id", "src"],
+          "columnsTo": ["workspace_id", "audit_id", "ordinal"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -3934,16 +3706,8 @@
           "tableFrom": "edge_template",
           "tableTo": "audit_page",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "audit_id",
-            "exemplar"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "audit_id",
-            "ordinal"
-          ],
+          "columnsFrom": ["workspace_id", "audit_id", "exemplar"],
+          "columnsTo": ["workspace_id", "audit_id", "ordinal"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -3951,11 +3715,7 @@
       "compositePrimaryKeys": {
         "edge_template_audit_id_src_placement_pk": {
           "name": "edge_template_audit_id_src_placement_pk",
-          "columns": [
-            "audit_id",
-            "src",
-            "placement"
-          ]
+          "columns": ["audit_id", "src", "placement"]
         }
       },
       "uniqueConstraints": {},
@@ -4026,12 +3786,8 @@
           "tableFrom": "transferred_audit",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4040,12 +3796,8 @@
           "tableFrom": "transferred_audit",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4054,14 +3806,8 @@
           "tableFrom": "transferred_audit",
           "tableTo": "audit",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "audit_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "audit_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4070,14 +3816,8 @@
           "tableFrom": "transferred_audit",
           "tableTo": "customer",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id",
-            "customer_id"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "customer_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4085,10 +3825,7 @@
       "compositePrimaryKeys": {
         "transferred_audit_workspace_id_audit_id_pk": {
           "name": "transferred_audit_workspace_id_audit_id_pk",
-          "columns": [
-            "workspace_id",
-            "audit_id"
-          ]
+          "columns": ["workspace_id", "audit_id"]
         }
       },
       "uniqueConstraints": {},
@@ -4216,12 +3953,8 @@
           "tableFrom": "url_ref",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4229,10 +3962,7 @@
       "compositePrimaryKeys": {
         "url_ref_workspace_id_id_pk": {
           "name": "url_ref_workspace_id_id_pk",
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
+          "columns": ["workspace_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -4307,9 +4037,7 @@
         "user_email_unique": {
           "name": "user_email_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "email"
-          ]
+          "columns": ["email"]
         }
       },
       "policies": {},
@@ -4481,12 +4209,8 @@
           "tableFrom": "workspace",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -4495,14 +4219,8 @@
           "tableFrom": "workspace",
           "tableTo": "customer",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id",
-            "customer_id"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "customer_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -4512,10 +4230,12 @@
         "workspace_organization_id_domain_unique": {
           "name": "workspace_organization_id_domain_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "organization_id",
-            "domain"
-          ]
+          "columns": ["organization_id", "domain"]
+        },
+        "workspace_customer": {
+          "name": "workspace_customer",
+          "nullsNotDistinct": false,
+          "columns": ["id", "organization_id", "customer_id"]
         }
       },
       "policies": {},
@@ -4580,12 +4300,8 @@
           "tableFrom": "page_behavior",
           "tableTo": "measurement_source",
           "schemaTo": "data",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4593,13 +4309,7 @@
       "compositePrimaryKeys": {
         "page_behavior_source_day_path_event_target_pk": {
           "name": "page_behavior_source_day_path_event_target_pk",
-          "columns": [
-            "source",
-            "day",
-            "path",
-            "event",
-            "target"
-          ]
+          "columns": ["source", "day", "path", "event", "target"]
         }
       },
       "uniqueConstraints": {},
@@ -4742,12 +4452,8 @@
           "tableFrom": "daily_report",
           "tableTo": "measurement_source",
           "schemaTo": "data",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -4756,12 +4462,8 @@
           "tableFrom": "daily_report",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "actor"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4771,9 +4473,7 @@
         "daily_report_delivery_unique": {
           "name": "daily_report_delivery_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "delivery"
-          ]
+          "columns": ["delivery"]
         }
       },
       "policies": {},
@@ -4851,12 +4551,8 @@
           "tableFrom": "dashboard_period",
           "tableTo": "measurement_source",
           "schemaTo": "data",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -4864,11 +4560,7 @@
       "compositePrimaryKeys": {
         "dashboard_period_source_span_selection_pk": {
           "name": "dashboard_period_source_span_selection_pk",
-          "columns": [
-            "source",
-            "span",
-            "selection"
-          ]
+          "columns": ["source", "span", "selection"]
         }
       },
       "uniqueConstraints": {},
@@ -4988,12 +4680,8 @@
           "tableFrom": "document",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5001,10 +4689,7 @@
       "compositePrimaryKeys": {
         "document_workspace_id_id_pk": {
           "name": "document_workspace_id_id_pk",
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
+          "columns": ["workspace_id", "id"]
         }
       },
       "uniqueConstraints": {},
@@ -5124,12 +4809,8 @@
           "tableFrom": "google_account",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5138,12 +4819,8 @@
           "tableFrom": "google_account",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5154,7 +4831,7 @@
       "checkConstraints": {
         "google_account_bound": {
           "name": "google_account_bound",
-          "value": "\"app\".\"google_account\".\"provider\" in ('gsc','ga4') and length(\"app\".\"google_account\".\"label\") between 1 and 100 and length(\"app\".\"google_account\".\"sealed\") between 48 and 32768"
+          "value": "\"app\".\"google_account\".\"provider\" in ('gsc','ga4','bing') and length(\"app\".\"google_account\".\"label\") between 1 and 100 and length(\"app\".\"google_account\".\"sealed\") between 48 and 32768"
         }
       },
       "isRLSEnabled": true
@@ -5199,12 +4876,8 @@
           "tableFrom": "google_binding",
           "tableTo": "measurement_source",
           "schemaTo": "data",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -5213,12 +4886,8 @@
           "tableFrom": "google_binding",
           "tableTo": "google_account",
           "schemaTo": "app",
-          "columnsFrom": [
-            "account"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["account"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5343,12 +5012,8 @@
           "tableFrom": "google_request",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5357,12 +5022,8 @@
           "tableFrom": "google_request",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5371,12 +5032,8 @@
           "tableFrom": "google_request",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "user_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["user_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -5385,12 +5042,8 @@
           "tableFrom": "google_request",
           "tableTo": "google_account",
           "schemaTo": "app",
-          "columnsFrom": [
-            "renews"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["renews"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -5401,7 +5054,7 @@
       "checkConstraints": {
         "google_request_bound": {
           "name": "google_request_bound",
-          "value": "\"app\".\"google_request\".\"provider\" in ('gsc','ga4') and length(\"app\".\"google_request\".\"label\") between 1 and 100 and \"app\".\"google_request\".\"digest\" ~ '^[0-9a-f]{64}$' and \"app\".\"google_request\".\"session_hash\" ~ '^[0-9a-f]{64}$' and \"app\".\"google_request\".\"access_stamp\" ~ '^[0-9a-f]{64}$'"
+          "value": "\"app\".\"google_request\".\"provider\" in ('gsc','ga4','bing') and length(\"app\".\"google_request\".\"label\") between 1 and 100 and \"app\".\"google_request\".\"digest\" ~ '^[0-9a-f]{64}$' and \"app\".\"google_request\".\"session_hash\" ~ '^[0-9a-f]{64}$' and \"app\".\"google_request\".\"access_stamp\" ~ '^[0-9a-f]{64}$'"
         }
       },
       "isRLSEnabled": true
@@ -5488,12 +5141,8 @@
           "tableFrom": "inspection_history",
           "tableTo": "measurement_source",
           "schemaTo": "data",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -5501,10 +5150,7 @@
       "compositePrimaryKeys": {
         "inspection_history_source_url_pk": {
           "name": "inspection_history_source_url_pk",
-          "columns": [
-            "source",
-            "url"
-          ]
+          "columns": ["source", "url"]
         }
       },
       "uniqueConstraints": {},
@@ -5633,12 +5279,8 @@
           "tableFrom": "keyword",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5646,25 +5288,14 @@
       "compositePrimaryKeys": {
         "keyword_workspace_id_id_pk": {
           "name": "keyword_workspace_id_id_pk",
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
+          "columns": ["workspace_id", "id"]
         }
       },
       "uniqueConstraints": {
         "keyword_identity": {
           "name": "keyword_identity",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "normalized",
-            "market",
-            "language",
-            "device",
-            "location",
-            "engine"
-          ]
+          "columns": ["workspace_id", "normalized", "market", "language", "device", "location", "engine"]
         }
       },
       "policies": {},
@@ -5712,12 +5343,8 @@
           "tableFrom": "local_import",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5726,12 +5353,8 @@
           "tableFrom": "local_import",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -5827,12 +5450,8 @@
           "tableFrom": "keyword_reading",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5841,12 +5460,8 @@
           "tableFrom": "keyword_reading",
           "tableTo": "keyword_order",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5855,14 +5470,8 @@
           "tableFrom": "keyword_reading",
           "tableTo": "keyword",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "keyword_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "keyword_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -5870,13 +5479,7 @@
       "compositePrimaryKeys": {
         "keyword_reading_profile_pk": {
           "name": "keyword_reading_profile_pk",
-          "columns": [
-            "workspace_id",
-            "keyword_id",
-            "kind",
-            "observed_at",
-            "profile"
-          ]
+          "columns": ["workspace_id", "keyword_id", "kind", "observed_at", "profile"]
         }
       },
       "uniqueConstraints": {},
@@ -5981,12 +5584,8 @@
           "tableFrom": "report_release",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -5995,12 +5594,8 @@
           "tableFrom": "report_release",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6009,14 +5604,8 @@
           "tableFrom": "report_release",
           "tableTo": "document",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "document_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "document_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6024,10 +5613,7 @@
       "compositePrimaryKeys": {
         "report_release_workspace_id_document_id_pk": {
           "name": "report_release_workspace_id_document_id_pk",
-          "columns": [
-            "workspace_id",
-            "document_id"
-          ]
+          "columns": ["workspace_id", "document_id"]
         }
       },
       "uniqueConstraints": {},
@@ -6156,12 +5742,8 @@
           "tableFrom": "measurement_source",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6170,12 +5752,8 @@
           "tableFrom": "measurement_source",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6183,19 +5761,14 @@
       "compositePrimaryKeys": {
         "measurement_source_workspace_id_feature_pk": {
           "name": "measurement_source_workspace_id_feature_pk",
-          "columns": [
-            "workspace_id",
-            "feature"
-          ]
+          "columns": ["workspace_id", "feature"]
         }
       },
       "uniqueConstraints": {
         "measurement_source_id_unique": {
           "name": "measurement_source_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "id"
-          ]
+          "columns": ["id"]
         }
       },
       "policies": {},
@@ -6348,12 +5921,8 @@
           "tableFrom": "suggestion",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6362,12 +5931,8 @@
           "tableFrom": "suggestion",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6376,12 +5941,8 @@
           "tableFrom": "suggestion",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "actor"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6391,10 +5952,7 @@
         "suggestion_request": {
           "name": "suggestion_request",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "digest"
-          ]
+          "columns": ["workspace_id", "digest"]
         }
       },
       "policies": {},
@@ -6479,12 +6037,8 @@
           "tableFrom": "suggestion_usage",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6604,12 +6158,8 @@
           "tableFrom": "visibility_plan",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -6618,12 +6168,8 @@
           "tableFrom": "visibility_plan",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "actor"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["actor"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -6632,14 +6178,8 @@
           "tableFrom": "visibility_plan",
           "tableTo": "document",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "prompt"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "prompt"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6647,11 +6187,7 @@
       "compositePrimaryKeys": {
         "visibility_plan_pk": {
           "name": "visibility_plan_pk",
-          "columns": [
-            "workspace_id",
-            "prompt",
-            "provider"
-          ]
+          "columns": ["workspace_id", "prompt", "provider"]
         }
       },
       "uniqueConstraints": {},
@@ -6719,6 +6255,12 @@
         },
         "query_hash": {
           "name": "query_hash",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "account_hash": {
+          "name": "account_hash",
           "type": "text",
           "primaryKey": false,
           "notNull": false
@@ -6824,12 +6366,8 @@
           "tableFrom": "visibility_run",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -6839,14 +6377,15 @@
         "visibility_request": {
           "name": "visibility_request",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "request"
-          ]
+          "columns": ["workspace_id", "request"]
         }
       },
       "policies": {},
       "checkConstraints": {
+        "visibility_run_account": {
+          "name": "visibility_run_account",
+          "value": "\"data\".\"visibility_run\".\"account_hash\" ~ '^[0-9a-f]{64}$'"
+        },
         "visibility_run_bound": {
           "name": "visibility_run_bound",
           "value": "(\"data\".\"visibility_run\".\"request\" is null)<>(\"data\".\"visibility_run\".\"plan\" is null) and \"data\".\"visibility_run\".\"provider\" in ('openai','gemini','perplexity','anthropic','openrouter','google_ai_overview','google_ai_mode','chatgpt_app','gemini_app','local')\n          and (\"data\".\"visibility_run\".\"provider\" not in ('chatgpt_app','gemini_app') or \"data\".\"visibility_run\".\"plan\" is not null)\n          and length(\"data\".\"visibility_run\".\"model\") between 1 and 100 and \"data\".\"visibility_run\".\"authority\" ~ '^[0-9a-f]{64}$' and \"data\".\"visibility_run\".\"profile\" ~ '^[0-9a-f]{64}$'\n          and \"data\".\"visibility_run\".\"maximum_cents\" between 0 and 1000000 and (\"data\".\"visibility_run\".\"charged_cents\" is null or \"data\".\"visibility_run\".\"charged_cents\" between 0 and \"data\".\"visibility_run\".\"maximum_cents\")\n          and (\"data\".\"visibility_run\".\"price_version\" is null or \"data\".\"visibility_run\".\"price_version\">0)\n          and (\"data\".\"visibility_run\".\"failure\" is null or (\"data\".\"visibility_run\".\"finished_at\" is not null and \"data\".\"visibility_run\".\"failure\" in ('unavailable','invalid','interrupted','revoked','unresolved','empty')))"
@@ -6902,12 +6441,8 @@
           "tableFrom": "vital_page",
           "tableTo": "measurement_source",
           "schemaTo": "data",
-          "columnsFrom": [
-            "source"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["source"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -6915,10 +6450,7 @@
       "compositePrimaryKeys": {
         "vital_page_source_path_pk": {
           "name": "vital_page_source_path_pk",
-          "columns": [
-            "source",
-            "path"
-          ]
+          "columns": ["source", "path"]
         }
       },
       "uniqueConstraints": {},
@@ -7043,12 +6575,7 @@
         "checkout_delivery": {
           "name": "checkout_delivery",
           "nullsNotDistinct": false,
-          "columns": [
-            "provider",
-            "mode",
-            "account",
-            "event_key"
-          ]
+          "columns": ["provider", "mode", "account", "event_key"]
         }
       },
       "policies": {},
@@ -7316,12 +6843,8 @@
           "tableFrom": "checkout",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7331,29 +6854,17 @@
         "checkout_session": {
           "name": "checkout_session",
           "nullsNotDistinct": false,
-          "columns": [
-            "account_id",
-            "session"
-          ]
+          "columns": ["account_id", "session"]
         },
         "checkout_request": {
           "name": "checkout_request",
           "nullsNotDistinct": false,
-          "columns": [
-            "organization_id",
-            "beneficiary",
-            "request_id"
-          ]
+          "columns": ["organization_id", "beneficiary", "request_id"]
         },
         "checkout_payment": {
           "name": "checkout_payment",
           "nullsNotDistinct": false,
-          "columns": [
-            "provider",
-            "mode",
-            "account",
-            "payment_id"
-          ]
+          "columns": ["provider", "mode", "account", "payment_id"]
         }
       },
       "policies": {},
@@ -7487,12 +6998,8 @@
           "tableFrom": "counter",
           "tableTo": "budget",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "budget"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["budget"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7500,10 +7007,7 @@
       "compositePrimaryKeys": {
         "counter_budget_window_pk": {
           "name": "counter_budget_window_pk",
-          "columns": [
-            "budget",
-            "window"
-          ]
+          "columns": ["budget", "window"]
         }
       },
       "uniqueConstraints": {},
@@ -7743,12 +7247,8 @@
           "tableFrom": "ledger_event",
           "tableTo": "wallet",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "organization_id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["organization_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7757,14 +7257,8 @@
           "tableFrom": "ledger_event",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id",
-            "link"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "link"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7774,10 +7268,7 @@
         "ledger_event_payer": {
           "name": "ledger_event_payer",
           "nullsNotDistinct": false,
-          "columns": [
-            "organization_id",
-            "id"
-          ]
+          "columns": ["organization_id", "id"]
         }
       },
       "policies": {},
@@ -7879,14 +7370,8 @@
           "tableFrom": "ledger_transfer",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id",
-            "event_id"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "event_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -7895,14 +7380,8 @@
           "tableFrom": "ledger_transfer",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id",
-            "grant_id"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "grant_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -7910,12 +7389,7 @@
       "compositePrimaryKeys": {
         "ledger_transfer_key": {
           "name": "ledger_transfer_key",
-          "columns": [
-            "event_id",
-            "grant_id",
-            "debit",
-            "credit"
-          ]
+          "columns": ["event_id", "grant_id", "debit", "credit"]
         }
       },
       "uniqueConstraints": {},
@@ -7984,12 +7458,7 @@
         "budget_kind_subject_unit_period_unique": {
           "name": "budget_kind_subject_unit_period_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "kind",
-            "subject",
-            "unit",
-            "period"
-          ]
+          "columns": ["kind", "subject", "unit", "period"]
         }
       },
       "policies": {},
@@ -8008,7 +7477,7 @@
         },
         "budget_kind": {
           "name": "budget_kind",
-          "value": "\"billing\".\"budget\".\"kind\" in ('installation','person','organization','customer','workspace','host','member')"
+          "value": "\"billing\".\"budget\".\"kind\" in ('installation','person','organization','customer','workspace','host','member','grant','purchase')"
         }
       },
       "isRLSEnabled": false
@@ -8059,12 +7528,8 @@
           "tableFrom": "wallet",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8145,12 +7610,8 @@
           "tableFrom": "welcome_attempt",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8289,12 +7750,8 @@
           "tableFrom": "welcome_claim",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8303,12 +7760,8 @@
           "tableFrom": "welcome_claim",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "first_grant"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["first_grant"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8317,12 +7770,8 @@
           "tableFrom": "welcome_claim",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "second_grant"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["second_grant"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8331,12 +7780,8 @@
           "tableFrom": "welcome_claim",
           "tableTo": "checkout",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "checkout_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["checkout_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8345,12 +7790,8 @@
           "tableFrom": "welcome_claim",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "bonus_hold"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["bonus_hold"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8360,23 +7801,17 @@
         "welcome_claim_first_grant_unique": {
           "name": "welcome_claim_first_grant_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "first_grant"
-          ]
+          "columns": ["first_grant"]
         },
         "welcome_claim_second_grant_unique": {
           "name": "welcome_claim_second_grant_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "second_grant"
-          ]
+          "columns": ["second_grant"]
         },
         "welcome_claim_checkout_id_unique": {
           "name": "welcome_claim_checkout_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "checkout_id"
-          ]
+          "columns": ["checkout_id"]
         }
       },
       "policies": {},
@@ -8424,12 +7859,8 @@
           "tableFrom": "welcome_cost",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "reservation"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["reservation"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8439,9 +7870,7 @@
         "welcome_cost_receipt_unique": {
           "name": "welcome_cost_receipt_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "receipt"
-          ]
+          "columns": ["receipt"]
         }
       },
       "policies": {},
@@ -8489,12 +7918,8 @@
           "tableFrom": "welcome_identity",
           "tableTo": "user",
           "schemaTo": "auth",
-          "columnsFrom": [
-            "beneficiary"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["beneficiary"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8503,12 +7928,8 @@
           "tableFrom": "welcome_identity",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8518,16 +7939,12 @@
         "welcome_identity_relay_owner_unique": {
           "name": "welcome_identity_relay_owner_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "relay_owner"
-          ]
+          "columns": ["relay_owner"]
         },
         "welcome_identity_local_owner_unique": {
           "name": "welcome_identity_local_owner_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "local_owner"
-          ]
+          "columns": ["local_owner"]
         }
       },
       "policies": {},
@@ -8603,12 +8020,8 @@
           "tableFrom": "welcome_proof",
           "tableTo": "welcome_identity",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "beneficiary"
-          ],
-          "columnsTo": [
-            "beneficiary"
-          ],
+          "columnsFrom": ["beneficiary"],
+          "columnsTo": ["beneficiary"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8618,17 +8031,12 @@
         "welcome_proof_evidence_hash_unique": {
           "name": "welcome_proof_evidence_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "evidence_hash"
-          ]
+          "columns": ["evidence_hash"]
         },
         "welcome_proof_epoch_grant_id_unique": {
           "name": "welcome_proof_epoch_grant_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "epoch",
-            "grant_id"
-          ]
+          "columns": ["epoch", "grant_id"]
         }
       },
       "policies": {},
@@ -8683,12 +8091,8 @@
           "tableFrom": "welcome_review",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8698,9 +8102,7 @@
         "welcome_review_beneficiary_unique": {
           "name": "welcome_review_beneficiary_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "beneficiary"
-          ]
+          "columns": ["beneficiary"]
         }
       },
       "policies": {},
@@ -8766,12 +8168,8 @@
           "tableFrom": "connect_allocation",
           "tableTo": "connect_grant",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -8780,12 +8178,8 @@
           "tableFrom": "connect_allocation",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -8793,10 +8187,7 @@
       "compositePrimaryKeys": {
         "connect_allocation_grant_id_organization_id_pk": {
           "name": "connect_allocation_grant_id_organization_id_pk",
-          "columns": [
-            "grant_id",
-            "organization_id"
-          ]
+          "columns": ["grant_id", "organization_id"]
         }
       },
       "uniqueConstraints": {},
@@ -8969,12 +8360,8 @@
           "tableFrom": "connect_grant",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9056,12 +8443,8 @@
           "tableFrom": "connect_payment",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9070,14 +8453,8 @@
           "tableFrom": "connect_payment",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id",
-            "event_id"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "event_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9087,16 +8464,12 @@
         "connect_payment_bank_reference_unique": {
           "name": "connect_payment_bank_reference_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "bank_reference"
-          ]
+          "columns": ["bank_reference"]
         },
         "connect_payment_evidence_hash_unique": {
           "name": "connect_payment_evidence_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "evidence_hash"
-          ]
+          "columns": ["evidence_hash"]
         }
       },
       "policies": {},
@@ -9174,12 +8547,8 @@
           "tableFrom": "connect_receipt",
           "tableTo": "keyword_order",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9188,12 +8557,8 @@
           "tableFrom": "connect_receipt",
           "tableTo": "connect_grant",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9203,9 +8568,7 @@
         "connect_receipt_sale_id_unique": {
           "name": "connect_receipt_sale_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "sale_id"
-          ]
+          "columns": ["sale_id"]
         }
       },
       "policies": {},
@@ -9369,12 +8732,8 @@
           "tableFrom": "connect_sale",
           "tableTo": "connect_grant",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9383,12 +8742,8 @@
           "tableFrom": "connect_sale",
           "tableTo": "budget",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "monthly_budget"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["monthly_budget"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9398,10 +8753,7 @@
         "connect_request": {
           "name": "connect_request",
           "nullsNotDistinct": false,
-          "columns": [
-            "grant_id",
-            "operation_id"
-          ]
+          "columns": ["grant_id", "operation_id"]
         }
       },
       "policies": {},
@@ -9474,12 +8826,8 @@
           "tableFrom": "hold",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9488,12 +8836,8 @@
           "tableFrom": "hold",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9502,14 +8846,8 @@
           "tableFrom": "hold",
           "tableTo": "counter",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "budget",
-            "window"
-          ],
-          "columnsTo": [
-            "budget",
-            "window"
-          ],
+          "columnsFrom": ["budget", "window"],
+          "columnsTo": ["budget", "window"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9517,10 +8855,7 @@
       "compositePrimaryKeys": {
         "hold_operation_id_budget_pk": {
           "name": "hold_operation_id_budget_pk",
-          "columns": [
-            "operation_id",
-            "budget"
-          ]
+          "columns": ["operation_id", "budget"]
         }
       },
       "uniqueConstraints": {},
@@ -9570,12 +8905,8 @@
           "tableFrom": "journal",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9584,12 +8915,8 @@
           "tableFrom": "journal",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9597,10 +8924,7 @@
       "compositePrimaryKeys": {
         "journal_operation_id_entry_pk": {
           "name": "journal_operation_id_entry_pk",
-          "columns": [
-            "operation_id",
-            "entry"
-          ]
+          "columns": ["operation_id", "entry"]
         }
       },
       "uniqueConstraints": {},
@@ -9653,12 +8977,8 @@
           "tableFrom": "keyword_adjustment",
           "tableTo": "keyword_order",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -9666,10 +8986,7 @@
       "compositePrimaryKeys": {
         "keyword_adjustment_order_id_keyword_id_pk": {
           "name": "keyword_adjustment_order_id_keyword_id_pk",
-          "columns": [
-            "order_id",
-            "keyword_id"
-          ]
+          "columns": ["order_id", "keyword_id"]
         }
       },
       "uniqueConstraints": {},
@@ -9725,12 +9042,8 @@
           "tableFrom": "keyword_hold",
           "tableTo": "keyword_order",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -9739,14 +9052,8 @@
           "tableFrom": "keyword_hold",
           "tableTo": "counter",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "budget",
-            "window"
-          ],
-          "columnsTo": [
-            "budget",
-            "window"
-          ],
+          "columnsFrom": ["budget", "window"],
+          "columnsTo": ["budget", "window"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9754,10 +9061,7 @@
       "compositePrimaryKeys": {
         "keyword_hold_order_id_budget_pk": {
           "name": "keyword_hold_order_id_budget_pk",
-          "columns": [
-            "order_id",
-            "budget"
-          ]
+          "columns": ["order_id", "budget"]
         }
       },
       "uniqueConstraints": {},
@@ -9828,12 +9132,8 @@
           "tableFrom": "keyword_journal",
           "tableTo": "keyword_order",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -9841,10 +9141,7 @@
       "compositePrimaryKeys": {
         "keyword_journal_order_id_entry_pk": {
           "name": "keyword_journal_order_id_entry_pk",
-          "columns": [
-            "order_id",
-            "entry"
-          ]
+          "columns": ["order_id", "entry"]
         }
       },
       "uniqueConstraints": {},
@@ -10179,12 +9476,8 @@
           "tableFrom": "keyword_order",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10193,12 +9486,8 @@
           "tableFrom": "keyword_order",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10207,12 +9496,8 @@
           "tableFrom": "keyword_order",
           "tableTo": "rank_campaign",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "campaign_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["campaign_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10222,10 +9507,7 @@
         "campaign_slot": {
           "name": "campaign_slot",
           "nullsNotDistinct": false,
-          "columns": [
-            "campaign_id",
-            "scheduled_at"
-          ]
+          "columns": ["campaign_id", "scheduled_at"]
         }
       },
       "policies": {},
@@ -10379,12 +9661,8 @@
           "tableFrom": "lab_charge",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10393,12 +9671,8 @@
           "tableFrom": "lab_charge",
           "tableTo": "operation",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "operation_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["operation_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10407,12 +9681,8 @@
           "tableFrom": "lab_charge",
           "tableTo": "compute_price",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "price_version"
-          ],
-          "columnsTo": [
-            "version"
-          ],
+          "columnsFrom": ["price_version"],
+          "columnsTo": ["version"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10420,10 +9690,7 @@
       "compositePrimaryKeys": {
         "lab_charge_workspace_id_audit_id_pk": {
           "name": "lab_charge_workspace_id_audit_id_pk",
-          "columns": [
-            "workspace_id",
-            "audit_id"
-          ]
+          "columns": ["workspace_id", "audit_id"]
         }
       },
       "uniqueConstraints": {},
@@ -10479,12 +9746,8 @@
           "tableFrom": "market_hold",
           "tableTo": "market_order",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "order_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["order_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10493,14 +9756,8 @@
           "tableFrom": "market_hold",
           "tableTo": "counter",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "budget",
-            "window"
-          ],
-          "columnsTo": [
-            "budget",
-            "window"
-          ],
+          "columnsFrom": ["budget", "window"],
+          "columnsTo": ["budget", "window"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -10508,10 +9765,7 @@
       "compositePrimaryKeys": {
         "market_hold_order_id_budget_pk": {
           "name": "market_hold_order_id_budget_pk",
-          "columns": [
-            "order_id",
-            "budget"
-          ]
+          "columns": ["order_id", "budget"]
         }
       },
       "uniqueConstraints": {},
@@ -10817,12 +10071,8 @@
           "tableFrom": "market_order",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10831,12 +10081,8 @@
           "tableFrom": "market_order",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -10845,12 +10091,8 @@
           "tableFrom": "market_order",
           "tableTo": "market_series",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "series_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["series_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11120,12 +10362,8 @@
           "tableFrom": "market_series",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11134,12 +10372,8 @@
           "tableFrom": "market_series",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11351,12 +10585,8 @@
           "tableFrom": "rank_campaign",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11365,12 +10595,8 @@
           "tableFrom": "rank_campaign",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11473,12 +10699,8 @@
           "tableFrom": "agent_environment",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -11487,12 +10709,8 @@
           "tableFrom": "agent_environment",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11551,12 +10769,8 @@
           "tableFrom": "agent_hold",
           "tableTo": "agent_run",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -11565,14 +10779,8 @@
           "tableFrom": "agent_hold",
           "tableTo": "counter",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "budget",
-            "window"
-          ],
-          "columnsTo": [
-            "budget",
-            "window"
-          ],
+          "columnsFrom": ["budget", "window"],
+          "columnsTo": ["budget", "window"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11580,10 +10788,7 @@
       "compositePrimaryKeys": {
         "agent_hold_run_id_budget_pk": {
           "name": "agent_hold_run_id_budget_pk",
-          "columns": [
-            "run_id",
-            "budget"
-          ]
+          "columns": ["run_id", "budget"]
         }
       },
       "uniqueConstraints": {},
@@ -11789,12 +10994,8 @@
           "tableFrom": "agent_model_selection",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -11868,12 +11069,8 @@
           "tableFrom": "agent_run_event",
           "tableTo": "agent_run",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -11881,10 +11078,7 @@
       "compositePrimaryKeys": {
         "agent_run_event_run_id_seq_pk": {
           "name": "agent_run_event_run_id_seq_pk",
-          "columns": [
-            "run_id",
-            "seq"
-          ]
+          "columns": ["run_id", "seq"]
         }
       },
       "uniqueConstraints": {},
@@ -11921,12 +11115,8 @@
           "tableFrom": "agent_run_price",
           "tableTo": "agent_run",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -11974,7 +11164,7 @@
           "name": "agent_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "package_id": {
           "name": "package_id",
@@ -12269,12 +11459,8 @@
           "tableFrom": "agent_run",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12283,12 +11469,8 @@
           "tableFrom": "agent_run",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12297,12 +11479,8 @@
           "tableFrom": "agent_run",
           "tableTo": "agent",
           "schemaTo": "app",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["agent_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12312,17 +11490,14 @@
         "agent_run_request": {
           "name": "agent_run_request",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "request"
-          ]
+          "columns": ["workspace_id", "request"]
         }
       },
       "policies": {},
       "checkConstraints": {
         "agent_run_kind": {
           "name": "agent_run_kind",
-          "value": "\"jobs\".\"agent_run\".\"environment\" in ('crawlfoundry','own_computer','own_server') and \"jobs\".\"agent_run\".\"runner\" in ('platform','external_mcp') and \"jobs\".\"agent_run\".\"provider\" in ('crawlfoundry','anthropic','openai','google') and length(\"jobs\".\"agent_run\".\"model\") between 1 and 100 and \"jobs\".\"agent_run\".\"chosen_by\" in ('strategist','user','fixed','fallback') and \"jobs\".\"agent_run\".\"input_digest\" ~ '^[0-9a-f]{64}$' and length(\"jobs\".\"agent_run\".\"playbook_version\") between 1 and 80 and length(\"jobs\".\"agent_run\".\"knowledge_version\") between 1 and 80 and length(\"jobs\".\"agent_run\".\"failure\")<=80"
+          "value": "\"jobs\".\"agent_run\".\"environment\" in ('crawlfoundry','own_computer','own_server') and \"jobs\".\"agent_run\".\"runner\" in ('platform','external_mcp','connection') and (\"jobs\".\"agent_run\".\"runner\"='connection')=(\"jobs\".\"agent_run\".\"agent_id\" is null) and \"jobs\".\"agent_run\".\"provider\" in ('crawlfoundry','anthropic','openai','google') and length(\"jobs\".\"agent_run\".\"model\") between 1 and 100 and \"jobs\".\"agent_run\".\"chosen_by\" in ('strategist','user','fixed','fallback') and \"jobs\".\"agent_run\".\"input_digest\" ~ '^[0-9a-f]{64}$' and length(\"jobs\".\"agent_run\".\"playbook_version\") between 1 and 80 and length(\"jobs\".\"agent_run\".\"knowledge_version\") between 1 and 80 and length(\"jobs\".\"agent_run\".\"failure\")<=80"
         },
         "agent_run_state": {
           "name": "agent_run_state",
@@ -12381,12 +11556,8 @@
           "tableFrom": "agent_site_cap",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12395,12 +11566,8 @@
           "tableFrom": "agent_site_cap",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12596,12 +11763,8 @@
           "tableFrom": "agent",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12610,12 +11773,8 @@
           "tableFrom": "agent",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -12776,12 +11935,8 @@
           "tableFrom": "change_proposal",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12790,12 +11945,8 @@
           "tableFrom": "change_proposal",
           "tableTo": "agent_run",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12804,14 +11955,8 @@
           "tableFrom": "change_proposal",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -12822,7 +11967,7 @@
       "checkConstraints": {
         "change_proposal_bound": {
           "name": "change_proposal_bound",
-          "value": "\"data\".\"change_proposal\".\"source\" in ('instruction') and \"data\".\"change_proposal\".\"state\" in ('ready','approved','superseded','withdrawn') and jsonb_typeof(\"data\".\"change_proposal\".\"instruction\")='object' and octet_length(\"data\".\"change_proposal\".\"instruction\"::text)<=32768 and length(\"data\".\"change_proposal\".\"summary\")<=4000 and (\"data\".\"change_proposal\".\"approved_by\" is null)=(\"data\".\"change_proposal\".\"approved_at\" is null) and (\"data\".\"change_proposal\".\"state\"<>'approved' or \"data\".\"change_proposal\".\"approved_at\" is not null) and (\"data\".\"change_proposal\".\"state\"='superseded')=(\"data\".\"change_proposal\".\"superseded_by\" is not null) and \"data\".\"change_proposal\".\"brief_version\">0 and \"data\".\"change_proposal\".\"actor\" ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$'"
+          "value": "\"data\".\"change_proposal\".\"source\" in ('instruction','research','artifact','pull_request','implemented') and \"data\".\"change_proposal\".\"state\" in ('ready','approved','superseded','withdrawn') and jsonb_typeof(\"data\".\"change_proposal\".\"instruction\")='object' and octet_length(\"data\".\"change_proposal\".\"instruction\"::text)<=32768 and length(\"data\".\"change_proposal\".\"summary\")<=4000 and (\"data\".\"change_proposal\".\"approved_by\" is null)=(\"data\".\"change_proposal\".\"approved_at\" is null) and (\"data\".\"change_proposal\".\"state\"<>'approved' or \"data\".\"change_proposal\".\"approved_at\" is not null) and (\"data\".\"change_proposal\".\"state\"='superseded')=(\"data\".\"change_proposal\".\"superseded_by\" is not null) and \"data\".\"change_proposal\".\"brief_version\">0 and \"data\".\"change_proposal\".\"actor\" ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$'"
         },
         "change_proposal_grant": {
           "name": "change_proposal_grant",
@@ -12851,7 +11996,7 @@
           "name": "run_id",
           "type": "uuid",
           "primaryKey": false,
-          "notNull": true
+          "notNull": false
         },
         "package_id": {
           "name": "package_id",
@@ -12953,12 +12098,8 @@
           "tableFrom": "company_proposal",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -12967,12 +12108,8 @@
           "tableFrom": "company_proposal",
           "tableTo": "agent_run",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -12981,14 +12118,8 @@
           "tableFrom": "company_proposal",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -13168,12 +12299,8 @@
           "tableFrom": "impact_measurement",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13182,14 +12309,8 @@
           "tableFrom": "impact_measurement",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -13197,10 +12318,7 @@
       "compositePrimaryKeys": {
         "impact_measurement_workspace_id_package_id_pk": {
           "name": "impact_measurement_workspace_id_package_id_pk",
-          "columns": [
-            "workspace_id",
-            "package_id"
-          ]
+          "columns": ["workspace_id", "package_id"]
         }
       },
       "uniqueConstraints": {},
@@ -13213,6 +12331,94 @@
         "impact_measurement_values": {
           "name": "impact_measurement_values",
           "value": "\"data\".\"impact_measurement\".\"before_days\" between 0 and 28 and \"data\".\"impact_measurement\".\"after_days\" between 0 and 28 and (\"data\".\"impact_measurement\".\"before_days\">0)=(\"data\".\"impact_measurement\".\"before\" is not null) and (\"data\".\"impact_measurement\".\"after_days\">0)=(\"data\".\"impact_measurement\".\"after\" is not null) and (\"data\".\"impact_measurement\".\"state\"<>'done' or (\"data\".\"impact_measurement\".\"before_days\"=28 and \"data\".\"impact_measurement\".\"after_days\"=28)) and (\"data\".\"impact_measurement\".\"terms\" is null or (jsonb_typeof(\"data\".\"impact_measurement\".\"terms\")='array' and jsonb_array_length(\"data\".\"impact_measurement\".\"terms\")<=100))"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "data.task_link": {
+      "name": "task_link",
+      "schema": "data",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "package_id": {
+          "name": "package_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "actor": {
+          "name": "actor",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "task_link_workspace_id_workspace_id_fk": {
+          "name": "task_link_workspace_id_workspace_id_fk",
+          "tableFrom": "task_link",
+          "tableTo": "workspace",
+          "schemaTo": "app",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        },
+        "task_link_package": {
+          "name": "task_link_package",
+          "tableFrom": "task_link",
+          "tableTo": "work_package",
+          "schemaTo": "data",
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {
+        "task_link_once": {
+          "name": "task_link_once",
+          "nullsNotDistinct": false,
+          "columns": ["workspace_id", "package_id", "kind", "target"]
+        }
+      },
+      "policies": {},
+      "checkConstraints": {
+        "task_link_bound": {
+          "name": "task_link_bound",
+          "value": "\"data\".\"task_link\".\"kind\" in ('list','report','document','order') and \"data\".\"task_link\".\"actor\" ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$'"
         }
       },
       "isRLSEnabled": true
@@ -13304,6 +12510,18 @@
           "type": "integer",
           "primaryKey": false,
           "notNull": false
+        },
+        "reply_to": {
+          "name": "reply_to",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "options": {
+          "name": "options",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -13313,12 +12531,8 @@
           "tableFrom": "task_step",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13327,14 +12541,8 @@
           "tableFrom": "task_step",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -13342,11 +12550,7 @@
       "compositePrimaryKeys": {
         "task_step_workspace_id_package_id_seq_pk": {
           "name": "task_step_workspace_id_package_id_seq_pk",
-          "columns": [
-            "workspace_id",
-            "package_id",
-            "seq"
-          ]
+          "columns": ["workspace_id", "package_id", "seq"]
         }
       },
       "uniqueConstraints": {},
@@ -13354,7 +12558,7 @@
       "checkConstraints": {
         "task_step_bound": {
           "name": "task_step_bound",
-          "value": "\"data\".\"task_step\".\"seq\" between 1 and 200 and \"data\".\"task_step\".\"kind\" in ('created','decided','worked','handedBack','checked','waitingForUser','planned','instructed','woken','removed','fallback') and length(\"data\".\"task_step\".\"summary\") between 1 and 500 and length(\"data\".\"task_step\".\"result\")<=300 and \"data\".\"task_step\".\"brief_version\">=0 and \"data\".\"task_step\".\"cost_cents\">=0 and \"data\".\"task_step\".\"actor\" ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$' and (\"data\".\"task_step\".\"to_actor\" is null or \"data\".\"task_step\".\"to_actor\" ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$') and \"data\".\"task_step\".\"provider\" in ('crawlfoundry','anthropic','openai','google') and length(\"data\".\"task_step\".\"model\") between 1 and 100"
+          "value": "\"data\".\"task_step\".\"seq\" between 1 and 200 and \"data\".\"task_step\".\"kind\" in ('created','decided','worked','handedBack','checked','waitingForUser','planned','instructed','woken','removed','fallback','claimed','noted','asked','answered','submitted','withdrawn','linked','restored') and length(\"data\".\"task_step\".\"summary\") between 1 and 500 and length(\"data\".\"task_step\".\"result\")<=300 and \"data\".\"task_step\".\"brief_version\">=0 and \"data\".\"task_step\".\"cost_cents\">=0 and \"data\".\"task_step\".\"actor\" ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$' and (\"data\".\"task_step\".\"to_actor\" is null or \"data\".\"task_step\".\"to_actor\" ~ '^(agent:[0-9a-f-]{36}|proposer:[0-9a-f-]{36}|source:[a-z_]{1,40}|user:[^[:space:]]{1,200}|system)$') and \"data\".\"task_step\".\"provider\" in ('crawlfoundry','anthropic','openai','google') and length(\"data\".\"task_step\".\"model\") between 1 and 100 and (\"data\".\"task_step\".\"reply_to\" is null or (\"data\".\"task_step\".\"kind\"='answered' and \"data\".\"task_step\".\"reply_to\"<\"data\".\"task_step\".\"seq\")) and (\"data\".\"task_step\".\"options\" is null or (\"data\".\"task_step\".\"kind\"='asked' and jsonb_typeof(\"data\".\"task_step\".\"options\")='array' and jsonb_array_length(\"data\".\"task_step\".\"options\") between 2 and 6))"
         }
       },
       "isRLSEnabled": true
@@ -13522,12 +12726,8 @@
           "tableFrom": "task_wake",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13536,12 +12736,8 @@
           "tableFrom": "task_wake",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13550,12 +12746,8 @@
           "tableFrom": "task_wake",
           "tableTo": "agent",
           "schemaTo": "app",
-          "columnsFrom": [
-            "target_agent"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["target_agent"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13564,12 +12756,8 @@
           "tableFrom": "task_wake",
           "tableTo": "agent_run",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13578,14 +12766,8 @@
           "tableFrom": "task_wake",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -13667,12 +12849,8 @@
           "tableFrom": "work_brief",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13681,12 +12859,8 @@
           "tableFrom": "work_brief",
           "tableTo": "agent",
           "schemaTo": "app",
-          "columnsFrom": [
-            "agent_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["agent_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -13695,14 +12869,8 @@
           "tableFrom": "work_brief",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -13710,11 +12878,7 @@
       "compositePrimaryKeys": {
         "work_brief_workspace_id_package_id_version_pk": {
           "name": "work_brief_workspace_id_package_id_version_pk",
-          "columns": [
-            "workspace_id",
-            "package_id",
-            "version"
-          ]
+          "columns": ["workspace_id", "package_id", "version"]
         }
       },
       "uniqueConstraints": {},
@@ -13822,12 +12986,8 @@
           "tableFrom": "work_dismissal",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -13835,10 +12995,7 @@
       "compositePrimaryKeys": {
         "work_dismissal_workspace_id_fingerprint_pk": {
           "name": "work_dismissal_workspace_id_fingerprint_pk",
-          "columns": [
-            "workspace_id",
-            "fingerprint"
-          ]
+          "columns": ["workspace_id", "fingerprint"]
         }
       },
       "uniqueConstraints": {},
@@ -13881,12 +13038,8 @@
           "tableFrom": "work_proposer",
           "tableTo": "access_grant",
           "schemaTo": "app",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -13895,6 +13048,672 @@
       "uniqueConstraints": {},
       "policies": {},
       "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "jobs.agent_offer": {
+      "name": "agent_offer",
+      "schema": "jobs",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "grant_id": {
+          "name": "grant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "customer_id": {
+          "name": "customer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "epoch": {
+          "name": "epoch",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "stamp": {
+          "name": "stamp",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "area": {
+          "name": "area",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false,
+          "generated": {
+            "as": "split_part(kind,'.',1)",
+            "type": "stored"
+          }
+        },
+        "fingerprint": {
+          "name": "fingerprint",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "input": {
+          "name": "input",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "terms": {
+          "name": "terms",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "shown": {
+          "name": "shown",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payer": {
+          "name": "payer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "maximum_cents": {
+          "name": "maximum_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "supplier_usd": {
+          "name": "supplier_usd",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "fresh": {
+          "name": "fresh",
+          "type": "boolean",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "plan": {
+          "name": "plan",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "expires_at": {
+          "name": "expires_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "state": {
+          "name": "state",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'offered'"
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "number": {
+          "name": "number",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "note": {
+          "name": "note",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "asked_at": {
+          "name": "asked_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "open_until": {
+          "name": "open_until",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "answer": {
+          "name": "answer",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "accepted_at": {
+          "name": "accepted_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "mandate_id": {
+          "name": "mandate_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "agent_offer_number": {
+          "name": "agent_offer_number",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "number",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"jobs\".\"agent_offer\".\"number\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_offer_purchases": {
+          "name": "agent_offer_purchases",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "(coalesce(\"asked_at\",\"accepted_at\")) desc",
+              "asc": true,
+              "isExpression": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"jobs\".\"agent_offer\".\"state\"<>'offered'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_offer_grant": {
+          "name": "agent_offer_grant",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"jobs\".\"agent_offer\".\"state\"='offered'",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_offer_day": {
+          "name": "agent_offer_day",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "accepted_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"jobs\".\"agent_offer\".\"accepted_at\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "agent_offer_mandate": {
+          "name": "agent_offer_mandate",
+          "columns": [
+            {
+              "expression": "mandate_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "where": "\"jobs\".\"agent_offer\".\"mandate_id\" is not null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "agent_offer_grant_id_access_grant_id_fk": {
+          "name": "agent_offer_grant_id_access_grant_id_fk",
+          "tableFrom": "agent_offer",
+          "tableTo": "access_grant",
+          "schemaTo": "app",
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_offer_workspace_id_workspace_id_fk": {
+          "name": "agent_offer_workspace_id_workspace_id_fk",
+          "tableFrom": "agent_offer",
+          "tableTo": "workspace",
+          "schemaTo": "app",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "agent_offer_mandate_id_grant_mandate_id_fk": {
+          "name": "agent_offer_mandate_id_grant_mandate_id_fk",
+          "tableFrom": "agent_offer",
+          "tableTo": "grant_mandate",
+          "schemaTo": "app",
+          "columnsFrom": ["mandate_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "agent_offer_kind": {
+          "name": "agent_offer_kind",
+          "value": "\"jobs\".\"agent_offer\".\"kind\" ~ '^[a-z_]{2,40}\\.[a-z][a-z_]{1,39}$'"
+        },
+        "agent_offer_fingerprint": {
+          "name": "agent_offer_fingerprint",
+          "value": "\"jobs\".\"agent_offer\".\"fingerprint\" ~ '^[0-9a-f]{64}$'"
+        },
+        "agent_offer_size": {
+          "name": "agent_offer_size",
+          "value": "octet_length(\"jobs\".\"agent_offer\".\"input\"::text)<=1048576 and octet_length(\"jobs\".\"agent_offer\".\"terms\"::text)<=1048576 and octet_length(\"jobs\".\"agent_offer\".\"shown\"::text)<=65536 and octet_length(\"jobs\".\"agent_offer\".\"answer\"::text)<=1048576"
+        },
+        "agent_offer_price": {
+          "name": "agent_offer_price",
+          "value": "\"jobs\".\"agent_offer\".\"payer\" in ('wallet','connect','supplier') and \"jobs\".\"agent_offer\".\"maximum_cents\">=0 and \"jobs\".\"agent_offer\".\"expires_at\">\"jobs\".\"agent_offer\".\"created_at\" and \"jobs\".\"agent_offer\".\"expires_at\"<=\"jobs\".\"agent_offer\".\"created_at\"+300000"
+        },
+        "agent_offer_reason": {
+          "name": "agent_offer_reason",
+          "value": "\"jobs\".\"agent_offer\".\"reason\" in ('no_budget','ended','paused','payer_changed','not_included','per_purchase','per_period','total','per_day','fresh','schedule')"
+        },
+        "agent_offer_asked": {
+          "name": "agent_offer_asked",
+          "value": "(\"jobs\".\"agent_offer\".\"number\" is null)=(\"jobs\".\"agent_offer\".\"asked_at\" is null) and (\"jobs\".\"agent_offer\".\"number\" is null)=(\"jobs\".\"agent_offer\".\"open_until\" is null) and \"jobs\".\"agent_offer\".\"number\">0 and length(\"jobs\".\"agent_offer\".\"note\") between 1 and 500"
+        },
+        "agent_offer_state": {
+          "name": "agent_offer_state",
+          "value": "\"jobs\".\"agent_offer\".\"state\" in ('offered','waiting','accepted','declined','withdrawn') and (\"jobs\".\"agent_offer\".\"state\"='accepted')=(\"jobs\".\"agent_offer\".\"accepted_at\" is not null) and (\"jobs\".\"agent_offer\".\"state\" in ('offered','accepted') or \"jobs\".\"agent_offer\".\"number\" is not null) and (\"jobs\".\"agent_offer\".\"mandate_id\" is null or \"jobs\".\"agent_offer\".\"state\"='accepted')"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "jobs.agent_order": {
+      "name": "agent_order",
+      "schema": "jobs",
+      "columns": {
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "order_id": {
+          "name": "order_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "offer_id": {
+          "name": "offer_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "agent_order_offer": {
+          "name": "agent_order_offer",
+          "columns": [
+            {
+              "expression": "offer_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "agent_order_offer_id_agent_offer_id_fk": {
+          "name": "agent_order_offer_id_agent_offer_id_fk",
+          "tableFrom": "agent_order",
+          "tableTo": "agent_offer",
+          "schemaTo": "jobs",
+          "columnsFrom": ["offer_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "agent_order_source_order_id_pk": {
+          "name": "agent_order_source_order_id_pk",
+          "columns": ["source", "order_id"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {},
+      "isRLSEnabled": true
+    },
+    "app.grant_mandate": {
+      "name": "grant_mandate",
+      "schema": "app",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true,
+          "default": "gen_random_uuid()"
+        },
+        "grant_id": {
+          "name": "grant_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "organization_id": {
+          "name": "organization_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "sites": {
+          "name": "sites",
+          "type": "uuid[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "groups": {
+          "name": "groups",
+          "type": "text[]",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "payer": {
+          "name": "payer",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "supply": {
+          "name": "supply",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "per_purchase_cents": {
+          "name": "per_purchase_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "per_period_cents": {
+          "name": "per_period_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "total_cents": {
+          "name": "total_cents",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "starts_at": {
+          "name": "starts_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "ends_at": {
+          "name": "ends_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "terms": {
+          "name": "terms",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "wording": {
+          "name": "wording",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "confirmed_by": {
+          "name": "confirmed_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "paused_at": {
+          "name": "paused_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "ended_at": {
+          "name": "ended_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": false
+        }
+      },
+      "indexes": {
+        "grant_mandate_open": {
+          "name": "grant_mandate_open",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": true,
+          "where": "\"app\".\"grant_mandate\".\"ended_at\" is null",
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "grant_mandate_history": {
+          "name": "grant_mandate_history",
+          "columns": [
+            {
+              "expression": "grant_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "starts_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        },
+        "grant_mandate_organization": {
+          "name": "grant_mandate_organization",
+          "columns": [
+            {
+              "expression": "organization_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "grant_mandate_grant_id_access_grant_id_fk": {
+          "name": "grant_mandate_grant_id_access_grant_id_fk",
+          "tableFrom": "grant_mandate",
+          "tableTo": "access_grant",
+          "schemaTo": "app",
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
+          "onDelete": "cascade",
+          "onUpdate": "no action"
+        },
+        "grant_mandate_organization_id_organization_id_fk": {
+          "name": "grant_mandate_organization_id_organization_id_fk",
+          "tableFrom": "grant_mandate",
+          "tableTo": "organization",
+          "schemaTo": "app",
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "grant_mandate_sites": {
+          "name": "grant_mandate_sites",
+          "value": "cardinality(\"app\".\"grant_mandate\".\"sites\") between 1 and 100"
+        },
+        "grant_mandate_groups": {
+          "name": "grant_mandate_groups",
+          "value": "cardinality(\"app\".\"grant_mandate\".\"groups\")>0 and \"app\".\"grant_mandate\".\"groups\"<@app.grant_areas()"
+        },
+        "grant_mandate_payer": {
+          "name": "grant_mandate_payer",
+          "value": "\"app\".\"grant_mandate\".\"payer\" in ('wallet','connect','supplier')"
+        },
+        "grant_mandate_cents": {
+          "name": "grant_mandate_cents",
+          "value": "\"app\".\"grant_mandate\".\"per_purchase_cents\">=0 and \"app\".\"grant_mandate\".\"per_period_cents\">=0 and \"app\".\"grant_mandate\".\"total_cents\">=0"
+        },
+        "grant_mandate_wording": {
+          "name": "grant_mandate_wording",
+          "value": "length(\"app\".\"grant_mandate\".\"wording\") between 1 and 2000"
+        },
+        "grant_mandate_time": {
+          "name": "grant_mandate_time",
+          "value": "\"app\".\"grant_mandate\".\"ends_at\">=\"app\".\"grant_mandate\".\"starts_at\" and \"app\".\"grant_mandate\".\"ends_at\"<=\"app\".\"grant_mandate\".\"starts_at\"+31536000000"
+        }
+      },
       "isRLSEnabled": true
     },
     "data.data_evidence": {
@@ -14041,12 +13860,8 @@
           "tableFrom": "data_evidence",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14055,14 +13870,8 @@
           "tableFrom": "data_evidence",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -14071,14 +13880,8 @@
           "tableFrom": "data_evidence",
           "tableTo": "keyword",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "keyword_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "keyword_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -14087,14 +13890,8 @@
           "tableFrom": "data_evidence",
           "tableTo": "document",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "document_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "document_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -14104,11 +13901,7 @@
         "data_measurement": {
           "name": "data_measurement",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "package_id",
-            "checked_at"
-          ]
+          "columns": ["workspace_id", "package_id", "checked_at"]
         }
       },
       "policies": {},
@@ -14244,12 +14037,8 @@
           "tableFrom": "evidence",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14258,14 +14047,8 @@
           "tableFrom": "evidence",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -14274,14 +14057,8 @@
           "tableFrom": "evidence",
           "tableTo": "audit",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "audit_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "audit_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -14291,11 +14068,7 @@
         "evidence_workspace_id_package_id_audit_id_unique": {
           "name": "evidence_workspace_id_package_id_audit_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "package_id",
-            "audit_id"
-          ]
+          "columns": ["workspace_id", "package_id", "audit_id"]
         }
       },
       "policies": {},
@@ -14383,6 +14156,19 @@
           "type": "text",
           "primaryKey": false,
           "notNull": false
+        },
+        "priority": {
+          "name": "priority",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "'normal'"
+        },
+        "confirmed_brief": {
+          "name": "confirmed_brief",
+          "type": "integer",
+          "primaryKey": false,
+          "notNull": false
         }
       },
       "indexes": {},
@@ -14392,12 +14178,8 @@
           "tableFrom": "work_package",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14406,14 +14188,8 @@
           "tableFrom": "work_package",
           "tableTo": "transferred_audit",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "received_audit_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "audit_id"
-          ],
+          "columnsFrom": ["workspace_id", "received_audit_id"],
+          "columnsTo": ["workspace_id", "audit_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -14421,24 +14197,26 @@
       "compositePrimaryKeys": {
         "work_package_workspace_id_id_pk": {
           "name": "work_package_workspace_id_id_pk",
-          "columns": [
-            "workspace_id",
-            "id"
-          ]
+          "columns": ["workspace_id", "id"]
         }
       },
       "uniqueConstraints": {
         "work_package_workspace_id_fingerprint_unique": {
           "name": "work_package_workspace_id_fingerprint_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "fingerprint"
-          ]
+          "columns": ["workspace_id", "fingerprint"]
         }
       },
       "policies": {},
       "checkConstraints": {
+        "work_priority": {
+          "name": "work_priority",
+          "value": "\"data\".\"work_package\".\"priority\" in ('high','normal','low')"
+        },
+        "work_confirmed": {
+          "name": "work_confirmed",
+          "value": "\"data\".\"work_package\".\"confirmed_brief\">0"
+        },
         "work_approval": {
           "name": "work_approval",
           "value": "(\"data\".\"work_package\".\"approved_by\" is null)=(\"data\".\"work_package\".\"approved_at\" is null) and (\"data\".\"work_package\".\"approved_at\" is null or \"data\".\"work_package\".\"assignee\" is not null)"
@@ -14528,12 +14306,8 @@
           "tableFrom": "search_evidence",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14542,14 +14316,8 @@
           "tableFrom": "search_evidence",
           "tableTo": "work_package",
           "schemaTo": "data",
-          "columnsFrom": [
-            "workspace_id",
-            "package_id"
-          ],
-          "columnsTo": [
-            "workspace_id",
-            "id"
-          ],
+          "columnsFrom": ["workspace_id", "package_id"],
+          "columnsTo": ["workspace_id", "id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -14559,11 +14327,7 @@
         "search_measurement": {
           "name": "search_measurement",
           "nullsNotDistinct": false,
-          "columns": [
-            "workspace_id",
-            "package_id",
-            "checked_at"
-          ]
+          "columns": ["workspace_id", "package_id", "checked_at"]
         }
       },
       "policies": {},
@@ -14645,12 +14409,8 @@
           "tableFrom": "change_files",
           "tableTo": "change_proposal",
           "schemaTo": "data",
-          "columnsFrom": [
-            "proposal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["proposal_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -14659,12 +14419,8 @@
           "tableFrom": "change_files",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14716,14 +14472,8 @@
           "tableFrom": "repository_confirmation",
           "tableTo": "repository_project",
           "schemaTo": "app",
-          "columnsFrom": [
-            "installation_id",
-            "repository_id"
-          ],
-          "columnsTo": [
-            "installation_id",
-            "repository_id"
-          ],
+          "columnsFrom": ["installation_id", "repository_id"],
+          "columnsTo": ["installation_id", "repository_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -14731,11 +14481,7 @@
       "compositePrimaryKeys": {
         "repository_confirmation_installation_id_repository_id_person_pk": {
           "name": "repository_confirmation_installation_id_repository_id_person_pk",
-          "columns": [
-            "installation_id",
-            "repository_id",
-            "person"
-          ]
+          "columns": ["installation_id", "repository_id", "person"]
         }
       },
       "uniqueConstraints": {},
@@ -14821,12 +14567,8 @@
           "tableFrom": "repository_connection",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14835,12 +14577,8 @@
           "tableFrom": "repository_connection",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -14849,14 +14587,8 @@
           "tableFrom": "repository_connection",
           "tableTo": "repository_installation",
           "schemaTo": "app",
-          "columnsFrom": [
-            "installation_id",
-            "organization_id"
-          ],
-          "columnsTo": [
-            "installation_id",
-            "organization_id"
-          ],
+          "columnsFrom": ["installation_id", "organization_id"],
+          "columnsTo": ["installation_id", "organization_id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14927,12 +14659,8 @@
           "tableFrom": "repository_installation",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -14942,10 +14670,7 @@
         "repository_installation_owner": {
           "name": "repository_installation_owner",
           "nullsNotDistinct": false,
-          "columns": [
-            "installation_id",
-            "organization_id"
-          ]
+          "columns": ["installation_id", "organization_id"]
         }
       },
       "policies": {},
@@ -15015,12 +14740,8 @@
           "tableFrom": "repository_invite",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15029,12 +14750,8 @@
           "tableFrom": "repository_invite",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15044,9 +14761,7 @@
         "repository_invite_digest": {
           "name": "repository_invite_digest",
           "nullsNotDistinct": false,
-          "columns": [
-            "digest"
-          ]
+          "columns": ["digest"]
         }
       },
       "policies": {},
@@ -15122,14 +14837,8 @@
           "tableFrom": "repository_project",
           "tableTo": "repository_installation",
           "schemaTo": "app",
-          "columnsFrom": [
-            "installation_id",
-            "organization_id"
-          ],
-          "columnsTo": [
-            "installation_id",
-            "organization_id"
-          ],
+          "columnsFrom": ["installation_id", "organization_id"],
+          "columnsTo": ["installation_id", "organization_id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -15137,10 +14846,7 @@
       "compositePrimaryKeys": {
         "repository_project_installation_id_repository_id_pk": {
           "name": "repository_project_installation_id_repository_id_pk",
-          "columns": [
-            "installation_id",
-            "repository_id"
-          ]
+          "columns": ["installation_id", "repository_id"]
         }
       },
       "uniqueConstraints": {},
@@ -15302,12 +15008,8 @@
           "tableFrom": "repository_publication",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15316,12 +15018,8 @@
           "tableFrom": "repository_publication",
           "tableTo": "change_proposal",
           "schemaTo": "data",
-          "columnsFrom": [
-            "proposal_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["proposal_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -15456,12 +15154,8 @@
           "tableFrom": "repository_read",
           "tableTo": "task_wake",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "wake_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["wake_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         },
@@ -15470,12 +15164,8 @@
           "tableFrom": "repository_read",
           "tableTo": "agent_run",
           "schemaTo": "jobs",
-          "columnsFrom": [
-            "run_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["run_id"],
+          "columnsTo": ["id"],
           "onDelete": "cascade",
           "onUpdate": "no action"
         }
@@ -15485,9 +15175,7 @@
         "repository_read_grant_id_unique": {
           "name": "repository_read_grant_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "grant_id"
-          ]
+          "columns": ["grant_id"]
         }
       },
       "policies": {},
@@ -15694,12 +15382,8 @@
           "tableFrom": "bank_entry",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15708,12 +15392,8 @@
           "tableFrom": "bank_entry",
           "tableTo": "bank_entry",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "payment_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["payment_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15722,12 +15402,8 @@
           "tableFrom": "bank_entry",
           "tableTo": "bank_entry",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "linked"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["linked"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15736,14 +15412,8 @@
           "tableFrom": "bank_entry",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id",
-            "ledger_id"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "ledger_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15753,23 +15423,17 @@
         "bank_entry_ledger_id_unique": {
           "name": "bank_entry_ledger_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "ledger_id"
-          ]
+          "columns": ["ledger_id"]
         },
         "bank_entry_bank_reference_unique": {
           "name": "bank_entry_bank_reference_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "bank_reference"
-          ]
+          "columns": ["bank_reference"]
         },
         "bank_entry_evidence_hash_unique": {
           "name": "bank_entry_evidence_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "evidence_hash"
-          ]
+          "columns": ["evidence_hash"]
         }
       },
       "policies": {},
@@ -15859,12 +15523,8 @@
           "tableFrom": "connect_continuation",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15873,12 +15533,8 @@
           "tableFrom": "connect_continuation",
           "tableTo": "connect_grant",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "grant_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["grant_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -15887,14 +15543,8 @@
           "tableFrom": "connect_continuation",
           "tableTo": "connect_handoff",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id",
-            "target_epoch"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "target_epoch"
-          ],
+          "columnsFrom": ["organization_id", "target_epoch"],
+          "columnsTo": ["organization_id", "target_epoch"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -15902,19 +15552,14 @@
       "compositePrimaryKeys": {
         "connect_continuation_organization_id_target_epoch_pk": {
           "name": "connect_continuation_organization_id_target_epoch_pk",
-          "columns": [
-            "organization_id",
-            "target_epoch"
-          ]
+          "columns": ["organization_id", "target_epoch"]
         }
       },
       "uniqueConstraints": {
         "connect_continuation_evidence_hash_unique": {
           "name": "connect_continuation_evidence_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "evidence_hash"
-          ]
+          "columns": ["evidence_hash"]
         }
       },
       "policies": {},
@@ -15990,12 +15635,8 @@
           "tableFrom": "connect_handoff",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16003,10 +15644,7 @@
       "compositePrimaryKeys": {
         "connect_handoff_organization_id_target_epoch_pk": {
           "name": "connect_handoff_organization_id_target_epoch_pk",
-          "columns": [
-            "organization_id",
-            "target_epoch"
-          ]
+          "columns": ["organization_id", "target_epoch"]
         }
       },
       "uniqueConstraints": {},
@@ -16144,12 +15782,8 @@
           "tableFrom": "cloud_approval",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16159,9 +15793,7 @@
         "cloud_approval_evidence_hash_unique": {
           "name": "cloud_approval_evidence_hash_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "evidence_hash"
-          ]
+          "columns": ["evidence_hash"]
         }
       },
       "policies": {},
@@ -16229,12 +15861,8 @@
           "tableFrom": "cloud_entry",
           "tableTo": "bank_entry",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "bank_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["bank_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16243,12 +15871,8 @@
           "tableFrom": "cloud_entry",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16257,12 +15881,8 @@
           "tableFrom": "cloud_entry",
           "tableTo": "cloud_approval",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "approval_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["approval_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16271,14 +15891,8 @@
           "tableFrom": "cloud_entry",
           "tableTo": "ledger_event",
           "schemaTo": "billing",
-          "columnsFrom": [
-            "organization_id",
-            "ledger_id"
-          ],
-          "columnsTo": [
-            "organization_id",
-            "id"
-          ],
+          "columnsFrom": ["organization_id", "ledger_id"],
+          "columnsTo": ["organization_id", "id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16288,9 +15902,7 @@
         "cloud_entry_ledger_id_unique": {
           "name": "cloud_entry_ledger_id_unique",
           "nullsNotDistinct": false,
-          "columns": [
-            "ledger_id"
-          ]
+          "columns": ["ledger_id"]
         }
       },
       "policies": {},
@@ -16447,12 +16059,8 @@
           "tableFrom": "supplier_contract",
           "tableTo": "organization",
           "schemaTo": "app",
-          "columnsFrom": [
-            "organization_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["organization_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         },
@@ -16461,12 +16069,8 @@
           "tableFrom": "supplier_contract",
           "tableTo": "workspace",
           "schemaTo": "app",
-          "columnsFrom": [
-            "workspace_id"
-          ],
-          "columnsTo": [
-            "id"
-          ],
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
           "onDelete": "no action",
           "onUpdate": "no action"
         }
@@ -16490,6 +16094,188 @@
         "supplier_contract_expiry": {
           "name": "supplier_contract_expiry",
           "value": "\"billing\".\"supplier_contract\".\"issued_at\">0 and \"billing\".\"supplier_contract\".\"expires_at\">\"billing\".\"supplier_contract\".\"issued_at\" and \"billing\".\"supplier_contract\".\"expires_at\"-\"billing\".\"supplier_contract\".\"issued_at\"<=86400000 and (\"billing\".\"supplier_contract\".\"revoked_at\" is null or \"billing\".\"supplier_contract\".\"revoked_at\">=\"billing\".\"supplier_contract\".\"issued_at\")"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "data.content_brief": {
+      "name": "content_brief",
+      "schema": "data",
+      "columns": {
+        "id": {
+          "name": "id",
+          "type": "uuid",
+          "primaryKey": true,
+          "notNull": true
+        },
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "keyword": {
+          "name": "keyword",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "url": {
+          "name": "url",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "body": {
+          "name": "body",
+          "type": "jsonb",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "created_at": {
+          "name": "created_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {
+        "content_brief_recent": {
+          "name": "content_brief_recent",
+          "columns": [
+            {
+              "expression": "workspace_id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            },
+            {
+              "expression": "created_at",
+              "isExpression": false,
+              "asc": false,
+              "nulls": "last"
+            },
+            {
+              "expression": "id",
+              "isExpression": false,
+              "asc": true,
+              "nulls": "last"
+            }
+          ],
+          "isUnique": false,
+          "concurrently": false,
+          "method": "btree",
+          "with": {}
+        }
+      },
+      "foreignKeys": {
+        "content_brief_workspace_id_workspace_id_fk": {
+          "name": "content_brief_workspace_id_workspace_id_fk",
+          "tableFrom": "content_brief",
+          "tableTo": "workspace",
+          "schemaTo": "app",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {},
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "content_brief_bound": {
+          "name": "content_brief_bound",
+          "value": "length(\"data\".\"content_brief\".\"keyword\") between 1 and 180 and length(\"data\".\"content_brief\".\"url\")<=1100 and jsonb_typeof(\"data\".\"content_brief\".\"body\")='object' and octet_length(\"data\".\"content_brief\".\"body\"::text)<=262144"
+        }
+      },
+      "isRLSEnabled": true
+    },
+    "data.content_decision": {
+      "name": "content_decision",
+      "schema": "data",
+      "columns": {
+        "workspace_id": {
+          "name": "workspace_id",
+          "type": "uuid",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "kind": {
+          "name": "kind",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "source": {
+          "name": "source",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "target": {
+          "name": "target",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true,
+          "default": "''"
+        },
+        "decision": {
+          "name": "decision",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "reason": {
+          "name": "reason",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "until": {
+          "name": "until",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": false
+        },
+        "decided_at": {
+          "name": "decided_at",
+          "type": "bigint",
+          "primaryKey": false,
+          "notNull": true
+        },
+        "decided_by": {
+          "name": "decided_by",
+          "type": "text",
+          "primaryKey": false,
+          "notNull": true
+        }
+      },
+      "indexes": {},
+      "foreignKeys": {
+        "content_decision_workspace_id_workspace_id_fk": {
+          "name": "content_decision_workspace_id_workspace_id_fk",
+          "tableFrom": "content_decision",
+          "tableTo": "workspace",
+          "schemaTo": "app",
+          "columnsFrom": ["workspace_id"],
+          "columnsTo": ["id"],
+          "onDelete": "no action",
+          "onUpdate": "no action"
+        }
+      },
+      "compositePrimaryKeys": {
+        "content_decision_workspace_id_kind_source_target_pk": {
+          "name": "content_decision_workspace_id_kind_source_target_pk",
+          "columns": ["workspace_id", "kind", "source", "target"]
+        }
+      },
+      "uniqueConstraints": {},
+      "policies": {},
+      "checkConstraints": {
+        "content_decision_bound": {
+          "name": "content_decision_bound",
+          "value": "length(\"data\".\"content_decision\".\"source\") between 1 and 900 and length(\"data\".\"content_decision\".\"target\")<=900 and (\"data\".\"content_decision\".\"kind\"='link')=(\"data\".\"content_decision\".\"target\"<>'') and case \"data\".\"content_decision\".\"kind\" when 'page' then \"data\".\"content_decision\".\"decision\"='leave' when 'link' then \"data\".\"content_decision\".\"decision\" in ('done','rejected') and \"data\".\"content_decision\".\"until\" is null else false end and length(\"data\".\"content_decision\".\"reason\") between 1 and 500 and (\"data\".\"content_decision\".\"decision\"<>'rejected' or \"data\".\"content_decision\".\"reason\" is not null) and \"data\".\"content_decision\".\"until\" ~ '^\\d{4}-\\d{2}-\\d{2}$' and \"data\".\"content_decision\".\"decided_by\" in ('person','connection')"
         }
       },
       "isRLSEnabled": true

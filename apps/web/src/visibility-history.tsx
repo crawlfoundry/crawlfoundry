@@ -1,65 +1,68 @@
 import { useState } from 'react'
-import { Badge, Button, DataTable, Notice, Panel, Select, TimeChart, Values } from '@crawlfoundry/ui'
 import {
-  observationLimit,
-  type Observation,
-  type Visibility,
-  type VisibilityQuery,
-} from '@crawlfoundry/contracts/visibility'
+  Badge,
+  Button,
+  DataTable,
+  Loading,
+  Notice,
+  Panel,
+  Select,
+  TimeChart,
+  Values,
+} from '@crawlfoundry/ui'
 import type { DocumentId } from '@crawlfoundry/contracts/documents'
+import type { Question } from '@crawlfoundry/contracts/visibility'
+import {
+  historyPageSize,
+  type AnswerHistory,
+  type AnswerHistoryQuery,
+  type ResultCell,
+} from '@crawlfoundry/contracts/visibility-export'
 import { displayDate, usePage } from './context.ts'
 import { Pages } from './documents.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import {
-  byAssistant,
-  dailyMentions,
-  latestAnswers,
-  sameModel,
-  sourceDomains,
-  summary,
-} from './visibility-data.ts'
+import { dailyMentions } from './visibility-data.ts'
 import { ReadAnswer } from './visibility-editor.tsx'
-import { useVisibility } from './visibility-query.ts'
+import { useAnswerHistory } from './visibility-results-query.ts'
 
 function Metrics({
-  entries,
+  data: { newest, days },
   day,
   choose,
 }: {
-  entries: Observation[]
+  data: AnswerHistory
   day: string
   choose: (day: string) => void
 }) {
   const { t, locale } = usePage()
-  const stats = summary(entries)
-  const fraction = (n: number) => t('visRatio', { shown: n, total: stats.total })
-  const points = dailyMentions(entries)
+  const { answers: total } = newest
+  const fraction = (n: number) => t('visRatio', { shown: n, total })
   const tick = (date: string) =>
     new Date(date).toLocaleDateString(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' })
   return (
     <>
       <Values
         items={[
-          { label: t('visObservations'), value: stats.total, icon: 'report' },
-          { label: t('visMentions'), value: fraction(stats.mentions), icon: 'eye', tone: 'neutral' },
+          { label: t('visObservations'), value: total, icon: 'report' },
+          { label: t('visMentions'), value: fraction(newest.mentioned), icon: 'eye', tone: 'neutral' },
           {
             label: t('visRate'),
-            value: (stats.mentions / stats.total).toLocaleString(locale, {
+            value: (newest.mentioned / total).toLocaleString(locale, {
               style: 'percent',
               maximumFractionDigits: 1,
             }),
             icon: 'chart',
             tone: 'neutral',
           },
-          { label: t('visCitation'), value: fraction(stats.cited), icon: 'link' },
+          { label: t('visCitation'), value: fraction(newest.cited), icon: 'link' },
         ]}
       />
-      {points.filter((point) => point.value !== null).length > 1 && (
+      {days.length > 1 && (
         <Panel title={t('visPerDay')} className="monitor-plot">
           <TimeChart
             title={t('visPerDay')}
             source="ai"
-            series={{ label: t('visMentions'), points }}
+            series={{ label: t('visMentions'), points: dailyMentions(days) }}
             display={(n) => n.toLocaleString(locale)}
             tick={tick}
             date={(date) =>
@@ -77,10 +80,7 @@ function Metrics({
                 change={choose}
                 options={[
                   { value: '', label: t('visAllDays') },
-                  ...points
-                    .filter((p) => p.value !== null)
-                    .reverse()
-                    .map((p) => ({ value: p.date, label: tick(p.date) })),
+                  ...days.map((row) => ({ value: row.day, label: tick(row.day) })).reverse(),
                 ]}
               />
             </div>
@@ -95,12 +95,11 @@ function Sources({
   domains,
   choose,
 }: {
-  domains: ReturnType<typeof sourceDomains>
+  domains: AnswerHistory['domains']
   choose: (domain: string) => void
 }) {
   const { t } = usePage()
   const [more, setMore] = useState(false)
-  if (!domains) return <Notice title={t('visPartialLinks')} icon="link" />
   if (!domains.length) return null
   return (
     <Panel className="table-panel vis-table vis-domains" title={t('visByDomain')}>
@@ -148,44 +147,49 @@ function Sources({
   )
 }
 
-type AnswerFilter = 'all' | 'mention' | 'miss' | 'cited'
+type Filter = NonNullable<AnswerHistoryQuery['result']> | 'all'
+type Chosen = { day: string; domain: string; result: Filter; page: number }
 function Answers({
   data,
-  entries,
-  source,
+  stale,
+  questions,
+  chosen,
+  change,
 }: {
-  data: Visibility
-  entries: Observation[]
-  source?: { domain: string; clear: () => void }
+  data: AnswerHistory
+  stale: boolean
+  questions: Question[]
+  chosen: Chosen
+  change: (patch: Partial<Chosen>) => void
 }) {
   const { t, locale } = usePage()
   const [id, inspect] = useState<DocumentId>()
-  const [filter, setFilter] = useState<AnswerFilter>('all')
-  const rows = entries.filter(
-    (row) =>
-      filter === 'all' ||
-      (filter === 'mention' ? row.mentioned : filter === 'miss' ? !row.mentioned : row.cited),
-  )
-  const questions = new Map(data.questions.map((q) => [q.id, q]))
+  const { total } = data
+  // Rows of the filter before would open the wrong evidence.
+  const rows = stale ? [] : data.rows
+  const names = new Map(questions.map((q) => [q.id, q]))
   const answer = rows.find((row) => row.id === id)
-  const question = answer && questions.get(answer.prompt)
+  const question = answer && names.get(answer.prompt)
+  // The server cuts the list into pages, so only a complete one can be sorted here.
+  const sorted = (sort: (row: ResultCell) => string | number) =>
+    total === rows.length ? { sort } : undefined
   return (
     <>
       <div className="toolbar">
-        <Select
+        <Select<Filter>
           label={t('visFilterAnswers')}
-          value={filter}
-          change={setFilter}
+          value={chosen.result}
+          change={(result) => change({ result })}
           options={[
             { value: 'all', label: t('visAllAnswers') },
-            { value: 'mention', label: t('visOnlyMentions') },
-            { value: 'miss', label: t('visOnlyGaps') },
+            { value: 'mentioned', label: t('visOnlyMentions') },
+            { value: 'missing', label: t('visOnlyGaps') },
             { value: 'cited', label: t('visOnlyCitations') },
           ]}
         />
-        {source && (
-          <Button variant="ghost" icon="close" onClick={source.clear}>
-            <bdi>{source.domain}</bdi>
+        {chosen.domain && (
+          <Button variant="ghost" icon="close" onClick={() => change({ domain: '' })}>
+            <bdi>{chosen.domain}</bdi>
           </Button>
         )}
       </div>
@@ -209,19 +213,17 @@ function Answers({
                     {t(r.localRun === 'once' ? 'visRunOnce' : 'visRunPlanned')}
                   </span>
                 )}
-                {questions.size > 1 && (
-                  <div className="vis-small sub">{questions.get(r.prompt)?.body.text}</div>
-                )}
+                {names.size > 1 && <div className="vis-small sub">{names.get(r.prompt)?.body.text}</div>}
               </div>
             ),
-            sort: (r) => r.model,
+            ...sorted((r) => r.model),
           },
-          ...(questions.size > 1
+          ...(names.size > 1
             ? [
                 {
                   id: 'prompt',
                   title: t('visQuestion'),
-                  display: (r: Observation) => questions.get(r.prompt)?.body.text,
+                  display: (r: ResultCell) => names.get(r.prompt)?.body.text,
                 },
               ]
             : []),
@@ -256,14 +258,14 @@ function Answers({
             id: 'citations',
             title: t('visCitations'),
             numeric: true,
-            sort: (r) => r.citations,
+            ...sorted((r) => r.citations),
             display: (r) => r.citations,
           },
           {
             id: 'sources',
             title: t('visSources'),
             numeric: true,
-            sort: (r) => r.sources,
+            ...sorted((r) => r.sources),
             display: (r) => r.sources,
           },
           {
@@ -276,130 +278,94 @@ function Answers({
             ),
           },
         ]}
-        empty={<Notice title={t('docEmptyFilter')} icon="filter" />}
+        empty={
+          stale ? <Loading label={t('loading')} /> : <Notice title={t('docEmptyFilter')} icon="filter" />
+        }
+      />
+      <Pages
+        page={chosen.page}
+        change={(page) => change({ page })}
+        limit={historyPageSize}
+        total={total}
       />
       {answer && question && (
-        <ReadAnswer
-          id={answer.id}
-          localRun={answer.localRun}
-          question={question}
-          close={() => inspect(undefined)}
-        />
+        <ReadAnswer id={answer.id} question={question} close={() => inspect(undefined)} />
       )}
     </>
   )
 }
 
-function HistoryPage({
-  data,
-  query,
-  model,
-}: {
-  data: Visibility
-  query: VisibilityQuery
-  model: string
-}) {
-  const { t } = usePage()
-  const [page, go] = useState(1)
-  const [domain, setDomain] = useState('')
-  const [day, choose] = useState('')
-  const partial = data.observationsTotal > observationLimit
-  const fetch = page > 1 || Boolean(model && partial)
-  const more = useVisibility({ ...query, historyPage: page, ...(model ? { model } : {}) }, fetch)
-  const ids = new Set(data.questions.map((q) => q.id))
-  const selected = (entries: Observation[]) =>
-    entries.filter((o) => ids.has(o.prompt) && (!model || sameModel(o.model, model)))
-  const recent = selected(data.observations)
-  const measured = day
-    ? latestAnswers(recent.filter((o) => new Date(o.observedAt).toISOString().slice(0, 10) === day))
-    : recent
-  const domains = sourceDomains(measured)
-  const links = domains?.find((row) => row.domain === domain)?.answers
-  return (
-    <>
-      {!!recent.length && (
-        <Metrics
-          entries={recent}
-          day={day}
-          choose={(value) => {
-            choose(value)
-            setDomain('')
-            go(1)
-          }}
-        />
-      )}
-      <Sources domains={domains} choose={setDomain} />
-      <Panel title={t('visHistory')} className="table-panel vis-table vis-history">
-        {links ? (
-          <Answers
-            key="selection"
-            data={data}
-            entries={links}
-            source={{ domain, clear: () => setDomain('') }}
-          />
-        ) : day ? (
-          <Answers key={day} data={data} entries={measured} />
-        ) : fetch ? (
-          <ResultPanel query={more}>
-            {(value) => (
-              <>
-                <Answers data={data} entries={selected(value.observations)} />
-                <Pages
-                  page={page}
-                  change={go}
-                  limit={observationLimit}
-                  total={value.observationsTotal}
-                />
-              </>
-            )}
-          </ResultPanel>
-        ) : (
-          <>
-            <Answers data={data} entries={recent} />
-            <Pages page={page} change={go} limit={observationLimit} total={data.observationsTotal} />
-          </>
-        )}
-      </Panel>
-    </>
-  )
-}
-
+// Every stored answer to these questions, whether they are watched or not.
 export function History({
-  data,
-  query,
+  questions,
   model,
   select,
 }: {
-  data: Visibility
-  query: VisibilityQuery
+  questions: Question[]
   model: string
   select: (value: string) => void
 }) {
   const { t } = usePage()
-  const models = byAssistant(data.observations)
-  if (!data.observationsTotal)
-    return (
-      <Panel>
-        <Notice title={t('visEmptyAnswers')} description={t('visMissing')} icon="bot" />
-      </Panel>
-    )
+  const [chosen, set] = useState<Chosen>({ day: '', domain: '', result: 'all', page: 1 })
+  const query = useAnswerHistory(questions, {
+    page: chosen.page,
+    ...(model && { model }),
+    ...(chosen.day && { day: chosen.day }),
+    ...(chosen.domain && { domain: chosen.domain }),
+    ...(chosen.result !== 'all' && { result: chosen.result }),
+  })
+  // Another selection starts on its first page.
+  const change = (patch: Partial<Chosen>) => set({ ...chosen, page: 1, ...patch })
   return (
-    <>
-      <div className="feature-row split">
-        <h2>{t('visStored')}</h2>
-        {(models.length > 1 || model) && (
-          <Select
-            label={t('visModels')}
-            value={model}
-            change={select}
-            options={[
-              { value: '', label: t('visAllModels') },
-              ...models.map((row) => ({ value: row.name, label: row.name })),
-            ]}
-          />
-        )}
-      </div>
-      <HistoryPage key={model} data={data} query={query} model={model} />
-    </>
+    <ResultPanel query={query}>
+      {(data) =>
+        !data.models.length ? (
+          <Panel>
+            {data.waiting ? (
+              <Notice
+                title={t('ztCounting')}
+                description={t('ztCountingNote', { count: data.waiting })}
+                icon="bot"
+              />
+            ) : (
+              <Notice title={t('visEmptyAnswers')} description={t('visMissing')} icon="bot" />
+            )}
+          </Panel>
+        ) : (
+          <>
+            <div className="feature-row split">
+              <h2>{t('visStored')}</h2>
+              {(data.models.length > 1 || model) && (
+                <Select
+                  label={t('visModels')}
+                  value={model}
+                  change={(value) => {
+                    change({ day: '', domain: '' })
+                    select(value)
+                  }}
+                  options={[
+                    { value: '', label: t('visAllModels') },
+                    ...data.models.map((name) => ({ value: name, label: name })),
+                  ]}
+                />
+              )}
+            </div>
+            {!!data.newest.answers && (
+              <Metrics data={data} day={chosen.day} choose={(day) => change({ day, domain: '' })} />
+            )}
+            <Sources domains={data.domains} choose={(domain) => change({ domain })} />
+            <Panel title={t('visHistory')} className="table-panel vis-table vis-history">
+              <Answers
+                data={data}
+                stale={query.isPlaceholderData}
+                questions={questions}
+                chosen={chosen}
+                change={change}
+              />
+            </Panel>
+          </>
+        )
+      }
+    </ResultPanel>
   )
 }

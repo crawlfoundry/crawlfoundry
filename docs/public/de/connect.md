@@ -45,19 +45,26 @@ KI-Antworten haben eine eigene Zeile und eine eigene Quelle:
 
 Ein [Messlauf der KI-Sichtbarkeit](visibility.md) kostet nie mehr als den bestätigten Höchstbetrag, auch wenn er beide Quellen nutzt. Agenten und Texte nutzen weiterhin deine eigenen Schlüssel.
 
+## Programme, Berichte und Exporte
+
+[Programme, die über API oder MCP verbunden sind](mcp.md), nutzen Daten aus Connect wie Daten aus einem eigenen Konto. Sie sehen den Preis, kaufen innerhalb ihres Budgets und lesen das Gekaufte. Das Budget, die Limits dieser Installation und das Limit des Zahlers gelten zusammen.
+
+Crawl Foundry nennt für jede Art von Daten, ob Programme, Berichte, Exporte und andere Websites sie nutzen dürfen. Deine Installation holt diese Auskunft alle paar Minuten, du musst nichts einrichten. Eine neue Erlaubnis gilt auch für Daten, die du früher gekauft hast, und kostet nichts. Endet eine Erlaubnis, bekommen Programme diese Daten nicht mehr. Menschen sehen sie weiterhin in der App.
+
 ## Was übertragen wird
 
 Crawl Foundry erhält die Adresse deiner Installation, die gesuchten Begriffe, Domains oder Fragen an KI-Modelle mit Land, Sprache und Gerät und eine Auftragsnummer. Namen von Nutzern, Kunden und Websites werden nicht mitgeschickt. Ergebnisse löscht Crawl Foundry, sobald deine Installation sie abgeholt hat, sonst nach spätestens sieben Tagen. Der Beleg über den Kauf bleibt erhalten.
 
 ## Wenn etwas nicht läuft
 
-| Anzeige                             | Was sie bedeutet und was hilft                                                                                                                                               |
-| ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Crawl Foundry ist nicht erreichbar  | Vorhandene Daten bleiben sichtbar. Offene Aufträge laufen weiter, sobald die Verbindung steht. Nichts wird doppelt gekauft.                                                  |
-| Wartet auf dich                     | Die Installation wurde aus einer Sicherung wiederhergestellt. Bestätige, dass die frühere nicht mehr läuft.                                                                  |
-| Zweimal aktiv                       | Zwei Kopien derselben Installation kaufen gleichzeitig. Käufe sind angehalten. Beende die Kopie, die nicht weiterlaufen soll, und wähle in der anderen **Wieder verbinden**. |
-| Angehalten                          | Ein Inhaber der zahlenden Organisation hat Käufe angehalten. Er gibt sie unter **Verbundene Installationen** wieder frei.                                                    |
-| Ein Kauf steht auf **wird geprüft** | Der Ausgang ist noch offen. Der Betrag bleibt höchstens 24 Stunden reserviert und wird dann nach dem tatsächlichen Ergebnis abgerechnet. Bestelle bis dahin nicht erneut.    |
+| Anzeige                             | Was sie bedeutet und was hilft                                                                                                                                                         |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Crawl Foundry ist nicht erreichbar  | Vorhandene Daten bleiben sichtbar. Offene Aufträge laufen weiter, sobald die Verbindung steht. Nichts wird doppelt gekauft.                                                            |
+| Wartet auf dich                     | Die Installation wurde aus einer Sicherung wiederhergestellt. Bestätige, dass die frühere nicht mehr läuft.                                                                            |
+| Zweimal aktiv                       | Zwei Kopien derselben Installation kaufen gleichzeitig. Käufe sind angehalten. Beende die Kopie, die nicht weiterlaufen soll, und wähle in der anderen **Wieder verbinden**.           |
+| Angehalten                          | Ein Inhaber der zahlenden Organisation hat Käufe angehalten. Er gibt sie unter **Verbundene Installationen** wieder frei.                                                              |
+| Ein Programm bekommt `not_shared`   | Crawl Foundry hat diese Nutzung noch nicht erlaubt, oder deine Installation hat seither nicht gefragt. Aktualisiere die Installation und öffne einmal **Admin-Bereich** → **Connect**. |
+| Ein Kauf steht auf **wird geprüft** | Der Ausgang ist noch offen. Der Betrag bleibt höchstens 24 Stunden reserviert und wird dann nach dem tatsächlichen Ergebnis abgerechnet. Bestelle bis dahin nicht erneut.              |
 
 ### Warum gerade nichts gekauft wird
 

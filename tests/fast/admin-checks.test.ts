@@ -56,7 +56,7 @@ await test('urgent problems come first and a silent worker hides its follow-up',
   const status = { ...healthy, backupAt: null, verifiedAt: null, worker: false, browser: false }
   assert.deepEqual(ids({ status, providers: read(), mail }), ['worker', 'backup'])
   assert.deepEqual(ids({ status: { ...healthy, browser: false }, providers: read(), mail }), ['browser'])
-  const failed = { ...healthy, events: [{ event: 'backup_failed' as const, at: now }] }
+  const failed = { ...healthy, events: [{ event: 'backup_failed' as const, at: now, by: null }] }
   assert.deepEqual(ids({ status: failed, providers: read(), mail }), ['backup'])
 })
 

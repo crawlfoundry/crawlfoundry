@@ -127,8 +127,9 @@ function reading(t: Translate, locale: Locale, view: ImpactView, m: ImpactMeasur
     format(locale, metric, compared.before[metric]) +
       ' → ' +
       format(locale, metric, compared.after[metric])
+  // Nothing before has no percentage.
   const change = (pair: ImpactMeasurement['context']['site']) =>
-    pair && percent(locale, pair.after / pair.before - 1)
+    pair?.before ? percent(locale, pair.after / pair.before - 1) : null
   const site = change(context.site)
   const lastYear = change(context.lastYear)
   const others = context.others.length
@@ -192,7 +193,7 @@ function searchGap(t: Translate, view: ImpactView | null) {
   }
 }
 
-function Kpi({
+export function Kpi({
   label,
   value,
   note,

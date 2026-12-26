@@ -3,6 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
 import type { ProvidersApi } from '@crawlfoundry/server/providers'
 import {
+  consentWording,
   ProviderResult,
   ProviderSettings,
   ProviderSettingsInput,
@@ -14,7 +15,7 @@ import { Button, Check, Dialog, Field, Select } from '@crawlfoundry/ui'
 import { MarketNotice } from './admin-market.tsx'
 import { errorLabel, read } from './api.ts'
 import { useSessionPage } from './context.ts'
-import type { Label } from './messages.ts'
+import type { Label, Locale, Translate } from './messages.ts'
 
 const providers = hc<ProvidersApi>('/').api.v1.operator.providers
 export const providerKinds: ProviderKind[] = [
@@ -25,6 +26,8 @@ export const providerKinds: ProviderKind[] = [
   'perplexity',
   'openrouter',
   'autocomplete',
+  'crux',
+  'bing',
 ]
 export const providerNames = {
   dataforseo: 'prvDataforseo',
@@ -34,6 +37,8 @@ export const providerNames = {
   anthropic: 'prvAnthropic',
   perplexity: 'prvPerplexity',
   openrouter: 'prvOpenrouter',
+  crux: 'prvCrux',
+  bing: 'prvBing',
 } as const satisfies Record<ProviderKind, Label>
 const defaultModels: Record<string, string> = {
   openai: 'gpt-6-luna',
@@ -83,7 +88,7 @@ function initial(kind: ProviderKind, item?: ProviderSetting): Draft {
   const linkRows = typeof s.linkRows === 'number' ? s.linkRows : null
   return {
     secret: '',
-    login: text(s.login),
+    login: text(kind === 'bing' ? s.clientId : s.login),
     rate: text(s.eurPerUsd, '0.92'),
     keywords: s.keywords !== false,
     domains: domainRows !== null,
@@ -102,35 +107,37 @@ function initial(kind: ProviderKind, item?: ProviderSetting): Draft {
 function payload(kind: ProviderKind, version: number, d: Draft) {
   const secret = d.secret ? { secret: d.secret } : {}
   const settings =
-    kind === 'dataforseo'
-      ? {
-          login: d.login.trim(),
-          eurPerUsd: d.rate.trim().replace(',', '.'),
-          keywords: d.keywords,
-          domainRows: d.domains ? Number(d.domainRows) : null,
-          linkRows: d.links ? Number(d.linkRows) : null,
-          aiSearch: d.aiSearch,
-          dailyLimitCents: cents(d.day),
-          monthlyLimitCents: cents(d.month),
-        }
-      : kind === 'autocomplete'
-        ? d.mode === 'direct'
-          ? { mode: 'direct' }
-          : { mode: 'gateway', address: d.address.trim() }
-        : {
-            models: d.models
-              .split(',')
-              .map((model) => model.trim())
-              .filter(Boolean),
-            eurPerUsd: d.rate.trim().replace(',', '.'),
-            monthlyLimitCents: cents(d.month),
-          }
+    kind === 'crux'
+      ? {}
+      : kind === 'bing'
+        ? { clientId: d.login.trim() }
+        : kind === 'dataforseo'
+          ? {
+              login: d.login.trim(),
+              eurPerUsd: d.rate.trim().replace(',', '.'),
+              keywords: d.keywords,
+              domainRows: d.domains ? Number(d.domainRows) : null,
+              linkRows: d.links ? Number(d.linkRows) : null,
+              aiSearch: d.aiSearch,
+              dailyLimitCents: cents(d.day),
+              monthlyLimitCents: cents(d.month),
+            }
+          : kind === 'autocomplete'
+            ? d.mode === 'direct'
+              ? { mode: 'direct' }
+              : { mode: 'gateway', address: d.address.trim() }
+            : {
+                models: d.models
+                  .split(',')
+                  .map((model) => model.trim())
+                  .filter(Boolean),
+                eurPerUsd: d.rate.trim().replace(',', '.'),
+                monthlyLimitCents: cents(d.month),
+              }
   return ProviderSettingsInput.safeParse({ kind, version, settings, ...secret })
 }
 
-export function useProviderSettings() {
-  const { data } = useSessionPage()
-  const session = data.identity.session
+export function useProviderSettings(session: string) {
   const headers = { 'X-Crawl-Session': session }
   const queryKey = ['operator-providers', session]
   const queries = useQueryClient()
@@ -176,45 +183,84 @@ export async function ownAccount(
 }
 
 // One provider set up in place, such as from a fetch that needs it.
-export function ProviderSetUp({ kind, close }: { kind: ProviderKind; close: () => void }) {
-  const { settings, headers, stored, reload } = useProviderSettings()
+export function ProviderSetUp(props: { kind: ProviderKind; close: () => void }) {
+  const { t, locale, data } = useSessionPage()
+  return <ProviderWindow {...props} t={t} locale={locale} session={data.identity.session} />
+}
+type Window = { kind: ProviderKind; t: Translate; locale: Locale; close: () => void; at?: 'programs' }
+// Also for a page without a dashboard, such as the one that connects a program.
+export function ProviderWindow({ session, ...props }: Window & { session: string }) {
+  const { kind } = props
+  const { settings, headers, stored, reload } = useProviderSettings(session)
   if (!settings.data || (kind === 'dataforseo' && settings.data.directMarket === false)) return null
   return (
     <ProviderDialog
-      kind={kind}
+      {...props}
       item={settings.data.items.find((item) => item.kind === kind)}
       market={kind === 'dataforseo' ? settings.data.market : undefined}
+      programs={kind === 'dataforseo' ? settings.data.programs : undefined}
       headers={headers}
-      close={close}
       stored={stored}
       reload={reload}
     />
   )
 }
 
+// Shown beside the account it counts for. The sentence is what the agreement keeps.
+function ProgramsBox({
+  shown,
+  first,
+  locale,
+  allowed,
+  change,
+}: {
+  shown: boolean
+  // Whoever came for this box starts at it.
+  first: boolean
+  locale: Locale
+  allowed: boolean
+  change: (allowed: boolean) => void
+}) {
+  const box = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (first) box.current?.querySelector('input')?.focus()
+  }, [first])
+  if (!shown) return null
+  const { allow, confirm } = consentWording(locale)
+  return (
+    <div ref={box} className="prv-programs">
+      <Check label={allow} note={confirm} checked={allowed} change={change} />
+    </div>
+  )
+}
+
 function ProviderDialog({
   kind,
+  t,
+  locale,
+  at,
   item,
   market,
+  programs,
   headers: sessionHeaders,
   close,
   stored,
   reload,
-}: {
-  kind: ProviderKind
+}: Window & {
   item: ProviderSetting | undefined
   market: ProviderSettings['market']
+  // Whether connected programs may use this account. Undefined: nobody decides that here.
+  programs: boolean | undefined
   headers: Record<string, string>
-  close: () => void
   stored: (settings: ProviderSettings) => void
   reload: () => Promise<void>
 }) {
-  const { t } = useSessionPage()
   const headers = { ...sessionHeaders, 'X-Crawl-Provider': kind }
   const [draft, setDraft] = useState<Draft>(() => initial(kind, item))
   const [dirty, setDirty] = useState(!item)
   const [busy, setBusy] = useState(false)
   const [confirm, setConfirm] = useState(false)
+  const [allowed, setAllowed] = useState(programs === true)
   const [feedback, setFeedback] = useState<string>()
   // The answer appears below the buttons, on a long form outside the visible part.
   const outcome = useRef<HTMLDivElement>(null)
@@ -222,6 +268,7 @@ function ProviderDialog({
     if (feedback) outcome.current?.scrollIntoView({ block: 'nearest' })
   }, [feedback])
   const parsed = payload(kind, item?.version ?? 0, draft)
+  const answered = allowed !== (programs === true)
   const edit = (change: Partial<Draft>) => {
     setDraft({ ...draft, ...change })
     setDirty(true)
@@ -250,6 +297,34 @@ function ProviderDialog({
       .catch((error: unknown) => setFeedback(t(errorLabel(error))))
       .finally(() => setBusy(false))
   }
+  const post = (json: ProviderSettingsInput) =>
+    read(providers.$post({ json }, { headers }), ProviderResult)
+  const allow = (version: number) =>
+    read(
+      providers.programs.$post(
+        { json: { version, allowed, language: locale, confirmed: true } },
+        { headers },
+      ),
+      ProviderResult,
+    )
+  // A withdrawal goes first and waits for nothing. A consent names the account it is for, so a
+  // new or changed one is stored before it.
+  async function save(): Promise<ProviderResult> {
+    if (answered && !allowed && item) {
+      const ended = await allow(item.version)
+      if (!ended.ok || !dirty) return ended
+      stored(ended.settings)
+    }
+    if (dirty) {
+      if (!parsed.success) return { ok: false, issue: 'invalid' }
+      const saved = await post(parsed.data)
+      if (!saved.ok || !allowed || saved.settings.programs !== false) return saved
+      stored(saved.settings)
+      setDirty(false)
+      return allow(saved.settings.items.find((entry) => entry.kind === kind)!.version)
+    }
+    return allow(item!.version)
+  }
   function test() {
     if (!item) return
     setBusy(true)
@@ -263,9 +338,15 @@ function ProviderDialog({
       .finally(() => setBusy(false))
   }
   const secretLabel =
-    kind === 'dataforseo' ? t('prvPassword') : kind === 'autocomplete' ? t('prvToken') : t('prvApiKey')
+    kind === 'dataforseo'
+      ? t('prvPassword')
+      : kind === 'autocomplete'
+        ? t('prvToken')
+        : t(kind === 'bing' ? 'prvClientSecret' : 'prvApiKey')
   const needsSecret = kind !== 'autocomplete' || draft.mode === 'gateway'
-  const ai = kind !== 'dataforseo' && kind !== 'autocomplete'
+  // A key and nothing else: no models, prices or limits.
+  const free = kind === 'crux' || kind === 'bing'
+  const ai = kind !== 'dataforseo' && kind !== 'autocomplete' && !free
   return (
     <Dialog
       title={t(providerNames[kind])}
@@ -278,15 +359,13 @@ function ProviderDialog({
         className="stack"
         onSubmit={(event) => {
           event.preventDefault()
-          if (parsed.success)
-            run(
-              () => read(providers.$post({ json: parsed.data }, { headers }), ProviderResult),
-              ({ market: service = 'ready' }) =>
-                kind === 'autocomplete'
-                  ? 'prvSavedRestart'
-                  : kind === 'dataforseo' && service !== 'ready'
-                    ? 'adMarketSaved'
-                    : 'prvSaved',
+          if (dirty ? parsed.success : answered)
+            run(save, ({ market: service = 'ready' }) =>
+              kind === 'autocomplete'
+                ? 'prvSavedRestart'
+                : kind === 'dataforseo' && service !== 'ready'
+                  ? 'adMarketSaved'
+                  : 'prvSaved',
             )
         }}
       >
@@ -313,15 +392,20 @@ function ProviderDialog({
               change={(address) => edit({ address })}
             />
           )}
-          {kind === 'dataforseo' && (
+          {free && <p className="hint">{t(kind === 'bing' ? 'prvBingHint' : 'prvCruxHint')}</p>}
+          {(kind === 'dataforseo' || kind === 'bing') && (
             <Field
-              label={t('prvLogin')}
+              label={t(kind === 'bing' ? 'prvClientId' : 'prvLogin')}
               type="text"
               name="provider-login"
               autoComplete="off"
               maxLength={320}
               value={draft.login}
-              change={(login) => edit({ login })}
+              change={(login) => {
+                edit({ login })
+                // Another account is another contract.
+                setAllowed(programs === true && login.trim() === initial(kind, item).login)
+              }}
             />
           )}
           {needsSecret && (
@@ -389,7 +473,7 @@ function ProviderDialog({
             />
           )}
           {ai && <p className="hint">{t('prvModelsHint')}</p>}
-          {kind !== 'autocomplete' && (
+          {kind !== 'autocomplete' && !free && (
             <>
               <Field
                 label={t('prvRate')}
@@ -419,28 +503,41 @@ function ProviderDialog({
                 change={(month) => edit({ month })}
               />
               <p className="hint">{t('prvLimitHint')}</p>
+              <ProgramsBox
+                shown={programs !== undefined}
+                first={at === 'programs'}
+                locale={locale}
+                allowed={allowed}
+                change={(next) => {
+                  setAllowed(next)
+                  setFeedback(undefined)
+                }}
+              />
               <p className="hint">{t('prvSelfPaid')}</p>
             </>
           )}
           <div className="actions">
             <Button
               type="submit"
-              variant={dirty ? 'primary' : 'plain'}
-              disabled={!dirty || !parsed.success}
+              variant={dirty || answered ? 'primary' : 'plain'}
+              disabled={dirty ? !parsed.success : !answered}
             >
               {t('save')}
             </Button>
-            <Button icon="check" disabled={busy || !item || dirty} onClick={test}>
-              {t('prvTestRun')}
-            </Button>
+            {kind !== 'bing' && (
+              <Button icon="check" disabled={busy || !item || dirty} onClick={test}>
+                {t('prvTestRun')}
+              </Button>
+            )}
             <Button icon="trash" disabled={busy || !item} onClick={() => setConfirm(true)}>
               {t('prvRemove')}
             </Button>
           </div>
-          {item && <p className="hint">{t('prvTestFree')}</p>}
+          {item && kind !== 'bing' && <p className="hint">{t('prvTestFree')}</p>}
           <div ref={outcome} className="stack compact">
             <p role="status">{feedback}</p>
             <MarketNotice
+              t={t}
               market={market}
               busy={busy}
               refresh={() => {
@@ -450,37 +547,56 @@ function ProviderDialog({
           </div>
         </fieldset>
       </form>
-      {confirm && item && (
-        <div className="stack">
-          <p>{t('prvRemoveConfirm')}</p>
-          <div className="actions end">
-            <Button disabled={busy} onClick={() => setConfirm(false)}>
-              {t('cancel')}
-            </Button>
-            <Button
-              icon="trash"
-              disabled={busy}
-              onClick={() => {
-                setConfirm(false)
-                run(
-                  () =>
-                    read(
-                      providers.remove.$post(
-                        { json: { kind, version: item.version, confirmed: true } },
-                        { headers },
-                      ),
-                      ProviderResult,
-                    ),
-                  () => 'prvRemoved',
-                  close,
-                )
-              }}
-            >
-              {t('prvRemove')}
-            </Button>
-          </div>
-        </div>
-      )}
+      <Removal
+        t={t}
+        open={confirm && !!item}
+        busy={busy}
+        cancel={() => setConfirm(false)}
+        remove={() => {
+          setConfirm(false)
+          run(
+            () =>
+              read(
+                providers.remove.$post(
+                  { json: { kind, version: item!.version, confirmed: true } },
+                  { headers },
+                ),
+                ProviderResult,
+              ),
+            () => 'prvRemoved',
+            close,
+          )
+        }}
+      />
     </Dialog>
+  )
+}
+
+function Removal({
+  t,
+  open,
+  busy,
+  cancel,
+  remove,
+}: {
+  t: Translate
+  open: boolean
+  busy: boolean
+  cancel: () => void
+  remove: () => void
+}) {
+  if (!open) return null
+  return (
+    <div className="stack">
+      <p>{t('prvRemoveConfirm')}</p>
+      <div className="actions end">
+        <Button disabled={busy} onClick={cancel}>
+          {t('cancel')}
+        </Button>
+        <Button icon="trash" disabled={busy} onClick={remove}>
+          {t('prvRemove')}
+        </Button>
+      </div>
+    </div>
   )
 }

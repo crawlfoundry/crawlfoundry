@@ -1,13 +1,20 @@
 import { createHash, hkdfSync, randomBytes, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
+import { z } from 'zod'
+import type { QuestionRun } from '@crawlfoundry/contracts/agent/ai-visibility'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
+import { Payer } from '@crawlfoundry/contracts/agent/purchases'
+import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import { belongsTo, DocumentId } from '@crawlfoundry/contracts/documents'
 import {
+  answerRounding,
   appProviders,
   appSpeaks,
   isAppProvider,
   LiveVisibilityProvider,
   mentions,
   VisibilityAction,
+  visibilityRunCents,
   VisibilityState,
   type Exploration,
   type ExplorationProviderResult,
@@ -26,11 +33,23 @@ import {
 } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { monthWindowMs } from './automation-schedule.ts'
+import type { VisibilityLookup } from './automation-visibility.ts'
 import { logEvent } from './log.ts'
 import { marketServiceState, requireMarketService } from './market-service.ts'
 import { receiptResolution, visibilityBatches } from './visibility-batches.ts'
 import { visibilityQuotes } from './visibility-quote.ts'
-import { answerPrice, onSale, salesChannel, sellable, visibilityTerms } from './visibility-terms.ts'
+import {
+  answerPrice,
+  fromGoogle,
+  needsOf,
+  onSale,
+  paidThrough,
+  refused,
+  salesChannel,
+  sellable,
+  unitPrices,
+  visibilityTerms,
+} from './visibility-terms.ts'
 import { purchasing, type Purchase } from './purchase-stop.ts'
 import type { PurchaseChannel } from './wallet-purchase.ts'
 import { extractBrands, type ProviderOutcome } from './providers/visibility-normalize.ts'
@@ -61,7 +80,7 @@ const explorerReply = VisibilityState.transform<VisibilityState>((state) => ({
   ...(state.explorations && { explorations: state.explorations.map(displayedExploration) }),
 }))
 
-function deterministicUuid(parts: readonly string[]) {
+export function deterministicUuid(parts: readonly string[]) {
   const bytes = createHash('sha256').update(JSON.stringify(parts)).digest()
   bytes[6] = (bytes[6]! & 0x0f) | 0x40
   bytes[8] = (bytes[8]! & 0x3f) | 0x80
@@ -300,6 +319,13 @@ export function visibilityService(
       account: apps?.account ?? null,
     }
   }
+  // The account whose data this brings. Null when only models answer.
+  const senderOf = (s: Scope, providers: readonly VisibilityProvider[], apps: string | null) =>
+    providers.some(isAppProvider)
+      ? apps
+      : providers.some(fromGoogle)
+        ? (registry.googleAccount(s)?.hash ?? null)
+        : null
   // Before a price is agreed: the service that orders runs, and the app is known to speak the language.
   async function requireApps(
     tx: Tx,
@@ -311,8 +337,8 @@ export function visibilityService(
     if (!apps.length) return
     await requireMarketService(db, tx)
     const languages = await visibilityApp.languages(tx, s, prompts)
-    if (apps.some((app) => languages.some((language) => !appSpeaks(app, language))))
-      throw new Fault('invalid_request')
+    const silent = apps.find((app) => languages.some((language) => !appSpeaks(app, language)))
+    if (silent) throw refused('language_not_offered', silent)
   }
   // Refuses a closed supplier before anything is reserved.
   async function requireSale(
@@ -601,7 +627,7 @@ export function visibilityService(
         input.prompts,
         terms,
         cents,
-        input.providers.some(isAppProvider) ? account : null,
+        senderOf(s, input.providers, account),
       )
       // A repeated request finds its run whatever the service does. A new one is rolled back here.
       if (result === 'ok') {
@@ -785,11 +811,8 @@ export function visibilityService(
         const [matchedOffer] = prices.confirm(s, input, offers)
         if (!matchedOffer) throw new Fault('conflict')
         if (input.action === 'run') {
-          const claimed = await visibilityRuns.claim(tx, offers, {
-            scope: s,
-            input,
-            offer: matchedOffer,
-          })
+          const manual = { scope: s, input, offer: matchedOffer }
+          const claimed = await visibilityRuns.claim(tx, offers, manual, registry.googleAccount(s)?.hash)
           if (!claimed || claimed === 'conflict') throw new Fault('conflict')
           if (
             typeof claimed !== 'string' &&
@@ -841,7 +864,9 @@ export function visibilityService(
     const versions = await db.entry((tx) => visibilityRuns.duePriceVersions(tx))
     const uniqueVersions = [...new Set([1, ...versions])]
     const offers = uniqueVersions.flatMap((pv) => registry.offersForScope(undefined, pv))
-    const ticket = await db.entry((tx) => visibilityRuns.claim(tx, offers))
+    const ticket = await db.entry((tx) =>
+      visibilityRuns.claim(tx, offers, undefined, registry.googleAccount()?.hash),
+    )
     // A plan moved to its next date for a reason that its owner cannot see or
     // solve. A low balance and a reached limit are ordinary and stay quiet.
     if (ticket === 'conflict' || ticket === 'quota')
@@ -853,19 +878,70 @@ export function visibilityService(
 
   // The price of the scope of a schedule. The caller already holds the module. agreeing: the member
   // saves it now, for these questions or all tracked ones (null).
-  async function scheduleTerms(
-    tx: Tx,
-    s: Scope,
-    providers: readonly VisibilityProvider[],
-    agreeing?: { prompts: readonly string[] | null },
-  ) {
+  const scheduleTerms: VisibilityLookup = async (tx, s, providers, agreeing) => {
     const { wallet, all, account } = await buildRunOffers(tx, s, 'standard')
     const { closed } = await visibilityRuns.overview(tx, s, account)
     const open = sellable(all, closed).offers
     const terms = visibilityTerms(open, providers, wallet?.priceVersion ?? 1, channel)
     if (!terms) return null
     if (agreeing) await requireApps(tx, s, providers, agreeing.prompts)
-    return { terms, account: providers.some(isAppProvider) ? account : null }
+    const sender = senderOf(s, providers, account)
+    return { terms, account: sender, needs: needsOf(providers, sender) }
+  }
+
+  // One run for a program. The preview asks for its price and the purchase asks again. The caller
+  // holds the module.
+  async function priceRun(
+    tx: Tx,
+    s: Scope,
+    questions: readonly { prompt: DocumentId; version: number }[],
+    providers: readonly VisibilityProvider[],
+  ) {
+    const { wallet, all, account } = await buildRunOffers(tx, s, 'priority')
+    const chosen = all.filter((o) => providers.includes(o.provider))
+    if (!wallet || !all.length) throw new Fault('not_configured')
+    const missing = providers.find((provider) => !chosen.some((o) => o.provider === provider))
+    if (missing) throw refused('not_offered', missing)
+    await requireSale(tx, s, all, providers, undefined, account)
+    await requireApps(
+      tx,
+      s,
+      providers,
+      questions.map(({ prompt }) => prompt),
+    )
+    const terms = visibilityTerms(all, providers, wallet.priceVersion, channel)
+    // One run has one payer.
+    if (!terms) throw refused('several_payers')
+    const sender = senderOf(s, providers, account)
+    return {
+      ...{ terms, account: sender },
+      lines: terms.lines.flatMap(({ provider, estimatedMicros }) => {
+        const offer = chosen.find((o) => o.provider === provider)
+        if (!offer) return []
+        const { paid, maximumUsd, eurPerUsd, validUntil } = offer
+        const payer = paid ? paidThrough(offer) : null
+        const { usual } = unitPrices(offer, channel)
+        return { ...{ provider, payer, usual, estimatedMicros }, maximumUsd, eurPerUsd, validUntil }
+      }),
+      // What the limits still allow. Null: there are none.
+      roomCents: wallet.limitRemainingCents,
+      cents: visibilityRunCents(terms.lines, questions.length).advised + answerRounding(chosen),
+      fits: await registry.available(tx, chosen, questions.length),
+      needs: needsOf(providers, sender),
+    }
+  }
+  async function startRun(tx: Tx, s: Scope, request: string, { questions, terms, cents }: QuestionRun) {
+    const providers = terms.lines.map(({ provider }) => provider)
+    // Whatever was offered in the preview and is not anymore changes the price.
+    const now = await priceRun(tx, s, questions, providers).catch((error: unknown) => {
+      throw error instanceof Fault && error.code === 'invalid_request' ? new Fault('conflict') : error
+    })
+    if (now.cents !== cents || !isDeepStrictEqual(now.terms, terms)) throw new Fault('conflict')
+    const { account } = now
+    const result = await visibilityRuns.startBatch(tx, s, request, questions, terms, cents, account)
+    if (result === 'conflict') throw new Fault('conflict')
+    if (result === 'closed') throw new Fault('conflict', { reason: 'sale_closed' })
+    if (result === 'limit' || result === 'balance') throw new Fault('limit_reached')
   }
 
   // Everything the page about the schedule needs in one answer.
@@ -898,6 +974,18 @@ export function visibilityService(
     })
   }
 
+  // Every assistant this website can be asked with right now and what one answer costs.
+  function assistants(actor: Principal, site: WorkspaceId) {
+    return moduleQuery('visibility', db, actor, site, Assistants, async (tx, s) => {
+      const { all, account } = await buildRunOffers(tx, s, 'standard')
+      const { offers } = sellable(all, await visibilityRuns.closedSuppliers(tx, s, account))
+      return offers.map((offer) => ({
+        ...{ provider: offer.provider, label: offer.label, model: offer.model },
+        ...{ payer: paidThrough(offer), ...unitPrices(offer, channel) },
+      }))
+    })
+  }
+
   // Only installation offers are paid by the operator. With no workspace
   // argument this does not even resolve a workspace supplier.
   function schedulePrices() {
@@ -915,10 +1003,32 @@ export function visibilityService(
     runBatches: batches.tick,
     batchesIdle: batches.idle,
     scheduleTerms,
+    priceRun,
+    startRun,
     schedulePage,
+    assistants,
     attachSupplier,
     configure: registry.configure,
     schedulePrices,
   }
 }
 export type VisibilityService = ReturnType<typeof visibilityService>
+
+const micros = VisibilitySchedulePage.shape.offers.element.shape
+const Assistants = z
+  .strictObject({
+    ...{ provider: micros.provider, label: micros.label, model: micros.model },
+    // In euros, with payer supplier in US dollars.
+    ...{ payer: Payer, usual: DecimalAmount, most: DecimalAmount },
+  })
+  .array()
+// Capabilities only get the database of their call. The server names the service behind it once.
+const offered = new WeakMap<Database, Pick<VisibilityService, 'assistants'>>()
+export function offerVisibility(db: Database, service: Pick<VisibilityService, 'assistants'>) {
+  offered.set(db, service)
+}
+export function visibilityOf(db: Database) {
+  const service = offered.get(db)
+  if (!service) throw new Error('AI visibility is not set up for this database')
+  return service
+}

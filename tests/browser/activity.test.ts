@@ -16,7 +16,9 @@ const agent: Trigger = {
   type: 'watcher',
   name: null,
 }
-const connection: Trigger = { by: 'connection', client: 'claude-code', kind: 'mcp', name: 'Mira' }
+// A person may give a connection any name.
+const client = 'Mitarbeit mit Budget'
+const connection: Trigger = { by: 'connection', client, kind: 'mcp', name: 'Mira' }
 const schedule: Trigger = { by: 'schedule', name: 'Jonas' }
 
 function entries(a: string, b: string): Entry[] {
@@ -81,6 +83,10 @@ function entries(a: string, b: string): Entry[] {
     job(1, 14, 'metrics', 'running', connection),
     job(1, 15, 'visibility', 'completed', jonas, b),
     change(2, 9, 'addCustomer', 'Fotostudio Ramahi', null, null, null, jonas),
+    {
+      ...change(2, 12, 'program', 'content.brief_save', null, null, a, connection),
+      title: { de: 'Briefing speichern', en: 'Save a briefing' },
+    } as Entry,
     change(2, 10, 'permissions', 'jonas@example.com', 'member/all/read/false', 'member/all/edit/false'),
     job(2, 11, 'audit', 'completed'),
     task(3, 12, 'declined', 'Vergleichsseite für SEO-Werkzeuge schreiben', mira, b),
@@ -155,7 +161,7 @@ await test('activity shows whole days, narrows by bar, type, website and person 
   await tracking.click()
   assert.equal(await yesterday.locator('.activity-single').count(), 0)
   await others.click()
-  assert.match(await yesterday.locator('.activity-single').innerText(), /claude-code · Mira/)
+  assert.match(await yesterday.locator('.activity-single').innerText(), /Mitarbeit mit Budget · Mira/)
   await others.click()
 
   // People, agents and schedules carry only the name the server knows.
@@ -163,6 +169,9 @@ await test('activity shows whole days, narrows by bar, type, website and person 
   assert.match(await changed.innerText(), /keine Grenze → 10,00\s€/)
   await yesterday.getByText('Beobachter', { exact: true }).waitFor()
   await days.getByText('Nicht aufgezeichnet', { exact: true }).waitFor()
+  // What a connected program did names the connection and the person behind it.
+  const program = days.locator('li.changes').filter({ hasText: 'Briefing speichern' })
+  assert.match(await program.innerText(), /Mitarbeit mit Budget · Mira/)
 
   // Older days arrive as whole days, and only while there are any.
   const older = area.getByRole('button', { name: /^Ältere Tage laden \(noch 10?\d\)$/ })

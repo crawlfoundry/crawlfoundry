@@ -1,5 +1,5 @@
 import './closure.css'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { canAdminister, canInvite, type Organization } from '@crawlfoundry/contracts/organization'
 import { Button, Icon, Notice } from '@crawlfoundry/ui'
 import {
@@ -9,12 +9,15 @@ import {
   placeSearch,
   useAnnouncement,
   useClosures,
+  type Announcement,
   type Target,
 } from './closure-api.ts'
 import { ClosureDialog, RestoreDialog, type Back } from './closure-dialogs.tsx'
 import { usePage, useSessionPage, type Page } from './context.ts'
 import { errorLabel, RequestError } from './api.ts'
 import { SettingsSection } from './site-settings-form.tsx'
+import { Toast } from './toast.tsx'
+import { BinnedToast } from './trash-undo.tsx'
 
 // The last card of a website, a client or an organization. An archived one can only
 // be deleted here, the notice above it offers the way back.
@@ -172,17 +175,21 @@ export function ClosedHint({
   )
 }
 
-// The confirmation after a step, with the way back and the way to the place.
+// The one place for short messages: after a step here, and after deleting anything inside a
+// website or an organization.
 export function ClosureToast() {
-  const { t, data, feed, go, href, search } = useSessionPage()
   const note = useAnnouncement()
-  const [busy, setBusy] = useState(false)
-  useEffect(() => {
-    if (!note) return undefined
-    const timer = setTimeout(announce, 15000)
-    return () => clearTimeout(timer)
-  }, [note])
   if (!note) return null
+  return 'bin' in note ? (
+    <BinnedToast key={JSON.stringify(note.bin.parts)} bin={note.bin} />
+  ) : (
+    <ClosureNote note={note} />
+  )
+}
+// The confirmation after a step, with the way back and the way to the place.
+function ClosureNote({ note }: { note: Extract<Announcement, { text: string }> }) {
+  const { t, data, feed, go, href, search } = useSessionPage()
+  const [busy, setBusy] = useState(false)
   const { org, undo, place } = note
   const target = org && place ? placeSearch(org, place) : undefined
   const there = search.s === 'archive' && (search.ansicht === 'papierkorb') === (place === 'trash')
@@ -211,10 +218,9 @@ export function ClosureToast() {
     }
   }
   return (
-    <div className="closure-toast" role="status">
-      <span>{note.text}</span>
+    <Toast text={note.text}>
       {(undo ?? (target && !there)) && (
-        <span className="closure-toast-links">
+        <>
           {undo && (
             <Button
               variant="link"
@@ -238,10 +244,9 @@ export function ClosureToast() {
               {t(place === 'trash' ? 'arcOpenTrash' : 'arcOpenArchive')}
             </Button>
           )}
-        </span>
+        </>
       )}
-      <Button variant="ghost" icon="close" aria-label={t('close')} onClick={() => announce()} />
-    </div>
+    </Toast>
   )
 }
 

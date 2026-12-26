@@ -10,6 +10,12 @@ Lokale Rankings zeigt, wo deine Website bei Google an mehreren Punkten eines Geb
 
 Setze für eine einzelne Messung **Max. Termine** auf 1 und lass **Später starten** aus. Ein Preis gilt höchstens fünf Minuten. Ändert sich später der Tarif oder das Konto, hält der Zeitplan mit **Tarif nicht verfügbar** an. Prüfe den Preis dann unter **Standorte & Zeitpläne** erneut und bestätige ihn. Bricht eine Lieferung ab, bleibt der Höchstbetrag reserviert, bis der ursprüngliche Beleg gefunden ist. Nichts wird doppelt bestellt.
 
+## Neu messen
+
+Die Leiste unter der Karte misst ein gespeichertes Raster neu, unabhängig vom Zeitplan. Wähle Keywords und Gerät. Neben dem Knopf stehen Menge, Einzelpreis, Zahler, verfügbares Guthaben und wie lange der Preis gilt. **Für höchstens … messen** kauft genau das, ohne weitere Rückfrage. Der Zeitplan bleibt, wie er ist.
+
+Während der Messung zeigt die Leiste den Fortschritt. Du kannst die Seite verlassen. Nicht gemessene Punkte werden nicht berechnet. Von einem Raster läuft immer nur eine Messung.
+
 ## Die Karte lesen
 
 Eine Markierung wie `>5` heißt, dass deine Website bis Position 5 nicht vorkam. Eine gestrichelte Markierung steht für eine unvollständige oder fehlende Messung, ein Strich für gar keine. Wähle einen Punkt, um die ursprünglichen Treffer der Reihe nach zu sehen.
@@ -29,6 +35,17 @@ Das Raster liegt um dein Unternehmen herum. Koordinaten, Markt, Gerät und Höch
 Wähle einen Punkt, um die Einträge dort zu sehen. Unter **Vergleich mit anderen Unternehmen** stehen die Unternehmen, die in derselben Messung vorne lagen. Dafür fallen keine weiteren Kosten an.
 
 **Letzter Lauf** unter **Standorte & Zeitpläne** zeigt, ob eine Messung geklappt hat, warum nicht und was sie gekostet hat.
+
+## Profile vergleichen und Rezensionen beantworten
+
+Der Reiter **Profile** stellt dein Profil auf Google Maps neben bis zu vier andere Unternehmen: Bewertung, Fotos, Kategorien, Öffnungszeiten und was fehlt.
+
+- **Nächste Schritte** nennt, was zuerst zu tun ist. Jeder Schritt sagt, warum, zum Beispiel mit der Zahl kritischer Rezensionen ohne Antwort.
+- **Darüber schreiben Kunden** zeigt die Wörter, die Google in den Rezensionen am häufigsten findet. Ein Klick zeigt die geladenen Rezensionen, in denen eines vorkommt.
+- **Antworten** öffnet eine Rezension mit Platz für deine Antwort an den Kunden. **Kopieren und bei Google öffnen** kopiert den Text und öffnet das Profil. Crawl Foundry veröffentlicht dort nichts.
+- **Vorschlag schreiben** entwirft diese Antwort in der Sprache der Rezension, mit Marke, Ton und Regeln, die du unter **Wissen** bestätigt hast. Ein Text, der eine Erstattung, einen Rabatt oder einen Betrag verspricht, den du nicht bestätigt hast, wird verworfen. Der Höchstpreis und wer zahlt stehen neben dem Knopf. Vom Guthaben wird nur ein brauchbarer Text berechnet. Beim eigenen KI-Zugang berechnet der Anbieter auch einen Versuch ohne brauchbaren Text. Dein eigener Text kommt mit **Rückgängig** zurück. Lies den Vorschlag immer, bevor du ihn veröffentlichst.
+
+**Aktualisieren** lädt Profile und die neuesten Rezensionen zu einem Preis mit Höchstbetrag. Werte der letzten 7 Tage sind kostenlos.
 
 ## Eine Messung importieren
 

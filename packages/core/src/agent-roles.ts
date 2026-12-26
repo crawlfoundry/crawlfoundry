@@ -1,6 +1,7 @@
 import {
   agentCatalog,
   agentLimits,
+  runMaximumCents,
   type Agent,
   type AgentRole,
   type AgentType,
@@ -85,22 +86,22 @@ export const roleSpecs = {
       'finish',
     ],
     closing: 'planned',
-    runCents: 500,
+    runCents: runMaximumCents.strategist,
   },
   watcher: {
     tools: [...reading, 'create_task', 'record_check', 'wake_agent', 'finish'],
     closing: 'checked',
-    runCents: 300,
+    runCents: runMaximumCents.watcher,
   },
   maker: {
     tools: [...reading, 'sandbox_python', 'propose_instruction', 'hand_back', 'wake_agent', 'finish'],
     closing: 'worked',
-    runCents: 500,
+    runCents: runMaximumCents.maker,
   },
   reviewer: {
     tools: [...reading, 'record_check', 'hand_back', 'wake_agent', 'finish'],
     closing: 'checked',
-    runCents: 500,
+    runCents: runMaximumCents.reviewer,
   },
 } as const satisfies Record<AgentRole, RoleSpec>
 
@@ -164,17 +165,28 @@ export function playbook(agent: Pick<Agent, 'type' | 'role' | 'name' | 'instruct
 
 // Chronological steps since the last human action. A worker continues from
 // data.task_progress because its list of recent steps is deliberately bounded.
+// What somebody working on the task writes down. It answers no question (data.task_progress).
+const ownReport = new Set<TaskStep['kind']>([
+  'claimed',
+  'noted',
+  'asked',
+  'submitted',
+  'withdrawn',
+  'linked',
+])
 export function taskProgress(
   steps: readonly Pick<TaskStep, 'kind' | 'actor'>[],
   previous = { handbacks: 0, waitingForUser: false },
 ) {
   let { handbacks, waitingForUser } = previous
-  for (const step of steps) {
-    if (step.actor.startsWith('user:')) {
+  const withdrawn = steps.findLastIndex((step) => step.kind === 'withdrawn')
+  for (const [i, step] of steps.entries()) {
+    if (step.actor.startsWith('user:') && !ownReport.has(step.kind)) {
       handbacks = 0
       waitingForUser = false
     } else if (step.kind === 'handedBack') handbacks++
-    else if (step.kind === 'waitingForUser') waitingForUser = true
+    else if (step.kind === 'waitingForUser' || step.kind === 'asked') waitingForUser = true
+    else if (step.kind === 'submitted' && i > withdrawn) waitingForUser = true
   }
   return { handbacks, waitingForUser }
 }

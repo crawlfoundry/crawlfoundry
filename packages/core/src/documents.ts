@@ -19,6 +19,7 @@ import {
   VisibilityQuery,
   answerLinks,
   evidence,
+  ownNames,
 } from '@crawlfoundry/contracts/visibility'
 import { covers } from '@crawlfoundry/contracts/analytics'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
@@ -27,6 +28,7 @@ import {
   documents,
   modules,
   settings,
+  visibilityBrand,
   type Database,
   type Principal,
   type Scope,
@@ -34,6 +36,7 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, digest } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import { withLinkOrigin } from './report-origin.ts'
 
 // Market data is found under both spellings of the domain. A website's own links, visitors
 // and local measurements keep its name.
@@ -165,7 +168,9 @@ export function storeDocument(
   }
   const saved = SaveDocument.parse(input)
   const { body } = saved
-  return moduleCommand(ownerOf[body.kind], db, actor, workspace, (tx, s) => {
+  return moduleCommand(ownerOf[body.kind], db, actor, workspace, async (tx, s) => {
+    if (body.kind === 'report')
+      return store(tx, s, { ...saved, body: await withLinkOrigin(tx, s, body) })
     if (body.kind !== 'domainSnapshot' && body.kind !== 'marketLinks') return store(tx, s, saved)
     // The website's own data keeps its full name. Every reader takes both names
     // (marketNames, data.market_names).
@@ -202,17 +207,17 @@ export async function store(
     (draft.version !== null || (await documents.duplicateArea(tx, s, draft.id, body)))
   )
     throw new Fault('conflict')
-  if (
-    ['search', 'traffic', 'profile'].includes(body.kind) &&
-    !(await settings.preferences(tx, s)).canManage
-  )
+  if (['search', 'traffic', 'profile'].includes(body.kind) && !(await settings.manages(tx, s)))
     throw new Fault('forbidden')
   if (body.kind === 'answer' && (await documents.duplicateObservation(tx, s, draft.id, body)))
     throw new Fault('conflict')
   const result = await documents.save(tx, s, draft, fingerprint)
   if (result === 'not_found' || result === 'conflict') throw new Fault(result)
   await modules.ensure(tx, s, feature)
-  const stored = await documents.find(tx, s, body.kind, draft.id)
+  const stored =
+    body.kind === 'report'
+      ? await documents.reportSource(tx, s, draft.id)
+      : await documents.find(tx, s, body.kind, draft.id)
   if (!stored) throw new Fault('forbidden')
   return stored
 }
@@ -225,7 +230,8 @@ export function deleteDocument(
   const target = DeleteDocument.parse(input)
   return moduleCommand(ownerOf[target.kind], db, actor, workspace, async (tx, s) => {
     if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
-    const receipt = await documents.remove(tx, s, target)
+    const discard = target.kind === 'note' ? documents.trashNote : documents.remove
+    const receipt = await discard(tx, s, target)
     if (receipt === 'not_found' || receipt === 'conflict') throw new Fault(receipt)
     return Removed.parse({ workspaceId: s.site, id: target.id, receipt })
   })
@@ -242,6 +248,7 @@ export function visibility(
     const { questions, total, answers, observationsTotal } = await documents.visibility(tx, s, query)
     if (query.prompt && !questions.length) return undefined
     const byId = new Map(questions.map((q) => [q.id, q.body]))
+    const spelling = await visibilityBrand.spelling(tx, s)
     let availableBytes = 512 * 1024
     const observations = answers.map(({ id, body, localRun, source }) => {
       if (body.kind !== 'answer') throw new Fault('internal_error')
@@ -249,7 +256,7 @@ export function visibility(
       const question = byId.get(prompt)
       if (!question) throw new Fault('conflict')
       const links = answerLinks(body)
-      const counts = evidence(body, question.brand, s.domain, links)
+      const counts = evidence(body, ownNames(question.brand, spelling), s.domain, links)
       const observations = {
         id,
         origin: source,

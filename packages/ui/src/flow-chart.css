@@ -1,0 +1,187 @@
+/* Every row has the height its bands need, so the texts stand beside them. */
+.flow-chart {
+  display: grid;
+  grid-template-columns: 212px minmax(80px, 1fr) minmax(0, 520px);
+  padding: 34px var(--pad) 14px;
+  font-variant-numeric: tabular-nums;
+}
+.flow-sources {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  & > li {
+    display: flex;
+    align-items: center;
+  }
+  & > li > :is(.btn, div) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    width: 100%;
+    height: 100%;
+    min-height: 0;
+    padding: 0;
+    text-align: start;
+    white-space: nowrap;
+    border-radius: 6px;
+  }
+  & span {
+    display: grid;
+    min-width: 0;
+  }
+  & :is(strong, small) {
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  & strong {
+    font-size: 13px;
+    font-weight: 560;
+    line-height: 18px;
+  }
+  & small {
+    color: var(--sub);
+    font-size: 12px;
+    font-weight: 400;
+    line-height: 17px;
+  }
+  & .faded :is(strong, i) {
+    opacity: 0.55;
+  }
+}
+.flow-sources i,
+.flow-targets th i {
+  flex: none;
+  width: 7px;
+  min-height: 2px;
+  border-radius: 2px;
+  background: var(--viz-source-visitors);
+}
+.flow-bands {
+  display: block;
+  width: 100%;
+  & path {
+    fill: var(--viz-source-visitors);
+    opacity: 0.17;
+    transition: opacity 0.15s;
+    &.chosen {
+      opacity: 0.5;
+    }
+    &.faded {
+      opacity: 0.05;
+    }
+    &:hover {
+      opacity: 0.42;
+    }
+  }
+}
+.flow-targets {
+  align-self: start;
+  width: 100%;
+  margin-top: -24px;
+  border-collapse: collapse;
+  table-layout: fixed;
+  & :is(th, td) {
+    height: auto;
+    padding: 0;
+    border: 0;
+    text-align: end;
+    white-space: nowrap;
+    font-size: 13px;
+  }
+  & thead th {
+    height: 24px;
+    color: var(--sub);
+    background: none;
+    font-size: 12px;
+    font-weight: 500;
+    vertical-align: top;
+    width: 72px;
+    &:last-child {
+      width: 136px;
+    }
+    &:first-child {
+      width: auto;
+      padding-inline-start: 19px;
+      text-align: start;
+    }
+  }
+  & tbody th > span {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    font-weight: 520;
+    & > :last-child {
+      min-width: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    & .btn {
+      min-height: 0;
+      padding: 0;
+      font-size: 13px;
+    }
+  }
+  & td:nth-child(2) {
+    color: var(--sub);
+  }
+  & td:nth-child(3) {
+    font-weight: 560;
+  }
+  & .mv-bar-track {
+    flex: 0 0 60px;
+  }
+  /* Numbers of one or four digits leave the bars above each other. */
+  & .mv-bar > :last-child {
+    min-width: 3.2rem;
+  }
+}
+/* Without room for the bands the sources stand above their targets. */
+@media (max-width: 900px) {
+  .flow-chart {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 18px;
+    padding: 6px 0 0;
+    & .flow-bands,
+    & .flow-sources i,
+    & .flow-targets th i {
+      display: none;
+    }
+  }
+  .flow-sources > li,
+  .flow-targets tbody tr {
+    height: 52px !important;
+    border-top: 1px solid var(--line);
+  }
+  .flow-sources {
+    & > li {
+      padding-inline: var(--pad);
+    }
+    & > li:first-child {
+      border-top: 0;
+    }
+  }
+  .flow-targets {
+    margin: 0;
+    & :is(thead, tbody) th:first-child {
+      padding-inline-start: var(--pad);
+    }
+    & :is(th, td):last-child {
+      padding-inline-end: var(--pad);
+    }
+  }
+}
+@media (max-width: 620px) {
+  .flow-targets {
+    & thead th:not(:first-child, :last-child) {
+      width: 62px;
+    }
+    & thead th:last-child {
+      width: 92px;
+    }
+    /* The names of the pages need the room. */
+    & .mv-bar-track {
+      display: none;
+    }
+  }
+}

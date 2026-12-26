@@ -142,16 +142,19 @@ export async function sessions(
   }
 }
 
+// /mcp/<customer> is an address of its own. A token of another address does not fit.
+const customer = (request: Request) => oauth.customerOf(new URL(request.url).pathname)
 export function bearer(request: Request, kind: 'api' | 'mcp', origin: string): Principal {
   // Keys issued before the cfk_ prefix stay readable until their own end date.
   const token = /^Bearer ((?:cfk_)?[a-f0-9]{64})$/.exec(request.headers.get('authorization') ?? '')?.[1]
-  const client = request.headers.get('x-crawl-client')
-  if (!token || !client || client.length > 120) throw new Fault('unauthorized')
+  // Only a key of one website is bound to this name. A connection needs no header.
+  const client = request.headers.get('x-crawl-client') ?? ''
+  if (!token || client.length > 120) throw new Fault('unauthorized')
   return {
     kind,
     digest: digest(token),
     client,
-    resource: origin + (kind === 'mcp' ? '/mcp' : '/api/v1'),
+    resource: kind === 'mcp' ? oauth.mcpAddress(origin, customer(request)) : origin + '/api/v1',
   }
 }
 
@@ -163,7 +166,7 @@ export async function resolveMcpActor(
   const header = request.headers.get('authorization') ?? ''
   const oauthToken = /^Bearer (cfoa_[a-f0-9]{64})$/.exec(header)?.[1]
   if (oauthToken) {
-    const resolved = await oauth.lookupAccessToken(db, oauthToken, origin)
+    const resolved = await oauth.lookupAccessToken(db, oauthToken, origin, customer(request))
     if (!resolved) throw new Fault('unauthorized')
     return {
       kind: 'mcp',

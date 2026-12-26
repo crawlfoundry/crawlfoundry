@@ -15,12 +15,7 @@ import {
   Select,
 } from '@crawlfoundry/ui'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
-import {
-  promptLimit,
-  type Question,
-  type Visibility as Data,
-  type VisibilityQuery,
-} from '@crawlfoundry/contracts/visibility'
+import { promptLimit, type Question, type Visibility as Data } from '@crawlfoundry/contracts/visibility'
 import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { Pages, RemoveDocument, useSave } from './documents.tsx'
@@ -32,7 +27,10 @@ import { campaignKey, type Campaign } from './visibility-data.ts'
 import { History } from './visibility-history.tsx'
 import { useVisibility } from './visibility-query.ts'
 import { VisibilityRuns } from './visibility-runs.tsx'
+import type { SpellingTab } from './visibility-spellings.tsx'
 import { ModelTable, PromptTable, TableTools } from './visibility-tables.tsx'
+import { Topics } from './visibility-topics.tsx'
+import { SpanPicker } from './period-header.tsx'
 
 function label(value: Campaign) {
   return [value.brand, value.market, value.language.toUpperCase()].join(' · ')
@@ -73,15 +71,7 @@ function Notes({ tracking = false }: { tracking?: boolean }) {
   )
 }
 
-function PromptDetail({
-  question,
-  data,
-  query,
-}: {
-  question: Question
-  data: Data
-  query: VisibilityQuery
-}) {
+function PromptDetail({ question, data }: { question: Question; data: Data }) {
   const { t, site, openSite, search } = usePage()
   const { save, problem, pending } = useSave()
   const [edit, setEdit] = useState(false)
@@ -143,8 +133,7 @@ function PromptDetail({
         </div>
       </Panel>
       <VisibilityRuns question={question} />
-      <Limit data={data} />
-      <History data={data} query={query} model={model} select={select} />
+      <History questions={[question]} model={model} select={select} />
       {!!data.observationsTotal && <span className="sub">{t('visDelete')}</span>}
       {edit && site.canStart && !data.observationsTotal && (
         <AddPrompt question={question} close={() => setEdit(false)} />
@@ -154,13 +143,12 @@ function PromptDetail({
 }
 function Detail({ id }: { id: DocumentId }) {
   const { t } = usePage()
-  const query = { prompt: id, page: 1, includeSources: true }
-  const result = useVisibility(query)
+  const result = useVisibility({ prompt: id, page: 1 })
   return (
     <ResultPanel query={result}>
       {(data) =>
         data.questions[0] ? (
-          <PromptDetail question={data.questions[0]} data={data} query={query} />
+          <PromptDetail question={data.questions[0]} data={data} />
         ) : (
           <Notice title={t('notAvailable')} />
         )
@@ -313,7 +301,7 @@ function campaignData(data: Data, key: string): Data {
 
 function Entries({
   data,
-  query,
+  page,
   tracking,
   choose,
   selected,
@@ -323,7 +311,7 @@ function Entries({
   searchField,
 }: {
   data: Data
-  query: VisibilityQuery
+  page: number
   tracking: boolean
   choose: (value: string) => void
   selected: string
@@ -337,7 +325,7 @@ function Entries({
   const campaigns = new Map(data.questions.map((q) => [campaignKey(q.body), q.body]))
   const key = campaigns.has(selected) ? selected : ''
   const view = campaignData(data, key)
-  const pages = <Pages page={query.page} change={changePage} limit={promptLimit} total={data.total} />
+  const pages = <Pages page={page} change={changePage} limit={promptLimit} total={data.total} />
   const campaignControl = !!campaigns.size && (
     <div className="feature-row split vis-campaign">
       <div className="feature-row">
@@ -384,7 +372,7 @@ function Entries({
               />
             )}
             {!!view.questions.length && (
-              <History data={view} query={query} model={model} select={select} />
+              <History questions={view.questions} model={model} select={select} />
             )}
           </Tracking>
           {pages}
@@ -405,13 +393,71 @@ function Entries({
   )
 }
 
+// What only the topics keep in the address.
+const plainTab = {
+  ansicht: undefined,
+  kiTopic: undefined,
+  kiWithout: undefined,
+  kiMark: undefined,
+  kiSort: undefined,
+  direction: undefined,
+  page: undefined,
+}
+
+// The topics are read through the names of the brand, the other tabs through the answers.
+function Actions({
+  data,
+  tab,
+  quiet,
+  spell,
+  add,
+}: {
+  data: Data | undefined
+  tab: string
+  // Another button of the page is the one to press.
+  quiet: boolean
+  spell: (() => void) | undefined
+  add: () => void
+}) {
+  const { site, t, path, openSite } = usePage()
+  const tracking = path === '/ki/tracking'
+  const answers = tracking && tab !== 'topics'
+  const plain = quiet || tab === 'topics' || tab === 'runs'
+  return (
+    <>
+      {spell && (
+        <Button icon="tag" onClick={spell}>
+          {t('ktBrand')}
+        </Button>
+      )}
+      {answers && !!data?.observationsTotal && (
+        <ExportAnswers prompts={data.questions.map((q) => q.id)} />
+      )}
+      {answers && <Button onClick={() => openSite(site, '/ki/prompts')}>{t('visFilterAll')}</Button>}
+      {site.canStart && (
+        <Button variant={plain ? 'plain' : 'primary'} icon="plus" onClick={add}>
+          {t(tracking ? 'visAddTracking' : 'visAdd')}
+        </Button>
+      )}
+    </>
+  )
+}
+
+function TopicSpan() {
+  const { t, path, go, search } = usePage()
+  return <SpanPicker t={t} value={search.zeit} change={(zeit) => go(path, { ...search, zeit }, true)} />
+}
+
 function VisibilityList() {
-  const { site, t, path, openSite, search: address } = usePage()
+  const { site, t, path, go, search: address } = usePage()
   const tracking = path === '/ki/tracking'
   const [mode, setMode] = useState<'all' | 'tracked'>(tracking ? 'tracked' : 'all')
   const [page, setPage] = useState(1)
   const [filter, search] = useState('')
-  const [viewTab, changeTab] = useState(address.ansicht === 'automation' ? 'runs' : 'overview')
+  const [local, changeTab] = useState(address.ansicht === 'automation' ? 'runs' : 'overview')
+  const topics = tracking && !!address.kiView
+  const viewTab = topics ? 'topics' : local
+  const [spelling, spell] = useState<SpellingTab>()
   const [campaign, choose] = useState('')
   const [dialog, setDialog] = useState<'create' | 'manage'>()
   const query = {
@@ -448,7 +494,10 @@ function VisibilityList() {
       search('')
       reset()
     }
-    changeTab(next)
+    // The topics have their own address, the other tabs share the one of the page.
+    const own = next === 'topics'
+    if (!own) changeTab(next)
+    if (own || topics) go(path, { ...address, ...plainTab, kiView: own ? 'topics' : undefined })
   }
   const scoped = tracking && viewTab === 'overview' && !!result.data?.total
   const manage = () => setDialog('manage')
@@ -467,31 +516,22 @@ function VisibilityList() {
                 items: [
                   { id: 'overview', label: t('vtOverview') },
                   { id: 'matrix', label: t('vtQuestions'), count: String(result.data?.total ?? 0) },
+                  { id: 'topics', label: t('ktTopics') },
                   { id: 'changes', label: t('vtChanges') },
                   { id: 'runs', label: t('vtRuns') },
                 ],
               }
             : undefined
         }
-        context={scoped && <AnswerScope campaign={chosen} />}
+        context={topics && !empty ? <TopicSpan /> : scoped && <AnswerScope campaign={chosen} />}
         actions={
-          <>
-            {tracking && !!result.data?.observationsTotal && (
-              <ExportAnswers prompts={questions.map((q) => q.id)} />
-            )}
-            {tracking && (
-              <Button onClick={() => openSite(site, '/ki/prompts')}>{t('visFilterAll')}</Button>
-            )}
-            {site.canStart && (
-              <Button
-                variant={dialog || viewTab === 'runs' || empty ? 'plain' : 'primary'}
-                icon="plus"
-                onClick={tracking ? manage : create}
-              >
-                {t(tracking ? 'visAddTracking' : 'visAdd')}
-              </Button>
-            )}
-          </>
+          <Actions
+            data={result.data}
+            tab={viewTab}
+            quiet={!!dialog || empty}
+            spell={topics && !empty ? () => spell('own') : undefined}
+            add={tracking ? manage : create}
+          />
         }
       />
       {!tracking && (!empty || mode === 'tracked') && (
@@ -513,7 +553,13 @@ function VisibilityList() {
       )}
       <ResultPanel query={result}>
         {(data) =>
-          empty ? (
+          topics ? (
+            empty ? (
+              <NoTracking manage={manage} />
+            ) : (
+              <Topics spelling={spelling} spell={spell} />
+            )
+          ) : empty ? (
             mode === 'tracked' ? (
               <Tracking data={data} view={viewTab} change={switchTab}>
                 <NoTracking manage={manage} />
@@ -525,7 +571,7 @@ function VisibilityList() {
             <Entries
               key={JSON.stringify([mode, page])}
               data={data}
-              query={query}
+              page={page}
               tracking={tracking}
               selected={campaign}
               choose={choose}

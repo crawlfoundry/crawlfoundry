@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Button, Dialog } from '@crawlfoundry/ui'
 import { RequestError } from './api.ts'
-import { sitePath } from './content-data.ts'
+import { sitePath } from '@crawlfoundry/contracts/content-signals'
 import { displayDate, usePage } from './context.ts'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { useToday } from './knowledge-entries.tsx'

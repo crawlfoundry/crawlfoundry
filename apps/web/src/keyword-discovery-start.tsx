@@ -5,6 +5,7 @@ import {
   Check,
   DataTable,
   Dialog,
+  Field,
   Icon,
   Loading,
   Notice,
@@ -13,8 +14,16 @@ import {
   SelectionBar,
   CardEmpty,
   type Column,
+  TextArea,
 } from '@crawlfoundry/ui'
-import { runLimits, type StartQuery } from '@crawlfoundry/contracts/keyword-discovery'
+import {
+  RunName,
+  runLimits,
+  type RunListItem,
+  type StartQuery,
+} from '@crawlfoundry/contracts/keyword-discovery'
+import { KeywordNote } from '@crawlfoundry/contracts/keywords'
+import { startQueries } from '@crawlfoundry/contracts/research'
 import { errorLabel, RequestError } from './api.ts'
 import { managesSite } from './automation-api.ts'
 import { usePage } from './context.ts'
@@ -27,9 +36,10 @@ import { useSource } from './overview-sources.ts'
 import { InstallScript } from './source-install.tsx'
 import { SourcePicker } from './source-picker.tsx'
 import type { SourceState } from '@crawlfoundry/contracts/sources'
+import { useBinned } from './trash-api.ts'
 
 // A workspace keeps the newest runs only (server rule). The next new run then
-// removes the oldest one without open purchases.
+// removes the oldest one that is not pinned and has no open purchases.
 export const keptRuns = runLimits.kept
 // Both cards of the start page show the same number of rows, so they end level:
 // ten at most, and the Search Console card follows the runs down to six.
@@ -86,6 +96,7 @@ function EarlierRuns({
   const canDelete = managesSite(data, site)
   const [page, setPage] = useState(1)
   const [deleting, setDeleting] = useState<number>()
+  const [editing, setEditing] = useState<RunListItem>()
   const runs = useRunPage(discovery, page, perPage)
   const list = runs.data?.runs ?? []
   const total = runs.data?.total ?? 0
@@ -99,7 +110,7 @@ function EarlierRuns({
   }, [runs.data, list.length, page, pages])
   useEffect(() => shown(list.length), [list.length])
   return (
-    <Panel title={t('kdEarlier')} className="kd-earlier">
+    <Panel title={t('kdEarlier')} className={'kd-earlier' + (canDelete ? ' manage' : '')}>
       {runs.isError ? (
         <LoadProblem query={runs} />
       ) : !runs.data ? (
@@ -127,8 +138,14 @@ function EarlierRuns({
                   onClick={() => go('/keywords', { site: site.workspaceId, kwRun: run.number })}
                 >
                   <span className="kd-run-main">
-                    <strong>{run.seeds.join(', ')}</strong>
+                    <strong title={run.seeds.join(', ')}>{run.name ?? run.seeds.join(', ')}</strong>
                     <span className="sub">
+                      {run.pinned && (
+                        <>
+                          <Icon name="pin" />
+                          <span className="sr">{t('kdPinned')} </span>
+                        </>
+                      )}
                       {'#' + run.number} · {names.of(run.market) ?? run.market} ·{' '}
                       {languages.of(run.language) ?? run.language} · {when.format(run.createdAt)}
                       {run.state === 'collecting' && (
@@ -177,6 +194,16 @@ function EarlierRuns({
                     <span className="sr">{t('kdRunSpent')}</span>
                   </span>
                 </Button>
+                {site.canStart && (
+                  <Button
+                    variant="ghost"
+                    icon="edit"
+                    className="icon-only"
+                    aria-label={t('kdEditRun', { number: run.number })}
+                    title={t('kdEditRun', { number: run.number })}
+                    onClick={() => setEditing(run)}
+                  />
+                )}
                 {canDelete && (
                   <Button
                     variant="ghost"
@@ -211,6 +238,7 @@ function EarlierRuns({
           stay
         />
       )}
+      {editing && <EditRun discovery={discovery} run={editing} close={() => setEditing(undefined)} />}
     </Panel>
   )
 }
@@ -235,11 +263,8 @@ function FromSearchConsole({
   const [wanted, setPage] = useState(1)
   const [chosen, setChosen] = useState<string[]>([])
   const [connecting, connect] = useState<{ kind: 'choose' | 'install'; state: SourceState }>()
-  const seen = new Set<string>()
-  // Most clicks first, then impressions: the order the seed limit cuts in.
-  const rows = [...(starts.data?.top ?? []), ...(starts.data?.near ?? [])]
-    .filter((row) => !seen.has(row.phrase) && !!seen.add(row.phrase))
-    .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
+  // The seed limit cuts in this order.
+  const rows = starts.data ? startQueries(starts.data) : []
   const page = Math.min(wanted, Math.max(1, Math.ceil(rows.length / perPage)))
   const visible = rows.slice((page - 1) * perPage, page * perPage)
   const picked = rows.filter((row) => chosen.includes(row.phrase)).map((row) => row.phrase)
@@ -410,6 +435,84 @@ function FromSearchConsole({
   )
 }
 
+// A name of its own instead of the seeds, and a pin that keeps the research.
+function EditRun({
+  discovery,
+  run,
+  close,
+}: {
+  discovery: Discovery
+  run: RunListItem
+  close: () => void
+}) {
+  const { t } = usePage()
+  const queries = useQueryClient()
+  const [name, setName] = useState(run.name ?? '')
+  const [pinned, setPinned] = useState(run.pinned)
+  const [note, setNote] = useState(run.note ?? '')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<unknown>()
+  const typed = name.trim()
+  const remark = note.trim()
+  const ready =
+    (!typed || RunName.safeParse(typed).success) && (!remark || KeywordNote.safeParse(remark).success)
+  async function save() {
+    setBusy(true)
+    setError(undefined)
+    try {
+      await discovery.api.update(run.number, { name: typed || null, pinned, note: remark || null })
+      await queries.invalidateQueries({ queryKey: discovery.scope })
+      close()
+    } catch (failure) {
+      setError(failure)
+    } finally {
+      setBusy(false)
+    }
+  }
+  const full = error instanceof RequestError && error.code === 'limit_reached'
+  return (
+    <Dialog title={t('kdEditRun', { number: run.number })} close={close} closeLabel={t('close')}>
+      <form
+        className="stack"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (ready && !busy) save().catch(() => undefined)
+        }}
+      >
+        <Field
+          type="text"
+          label={t('kdRunLabel')}
+          value={name}
+          change={setName}
+          placeholder={run.seeds.join(', ')}
+          maxLength={80}
+          optional
+        />
+        <TextArea label={t('klNote')} value={note} change={setNote} rows={3} maxLength={2000} />
+        <Check
+          label={t('kdPin')}
+          note={t('kdPinHint', { limit: runLimits.kept })}
+          checked={pinned}
+          change={setPinned}
+        />
+        {error !== undefined && (
+          <Notice
+            tone="red"
+            alert
+            title={full ? t('kdPinLimit', { limit: runLimits.pinned }) : t(errorLabel(error))}
+          />
+        )}
+        <div className="actions end">
+          <Button onClick={close}>{t('cancel')}</Button>
+          <Button type="submit" variant="primary" disabled={busy || !ready}>
+            {t('save')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}
+
 export function DeleteRun({
   discovery,
   number,
@@ -426,15 +529,17 @@ export function DeleteRun({
 }) {
   const { t, go, site } = usePage()
   const queries = useQueryClient()
+  const binned = useBinned()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   async function remove() {
     setBusy(true)
     setError(undefined)
     try {
-      await discovery.api.remove(number)
+      const { trash } = await discovery.api.remove(number)
       await queries.invalidateQueries({ queryKey: discovery.scope })
       close()
+      binned({ kind: 'research.run', entries: [trash], name: t('tbRun', { number }) })
       if (!stay) go('/keywords', { site: site.workspaceId })
     } catch (failure) {
       setError(failure)

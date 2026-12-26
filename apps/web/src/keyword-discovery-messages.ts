@@ -473,9 +473,9 @@ export const keywordDiscoveryMessages = {
     '{count, plural, one {Save one keyword} other {Save # keywords}}',
   ],
   kdSaveHint: ['Gespeicherte Keywords bleiben unverändert.', 'Keywords already saved stay unchanged.'],
-  kdSaveFirst: [
-    'Die ersten 1.000 von {total} werden gespeichert.',
-    'The first 1,000 of {total} are saved.',
+  kdSaveSkipped: [
+    '{count, plural, one {Ein Keyword wurde ausgelassen, weil eine Obergrenze erreicht ist} other {# Keywords wurden ausgelassen, weil eine Obergrenze erreicht ist}}',
+    '{count, plural, one {One keyword was left out because a limit is reached} other {# keywords were left out because a limit is reached}}',
   ],
   kdList: ['Liste', 'List'],
   kdNoList: ['Ohne Liste', 'No list'],
@@ -539,6 +539,17 @@ export const keywordDiscoveryMessages = {
   kdQuickAll: ['Alle', 'All'],
   kdQuickEasy: ['Leicht', 'Easy'],
   kdQuickVolume: ['100+ Suchen', '100+ searches'],
+  kdQuickHidden: ['Ausgeblendet', 'Hidden'],
+  kdHide: ['Ausblenden', 'Hide'],
+  kdShowAgain: ['Wieder zeigen', 'Show again'],
+  kdHidden: [
+    '{count, plural, one {# Keyword ausgeblendet} other {# Keywords ausgeblendet}}',
+    '{count, plural, one {# keyword hidden} other {# keywords hidden}}',
+  ],
+  kdShownAgain: [
+    '{count, plural, one {# Keyword wieder sichtbar} other {# Keywords wieder sichtbar}}',
+    '{count, plural, one {# keyword visible again} other {# keywords visible again}}',
+  ],
   kdFilterButton: ['Filter', 'Filter'],
   kdApply: ['Anwenden', 'Apply'],
   kdRemoveAll: ['Alle entfernen', 'Remove all'],
@@ -582,17 +593,29 @@ export const keywordDiscoveryMessages = {
   kdDeleteRun: ['Recherche #{number} löschen', 'Delete research #{number}'],
   kdDeleteTitle: ['Recherche #{number} löschen?', 'Delete research #{number}?'],
   kdDeleteText: [
-    'Kandidaten, Käufe, KI-Ergebnisse und Themen dieser Recherche werden entfernt. Gespeicherte Keywords bleiben erhalten. Das lässt sich nicht rückgängig machen.',
-    'Candidates, purchases, AI results and topics of this research are removed. Saved keywords stay. This cannot be undone.',
+    'Die Recherche verschwindet mit ihren Keywords, Käufen, KI-Ergebnissen und Themen aus der Liste. Du kannst sie 30 Tage lang aus dem Papierkorb zurückholen. Gespeicherte Keywords bleiben erhalten.',
+    'The research leaves the list with its keywords, purchases, AI results and topics. You can restore it from the trash for 30 days. Saved keywords stay.',
   ],
-  kdDeleteConfirm: ['Endgültig löschen', 'Delete permanently'],
+  kdDeleteConfirm: ['Löschen', 'Delete'],
+  kdEditRun: ['Recherche #{number} bearbeiten', 'Edit research #{number}'],
+  kdRunLabel: ['Name', 'Name'],
+  kdPinned: ['Angeheftet', 'Pinned'],
+  kdPin: ['Anheften', 'Pin'],
+  kdPinHint: [
+    'Angeheftete Recherchen stehen oben und bleiben, auch wenn mehr als {limit} vorhanden sind.',
+    'Pinned research stays on top and is kept, even when there are more than {limit}.',
+  ],
+  kdPinLimit: [
+    'Es lassen sich höchstens {limit} Recherchen anheften.',
+    'You can pin at most {limit} research runs.',
+  ],
   kdDeleteOpen: [
     'Die Recherche hat noch laufende oder ungeklärte Käufe. Lösche sie, wenn diese abgeschlossen sind.',
     'The research still has running or unresolved purchases. Delete it once they are finished.',
   ],
   kdRunLimit: [
-    'Ein Workspace behält die {limit} neuesten Recherchen. Die nächste neue Recherche entfernt die älteste ohne offene Käufe.',
-    'A workspace keeps the {limit} newest research runs. The next new one removes the oldest without open purchases.',
+    'Ein Workspace behält {limit} Recherchen. Die nächste neue Recherche entfernt die älteste, die nicht angeheftet ist und keine offenen Käufe hat.',
+    'A workspace keeps {limit} research runs. The next new one removes the oldest that is not pinned and has no open purchases.',
   ],
   kdDetailTitle: ['Keyword', 'Keyword'],
   kdPositionHistory: [

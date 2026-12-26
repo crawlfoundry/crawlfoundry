@@ -1,9 +1,10 @@
+import { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
-  type Place,
+  Place,
   type PlaceBlock,
   PlacePage,
-  type PlaceList,
+  PlaceList,
   type PlaceQuery,
   type PlaceService,
   type RequestPlaces,
@@ -16,6 +17,8 @@ export { readPlaces, demoPlaces, type PlaceAccount } from './providers/dataforse
 
 // The same intervals as data.request_places (market_place.sql).
 const running = 15 * 60000
+// Three attempts of two minutes each. After that nobody works on the delivery any more.
+const answered = 7 * 60000
 const afterFailure = 5 * 60000
 const month = 30 * 86400000
 
@@ -23,8 +26,8 @@ export function placeList(load: marketPlaces.PlaceLoad | undefined, now: number)
   if (!load) return { state: 'none', reason: null, usable: false, edition: null, retryAt: null }
   const { edition } = load
   const usable = load.loaded_at !== null
-  // A delivery that never reported back counts as failed after 15 minutes.
-  const lost = load.state === 'requested' && load.requested_at + running <= now
+  // A delivery that never reported back counts as failed, and is due again after 15 minutes.
+  const lost = load.state === 'requested' && load.requested_at + answered <= now
   const next =
     load.state === 'requested'
       ? load.requested_at + running
@@ -53,7 +56,8 @@ export function placeOf(row: NonNullable<Awaited<ReturnType<typeof marketPlaces.
 }
 
 // The installation holds an account that may read the lists.
-export type HasAccount = () => boolean
+const Towns = z.strictObject({ list: PlaceList, towns: z.array(Place) })
+export type HasAccount = (s: Scope) => boolean
 
 async function page(
   db: Database,
@@ -73,7 +77,7 @@ async function page(
   const service = await marketServiceState(db, tx)
   const blocked: PlaceBlock | null = !(await marketPlaces.ownSource(tx))
     ? 'connect'
-    : !hasAccount()
+    : !hasAccount(s)
       ? 'account'
       : s.writable
         ? null
@@ -101,6 +105,21 @@ export function findPlaces(
   )
 }
 
+// One town by its code, for a search in exactly that place.
+export async function townOf(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  market: PlaceQuery['market'],
+  code: number,
+) {
+  const [town] = await moduleQuery('keywords', db, actor, site, z.array(Place), async (tx) => {
+    const row = await marketPlaces.find(tx, market, 'results', code)
+    return row ? [placeOf(row)] : []
+  })
+  return town
+}
+
 // Opening the choice of a town, or asking again after a failure, marks the country.
 // A stopped service would leave it marked for 15 minutes, so it refuses first.
 export function requestPlaces(
@@ -113,7 +132,27 @@ export function requestPlaces(
   return moduleCommand('keywords', db, actor, site, async (tx, s, queue) => {
     await requireMarketService(db, tx)
     // Without an account nothing could answer, so nothing is marked. The page says why.
-    if (hasAccount()) await marketPlaces.request(tx, queue, market)
+    if (hasAccount(s)) await marketPlaces.request(tx, queue, market)
     return page(db, tx, s, { market }, [], hasAccount)
+  })
+}
+
+// Towns by name with the code an order for local search volume names. Programs only read
+// the list: without one its state says so.
+export function townsNamed(
+  db: Database,
+  actor: Principal,
+  site: WorkspaceId,
+  query: Pick<PlaceQuery, 'market' | 'q'>,
+) {
+  return moduleQuery('keywords', db, actor, site, Towns, async (tx) => {
+    const loads = await marketPlaces.loads(tx, query.market)
+    return {
+      list: placeList(
+        loads.find((load) => load.service === 'volume'),
+        Date.now(),
+      ),
+      towns: (await marketPlaces.search(tx, { ...query, for: 'volume' })).map(placeOf),
+    }
   })
 }

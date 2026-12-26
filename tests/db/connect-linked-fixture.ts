@@ -10,16 +10,18 @@ import { connectCloudService } from '@crawlfoundry/core/connect-cloud'
 import { connectService, linkUpkeep } from '@crawlfoundry/core/connect-installation'
 import { providerHub, providerKey } from '@crawlfoundry/core/provider-settings'
 import type { Transport } from '@crawlfoundry/core/providers'
-import { connectLinks, openDatabase } from '@crawlfoundry/database'
+import type { MonthlyUsage } from '@crawlfoundry/contracts/billing-report'
+import { connectLinks, monthlyUsage, openDatabase } from '@crawlfoundry/database'
 import { relayPost } from '../../packages/core/src/connect-relay/endpoint.ts'
 import { relayConfig } from '../../packages/core/src/connect-relay/config.ts'
 import { exportKey, identity } from '../../packages/core/src/connect-relay/signature.ts'
 import { supplierAccount } from '../../packages/core/src/connect-relay/supplier.ts'
 import { createRelay } from '../../apps/server/src/connect-relay.ts'
-import { setup } from '../setup.ts'
+import { setup, type TestSystem } from '../setup.ts'
 import { connectCloud, value } from './connect-link-fixture.ts'
 
-const secret = identity()
+// The key of Crawl Foundry. A test may sign a statement of its own with it.
+export const secret = identity()
 const cloudOrigin = 'https://app.crawlfoundry.com'
 const config = relayConfig({
   cloud: cloudOrigin,
@@ -37,10 +39,39 @@ export const straight: Line = (_, forward) => forward()
 // A reply nobody can read. The installation learns nothing and does not repeat at once.
 export const garbled = () => Promise.resolve(Response.json({}))
 
+// The bill of this month and the next for the first client of an installation: a test may run on
+// the day after today. orders counts what Connect charged, several suppliers of one run once.
+export async function monthlyBill({
+  app,
+  admin,
+  fixture,
+}: Pick<TestSystem, 'app' | 'admin' | 'fixture'>) {
+  const { org, owner, customerA: customerId } = fixture
+  await admin.query("UPDATE app.customer SET name=coalesce(name,'Kunde') WHERE id=$1", [customerId])
+  const today = new Date()
+  const months = [0, 1].map((n) =>
+    new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth() + n, 1)).toISOString().slice(0, 7),
+  )
+  const lines: MonthlyUsage['lines'] = []
+  for (const month of months)
+    lines.push(
+      ...(await app.read(owner, (tx) => monthlyUsage(tx, org, { customerId, month, markupBps: 0 })))
+        .lines,
+    )
+  const cents = Math.round(lines.reduce((sum, { costEur }) => sum + Number(costEur) * 100, 0))
+  const orders = await value<number>(
+    admin,
+    `count(DISTINCT coalesce(v.batch_id,o.id))::int FROM billing.connect_order o
+     LEFT JOIN billing.connect_visibility v ON v.order_id=o.id WHERE o.charged>0`,
+  )
+  return { lines, cents, orders }
+}
+
 export async function linkedInstallation(
   stack: AsyncDisposableStack,
   products: string[],
   send: Transport,
+  uses = ['wallet', 'connect', 'app', 'export'],
 ) {
   const cloud = stack.use(await connectCloud())
   const own = stack.use(await setup())
@@ -58,11 +89,19 @@ export async function linkedInstallation(
     [org, owner.subject],
   )
   await cloud.admin.query('SELECT billing.set_connect_supply_limit(5000,$1)', ['test'])
-  await cloud.admin.query(
-    `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,created_at)
-     VALUES($1,'connect','dataforseo',$2,$4::text[],ARRAY['wallet','connect','app','export'],'test',$3,1,1)`,
-    [cloud.epoch, config.accounts.dataforseo, 'e'.repeat(64), products],
-  )
+  // Crawl Foundry replaces its agreement with the supplier. null ends it.
+  const agree = async (next: string[] | null, endsAt: number | null = null) => {
+    await cloud.admin.query(
+      "UPDATE billing.supplier_agreement SET revoked_at=billing.now_ms() WHERE channel='connect' AND revoked_at IS NULL",
+    )
+    if (next)
+      await cloud.admin.query(
+        `INSERT INTO billing.supplier_agreement(epoch,channel,supplier,account_hash,products,uses,reference,evidence_hash,starts_at,ends_at,created_at)
+         VALUES($1,'connect','dataforseo',$2,$3::text[],$4::text[],'test',$5,1,$6,billing.now_ms())`,
+        [cloud.epoch, config.accounts.dataforseo, products, next, 'e'.repeat(64), endsAt],
+      )
+  }
+  await agree(uses)
   const relay = createRelay({
     config,
     db: cloudDb,
@@ -158,7 +197,10 @@ export async function linkedInstallation(
     const now = await hub.scopeOf(a)
     return now && hub.supplier(now)
   }
+  // The operator asks for the current state on the page of the connection.
+  const refresh = () => service.act(operator, { action: 'refresh' })
   return {
+    ...{ agree, refresh, link, connectionKey, cloudDb },
     own,
     cloud,
     team,

@@ -38,7 +38,7 @@ export function ClientPage(page: OrganizationPage) {
   const all = websites(view, page.data.sites)
   const own = all.filter((row) => row.customer?.id === client?.id)
   const editor = useEditor(page, all, () => write(''))
-  const tab = search.tab === 'ki' ? undefined : search.tab
+  const tab = search.tab === 'ki' || search.tab === 'ziele' ? undefined : search.tab
   const source = tab
     ? sources[tab]
     : own.some((row) => indicator(row, 'b')?.current)

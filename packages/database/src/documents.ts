@@ -1,3 +1,4 @@
+import { searchPosition } from './search-position.ts'
 import {
   promptLimit,
   observationLimit,
@@ -11,6 +12,7 @@ import {
   Stored,
   SnapshotInfo,
   Index,
+  LinkList,
   KnowledgePage,
   type KnowledgeSelection,
   documentPage,
@@ -31,7 +33,7 @@ import { supported as visibilityRuns } from './visibility-runs.ts'
 import { document as profileFind } from './domain-profile.ts'
 export { duplicateArea } from './area-measurements.ts'
 
-const info = {
+export const info = {
   id: d.id,
   workspaceId: d.workspaceId,
   kind: d.kind,
@@ -59,10 +61,10 @@ const moduleInfo = sql<unknown>`jsonb_strip_nulls(jsonb_build_object(
   'origin','snapshot','report',jsonb_build_object('type',${d.body}#>'{report,type}')
 )) || jsonb_build_object('market',${d.body}->'market')`
 
-const chamber = sql`CASE WHEN ${d.kind}='profile' THEN 'client' ELSE coalesce(${d.body}->>'chamber','unknown') END`
-const origin = sql`${d.body}->>'origin'`
+export const chamber = sql`CASE WHEN ${d.kind}='profile' THEN 'client' ELSE coalesce(${d.body}->>'chamber','unknown') END`
+export const origin = sql`${d.body}->>'origin'`
 const today = sql`to_char(statement_timestamp() AT TIME ZONE 'UTC','YYYY-MM-DD')`
-const ready = sql`(${d.kind}='profile' OR (${d.kind}='note' AND ${d.body}->'reviewed'='true'::jsonb
+export const ready = sql`(${d.kind}='profile' OR (${d.kind}='note' AND ${d.body}->'reviewed'='true'::jsonb
   AND coalesce(${d.body}->>'validFrom' <= ${today},true)
   AND coalesce(${d.body}->>'validUntil' >= ${today},true)))`
 
@@ -88,7 +90,7 @@ export async function briefing(tx: Tx, s: Scope, selection: KnowledgeSelection) 
   return KnowledgePage.parse({ workspaceId: s.site, revision: s.revision, entries })
 }
 
-function knowledgeFilter(q: NonNullable<Browse['knowledge']>) {
+export function knowledgeFilter(q: NonNullable<Browse['knowledge']>) {
   const states = {
     ready,
     open: sql`${d.kind}='note' AND ${d.body}->'reviewed'='false'::jsonb`,
@@ -98,7 +100,7 @@ function knowledgeFilter(q: NonNullable<Browse['knowledge']>) {
   }
   const category = sql`CASE WHEN ${d.kind}='profile' THEN 'brand' ELSE coalesce(${d.body}->>'category','unknown') END`
   const contains = (value: SQL) =>
-    sql`strpos(lower(normalize(${value}) COLLATE pg_catalog.pg_unicode_fast),lower(${q.meta?.normalize()}::text COLLATE pg_catalog.pg_unicode_fast))>0`
+    sql`${searchPosition(sql`normalize(${value})`, q.meta?.normalize())}>0`
   return and(
     q.state && states[q.state],
     q.category && eq(category, q.category),
@@ -145,9 +147,7 @@ async function sourceGroups(tx: Tx, s: Scope, where: SQL | undefined, page: numb
 
 function catalogScope(s: Scope, q: Browse) {
   const search = q.latestPerArea ? sql`(${d.body}->>'phrase')` : d.title
-  const title = q.text
-    ? sql`strpos(lower(${search} COLLATE pg_catalog.pg_unicode_fast),lower(${q.text}::text COLLATE pg_catalog.pg_unicode_fast))>0`
-    : undefined
+  const title = q.text ? sql`${searchPosition(search, q.text)}>0` : undefined
   const site = and(eq(d.workspaceId, s.site), title)
   const all = and(site, eq(d.kind, q.kind))
   if (!q.knowledge) return { all, matching: all }
@@ -315,9 +315,35 @@ export async function find(tx: Tx, s: Scope, kind: Kind, id: DocumentId) {
     .from(d)
     .where(and(eq(d.workspaceId, s.site), eq(d.kind, kind), eq(d.id, id)))
     .limit(1)
-  const shared = row ? undefined : await profileDocument(tx, s, kind, id)
-  if (!row && !shared) return undefined
-  const stored = Stored.parse(row ?? shared)
+  const found = row ?? (await profileDocument(tx, s, kind, id))
+  return found && described(Stored.parse(found))
+}
+// The link lists somebody imported for one day.
+export async function linkLists(tx: Tx, s: Scope, date: string) {
+  const rows = await tx
+    .select({ body: d.body })
+    .from(d)
+    .where(
+      and(
+        eq(d.workspaceId, s.site),
+        eq(d.kind, 'links'),
+        sql`${d.body}->>'domain'=${s.domain} AND ${d.body}->>'date'=${date}`,
+      ),
+    )
+    .limit(10)
+  return rows.map(({ body }) => LinkList.parse(body))
+}
+// The whole report behind a change or a copy (reports_opening.sql). A connection never gets it
+// as an answer, it reads reportLibrary.view.
+export async function reportSource(tx: Tx, s: Scope, id: DocumentId) {
+  const result = await tx.execute(sql`SELECT app.report_source(${s.site},${id}) AS value`)
+  const value = z
+    .record(z.string(), z.unknown())
+    .nullable()
+    .parse(result.rows[0]?.value ?? null)
+  return value ? described(Stored.parse({ ...value, workspaceId: s.site, kind: 'report' })) : undefined
+}
+function described(stored: Stored) {
   if (stored.body.kind === 'domainSnapshot' || stored.body.kind === 'marketLinks')
     stored.snapshot = snapshotFields.parse(stored.body)
   if (
@@ -372,13 +398,17 @@ export async function save(tx: Tx, s: Scope, input: SaveDocument, hash: string) 
   )
   return z.enum(['saved', 'same', 'conflict', 'not_found']).parse(data.rows[0]?.result)
 }
+const Receipt = z.union([z.enum(['not_found', 'conflict']), z.string().regex(/^[a-f0-9]{64}$/)])
 export async function remove(tx: Tx, s: Scope, input: DeleteDocument) {
   const data = await tx.execute(
     sql`SELECT data.erase_document(${s.site},${input.id},${input.kind},${input.version}) AS result`,
   )
-  return z
-    .union([z.enum(['not_found', 'conflict']), z.string().regex(/^[a-f0-9]{64}$/)])
-    .parse(data.rows[0]?.result)
+  return Receipt.parse(data.rows[0]?.result)
+}
+// A person deletes a note: it waits in the trash for 30 days.
+export async function trashNote(tx: Tx, s: Scope, { id, version }: DeleteDocument) {
+  const data = await tx.execute(sql`SELECT data.trash_note(${s.site},${id},${version}) AS result`)
+  return Receipt.parse(data.rows[0]?.result)
 }
 
 export async function duplicateObservation(tx: Tx, s: Scope, id: DocumentId, answer: Answer) {
@@ -405,20 +435,30 @@ export async function visibility(tx: Tx, s: Scope, q: VisibilityQuery) {
     q.brand ? sql`lower(${d.body}->>'brand')=lower(${q.brand})` : undefined,
     q.tracked === undefined ? undefined : sql`${d.body}->>'tracked'=${String(q.tracked)}`,
     q.text
-      ? sql`strpos(lower(${d.body}->>'text'||' '||(${d.body}->>'brand')),lower(${q.text}))>0`
+      ? sql`${searchPosition(sql`${d.body}->>'text'||' '||(${d.body}->>'brand')`, q.text)}>0`
       : undefined,
+    q.topic
+      ? sql`EXISTS(SELECT FROM data.visibility_topic t WHERE t.workspace_id=${s.site} AND t.prompt=${d.id} AND lower(t.topic)=lower(${q.topic}))`
+      : q.topic === null
+        ? sql`NOT EXISTS(SELECT FROM data.visibility_topic t WHERE t.workspace_id=${s.site} AND t.prompt=${d.id})`
+        : undefined,
   )
   const count = { n: sql<number>`count(*)::int` }
   const [stats] = await tx.select(count).from(d).where(where)
   const questions = (
     await tx
-      .select({ ...info, body: d.body })
+      .select({
+        ...info,
+        body: d.body,
+        topic: sql<string | null>`(SELECT t.topic FROM data.visibility_topic t
+          WHERE t.workspace_id=${s.site} AND t.prompt=${d.id})`,
+      })
       .from(d)
       .where(where)
       .orderBy(desc(d.updatedAt), d.id)
       .limit(promptLimit)
       .offset(promptLimit * (q.page - 1))
-  ).map((row) => Question.parse(row))
+  ).map(({ topic, ...row }) => Question.parse({ ...row, ...(topic !== null && { topic }) }))
   if (!questions.length) return { questions, total: stats?.n ?? 0, observationsTotal: 0, answers: [] }
   const filter = and(
     eq(d.workspaceId, s.site),

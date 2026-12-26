@@ -11,7 +11,7 @@ import {
   ruleVersion,
 } from '@crawlfoundry/contracts/evidence'
 import { auditPageLimit, ownedPageLimit } from '@crawlfoundry/contracts/audit'
-import { ruleGuidance } from '@crawlfoundry/contracts/audit-export'
+import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import { analyze, check } from '../../packages/core/src/rules.ts'
 import {
   RenderPlanner,
@@ -326,7 +326,7 @@ await test('rule set 11 judges only rendered pages and never older runs', () => 
     'render_resource_blocked',
   ])
   for (const rule of eleven) {
-    assert.ok(ruleGuidance[rule][0] && ruleGuidance[rule][1], rule)
+    assert.ok(ruleText(rule).title && ruleText(rule).fix, rule)
     assert.equal(ruleLevel(rule), 'warning', rule)
   }
 })

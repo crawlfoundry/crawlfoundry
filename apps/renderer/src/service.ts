@@ -1,19 +1,21 @@
 import { chmod, lstat, unlink } from 'node:fs/promises'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { once } from 'node:events'
+import type { Browser } from 'playwright-core'
 import {
   inputBytes,
+  printBytes,
   RenderInput,
   RenderMetrics,
   RenderResult,
   renderQuietMs,
   renderSoftDeadlineMs,
 } from '@crawlfoundry/contracts/render'
-import { renderPage, type RenderPage, type RenderTiming } from './browser.ts'
+import { printPage, renderPage, type RenderPage, type RenderTiming } from './browser.ts'
 import { ScriptCache, sha256 } from './cache.ts'
 import type { RenderPool } from './pool.ts'
 
-async function readInput(req: IncomingMessage, size: number) {
+async function readBody(req: IncomingMessage, size: number) {
   const raw: Buffer[] = []
   let length = 0
   for await (const chunk of req) {
@@ -22,10 +24,11 @@ async function readInput(req: IncomingMessage, size: number) {
     if (length > size) return
     raw.push(chunk)
   }
-  if (length !== size) return
-  return RenderInput.parse(
-    JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(raw))),
-  )
+  return length === size ? Buffer.concat(raw) : undefined
+}
+async function readInput(req: IncomingMessage, size: number) {
+  const raw = await readBody(req, size)
+  return raw && RenderInput.parse(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(raw)))
 }
 
 export type ServeOptions = {
@@ -34,6 +37,8 @@ export type ServeOptions = {
   // Request bodies held in memory at once. Further requests answer 429.
   bodyBytes?: number
   timing?: RenderTiming
+  // Starts a browser of its own for a page to print. Without it nothing is printed.
+  launch?: () => Promise<Browser>
 }
 
 export async function serve(socket: string, pool: RenderPool, options: ServeOptions = {}) {
@@ -41,6 +46,35 @@ export async function serve(socket: string, pool: RenderPool, options: ServeOpti
   const bodyBudget = options.bodyBytes ?? Math.max(4 * inputBytes, 256 * 1024 * 1024)
   const timing = options.timing ?? { quietMs: renderQuietMs, softMs: renderSoftDeadlineMs }
   let buffered = 0
+  // One page of this installation as PDF. It takes the place of a tab while its browser runs.
+  async function print(
+    req: IncomingMessage,
+    res: ServerResponse,
+    launch: () => Promise<Browser>,
+    finish: (status: number, headers?: Record<string, string>) => void,
+  ) {
+    const size = Number(req.headers['content-length'])
+    if (req.headers['content-type'] !== 'text/html' || !Number.isSafeInteger(size) || size < 1)
+      return finish(400)
+    if (size > printBytes) return finish(413)
+    if (buffered + size > bodyBudget) return finish(429, { 'Retry-After': '2' })
+    buffered += size
+    try {
+      const disconnect = new AbortController()
+      res.once('close', () => disconnect.abort())
+      const page = await readBody(req, size).catch(() => undefined)
+      if (!page) return finish(400)
+      const run = (_shared: unknown, signal: AbortSignal) => printPage(launch, page, signal)
+      const outcome = await pool.submit('print', run, disconnect.signal)
+      if ('busy' in outcome) return finish(429, { 'Retry-After': String(outcome.retryAfter) })
+      if (!outcome.ok) return finish(422, { 'X-Reason': outcome.reason })
+      if (res.destroyed) return
+      res.writeHead(200, { 'Content-Type': 'application/pdf', 'Cache-Control': 'no-store' })
+      res.end(outcome.pdf)
+    } finally {
+      buffered -= size
+    }
+  }
   async function handle(req: IncomingMessage, res: ServerResponse) {
     res.setHeader('Connection', 'close')
     const finish = (status: number, headers: Record<string, string> = {}, body?: unknown): void => {
@@ -67,8 +101,10 @@ export async function serve(socket: string, pool: RenderPool, options: ServeOpti
           cache: { bytes: cache.bytes, entries: cache.size, hits: cache.hits, misses: cache.misses },
         }),
       )
-    if (req.method !== 'POST' || req.url !== '/render') return finish(404)
+    const printing = req.url === '/pdf' && options.launch
+    if (req.method !== 'POST' || (req.url !== '/render' && !printing)) return finish(404)
     if (!pool.healthy) return finish(503, { 'Retry-After': '5' })
+    if (printing) return print(req, res, printing, finish)
     const size = Number(req.headers['content-length'])
     if (
       req.headers['content-type'] !== 'application/json' ||

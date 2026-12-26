@@ -19,6 +19,7 @@ import {
   euroCents,
   formatRhythm,
   formatScope,
+  formatTotal,
   nextSlots,
   runReason,
   AutoMeter,
@@ -387,6 +388,9 @@ export function AutomationToolView({ tool }: { tool: AutomationToolKind }) {
                                       })
                                     : t('autoNoCap')}
                                 </small>
+                                {s.capPerMonthCents !== null && (
+                                  <small>{formatTotal(s, t, locale)}</small>
+                                )}
                               </>
                             )}
                           </div>

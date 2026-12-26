@@ -380,7 +380,7 @@ export async function dataWork(tx: Tx, s: Scope, task?: PackageId): Promise<Data
           ? 'open'
           : decision === 'declined'
             ? 'declined'
-            : !after || after.outcome === 'baseline'
+            : !after || after.state === 'withheld' || after.outcome === 'baseline'
               ? 'waiting'
               : after.outcome
     items.push({
@@ -395,8 +395,12 @@ export async function dataWork(tx: Tx, s: Scope, task?: PackageId): Promise<Data
   }
   return { workspaceId: s.site, revision: site.revision, packages: items }
 }
-export async function deriveData(tx: Tx, s: Scope) {
-  const result = await tx.execute(sql`SELECT data.derive_data_work(${s.site}) AS created`)
+// All stored findings become tasks, or only the named ones (data.task_suggestions).
+export async function deriveData(tx: Tx, s: Scope, refs?: readonly string[]) {
+  const chosen = refs
+    ? sql`ARRAY(SELECT jsonb_array_elements_text(${JSON.stringify(refs)}::jsonb))`
+    : sql`NULL::text[]`
+  const result = await tx.execute(sql`SELECT data.derive_data_work(${s.site},${chosen}) AS created`)
   return z.int().nonnegative().parse(result.rows[0]?.created)
 }
 export async function changeData(tx: Tx, s: Scope, task: PackageId, input: ChangeDataWork) {

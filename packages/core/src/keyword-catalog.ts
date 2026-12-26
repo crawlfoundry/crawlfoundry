@@ -23,6 +23,7 @@ import {
   changed,
   modules,
   settings,
+  trash,
   type Database,
   type Principal,
 } from '@crawlfoundry/database'
@@ -48,7 +49,7 @@ export function createKeywordTag(
     await modules.ensure(tx, s, 'keywords')
     const created = await keywords.createTag(tx, s, req, Date.now())
     if (created.status === 'limit_reached') throw new Fault('limit_reached')
-    if (created.status === 'conflict') throw new Fault('conflict')
+    if (created.status === 'conflict') throw new Fault('duplicate')
     await changed(tx, s.site)
     return TagMutationResult.parse({ workspaceId: s.site, tag: created.tag })
   })
@@ -66,7 +67,7 @@ export function updateKeywordTag(
     await modules.ensure(tx, s, 'keywords')
     const updated = await keywords.updateTag(tx, s, tagId, req, Date.now())
     if (updated.status === 'not_found') throw new Fault('not_found')
-    if (updated.status === 'conflict') throw new Fault('conflict')
+    if (updated.status === 'conflict') throw new Fault('duplicate')
     await changed(tx, s.site)
     return TagMutationResult.parse({ workspaceId: s.site, tag: updated.tag })
   })
@@ -76,10 +77,10 @@ export function deleteKeywordTag(db: Database, actor: Principal, id: WorkspaceId
   return moduleCommand('keywords', db, actor, id, async (tx, s) => {
     if (!(await settings.preferences(tx, s)).canManage) throw new Fault('forbidden')
     await modules.ensure(tx, s, 'keywords')
-    const deleted = await keywords.deleteTag(tx, s, tagId, Date.now())
-    if (!deleted) throw new Fault('not_found')
-    await changed(tx, s.site)
-    return DeleteTagResult.parse({ workspaceId: s.site, id: tagId, deleted })
+    // Into the trash with the keywords that carry it (keyword_group_trash.sql).
+    const entry = await trash.put(tx, s, 'keywords.tag', tagId)
+    if ('error' in entry) throw new Fault(entry.error)
+    return DeleteTagResult.parse({ workspaceId: s.site, id: tagId, deleted: true })
   })
 }
 // Board columns of the website with the number of keywords in each.

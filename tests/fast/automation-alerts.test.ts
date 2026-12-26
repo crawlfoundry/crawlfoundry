@@ -2,7 +2,13 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import type { NotificationThreshold } from '@crawlfoundry/contracts/automation'
 import { AutomationToolKind, thresholdMetrics } from '@crawlfoundry/contracts/automation'
-import { alertText, evaluateAlert, lowBudget, measurable } from '@crawlfoundry/core/automation-alerts'
+import {
+  type AlertDetail,
+  alertText,
+  evaluateAlert,
+  lowBudget,
+  measurable,
+} from '@crawlfoundry/core/automation-alerts'
 
 type Facts = Parameters<typeof evaluateAlert>[0]
 type Metric = NotificationThreshold['metric']
@@ -37,12 +43,30 @@ await test('every limit a member can choose has a measure and a text', () => {
     },
     index: { since: 1, until: 2, checked: 40, dropped: 1, pages: [{ path: '/preise/', reason: 2 }] },
   }
+  // These need more than the run itself. The switch in core/src/watch-alerts.ts names each of them
+  // or does not compile, measurement-alerts.test.ts and schedule-watch.test.ts measure them.
+  const fell = { before: 40, now: 20 }
+  const keywords = [{ phrase: 'rosen', before: 1, now: null, page: '/rosen/' }]
+  const stored: Partial<Record<Metric, Partial<AlertDetail>>> = {
+    ...{ top10_lost: { count: 1, keywords }, target_changed: { count: 1, keywords } },
+    ...{ mentions_drop: fell, voice_drop: fell, clicks_drop: fell, visits_drop: fell },
+    ...{ local_found_drop: fell, local_top3_drop: fell },
+    citations_lost: { count: 1, pages: [{ path: '/preise/' }] },
+    measurement_stopped: { source: 'visits', cause: 'silent' },
+    tasks_waiting: { count: 1, tasks: [{ kind: 'question_open', number: 4 }] },
+  }
+  const left = new Set(Object.keys(stored))
   for (const metric of AutomationToolKind.options.flatMap((tool) => thresholdMetrics[tool] ?? [])) {
-    const alert = check(facts, metric, 1)
-    assert.equal(alert?.metric, metric)
-    assert.notEqual(alertText(alert), 'Ein Schwellenwert wurde überschritten.')
+    const elsewhere = left.delete(metric) && stored[metric]
+    const alert = elsewhere
+      ? { metric, threshold: 1, at: 1, ...elsewhere }
+      : (check(facts, metric, 1) ?? assert.fail(metric))
+    assert.equal(alert.metric, metric)
+    assert.notEqual(alertText(alert), alertText({ ...alert, metric: 'budget_below_pct' }))
+    assert.notEqual(alertText(alert), alertText(alert, 'en'))
     assert.equal(check(none, metric, 1), null, 'nothing measured, nothing reported')
   }
+  assert.deepEqual([...left], [])
 })
 
 await test('index_dropped reports confirmed losses from the limit on', () => {

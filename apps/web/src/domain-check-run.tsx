@@ -40,6 +40,7 @@ import { PromptTracking } from './prompt-tracking.tsx'
 import {
   Price,
   type Area,
+  useCheckClients,
   useOwnSites,
   type Form,
   Lead,
@@ -131,12 +132,14 @@ function Ended(props: Shown & { terms: CheckTerms }) {
   const { t, locale } = useSessionPage()
   const backdrop = useBackdrop(entry.kind)
   const sites = useOwnSites(team)
+  const clients = useCheckClients(team, area)
   const { kind, modules } = entry
   const [draft, setDraft] = useState(() => draftOf(entry))
   const [tried, setTried] = useState(false)
   const form: Form = {
     kind,
     sites,
+    clients,
     draft,
     change: (part) => {
       setDraft((before) => ({ ...before, ...part }))

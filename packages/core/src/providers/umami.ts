@@ -27,7 +27,7 @@ import {
   zero,
   lastDay,
 } from './periods.ts'
-import { optionalAiVisits } from './ai-visits.ts'
+import { optional } from './ai-visits.ts'
 import { umamiAi } from './umami-ai.ts'
 import { umamiVitals } from './umami-vitals.ts'
 
@@ -362,7 +362,7 @@ export function umami(auth: Account, send: Transport) {
     const details = await breakdown(id, series, now, 50).catch(optionalFailure)
     const { period: window } = series.current
     const prior = series.previous?.period
-    const ai = await optionalAiVisits(() =>
+    const ai = await optional(() =>
       umamiAi(
         request,
         '/websites/' + id,

@@ -11,6 +11,8 @@ export const VisibilityQuery = z.strictObject({
   model: Answer.shape.model.optional(),
   text: shortText(200).optional(),
   tracked: z.boolean().optional(),
+  // Null: only questions without a topic.
+  topic: shortText(80).nullable().optional(),
   page: z.int().min(1).max(5000),
   historyPage: z.int().min(1).max(5000).optional(),
 })
@@ -21,7 +23,14 @@ export const promptLimit = 200
 export const observationLimit = 200
 export const answersPerRunLimit = 3000
 export const explorerEngineLimit = 6
-export const Question = DocumentInfo.extend({ kind: z.literal('prompt'), body: Prompt })
+// Groups questions. Stored beside the question, so sorting them changes no question.
+export const Topic = shortText(80)
+export type Topic = z.infer<typeof Topic>
+export const Question = DocumentInfo.extend({
+  kind: z.literal('prompt'),
+  body: Prompt,
+  topic: Topic.optional(),
+})
 export type Question = z.infer<typeof Question>
 // Where an answer came from. The origins are never added up: people read other texts in an app
 // than a model sends through its interface.
@@ -189,43 +198,51 @@ export const VisibilityAction = z.discriminatedUnion('action', [
 ])
 export type VisibilityAction = z.infer<typeof VisibilityAction>
 
-export const VisibilityOffer = z
-  .strictObject({
-    provider: VisibilityProvider,
-    label: shortText(80),
-    model: Answer.shape.model,
-    profile,
-    webSearch: z.boolean(),
-    paid: z.boolean(),
-    maximumCents: cents,
-    estimatedUsd: DecimalAmount.nullable(),
-    maximumUsd: DecimalAmount.nullable(),
-    eurPerUsd: DecimalAmount.nullable(),
-    unitFeeUsd: DecimalAmount.nullable(),
-    priceVersion: priceVersion.nullable(),
-    outputTokens: z.int().min(1).max(8192),
-    // The installation operator pays with an own account. The wallet is not
-    // charged, and the external maximum is shown and checked against the
-    // operator's limit instead.
-    payer: z.literal('operator').optional(),
-    externalMaximumCents: cents.optional(),
-    // Asked and billed through this account instead of the maker's own API.
-    via: z.enum(['openrouter', 'connect']).optional(),
-    validUntil: z.int().positive().optional(),
-  })
-  .refine((o) =>
-    o.paid
-      ? (o.payer === 'operator'
-          ? o.maximumCents === 0 && (o.externalMaximumCents ?? 0) > 0
-          : o.maximumCents > 0 && o.externalMaximumCents === undefined) &&
-        o.provider !== 'local' &&
-        o.estimatedUsd !== null &&
-        o.maximumUsd !== null &&
-        o.eurPerUsd !== null &&
-        o.priceVersion !== null
-      : o.maximumCents === 0 && o.provider === 'local' && o.payer === undefined,
-  )
+const visibilityOffer = z.strictObject({
+  provider: VisibilityProvider,
+  label: shortText(80),
+  model: Answer.shape.model,
+  profile,
+  webSearch: z.boolean(),
+  paid: z.boolean(),
+  maximumCents: cents,
+  estimatedUsd: DecimalAmount.nullable(),
+  maximumUsd: DecimalAmount.nullable(),
+  eurPerUsd: DecimalAmount.nullable(),
+  unitFeeUsd: DecimalAmount.nullable(),
+  priceVersion: priceVersion.nullable(),
+  outputTokens: z.int().min(1).max(8192),
+  // The installation operator pays with an own account. The wallet is not
+  // charged, and the external maximum is shown and checked against the
+  // operator's limit instead.
+  payer: z.literal('operator').optional(),
+  externalMaximumCents: cents.optional(),
+  // Asked and billed through this account instead of the maker's own API.
+  via: z.enum(['openrouter', 'connect']).optional(),
+  validUntil: z.int().positive().optional(),
+})
+export const VisibilityOffer = visibilityOffer.refine((o) =>
+  o.paid
+    ? (o.payer === 'operator'
+        ? o.maximumCents === 0 && (o.externalMaximumCents ?? 0) > 0
+        : o.maximumCents > 0 && o.externalMaximumCents === undefined) &&
+      o.provider !== 'local' &&
+      o.estimatedUsd !== null &&
+      o.maximumUsd !== null &&
+      o.eurPerUsd !== null &&
+      o.priceVersion !== null
+    : o.maximumCents === 0 && o.provider === 'local' && o.payer === undefined,
+)
 export type VisibilityOffer = z.infer<typeof VisibilityOffer>
+// The same offer for people. Only the operator who buys with their own account sees dollars.
+const ShownOffer = visibilityOffer.refine(
+  (o) =>
+    VisibilityOffer.safeParse(o).success ||
+    (o.paid &&
+      (o.payer !== 'operator' || o.via === 'connect') &&
+      [o.estimatedUsd, o.maximumUsd, o.eurPerUsd, o.unitFeeUsd].every((usd) => usd === null) &&
+      VisibilityOffer.safeParse({ ...o, estimatedUsd: '0', maximumUsd: '0', eurPerUsd: '0' }).success),
+)
 
 // The price a member agreed to for the schedule of a website. The server writes it from the
 // offers of the moment. Micros are millionths of a euro and contain the markup of the channel.
@@ -335,7 +352,7 @@ export const VisibilityRunEntry = z.strictObject({
 })
 export type VisibilityRunEntry = z.infer<typeof VisibilityRunEntry>
 
-export const ExplorationQuoteLine = VisibilityOffer
+export const ExplorationQuoteLine = ShownOffer
 export type ExplorationQuoteLine = z.infer<typeof ExplorationQuoteLine>
 
 export const VisibilityQuote = z.strictObject({
@@ -425,8 +442,8 @@ export const VisibilityState = z.strictObject({
   canManage: z.boolean(),
   // One answer is a purchase. Only manage plans repeated ones.
   canBuy: z.boolean(),
-  offer: VisibilityOffer.nullable(),
-  offers: z.array(VisibilityOffer).max(8),
+  offer: ShownOffer.nullable(),
+  offers: z.array(ShownOffer).max(8),
   wallet: VisibilityWallet,
   quotas: VisibilityQuotas,
   issue: z.enum(['busy', 'quota', 'balance', 'limit', 'unresolved']).optional(),
@@ -441,19 +458,39 @@ export const VisibilityState = z.strictObject({
 })
 export type VisibilityState = z.infer<typeof VisibilityState>
 
+// How people write the own brand, for the whole website. The names are one brand. An excluded
+// phrase contains a name and means something else.
+export const spellingLimit = 20
+const spellings = z.array(shortText(120)).max(spellingLimit)
+export const BrandSpelling = z.strictObject({ names: spellings, excludes: spellings })
+export type BrandSpelling = z.infer<typeof BrandSpelling>
+type Names = { names: readonly string[]; excludes?: readonly string[] | undefined }
+
 const normalized = (value: string) => value.normalize('NFKC').toLowerCase().replace(/\s+/gu, ' ').trim()
+export const sameName = (a: string, b: string) => normalized(a) === normalized(b)
+const letter = /[\p{L}\p{N}\p{M}]/u
+function find(words: string, name: string, from = 0) {
+  if (!name) return -1
+  for (let at = words.indexOf(name, from); at >= 0; at = words.indexOf(name, at + 1))
+    if (!letter.test(words[at - 1] ?? '') && !letter.test(words[at + name.length] ?? '')) return at
+  return -1
+}
 // Match a whole name. A link or source list is evidence of a citation,
 // not necessarily a mention in the text of the answer.
-export function mentions(text: string, brand: string) {
-  const needle = normalized(brand)
-  if (!needle) return false
-  const words = normalized(text).replace(/https?:\/\/\S+/gu, ' ')
-  const unicode = /[\p{L}\p{N}\p{M}]/u
-  for (let at = words.indexOf(needle); at >= 0; at = words.indexOf(needle, at + 1)) {
-    if (!unicode.test(words[at - 1] ?? '') && !unicode.test(words[at + needle.length] ?? '')) return true
-  }
-  return false
+export function named(text: string, { names, excludes = [] }: Names) {
+  let words = normalized(text).replace(/https?:\/\/\S+/gu, ' ')
+  for (const phrase of excludes.map(normalized))
+    // A line break never stands in a name, so the words around the gap form no new one.
+    for (let at = find(words, phrase); at >= 0; at = find(words, phrase, at + 1))
+      words = words.slice(0, at) + '\n' + words.slice(at + phrase.length)
+  return names.some((name) => find(words, normalized(name)) >= 0)
 }
+export const mentions = (text: string, brand: string) => named(text, { names: [brand] })
+// A question about one of the stored names counts all of them. Any other brand stays exact.
+export const ownNames = (brand: string, spelling?: BrandSpelling | null): Names => ({
+  names: spelling?.names.some((name) => sameName(name, brand)) ? [brand, ...spelling.names] : [brand],
+  excludes: spelling?.excludes,
+})
 // A stored link has at most 1024 characters. Written out, one of them can take nine (%E6%BC%A2).
 export const linkLimit = 10_000
 export function answerLinks(response: Answer) {
@@ -465,14 +502,14 @@ export function answerLinks(response: Answer) {
 }
 export function evidence(
   response: Answer,
-  brand: string,
+  brand: string | Names,
   domain: string,
   links = answerLinks(response),
 ) {
   // "www.beispiel.de" and "beispiel.de" are the same website, as in the list of citations.
   const site = domain.replace(/^www\./, '')
   return {
-    mentioned: mentions(response.response, brand),
+    mentioned: named(response.response, typeof brand === 'string' ? { names: [brand] } : brand),
     cited: links.citationUrls.some((url) => {
       const host = new URL(url).hostname
       return host === site || host.endsWith('.' + site)
@@ -494,18 +531,22 @@ export function citationPage(address: string) {
   return { page: host + url.pathname + url.search, host, domain: registrableDomain(host) ?? host }
 }
 
-// Raise it with every change of the functions above. The server then counts all stored answers again.
+// Raise it with every change of the functions above that counts a stored answer differently. The
+// server then counts all of them again.
 export const answerRule = 2
-type Brand = { domain: string; brand?: string | undefined }
+type Own = { domain: string; brand: string; spelling?: BrandSpelling | null }
+type Rival = { domain: string; brand?: string | undefined; names?: readonly string[] | undefined }
 // Everything the stored rows of an answer contain (visibility_evidence.sql). brands holds hits only.
-export function answerFindings(response: Answer, own: Required<Brand>, rivals: readonly Brand[]) {
+export function answerFindings(response: Answer, own: Own, rivals: readonly Rival[]) {
   const links = answerLinks(response)
-  const found = (of: Brand) => {
-    const { mentioned, cited } = evidence(response, of.brand ?? '', of.domain, links)
-    return { domain: of.domain, named: mentioned, cited }
+  const found = (domain: string, names: Names) => {
+    const { mentioned, cited } = evidence(response, names, domain, links)
+    return { domain, named: mentioned, cited }
   }
-  const mine = found(own)
-  const others = rivals.filter((rival) => rival.domain !== own.domain).map(found)
+  const mine = found(own.domain, ownNames(own.brand, own.spelling))
+  const others = rivals
+    .filter((rival) => rival.domain !== own.domain)
+    .map(({ domain, brand, names = [] }) => found(domain, { names: brand ? [brand, ...names] : [] }))
   return {
     mentioned: mine.named,
     cited: mine.cited,
@@ -539,3 +580,58 @@ export const SaveCheck = z
       new Set(value.results.map((r) => r.answer.model.toLowerCase())).size === value.results.length,
   )
 export type SaveCheck = z.infer<typeof SaveCheck>
+
+// Counting of stored answers: per question and model only the newest one counts.
+export type CountedAnswer = Pick<
+  Observation,
+  'id' | 'prompt' | 'model' | 'origin' | 'observedAt' | 'mentioned' | 'cited'
+> & { citations?: number }
+const normalize = (text: string) => text.trim().toLowerCase()
+export function grouped<T>(entries: readonly T[], key: (entry: T) => string) {
+  const groups = new Map<string, T[]>()
+  for (const item of entries) {
+    const id = key(item)
+    const group = groups.get(id) ?? []
+    group.push(item)
+    groups.set(id, group)
+  }
+  return [...groups.values()]
+}
+export function pairs<T extends CountedAnswer>(entries: readonly T[]) {
+  return grouped(entries, (entry) => JSON.stringify([entry.prompt, normalize(entry.model)])).map(
+    (group) => group.sort((a, b) => b.observedAt - a.observedAt || a.id.localeCompare(b.id)),
+  )
+}
+export function latestAnswers<T extends CountedAnswer>(entries: readonly T[]) {
+  return pairs(entries).flatMap((group) => group.slice(0, 1))
+}
+
+// Origins are never added up, so a report counts the one with the most answers, like the server.
+export function strongestOrigin<T extends CountedAnswer>(entries: readonly T[]) {
+  const [first] = grouped(entries, (entry) => entry.origin).sort(
+    (a, b) => b.length - a.length || (a[0]?.origin ?? '').localeCompare(b[0]?.origin ?? ''),
+  )
+  return first ?? []
+}
+
+export function answerSummary(entries: readonly CountedAnswer[]) {
+  const groups = pairs(entries)
+  let mentions = 0,
+    cited = 0,
+    comparisons = 0,
+    change = 0,
+    latest = 0,
+    citations = 0
+  for (const [current, previous] of groups) {
+    if (!current) continue
+    latest = Math.max(latest, current.observedAt)
+    mentions += Number(current.mentioned)
+    cited += Number(current.cited)
+    citations += current.citations ?? 0
+    if (previous && current.observedAt !== previous.observedAt) {
+      comparisons++
+      change += Number(current.mentioned) - Number(previous.mentioned)
+    }
+  }
+  return { total: groups.length, mentions, cited, citations, comparisons, change, latest }
+}

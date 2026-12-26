@@ -127,5 +127,7 @@ await test('the edit level buys in a research run, deleting the run needs the ma
   assert.ok(w.posts() > 0)
   for (const who of [editor, reader])
     assert.equal(await code(() => w.discovery.remove(who, a, number)), 'forbidden')
-  assert.deepEqual(await w.discovery.remove(owner, a, number), { deleted: true })
+  const removed = await w.discovery.remove(owner, a, number)
+  assert.equal(removed.deleted, true)
+  assert.match(String(removed.trash), /^[0-9a-f-]{36}$/)
 })

@@ -34,6 +34,7 @@ import { setup } from '../setup.ts'
 import { distantTime } from '../visibility-suppliers.ts'
 import { finishedCheck } from './connect-check-fixture.ts'
 import { connectCloud, value } from './connect-link-fixture.ts'
+import { monthlyBill } from './connect-linked-fixture.ts'
 
 const signal = new AbortController().signal
 const secret = identity()
@@ -330,6 +331,10 @@ await test('AI answers through Connect', async (suite) => {
     assert.equal(await balance(), start - charged)
     const view = await service.view(operator)
     assert.equal(view.organizations.find((o) => o.id === team)?.usedCents, charged)
+    // Two suppliers, one run on the bill of the month.
+    const { lines, cents } = await monthlyBill(own)
+    assert.partialDeepStrictEqual(lines, [{ service: 'visibility', basis: 'platform', count: 1 }])
+    assert.deepEqual([lines.length, cents], [1, charged])
   })
 
   await suite.test('a receipt of the link counts only for its own answer and supplier', async () => {

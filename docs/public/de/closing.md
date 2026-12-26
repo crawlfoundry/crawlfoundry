@@ -27,6 +27,18 @@ Du entscheidest, ob seine Websites mitgehen. Wählst du nur den Kunden, bleiben 
 
 Es ist vorerst ausgeschaltet, automatisch und von Hand. Wird es eingeschaltet, beginnen für alles im Papierkorb 30 neue Tage. Das Archiv zeigt den Tag dann neben jedem Eintrag.
 
+## Einzelne Dinge einer Website
+
+Löschst du ein Keyword, eine Liste, einen Bericht, einen Wissenseintrag oder einen Zeitplan, liegt das 30 Tage im Papierkorb der Website. Danach ist es endgültig weg.
+
+- Direkt nach dem Löschen holst du es mit **Rückgängig** zurück.
+- Später öffnest du den Papierkorb über das Symbol oben auf der Seite des Bereichs. Er zeigt, wer etwas gelöscht hat, auch wenn es ein verbundenes Programm war, und wie viele Tage bleiben.
+- Was zusammen gelöscht wurde, steht zusammen und kommt mit einem Klick zurück.
+- Zeitpläne und Agenten bleiben danach pausiert, bis du sie startest.
+- Geht etwas nicht zurück, etwa weil es den Namen inzwischen wieder gibt, steht der Grund mit dem nächsten Schritt daneben.
+
+Berichtsvorlagen und Prüfungen fremder Domains gehören der Organisation. Sie haben dort einen eigenen Reiter. Gespeicherte Stände der Domain-Übersicht und einzelne Linkberichte, die du über ihre Detailansicht löschst, sind weiter sofort weg. Das Fenster sagt es vorher.
+
 ## Was eine Löschung aufhält
 
 - Eine Website, die gerade [übergeben](site-transfer.md) wird, lässt sich weder archivieren noch löschen. Ziehe die Übergabe vorher zurück.

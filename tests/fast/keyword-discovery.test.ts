@@ -30,7 +30,8 @@ import {
   searchProvenance,
   titlePhrases,
 } from '../../packages/core/src/keyword-discovery-sources.ts'
-import { csv, discoveryPrice } from '../../packages/core/src/keyword-discovery.ts'
+import { researchCsv as csv } from '@crawlfoundry/contracts/research'
+import { discoveryPrice } from '../../packages/core/src/keyword-discovery.ts'
 import type { InstallationProfile } from '../../packages/core/src/provider-settings.ts'
 import type { ProviderRequest } from '../../packages/core/src/providers/provider-http.ts'
 

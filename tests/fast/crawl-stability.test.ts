@@ -146,6 +146,11 @@ await test('export cells are quoted and spreadsheet formulas stay text', () => {
   assert.equal(csvCell('say "hi"'), '"say ""hi"""')
   assert.equal(csvCell('=HYPERLINK("x")'), '"\'=HYPERLINK(""x"")"')
   assert.equal(csvCell('-1'), "'-1")
+  // Spreadsheets skip spaces before a formula, so these need the same protection.
+  assert.equal(csvCell(' =1+1'), "' =1+1")
+  assert.equal(csvCell('\u00a0\t@SUM(A1)'), "'\u00a0\t@SUM(A1)")
+  assert.equal(csvCell('\uFEFF  +HYPERLINK("x")'), '"\'\uFEFF  +HYPERLINK(""x"")"')
+  assert.equal(csvCell(' /pfad'), ' /pfad')
   assert.equal(csvCell(null), '')
   assert.equal(csvCell(200), '200')
 })

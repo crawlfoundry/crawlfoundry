@@ -9,6 +9,7 @@ import { z } from 'zod'
 import type { AuditApi } from '@crawlfoundry/server/audit'
 import { Accepted, AuditSummary, Dashboard, Operation } from '@crawlfoundry/contracts/audit'
 import { Problem, Signal } from '@crawlfoundry/contracts/access'
+import { FieldIssue } from '@crawlfoundry/contracts/errors'
 import { local } from '../../tools/local.ts'
 import { standard } from '../setup.ts'
 
@@ -21,7 +22,12 @@ async function expectRpc(response: Response, code: number, status = 400) {
       error: z.strictObject({
         code: z.literal(code),
         message: z.string(),
-        data: z.object({ supported: z.array(z.string()), requested: z.string() }).optional(),
+        data: z
+          .union([
+            z.strictObject({ supported: z.array(z.string()), requested: z.string() }),
+            z.strictObject({ fields: z.array(FieldIssue) }),
+          ])
+          .optional(),
       }),
     })
     .parse(await response.json())
@@ -189,15 +195,22 @@ await test('real HTTP login, status, SSE, pg-boss worker, REST, API key and both
         },
         body: JSON.stringify(payload),
       })
-    await expectRpc(
-      await postMcp({
+    // Codex 0.180 opens with 2025-06-18. The handshake answers with the version this server speaks.
+    for (const protocolVersion of ['2024-11-05', '2025-06-18', legacy, modern]) {
+      const opened = await postMcp({
         jsonrpc: '2.0',
         method: 'initialize',
         id: 1,
-        params: { protocolVersion: '2024-11-05' },
-      }),
-      -32022,
-    )
+        params: {
+          protocolVersion,
+          capabilities: {},
+          clientInfo: { name: 'audit-reader', version: '1.0.0' },
+        },
+      })
+      assert.equal(opened.status, 200, protocolVersion)
+      assert.match(await opened.text(), new RegExp(`"protocolVersion":"${legacy}"`))
+    }
+    await expectRpc(await postMcp({ jsonrpc: '2.0', method: 'initialize', id: 1, params: {} }), -32022)
     await expectRpc(
       await postMcp(
         { jsonrpc: '2.0', method: 'tools/list', id: 1 },

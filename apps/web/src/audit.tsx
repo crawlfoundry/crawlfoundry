@@ -20,7 +20,7 @@ import { AuditHistory } from './audit-history.tsx'
 import { AuditStatistics } from './audit-statistics.tsx'
 import { AuditCompare } from './audit-compare.tsx'
 import { AuditLinks } from './audit-links.tsx'
-import { AuditPerformance, useAuditMonitoring } from './audit-performance.tsx'
+import { AuditPerformance, SpeedTools, useAuditMonitoring, useSpeedView } from './audit-performance.tsx'
 import { AuditGoogleIndex } from './index-monitor.tsx'
 import { CrawlLive, CrawlRun, LiveLine } from './audit-crawl.tsx'
 import { RenderRun } from './audit-page-render.tsx'
@@ -249,6 +249,10 @@ export function AuditPage() {
     selected === 'leistung' || (selected === 'summary' && !!site.indicators?.traffic),
   )
   const monitorActive = selected === 'leistung' && site.modules?.includes('monitoring')
+  const speed = useSpeedView(selected === 'leistung', {
+    run: !!result,
+    source: monitorActive ? monitor.data?.source : undefined,
+  })
   const started = useRef<{ workspaceId: string; before: AuditId | undefined }>(undefined)
   useEffect(() => {
     if (start.busy && !started.current)
@@ -265,7 +269,8 @@ export function AuditPage() {
   }, [start.busy, start.error, site, openSite, search.report, selected])
   const change = (id: Section) =>
     openSite(site, '/audit', {
-      device: search.device,
+      // Only real visitors are known for all devices together.
+      device: search.device === 'all' ? undefined : search.device,
       ansicht: id === 'summary' ? undefined : id,
       report:
         id === 'history' || id === 'index' || id === 'vergleich'
@@ -282,17 +287,20 @@ export function AuditPage() {
   const never = !site.latest && !current && !pinned
   const content = () => {
     if (!requested.success) return <AuditUnavailable />
-    if (never && selected !== 'index' && !(selected === 'leistung' && monitorActive))
+    if (selected === 'leistung' && !speed && !monitor.isError && !(pinned && stored.isError))
+      return <Loading label={t('loading')} />
+    if (never && selected !== 'index' && !(selected === 'leistung' && speed === 'real'))
       return <AuditEmpty tab={selected} action={<AuditStart state={start} />} />
     if (pinned && stored.isError) return <LoadProblem query={stored} />
     if (pinned && !result) return <Loading label={t('loading')} />
     if (monitorActive && monitor.isError) return <LoadProblem query={monitor} />
     if (monitorActive && !monitor.isSuccess) return <Loading label={t('loading')} />
     if (selected === 'index') return <AuditGoogleIndex />
-    if (selected === 'leistung')
+    if (selected === 'leistung' && speed && (result || speed === 'real'))
       return (
         <AuditPerformance
           run={result}
+          view={speed}
           source={monitor.data?.source ?? null}
           canRefresh={monitor.data?.canRefresh === true}
         />
@@ -335,7 +343,15 @@ export function AuditPage() {
           }}
           actions={
             <>
-              <DeviceToggle />
+              {selected === 'leistung' ? (
+                // Loading times have it in their own tool row, also for all devices together.
+                // The head keeps its room, so nothing moves from tab to tab.
+                <span className="audit-device-room" aria-hidden="true" inert>
+                  <DeviceToggle />
+                </span>
+              ) : (
+                <DeviceToggle />
+              )}
               <AutomationHeadControl tool="audit" compactOnly />
               <AuditActions state={start} result={result} start={!never} />
             </>
@@ -346,6 +362,7 @@ export function AuditPage() {
       {current && selected !== 'history' && !pinned && current.status !== 'running' && (
         <Progress job={current} />
       )}
+      {selected === 'leistung' && <SpeedTools view={speed} />}
       {content()}
     </div>
   )

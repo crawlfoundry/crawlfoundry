@@ -49,18 +49,50 @@ import {
   CitationQuery,
   VisibilityCitations,
 } from '@crawlfoundry/contracts/visibility-citations'
-import { AnswerExport, AnswerExportQuery } from '@crawlfoundry/contracts/visibility-export'
+import {
+  AnswerChanges,
+  AnswerDetail,
+  AnswerExport,
+  AnswerExportQuery,
+  AnswerHistory,
+  AnswerHistoryQuery,
+  AnswerResults,
+  AssignTopic,
+  BrandReport,
+  BrandReportQuery,
+  ChangeQuery,
+  MarkTopics,
+  MoveTopics,
+  NamedRival,
+  NamedRivals,
+  OwnBrand,
+  QuestionBatchResult,
+  ResultQuery,
+  RivalNames,
+  SaveOwnBrand,
+  ShareQuery,
+  TopicChange,
+  TopicFigures,
+  TopicQuery,
+  TopicUndo,
+  TopicsMarked,
+  TopicUndone,
+  VoiceCourse,
+} from '@crawlfoundry/contracts/visibility-export'
 import { VisibilitySchedulePage } from '@crawlfoundry/contracts/visibility-schedule'
 import { Hono } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
+  AreaNow,
   AreaQuote,
   AreaQuoteRequest,
   AreaScheduleCommand,
   AreaSchedulePage,
   AreaScheduleResult,
+  AskAreaNow,
+  MeasureShown,
   Kind,
   DocumentId,
   Browse,
@@ -73,16 +105,36 @@ import {
   DeleteDocument,
 } from '@crawlfoundry/contracts/documents'
 import {
+  balanceArea,
+  balanceMarket,
   Fault,
+  shownVisibility,
+  withoutSupplier,
   type VisibilityService,
+  areaNowService,
   areaScheduleService,
   visibility,
   adoptRivals,
+  changeQuestions,
+  markTopics,
+  moveTopics,
   exportCitations,
+  listRivals,
+  nameRival,
+  readAnswerChanges,
+  readAnswerDetail,
+  readAnswerHistory,
   readAnswerExport,
+  readAnswerResults,
+  readBrandReport,
   readCitationQuestions,
   readCitations,
+  readOwnBrand,
+  readTopics,
   readVisibilitySummary,
+  readVoiceCourse,
+  saveOwnBrand,
+  undoTopics,
   browseDocuments,
   readBriefing,
   readDocument,
@@ -111,6 +163,7 @@ export function documentRoutes(
       ? undefined
       : (rates ?? (supplier && typeof supplier !== 'function' ? keywordRates(supplier) : undefined))
   const areas = areaScheduleService(db, typeof rates === 'function' ? rates : () => fixedRates, hosted)
+  const now = areaNowService(db, areas)
   return (
     new Hono()
       .basePath('/api/v1/workspaces/:workspaceId/documents')
@@ -127,12 +180,14 @@ export function documentRoutes(
           respond(
             c,
             VisibilityState,
-            await runs.change(
-              await actor(c.req.raw),
-              input(WorkspaceId, c.req.param('workspaceId')),
-              c.req.valid('json'),
-              c.req.raw.signal,
-              supplier,
+            shownVisibility(
+              await runs.change(
+                await actor(c.req.raw),
+                input(WorkspaceId, c.req.param('workspaceId')),
+                c.req.valid('json'),
+                c.req.raw.signal,
+                supplier,
+              ),
             ),
             200,
           ),
@@ -175,6 +230,86 @@ export function documentRoutes(
             c,
             VisibilitySummary,
             await readVisibilitySummary(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-results',
+        validator('json', (raw) => input(ResultQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnswerResults,
+            await readAnswerResults(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-changes',
+        validator('json', (raw) => input(ChangeQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnswerChanges,
+            await readAnswerChanges(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-answer',
+        validator('json', (raw) => input(z.strictObject({ id: DocumentId }), raw)),
+        async (c) =>
+          respond(
+            c,
+            AnswerDetail,
+            await readAnswerDetail(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json').id,
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-history',
+        validator('json', (raw) => input(AnswerHistoryQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            AnswerHistory,
+            await readAnswerHistory(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-brand-report',
+        validator('json', (raw) => input(BrandReportQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            BrandReport,
+            await readBrandReport(
               db,
               await actor(c.req.raw),
               input(WorkspaceId, c.req.param('workspaceId')),
@@ -248,6 +383,163 @@ export function documentRoutes(
           ),
       )
       .post(
+        '/visibility-topics',
+        validator('json', (raw) => input(TopicQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            TopicFigures,
+            await readTopics(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-voice',
+        validator('json', (raw) => input(ShareQuery, raw)),
+        async (c) =>
+          respond(
+            c,
+            VoiceCourse,
+            await readVoiceCourse(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-topic-move',
+        validator('json', (raw) => input(MoveTopics, raw)),
+        async (c) =>
+          respond(
+            c,
+            TopicChange,
+            await moveTopics(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-topic-mark',
+        validator('json', (raw) => input(MarkTopics, raw)),
+        async (c) =>
+          respond(
+            c,
+            TopicsMarked,
+            await markTopics(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-topic-assign',
+        validator('json', (raw) => input(AssignTopic, raw)),
+        async (c) =>
+          respond(
+            c,
+            QuestionBatchResult,
+            await changeQuestions(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              {
+                action: 'topic',
+                ...c.req.valid('json'),
+              },
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-topic-undo',
+        validator('json', (raw) => input(TopicUndo, raw)),
+        async (c) =>
+          respond(
+            c,
+            TopicUndone,
+            await undoTopics(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-brand',
+        validator('json', (raw) => input(z.strictObject({}), raw)),
+        async (c) =>
+          respond(
+            c,
+            OwnBrand,
+            await readOwnBrand(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-brand-save',
+        validator('json', (raw) => input(SaveOwnBrand, raw)),
+        async (c) =>
+          respond(
+            c,
+            OwnBrand,
+            await saveOwnBrand(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-rival-names',
+        validator('json', (raw) => input(z.strictObject({}), raw)),
+        async (c) =>
+          respond(
+            c,
+            NamedRivals,
+            await listRivals(db, await actor(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
+            200,
+          ),
+      )
+      .post(
+        '/visibility-rival-rename',
+        validator('json', (raw) => input(RivalNames, raw)),
+        async (c) =>
+          respond(
+            c,
+            NamedRival,
+            await nameRival(
+              db,
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
         '/visibility-rivals',
         validator('json', (raw) => input(AdoptRivals, raw)),
         async (c) =>
@@ -284,19 +576,26 @@ export function documentRoutes(
       .post(
         '/quote-market',
         validator('json', (raw) => input(QuoteMarket, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             MarketQuote,
-            await quoteMarket(
+            await withoutSupplier(
               db,
-              await actor(c.req.raw),
-              input(WorkspaceId, c.req.param('workspaceId')),
-              c.req.valid('json'),
-              supplier,
+              user,
+              await quoteMarket(
+                db,
+                user,
+                input(WorkspaceId, c.req.param('workspaceId')),
+                c.req.valid('json'),
+                supplier,
+              ),
+              balanceMarket,
             ),
             200,
-          ),
+          )
+        },
       )
       .post(
         '/market-series',
@@ -361,17 +660,24 @@ export function documentRoutes(
       .post(
         '/preview-area-schedule',
         validator('json', (raw) => input(AreaQuoteRequest, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             AreaQuote,
-            await areas.preview(
-              await actor(c.req.raw),
-              input(WorkspaceId, c.req.param('workspaceId')),
-              c.req.valid('json'),
+            await withoutSupplier(
+              db,
+              user,
+              await areas.preview(
+                user,
+                input(WorkspaceId, c.req.param('workspaceId')),
+                c.req.valid('json'),
+              ),
+              balanceArea,
             ),
             200,
-          ),
+          )
+        },
       )
       .post(
         '/change-area-schedule',
@@ -381,6 +687,36 @@ export function documentRoutes(
             c,
             AreaScheduleResult,
             await areas.change(
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/area-now',
+        validator('json', (raw) => input(AskAreaNow, raw)),
+        async (c) =>
+          respond(
+            c,
+            AreaNow,
+            await now.read(
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              c.req.valid('json').document,
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/measure-area',
+        validator('json', (raw) => input(MeasureShown, raw)),
+        async (c) =>
+          respond(
+            c,
+            AreaScheduleResult,
+            await now.measure(
               await actor(c.req.raw),
               input(WorkspaceId, c.req.param('workspaceId')),
               c.req.valid('json'),

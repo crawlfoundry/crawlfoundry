@@ -24,8 +24,9 @@ const fresh = <T>(query: { isError: boolean; fetchStatus: string; data: T | unde
 
 // The state every page of the admin area shares: navigation, overview and details.
 export function useAdmin() {
+  const { data: page } = useSessionPage()
   const status = useOperatorStatus()
-  const providers = useProviderSettings().settings
+  const providers = useProviderSettings(page.identity.session).settings
   const { settings: mail } = useMailSettings()
   // Only an installation of its own has this. Elsewhere it stays empty.
   const connect = useConnect()

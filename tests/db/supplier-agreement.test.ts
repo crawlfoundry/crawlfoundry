@@ -57,11 +57,11 @@ await test('the operator records an agreement, opens sales and limits the purcha
     await value(admin, 'ends_at IS NULL FROM billing.supplier_agreement WHERE id=$1', [id]),
     true,
   )
-  const covered = () =>
-    value<boolean>(admin, "billing.agreement_covers('connect','dataforseo',$1,'organic','connect')", [
-      terms.accountHash,
+  const covered = (use = 'connect') =>
+    value<boolean>(admin, "billing.agreement_covers('connect','dataforseo',$1,'organic',$2)", [
+      ...[terms.accountHash, use],
     ])
-  assert.equal(await covered(), true)
+  assert.deepEqual([await covered(), await covered('mcp')], [true, false])
   const sales = { ...options, channel: 'connect', supplier: 'dataforseo' }
   const open = agreementCommand('open-sales', sales, epoch)
   assert.deepEqual(await run(open), { open: true, changed: true })
@@ -81,4 +81,9 @@ await test('the operator records an agreement, opens sales and limits the purcha
   assert.deepEqual(await run(end), { ended: true })
   assert.deepEqual(await run(end), { ended: false })
   assert.equal(await covered(), false)
+
+  // The same command adds what programs, reports and other websites need.
+  const ways = ['app', 'export', 'api', 'mcp', 'report', 'reuse']
+  await run(record({ uses: [...terms.uses, ...ways], reference: 'contract-2026-2' }))
+  for (const way of ways) assert.equal(await covered(way), true, way)
 })

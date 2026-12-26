@@ -1,19 +1,26 @@
-import { positionBand } from '@crawlfoundry/contracts/analytics'
+import {
+  positionBand,
+  searchSummary,
+  type SearchRowFocus,
+  type SearchRowItem,
+} from '@crawlfoundry/contracts/analytics'
+import type { searchMetrics } from './analytics-data.ts'
 import { searchTypes } from './analytics-labels.ts'
 import { appearances, readableCode } from './search-dimensions-data.ts'
 import type { Translate, Locale } from './messages.ts'
 import { previousAccount } from './source-measurement.ts'
 import type { GoogleReport, SearchGroup, SavedPeriod } from '@crawlfoundry/contracts/monitoring'
 import type { Connection, SourceState, PeriodSelection } from '@crawlfoundry/contracts/sources'
-import { opportunity } from './analytics-data.ts'
-import { searchComparison, searchCoverage, searchLoss } from '@crawlfoundry/contracts/content-signals'
+import { inFocus } from '@crawlfoundry/contracts/measures'
+import { searchComparison, searchCoverage } from '@crawlfoundry/contracts/content-signals'
 import { searchEntry, sortEntries, type SearchEntry } from './monitor-report-data.ts'
 export { overlappingQueries } from '@crawlfoundry/contracts/content-signals'
 
 export type Group = SearchGroup | 'queryPage'
 export type Pivot = { field: 'query' | 'page'; value: string }
 export type SearchRow = SearchEntry & { id: string; query?: string; page?: string }
-export type Focus = 'all' | 'near' | 'lowCtr' | 'growth' | 'decline' | 'overlap'
+export type DetailedSearchRow = SearchRow & { overlap?: boolean; bing?: SearchRowItem['bing'] }
+export type Focus = SearchRowFocus
 export const bands = ['top', 'first', 'second', 'beyond', 'unranked'] as const
 export type Band = (typeof bands)[number] | 'all'
 
@@ -121,20 +128,8 @@ export function searchSelection(
 }
 
 export function matchesFocus(row: SearchRow, focus: Focus, overlap: Set<string>) {
-  switch (focus) {
-    case 'all':
-      return true
-    case 'near':
-      return row.position !== null && row.position >= 8 && row.position <= 20
-    case 'lowCtr':
-      return opportunity(row) === 'lowCtr'
-    case 'growth':
-      return row.prior !== null && row.clicks > row.prior.clicks
-    case 'decline':
-      return searchLoss(row, row.prior).declining
-    case 'overlap':
-      return !!row.query && row.impressions > 0 && overlap.has(row.query)
-  }
+  const shared = !!row.query && row.impressions > 0 && overlap.has(row.query)
+  return inFocus(row, row.prior, focus, shared)
 }
 
 export function selectRows(
@@ -181,4 +176,40 @@ export function sameSearchReport(current: SourceState, workspaceId: string, show
     fresh.snapshot?.kind === 'search' &&
     JSON.stringify(fresh.snapshot) === JSON.stringify(shown.snapshot)
   )
+}
+
+export function toSearchRow(item: SearchRowItem): DetailedSearchRow {
+  return {
+    id: item.id,
+    name: item.name,
+    ...(item.query !== undefined ? { query: item.query } : {}),
+    ...(item.page !== undefined ? { page: item.page } : {}),
+    clicks: item.clicks,
+    impressions: item.impressions,
+    ctr: item.ctr,
+    position: item.position,
+    prior: item.previous ? searchSummary([item.previous]) : null,
+    clicksChange: item.clicksChange,
+    impressionsChange: item.impressionsChange,
+    positionChange: item.positionChange,
+    ...(item.overlap ? { overlap: true } : {}),
+    ...(item.bing !== undefined ? { bing: item.bing } : {}),
+  }
+}
+
+export function searchValue(metric: (typeof searchMetrics)[number], n: number | null, locale: Locale) {
+  if (n === null) return '–'
+  // A positive CTR must not look like a measured zero, nor should a rate
+  // below the opportunity threshold round up to one percent.
+  if (metric === 'ctr' && n > 0 && (n < 0.05 || (n >= 0.95 && n < 1))) {
+    const upper = n < 0.05 ? 0.001 : 0.01
+    return '< ' + upper.toLocaleString(locale, { style: 'percent', maximumFractionDigits: 1 })
+  }
+  if (metric === 'ctr' || metric === 'position')
+    return (metric === 'ctr' ? n / 100 : n).toLocaleString(locale, {
+      style: metric === 'ctr' ? 'percent' : 'decimal',
+      minimumFractionDigits: 1,
+      maximumFractionDigits: 1,
+    })
+  return n.toLocaleString(locale)
 }

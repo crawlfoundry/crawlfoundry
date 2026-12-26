@@ -17,7 +17,11 @@ import { usePage } from './context.ts'
 import { useLocked } from './empty-state-owner.tsx'
 import { useSourceWindow } from './window-report.tsx'
 import { MonitorReport } from './monitor-report.tsx'
+import { SearchBeside, useBingBeside } from './search-beside.tsx'
+import { BingReturn } from './bing-connection.tsx'
+import { LoadProblem } from './evidence.tsx'
 import { OverviewAi } from './overview-ai.tsx'
+import { Goals } from './goals.tsx'
 import { useSource, useOverviewData } from './overview-sources.ts'
 import { OverviewCards } from './overview-cards.tsx'
 import { useOwnProfile } from './overview-profile.tsx'
@@ -47,8 +51,13 @@ function OverviewPeriod({ shown }: { shown?: boolean | undefined }) {
       t={t}
       label={search.tab ? 'gpWindow' : 'prLabel'}
       value={search.zeit}
-      // Paging belongs to one period.
-      change={(zeit) => go(path, { ...search, zeit, page: undefined })}
+      // Paging and a chosen part belong to one period.
+      change={(zeit) =>
+        go(path, {
+          ...{ ...search, zeit, page: undefined },
+          ...{ glFrom: undefined, glTo: undefined, glUnit: undefined },
+        })
+      }
     />
   )
 }
@@ -144,6 +153,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
     state?.canRefresh === true,
     true,
   )
+  const bing = useBingBeside(google, state?.canManage === true)
   const sync = useSourceRefresh(state, state?.source)
   const connected = state?.source
   const setup =
@@ -166,14 +176,44 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
         onClick={() => set({ kind: 'connection', state })}
       />
     ) : undefined
+  // What stands there while a connected source has no report.
+  function waiting(source: Connection) {
+    if (alternate) return <Loading label={t('loading')} />
+    if (source.loading) return <Loading label={t('scFirst')} />
+    if (google && !source.snapshot && source.failure === 'empty')
+      return <Notice icon="search" title={t('giReady')} description={t('giNoWeb')} />
+    return <Notice title={t('scWaiting')} />
+  }
+  function besideGoogle(state: SourceState, waiting: ReactNode) {
+    if (!bing.shown) return null
+    const { source } = state
+    return (
+      <SearchBeside
+        bing={bing.shown}
+        manages={state.canManage}
+        report={report?.kind === 'search' ? report : undefined}
+        source={source ?? undefined}
+        saved={saved}
+        partial={partial}
+        canRefresh={state.canRefresh === true && !!source && !previousAccount(source)}
+        waiting={waiting}
+      >
+        <GoogleIndex state={state} compact />
+      </SearchBeside>
+    )
+  }
   return (
     <div className="stack">
-      <Header actions={connection} tabs={tabs} />
+      <Header actions={connection} tabs={tabs} {...(bing.connected ? { period: true } : {})} />
+      {google && <BingReturn />}
+      {bing.query.isError && <LoadProblem query={bing.query} />}
       <ResultPanel query={query}>
         {(state) => {
           const { source } = state
-          if (!source) return <SourceEmpty google={google} setup={setup} manages={state.canManage} />
-          const emptySearch = google && !source.snapshot && source.failure === 'empty'
+          if (google && bing.query.isPending) return <Loading label={t('loading')} />
+          const empty = <SourceEmpty google={google} setup={setup} manages={state.canManage} />
+          if (!source && !bing.shown) return empty
+          if (!source) return besideGoogle(state, empty)
           return (
             <>
               <SourceStatus
@@ -183,7 +223,9 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
               />
               {sync.problem}
               {periodTools}
-              {report ? (
+              {bing.shown ? (
+                besideGoogle(state, waiting(source))
+              ) : report ? (
                 <MonitorReport
                   key={report.current.period.from}
                   data={report}
@@ -192,14 +234,8 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
                   partial={partial}
                   canRefresh={state.canRefresh === true && !previousAccount(source)}
                 />
-              ) : alternate ? (
-                <Loading label={t('loading')} />
-              ) : source.loading ? (
-                <Loading label={t('scFirst')} />
-              ) : emptySearch ? (
-                <Notice icon="search" title={t('giReady')} description={t('giNoWeb')} />
               ) : (
-                <Notice title={t('scWaiting')} />
+                waiting(source)
               )}
               {!alternate && source.provider === 'tracking' && !source.restored && source.receivedAt && (
                 <BehaviorPanel id={source.id} />
@@ -208,7 +244,7 @@ function Analysis({ kind, tabs }: { kind: 'search' | 'traffic'; tabs: OverviewTa
           )
         }}
       </ResultPanel>
-      {google && <GoogleIndex state={state} compact />}
+      {google && !bing.shown && <GoogleIndex state={state} compact />}
       {returning && !popup && (
         <GooglePicker
           provider={google ? 'gsc' : 'ga4'}
@@ -290,7 +326,7 @@ function SourceEmpty({
     />
   )
 }
-type Tab = 'overview' | 'besucher' | 'google' | 'ki'
+type Tab = 'overview' | 'besucher' | 'ziele' | 'google' | 'ki'
 export function Overview() {
   const { t, site, openSite, search, go } = usePage()
   // The agents moved into the Action Center. An old link opens them there.
@@ -303,8 +339,9 @@ export function Overview() {
   const visitors = site.modules?.includes('monitoring')
   const google = site.modules?.includes('googleSearch')
   const visibility = site.modules?.includes('visibility')
-  if (visitors) items.push({ id: 'besucher', label: t('monitoring') })
-  if (google) items.push({ id: 'google', label: t('googleSearch') })
+  if (visitors)
+    items.push({ id: 'besucher', label: t('monitoring') }, { id: 'ziele', label: t('goals') })
+  if (google) items.push({ id: 'google', label: t('sbTab') })
   if (visibility) items.push({ id: 'ki', label: t('visibility') })
   const tabs: OverviewTabs = {
     selected,
@@ -322,6 +359,8 @@ export function Overview() {
       />
     )
   }
+  if (selected === 'ziele' && visitors)
+    return <Goals key={site.accessRevision} head={(period) => <Header tabs={tabs} period={period} />} />
   if (selected === 'ki' && visibility)
     return (
       <OverviewAi key={site.accessRevision} head={(period) => <Header tabs={tabs} period={period} />} />

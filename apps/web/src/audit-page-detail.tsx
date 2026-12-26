@@ -29,7 +29,12 @@ import { ExternalTargets } from './audit-external-links.tsx'
 import { PageAssets } from './audit-page-assets.tsx'
 import { FocusLists } from './audit-link-explorer.tsx'
 import { indexTone } from './audit-page-explorer.tsx'
-import { agentBrief, indexability, pageChanges, severityCounts } from './audit-page-facts.ts'
+import {
+  agentBrief,
+  indexability,
+  pageChanges,
+  severityCounts,
+} from '@crawlfoundry/contracts/audit-export'
 
 function ClickPath({ data, partial }: { data: Insight<'page'>; partial: boolean }) {
   const { t, site, openSite, locale } = usePage()

@@ -10,11 +10,14 @@ import {
   type WorkBrief,
 } from '@crawlfoundry/contracts/agents'
 import type { GoogleReport } from '@crawlfoundry/contracts/monitoring'
+import { intervals } from '@crawlfoundry/contracts/periods'
+import { ImpactQuery } from '@crawlfoundry/contracts/task-work'
 import type { z } from 'zod'
 import { agents } from '@crawlfoundry/database'
 import { agentRows, nextStartAt } from '../../packages/core/src/agents.ts'
-import { impactView, searchImpact } from '../../packages/core/src/agent-impact.ts'
+import { impactReport, impactView, searchImpact } from '../../packages/core/src/agent-impact.ts'
 import { briefSummary, lane, requester } from '../../packages/core/src/tasks.ts'
+import { impactGaps } from '../../apps/server/src/capabilities/actions.ts'
 import { knowledge, readerTools } from '../../apps/server/src/reader-tools.ts'
 import { writerTools } from '../../apps/server/src/writer-tools.ts'
 
@@ -190,6 +193,51 @@ await test('impact by agent counts only finished 28-day windows', () => {
   )
   assert.equal(view.months.length, 6)
   assert.equal(view.search, null)
+})
+
+await test('the impact of a free period compares, splits and names the agents', () => {
+  // Live on 2026-11-12, 2026-10-13 and 2026-12-02.
+  const november = measured('done', Date.UTC(2026, 11, 10), 100, 120, 30)
+  const october = { ...measured('done', Date.UTC(2026, 10, 10), 50, 40, 0), agentId: null }
+  const december = measured('measuring', Date.UTC(2026, 11, 30), 10, 900, 10)
+  const ended = measured('ended', Date.UTC(2026, 11, 12), 10, null, 500)
+  const all = [december, ended, november, october]
+  const query = ImpactQuery.parse({
+    period: { from: '2026-11-10', to: '2026-12-05' },
+    compare: { from: '2026-10-01', to: '2026-11-09' },
+    interval: 'month',
+    limit: 1,
+  })
+  const found = impactReport(all, query)
+  const [live, measuring] = [2, 1]
+  assert.deepEqual(found.current, {
+    ...{ live, measuring, measured: 1, counted: 1, clicksBefore: 100, clicksAfter: 120 },
+    ...{ cents: 40, centsPerChange: 20 },
+  })
+  assert.deepEqual([found.compare?.clicksAfter, found.compare?.centsPerChange], [40, null])
+  assert.deepEqual(
+    found.series?.map((part) => [part.from, part.to, part.sum.live, part.sum.clicksAfter]),
+    [
+      ['2026-11-10', '2026-11-30', 1, 120],
+      ['2026-12-01', '2026-12-05', 1, null],
+    ],
+  )
+  assert.deepEqual([found.total, found.items, found.nextCursor], [2, [december], '1'])
+  assert.deepEqual(
+    impactReport(all, { ...query, period: { from: '2026-10-01', to: '2026-12-31' } }).agents.map(
+      (row) => [row.agentId, row.sum.live],
+    ),
+    [
+      [maker, 2],
+      [null, 1],
+    ],
+  )
+  assert.equal(impactReport(all, { ...query, agent: maker }).compare?.live, 0)
+  assert.deepEqual(intervals({ from: '2026-12-02', to: '2026-12-15' }, 'week'), [
+    { from: '2026-12-02', to: '2026-12-06' },
+    { from: '2026-12-07', to: '2026-12-13' },
+    { from: '2026-12-14', to: '2026-12-15' },
+  ])
 })
 
 await test('the customer role sees no costs in the impact', () => {
@@ -471,4 +519,37 @@ await test('seo_knowledge reads rules and offers no approval, start or merge too
       names.join(),
     )
   }
+})
+
+await test('a program reads why nothing stands beside the clicks of a task', () => {
+  const none = { site: null, lastYear: null, others: [] }
+  const windows = {
+    before: { from: '2026-10-21', to: '2026-11-17' },
+    after: { from: '2026-11-21', to: '2026-12-18' },
+  }
+  const gaps = (days: number, context: object = none, search = true) =>
+    impactGaps(
+      {
+        connection: 'ready',
+        measurement: { days: { before: 28, after: days }, windows, context },
+      } as never,
+      search,
+    )
+  const early = gaps(12)
+  assert.deepEqual(
+    early.map(({ fields: [field], reason }) => [field, reason]),
+    [
+      ['measurement.site', 'not_measured'],
+      ['measurement.lastYear', 'no_comparison'],
+    ],
+  )
+  assert.match(early[0]?.next ?? '', /28 and 12\. Ask again after dueAt/)
+  // A finished measurement without the website says so and never claims zero clicks.
+  const [site] = gaps(28)
+  assert.equal(site?.reason, 'not_measured')
+  assert.match(site?.next ?? '', /unknown, not zero.*2026-10-21 to 2026-11-17.*2026-11-21 to 2026-12-18/)
+  assert.ok((site?.next ?? '').length <= 300)
+  assert.doesNotMatch(gaps(28, none, false)[0]?.next ?? '', /search_performance/)
+  const pair = { before: 10, after: 12 }
+  assert.deepEqual(gaps(28, { site: pair, lastYear: pair, others: [] }), [])
 })

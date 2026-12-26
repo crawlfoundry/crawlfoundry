@@ -6,6 +6,7 @@ import {
   type AuditInsightQuery,
   type AuditInsights,
 } from '@crawlfoundry/contracts/audit-insights'
+import { trendBaseline as baseline } from '@crawlfoundry/contracts/audit-stats'
 import { Button, Field, Loading, Notice } from '@crawlfoundry/ui'
 import { usePage, type Search } from './context.ts'
 import { RequestError } from './api.ts'
@@ -15,10 +16,7 @@ import { useExpired, LoadProblem } from './evidence.tsx'
 export type Insight<K extends AuditInsights['part']> = Extract<AuditInsights, { part: K }>
 
 // The server includes earlier partial exports only for the same set of pages.
-export function trendBaseline(current?: Insight<'overview'>) {
-  const prior = current?.prior[0]
-  return prior && (prior.coverage === 'complete' || prior.source === 'export') ? prior : undefined
-}
+export const trendBaseline = (current?: Insight<'overview'>) => baseline(current?.prior)
 
 export function inventoryFilters(search: Search, structured: boolean) {
   return {

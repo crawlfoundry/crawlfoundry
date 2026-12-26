@@ -45,8 +45,13 @@ export function PeriodPicker<T extends string>({
     if (!own || !bar) return
     const width = (part: Element | Range) => part.getBoundingClientRect().width
     const gap = (part: Element) => parseFloat(getComputedStyle(part).columnGap) || 0
+    // A small tool of the head keeps close to its neighbors with negative margins.
+    const taken = (part: Element) => {
+      const { marginLeft, marginRight } = getComputedStyle(part)
+      return width(part) + (parseFloat(marginLeft) || 0) + (parseFloat(marginRight) || 0)
+    }
     const natural = (part: Element) =>
-      [...part.children].reduce((sum, child) => sum + width(child), 0) +
+      [...part.children].reduce((sum, child) => sum + taken(child), 0) +
       gap(part) * Math.max(0, part.children.length - 1)
     // Tabs in their own row leave the first one to title and actions. The segments
     // stay while that row holds them, unless the select would bring the tabs back up.

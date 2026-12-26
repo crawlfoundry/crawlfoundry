@@ -344,13 +344,10 @@ async function runOrder(
     const measured = new Map(
       q.items.flatMap((item) => (item.measuredAt === null ? [] : [[item.id, item.measuredAt] as const])),
     )
-    // The claim checks current versions and permits only completed, independent
-    // deliveries to advance them. Reconstruct the frozen quote with its original
-    // revisions while checking the live keyword identity and tracking flag.
-    const approved = new Map(q.items.map((item) => [item.id, item.version]))
-    const quoted = targets.map((term) => ({ ...term, version: approved.get(term.id) ?? term.version }))
+    // The claim checks what changed since. This reconstructs the frozen quote from the live
+    // identity of the keywords and their tracking flag.
     try {
-      validatePlan(plan, provider.rates, quoted, measured, patient ? q.createdAt : now)
+      validatePlan(plan, provider.rates, targets, measured, patient ? q.createdAt : now)
     } catch {
       return end('revoked')
     }

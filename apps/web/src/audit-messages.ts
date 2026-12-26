@@ -304,10 +304,7 @@ export const auditMessages = {
     'Check the intended visibility of each category. Remove noindex only from pages that should appear in search results.',
   ],
   auDemoMeta: ['Fehlende Meta-Beschreibung', 'Missing meta description'],
-  auWhyMeta: [
-    'Ohne Beschreibung fehlt ein eigener Vorschlag für den Text im Suchergebnis.',
-    'Without a description there is no suggested snippet for the search result.',
-  ],
+
   auFixMeta: [
     'Fasse das Angebot jeder Seite kurz und konkret zusammen. Hinterlege die Beschreibung im CMS und prüfe die Ausgabe im HTML.',
     'Write a brief, specific description of each page. Save it in the CMS and check the HTML output.',
@@ -349,10 +346,7 @@ export const auditMessages = {
     'Use the current destination or remove the link if there is no replacement.',
   ],
   auDemoAlt: ['Bilder ohne Alt-Text', 'Images without alt text'],
-  auWhyAlt: [
-    'Screenreader können die Bedeutung eines informativen Bildes ohne Textalternative nicht wiedergeben.',
-    'Screen readers cannot convey the meaning of an informative image without a text alternative.',
-  ],
+
   auFixAlt: [
     'Beschreibe aussagekräftige Bilder knapp. Kennzeichne rein dekorative Bilder mit einem leeren Alt-Attribut.',
     'Describe meaningful images briefly. Give decorative images an empty alt attribute.',
@@ -366,42 +360,7 @@ export const auditMessages = {
     'Ergänze Product und Offer in der Produktvorlage. Verwende nur die auf der Seite sichtbaren Angaben.',
     'Add Product and Offer to the product template. Use only information visible on the page.',
   ],
-  auWhy_title_missing: [
-    'Ein aussagekräftiger Titel hilft, die Seite im Browser und in Suchergebnissen wiederzuerkennen.',
-    'A descriptive title identifies the page in browser tabs and search results.',
-  ],
-  auWhy_title_multiple: [
-    'Mehrere title-Elemente können unterschiedliche Seitennamen liefern.',
-    'Multiple title elements can present conflicting names for a page.',
-  ],
-  auWhy_heading_missing: [
-    'Ohne Hauptüberschrift ist das zentrale Thema der Seite schwerer zu erkennen.',
-    'A main heading helps readers identify the page’s subject.',
-  ],
-  auWhy_heading_multiple: [
-    'Mehrere Hauptüberschriften können die inhaltliche Hierarchie verschleiern. Prüfe die tatsächliche Gliederung.',
-    'Multiple main headings may obscure the page hierarchy. Review the actual document outline.',
-  ],
-  auWhy_description_multiple: [
-    'Mehrere Beschreibungen geben widersprüchliche Hinweise für die Zusammenfassung der Seite.',
-    'Multiple descriptions give conflicting suggestions for the page summary.',
-  ],
-  auWhy_language_missing: [
-    'Screenreader benötigen die Seitensprache für die richtige Aussprache.',
-    'Screen readers rely on the page language for accurate pronunciation.',
-  ],
-  auWhy_noindex: [
-    'Die Anweisung schließt diese Seite von der Indexierung aus. Das kann bei internen Seiten beabsichtigt sein.',
-    'The directive excludes this page from indexing. This may be intentional for internal pages.',
-  ],
-  auWhy_canonical_multiple: [
-    'Mehrere kanonische URLs geben widersprüchliche Hinweise auf die bevorzugte Adresse.',
-    'Multiple canonical URLs provide conflicting signals about the preferred address.',
-  ],
-  auWhy_http_error: [
-    'Statt des erwarteten Inhalts liefert die Zielseite einen HTTP-Fehler. Prüfe Status und verweisende Seite.',
-    'The destination returned an HTTP error instead of the expected content. Check the status and referring page.',
-  ],
+
   auFind: ['Suchen', 'Search'],
   auResetSearch: ['Suche zurücksetzen', 'Clear search'],
   auLinksPosition: [
@@ -568,7 +527,7 @@ export const auditMessages = {
   auInReview: ['Bitte prüfen', 'Review'],
   auNoEntry: ['Kein Nachweis im Crawl', 'No evidence in this crawl'],
   auPerformanceMetrics: ['Messwerte pro URL', 'Metrics by URL'],
-  auBrowserData: ['Felddaten', 'Field data'],
+  auBrowserData: ['Eigene Besuchermessung', 'Own visitor measurement'],
   auStatusServer: ['Serverfehler', 'Server error'],
   auNoIndexNote: ['noindex gesetzt', 'noindex directive set'],
   auNoFindingHere: ['Kein Befund im Auszug', 'No finding in this excerpt'],

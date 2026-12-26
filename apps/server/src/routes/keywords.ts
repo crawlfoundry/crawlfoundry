@@ -4,6 +4,10 @@ import type { ApplyGlobalResponse } from 'hono/client'
 import { z } from 'zod'
 import { QuietPurchaseCents, quietPurchaseHeader } from '@crawlfoundry/contracts/account'
 import {
+  BatchOrders,
+  BatchQuote,
+  BatchQuoteRequest,
+  ConfirmBatch,
   KeywordOrder,
   KeywordOrders,
   KeywordQuote,
@@ -70,6 +74,7 @@ import {
 import {
   cancelOrder,
   Fault,
+  keywordBatches,
   keywordOrderService,
   type KeywordPolicy,
   comparison,
@@ -94,6 +99,9 @@ import {
   keywordScatter,
   keywordSpread,
   keywordSerpMoves,
+  balanceBatch,
+  balanceQuote,
+  withoutSupplier,
 } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
@@ -105,6 +113,7 @@ export function keywordRoutes(
   direct?: DirectAutocomplete,
 ) {
   const orders = keywordOrderService(base, rates)
+  const batches = keywordBatches(orders)
   const { db } = orders
   return (
     new Hono()
@@ -141,17 +150,24 @@ export function keywordRoutes(
       .post(
         '/quotes',
         validator('json', (raw) => input(QuoteRequest, raw)),
-        async (c) =>
-          respond(
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
             c,
             KeywordQuote,
-            await orders.quote(
-              await actor(c.req.raw),
-              input(WorkspaceId, c.req.param('workspaceId')),
-              c.req.valid('json'),
+            await withoutSupplier(
+              db,
+              user,
+              await orders.quote(
+                user,
+                input(WorkspaceId, c.req.param('workspaceId')),
+                c.req.valid('json'),
+              ),
+              balanceQuote,
             ),
             200,
-          ),
+          )
+        },
       )
       .post(
         '/orders',
@@ -166,6 +182,45 @@ export function keywordRoutes(
               input(z.uuid(), c.req.header('Idempotency-Key')),
               c.req.valid('json'),
               input(QuietPurchaseCents.optional(), c.req.header(quietPurchaseHeader)),
+            ),
+            202,
+          ),
+      )
+      // More than 100 keywords: one preview and one confirmation for up to ten orders.
+      .post(
+        '/quotes/batch',
+        validator('json', (raw) => input(BatchQuoteRequest, raw)),
+        async (c) => {
+          const user = await actor(c.req.raw)
+          return respond(
+            c,
+            BatchQuote,
+            await withoutSupplier(
+              db,
+              user,
+              await batches.quote(
+                user,
+                input(WorkspaceId, c.req.param('workspaceId')),
+                c.req.valid('json'),
+              ),
+              balanceBatch,
+            ),
+            200,
+          )
+        },
+      )
+      .post(
+        '/orders/batch',
+        validator('json', (raw) => input(ConfirmBatch, raw)),
+        async (c) =>
+          respond(
+            c,
+            BatchOrders,
+            await batches.admit(
+              await actor(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              input(z.uuid(), c.req.header('Idempotency-Key')),
+              c.req.valid('json'),
             ),
             202,
           ),

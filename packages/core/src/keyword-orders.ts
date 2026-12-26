@@ -10,6 +10,7 @@ import {
   KeywordOrders,
 } from '@crawlfoundry/contracts/keyword-orders'
 import {
+  agentPurchases,
   admissions,
   connect,
   modules,
@@ -21,7 +22,7 @@ import {
   type Tx,
   type Scope,
 } from '@crawlfoundry/database'
-import { digest, Fault, resolveScope, workspaceCommand } from './access.ts'
+import { digest, Fault, requireBuyer, resolveScope, workspaceCommand } from './access.ts'
 import { checkQuietPurchase } from './account.ts'
 import { cloudBinding, isCloudCard } from './cloud-metrics.ts'
 import { connectKeywordAccess } from './connect.ts'
@@ -55,6 +56,11 @@ function affordable(tx: Tx, s: Scope, card: RateCard, q: KeywordQuote, available
   return available >= q.maximumCents
 }
 
+// The database handle with the tariff of this server. Reports read bought positions through it,
+// so they see exactly what the rankings pages show.
+const views = new WeakMap<Database, Database>()
+export const keywordView = (base: Database) => views.get(base) ?? base
+
 export function keywordOrderService(base: Database, policy?: RateCard | KeywordPolicy) {
   const dynamic = policy && 'profile' in policy ? policy : undefined
   const rates =
@@ -66,7 +72,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
   // An expired tariff blocks purchases. Removing the profile also blocks
   // delivery of its stored results, without hiding accounting receipts.
   const enabled = usable(base, rates)
-  const db = dynamic
+  const profiled = dynamic
     ? orders.withDynamicProfile(base, dynamic.profile)
     : rates && enabled
       ? orders.withProfile(
@@ -77,6 +83,8 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
           policy && !('profile' in policy) ? connectKeywordAccess(policy) : undefined,
         )
       : base
+  const db: Database = { ...profiled, keywordRates: current }
+  views.set(base, db)
   function card(s: Scope) {
     return dynamic ? dynamic.rates(s) : rates
   }
@@ -125,7 +133,14 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await settings.preferences(tx, s)).canBuy) throw new Fault('forbidden')
       const card = current(s)
-      if (!card || !(await active(tx, s, card, request.kind))) throw new Fault('unavailable')
+      if (!card || !(await active(tx, s, card, request.kind))) {
+        // An assigned connection only lacks the confirmation of its rights, which may follow.
+        const assigned =
+          card?.connectTest &&
+          request.kind === 'metrics' &&
+          (await connect.assigned(tx, s.org, card.accountId))
+        throw new Fault(assigned ? 'unavailable' : 'not_configured')
+      }
       await requireMarketService(db, tx)
       const ids = request.targets.map((t) => t.id)
       const rows = await keywords.selected(tx, s, ids)
@@ -159,7 +174,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
         // A pending row belongs to another order. Its delivery can change
         // the row version before this independent purchase is confirmed.
         const quote = { ...plan.quote, items: plan.quote.items.filter((item) => !item.pending) }
-        if (!(await orders.offer(tx, s, { ...plan, quote }))) throw new Fault('limit_reached')
+        if (!(await orders.offer(tx, s, { ...plan, quote }))) throw new Fault('rate_limited')
         const availability = (await orders.availability(tx, s, [quote.id])).get(quote.id)
         if (!availability) throw new Fault('conflict')
         return { ...plan.quote, breakdown: breakdown(card, request), availability }
@@ -175,7 +190,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
     input: ConfirmOrder,
     quietCents?: number,
   ) {
-    if (actor.kind !== 'session') throw new Fault('forbidden')
+    requireBuyer(actor)
     const consent = ConfirmOrder.parse(input)
     const idem = z.uuid().parse(key)
     const hash = digest(JSON.stringify([site, 'keyword.order', consent]))
@@ -197,13 +212,21 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
       const { plan } = prior
       const q = plan.quote
       const card = current(s)
+      // Paid through Connect, the person approved the euros it holds, see balanceQuote.
+      const inEuros =
+        q.externalUsd !== null &&
+        consent.externalUsd === null &&
+        (await agentPurchases.throughConnect(tx))
+      const approved = inEuros
+        ? { ...consent, maximumCents: q.maximumCents, externalUsd: q.externalUsd }
+        : consent
       if (
         !card ||
         q.id !== consent.id ||
         q.organizationId !== s.org ||
         q.workspaceId !== s.site ||
-        q.maximumCents !== consent.maximumCents ||
-        q.externalUsd !== consent.externalUsd ||
+        (inEuros ? plan.exposureCents : q.maximumCents) !== consent.maximumCents ||
+        q.externalUsd !== approved.externalUsd ||
         q.priceVersion !== consent.priceVersion
       )
         throw new Fault('conflict')
@@ -231,7 +254,7 @@ export function keywordOrderService(base: Database, policy?: RateCard | KeywordP
       const allowed =
         (await affordable(tx, s, card, q, state.available)) &&
         state.limits.every((l) => l.unit !== 'cents' || l.remaining >= q.maximumCents)
-      const decision = await orders.decide(tx, s, queue, idem, consent, allowed)
+      const decision = await orders.decide(tx, s, queue, idem, approved, allowed)
       if (decision === 'conflict') throw new Fault('conflict')
       if (decision !== 'denied') return response()
       refusal = await limitCode(tx, Math.max(q.maximumCents, plan.exposureCents))

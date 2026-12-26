@@ -59,7 +59,7 @@ await test('a complete metric is readable on a later device in the same private 
     assert.equal((await keyword(switched.db, owner, a, target.id)).entry.metrics, null)
   }
   const expired = keywordOrderService(site.db, { ...rates, validUntil: Date.now() - 1 })
-  await assert.rejects(expired.quote(owner, a, request), { code: 'unavailable' })
+  await assert.rejects(expired.quote(owner, a, request), { code: 'not_configured' })
   assert.equal((await keyword(expired.db, owner, a, target.id)).entry.metrics?.value.volume, 40)
   const disabled = keywordOrderService(site.db)
   assert.equal((await keyword(disabled.db, owner, a, target.id)).entry.metrics, null)

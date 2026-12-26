@@ -8,7 +8,7 @@ import {
   assessText,
   comparableClicks,
   searchPages,
-} from '../../apps/web/src/content-data.ts'
+} from '@crawlfoundry/contracts/content-signals'
 
 await test('technical coverage reflects measured HTML only and keeps the first correction stable', () => {
   const title = Finding.parse({

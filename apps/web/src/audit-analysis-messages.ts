@@ -10,8 +10,8 @@ export const auditAnalysisMessages = {
   ],
   auVitNone: ['Noch keine Messwerte', 'No measurements yet'],
   auVitNoneHint: [
-    'Der HTML-Crawl misst weder Ladezeit noch Interaktionen im Browser. Verbinde das Besucher-Monitoring, um Felddaten zu erfassen.',
-    'The HTML crawl cannot measure browser rendering or interactions. Connect visitor monitoring to collect field data.',
+    'Dein eigenes Besucher-Monitoring misst alle Browser, auch auf Seiten mit wenigen Besuchen.',
+    'Your own visitor monitoring measures every browser, also on pages with few visits.',
   ],
   auVitNoSamples: [
     'Die verbundene Quelle liefert für diesen Zeitraum keine Core Web Vitals.',
@@ -128,64 +128,9 @@ export const auditAnalysisMessages = {
     'Seite {page} von {pages} · {total, plural, one {# URL} other {# URLs}}',
     'Page {page} of {pages} · {total, plural, one {# URL} other {# URLs}}',
   ],
-  auWhat_title_missing: [
-    'Im geprüften HTML fehlt ein ausgefülltes title-Element.',
-    'The checked HTML has no non-empty title element.',
-  ],
-  auWhat_title_multiple: [
-    'Im geprüften HTML stehen mehrere ausgefüllte title-Elemente.',
-    'The checked HTML contains multiple non-empty title elements.',
-  ],
-  auWhat_heading_missing: [
-    'Im HTML fehlt eine H1 mit lesbarem Text oder Bildbeschreibung.',
-    'No H1 with readable text or image alt text was found in the HTML.',
-  ],
-  auWhat_heading_multiple: [
-    'Die Seite hat mehrere H1-Überschriften mit Inhalt.',
-    'The page has more than one non-empty H1.',
-  ],
-  auWhat_description_missing: [
-    'Die Meta-Beschreibung fehlt oder ist leer.',
-    'The meta description is missing or empty.',
-  ],
-  auWhat_description_multiple: [
-    'Die Seite enthält mehrere ausgefüllte Meta-Beschreibungen.',
-    'The page contains multiple non-empty meta descriptions.',
-  ],
-  auWhat_language_missing: [
-    'Am HTML-Element fehlt eine Sprachangabe im Attribut lang.',
-    'The HTML element lacks a language declaration in the lang attribute.',
-  ],
-  auWhat_alt_missing: [
-    'Mindestens einem Bild fehlt das alt-Attribut. Ein bewusst leeres Attribut zählt hier nicht als Fehler.',
-    'At least one image has no alt attribute. Intentionally empty attributes are excluded.',
-  ],
-  auWhat_noindex: [
-    'Im HTML weist ein Robots-Meta-Element Suchmaschinen mit noindex oder none an, die URL nicht zu indexieren.',
-    'A robots meta element tells search engines to exclude this URL with noindex or none.',
-  ],
-  auWhat_canonical_multiple: [
-    'Die Seite nennt mehr als einen Canonical-Verweis.',
-    'The page declares more than one canonical link.',
-  ],
-  jsonld_malformed: ['Fehlerhaftes JSON-LD', 'Malformed JSON-LD'],
+
   observedJsonLd: ['Ungültige JSON-LD-Blöcke', 'Malformed JSON-LD blocks'],
-  auWhy_jsonld_malformed: [
-    'Suchmaschinen können die Angaben im betroffenen Block nicht zuverlässig auslesen.',
-    'Search engines cannot reliably read the information in the affected block.',
-  ],
-  auWhat_jsonld_malformed: [
-    'Im HTML enthält mindestens ein Skript vom Typ application/ld+json ungültiges JSON. Die Anzahl umfasst nur nachgewiesene Syntaxfehler. Übersprungene Blöcke bleiben ungeprüft.',
-    'At least one application/ld+json script contains invalid JSON. Only confirmed syntax errors count. Skipped blocks remain unchecked.',
-  ],
-  fix_jsonld_malformed: [
-    'Prüfe die JSON-LD-Blöcke im ausgelieferten HTML. Korrigiere Anführungszeichen, Kommas und Klammern in der Vorlage und prüfe die Seite erneut.',
-    'Check the JSON-LD blocks in the delivered HTML. Correct quotes, commas and brackets in the template and check the page again.',
-  ],
-  auWhat_http_error: [
-    'Beim Abruf hat der Server mit einem HTTP-Status der Gruppe 4xx oder 5xx geantwortet.',
-    'The server returned a 4xx or 5xx HTTP status during this crawl.',
-  ],
+
   auBackRule: ['Zurück zum Befund', 'Back to finding'],
   auBackAffected: ['Zurück zu den betroffenen URLs', 'Back to affected URLs'],
   auAffectedButton: ['Betroffene URLs anzeigen', 'View affected URLs'],
@@ -212,14 +157,30 @@ export const auditAnalysisMessages = {
     'Die Einstellungen konnten in diesem Browser nicht gespeichert werden.',
     'These settings could not be saved in this browser.',
   ],
-  auUnhideRule: ['Befund wieder anzeigen', 'Show this finding again'],
-  auShowHidden: ['Ausgeblendete einblenden ({count})', 'Show hidden ({count})'],
-  auHideHidden: ['Ausgeblendete verbergen ({count})', 'Hide again ({count})'],
-  auHideNote: [
-    'Gilt nur für die Befundliste in diesem Browser. Übersicht, Bewertungen und Exporte bleiben vollständig.',
-    'Only the findings list in this browser is affected. Summary, ratings and exports stay complete.',
+  auShowHidden: ['Ausnahmen einblenden ({count})', 'Show exceptions ({count})'],
+  auHideHidden: ['Ausnahmen verbergen ({count})', 'Hide exceptions ({count})'],
+  auLocalHidden: ['Ausnahme', 'Exception'],
+  axTitle: ['Ausnahmen', 'Exceptions'],
+  axTitleCount: ['Ausnahmen ({count, number})', 'Exceptions ({count, number})'],
+  axInfo: [
+    'Eine Ausnahme gilt für das ganze Team. Der Befund zählt weiter in Score, Berichten und Exporten.',
+    'An exception applies to the whole team. The finding still counts in the score, reports and exports.',
   ],
-  auLocalHidden: ['Ausgeblendet', 'Hidden'],
+  axScope: ['Gilt für', 'Applies to'],
+  axSite: ['Ganze Website', 'Whole website'],
+  axFolder: ['Ordner', 'Folder'],
+  axPage: ['Seite', 'Page'],
+  axFolderPath: ['Pfad des Ordners', 'Folder path'],
+  axPagePath: ['Pfad der Seite', 'Page path'],
+  axReason: ['Grund', 'Reason'],
+  axUntil: ['Gilt bis', 'Valid until'],
+  axAdd: ['Ausnahme anlegen', 'Add exception'],
+  axRemove: ['Ausnahme entfernen', 'Remove exception'],
+  axBy: ['{name} · {date}', '{name} · {date}'],
+  axFormer: ['Gelöschtes Konto', 'Deleted account'],
+  axEnds: ['endet {date}', 'ends {date}'],
+  axEnded: ['abgelaufen {date}', 'expired {date}'],
+  axFromBrowser: ['Vorher im Browser ausgeblendet', 'Previously hidden in the browser'],
   auInventoryUpgrade: [
     'Prüfe die ausgewählten Läufe und die Serverversion. Ältere Versionen liefern diese Auswertung noch nicht.',
     'Check the selected crawls and server version. Older versions do not provide this analysis yet.',

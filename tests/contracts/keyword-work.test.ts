@@ -480,7 +480,7 @@ await test('one supplier cap across tariff changes uses dispatch time, while pri
   assert.deepEqual(kept.rows, [{ profiles: 2, dates: 1 }])
   const disabled = keywordOrderService(site.db, { ...rates, simulated: false })
   assert.equal((await disabled.list(owner, a)).enabled, false)
-  await assert.rejects(disabled.quote(owner, a, request), { code: 'unavailable' })
+  await assert.rejects(disabled.quote(owner, a, request), { code: 'not_configured' })
 })
 
 await test('stale approvals and changed tracking targets never reach a supplier', async () => {

@@ -1,0 +1,42 @@
+// Google and Bing side by side in the search view of a website.
+export const searchBesideMessages = {
+  sbTab: ['Suche', 'Search'],
+  sbPerWeek: ['{metric} je Woche', 'Weekly {metric}'],
+  sbOffer: ['Zahlen aus Bing danebenstellen', 'Put the figures of Bing alongside'],
+  sbOfferNote: [
+    'Suchanfragen, Seiten, Index und Links. Kostenlos.',
+    'Search queries, pages, index and links. Free of charge.',
+  ],
+  sbExpired: ['Abgelaufen', 'Expired'],
+  sbFirst: ['Die ersten Werte von Bing werden geladen', 'Loading the first values from Bing'],
+  sbNone: ['Von Bing liegen noch keine Werte vor', 'There are no values from Bing yet'],
+  sbSides: ['Google und Bing vergleichen', 'Compare Google and Bing'],
+  sbSide_all: ['Alle', 'All'],
+  sbSide_bing: ['Bei Bing weiter vorn', 'Ahead at Bing'],
+  sbSide_google: ['Bei Google weiter vorn', 'Ahead at Google'],
+  sbSide_only: ['Nur bei Bing', 'Bing only'],
+  sbAt: ['{column} bei {engine}', '{column} at {engine}'],
+  sbPlace: ['Platz {value}', 'Place {value}'],
+  sbScale: ['Platz 1 bis 20', 'Place 1 to 20'],
+  sbGap: ['Vorsprung bei Bing', 'Lead at Bing'],
+  sbIndex: ['Index und Links bei Bing', 'Index and links at Bing'],
+  sbPages: ['Seiten im Index', 'Pages in the index'],
+  sbLinks: ['Links zur Website', 'Links to the website'],
+  sbErrors: ['Fehler beim Abrufen', 'Errors when fetching'],
+  sbBlocked: ['Durch robots.txt gesperrt', 'Blocked by robots.txt'],
+  sbNotGoogle: [
+    'Google nennt dazu in diesem Zeitraum keine Impressionen.',
+    'Google names no impressions for this in this period.',
+  ],
+  sbNotBing: [
+    'Bing nennt dazu in diesem Zeitraum keine Impressionen.',
+    'Bing names no impressions for this in this period.',
+  ],
+  sbNoCourse: ['Dazu ist kein Verlauf gespeichert.', 'No course is stored for this.'],
+  sbFootGoogle: ['Google: {range}.', 'Google: {range}.'],
+  sbFootBing: [
+    'Bing: {range}, Suchanfragen und Seiten in ganzen Wochen.',
+    'Bing: {range}, queries and pages in whole weeks.',
+  ],
+  sbFootNever: ['Die Zahlen beider werden nie addiert.', 'The figures of both are never added up.'],
+} as const

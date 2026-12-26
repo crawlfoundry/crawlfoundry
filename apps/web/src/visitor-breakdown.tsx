@@ -2,27 +2,44 @@ import { useState } from 'react'
 import {
   BarValue,
   CardEmpty,
-  DataTable,
-  Pager,
   Panel,
   Segments,
   ShareList,
   ShareStack,
   UrlLink,
   Values,
-  type Column,
 } from '@crawlfoundry/ui'
 import type { Ranked, Rankings, RealTime, TrafficReport } from '@crawlfoundry/contracts/monitoring'
 import { usePage } from './context.ts'
-import type { Locale, Translate } from './messages.ts'
-import { dimensions, formatDay, metrics, metricValue } from './analytics-labels.ts'
-import { change, sortEntries } from './monitor-report-data.ts'
+import type { Label, Locale, Translate } from './messages.ts'
+import { dimensions, formatDay, metrics } from './analytics-labels.ts'
 import { Difference } from './monitor-report-trends.tsx'
-import { pagerText } from './overview-pager.ts'
 import type { useVisitorLive } from './visitor-live.ts'
 
 type Group = keyof Rankings
 type Metric = TrafficReport['groupMetric']
+
+// The channels of the own counter and the default ones of Google Analytics.
+const channelNames = new Map<string, Label>([
+  ['organicsearch', 'vsOrganic'],
+  ['referral', 'vsReferral'],
+  ['paidads', 'vsAds'],
+  ['organicsocial', 'vsSocial'],
+  ['paidsocial', 'vsPaidSocial'],
+  ['direct', 'vsDirect'],
+  ['paidsearch', 'vsPaidSearch'],
+  ['email', 'vsEmail'],
+  ['display', 'vsDisplay'],
+  ['crossnetwork', 'vsCrossNetwork'],
+  ['affiliates', 'vsAffiliates'],
+  ['organicshopping', 'vsShopping'],
+  ['paidshopping', 'vsPaidShopping'],
+  ['organicvideo', 'vsVideo'],
+  ['paidvideo', 'vsPaidVideo'],
+  ['paidother', 'vsPaidOther'],
+  ['mobilepushnotifications', 'vsPush'],
+  ['unassigned', 'vsUnassigned'],
+])
 
 export function groupName(group: Group, raw: string, locale: Locale, t: Translate) {
   if (group === 'country' && /^[a-z]{2}$/i.test(raw))
@@ -44,25 +61,13 @@ export function groupName(group: Group, raw: string, locale: Locale, t: Translat
     }
   }
   if (group === 'channel' || group === 'referrer') {
-    switch (raw.toLowerCase()) {
-      case 'organicsearch':
-        return t('vsOrganic')
-      case 'referral':
-        return t('vsReferral')
-      case 'paidads':
-        return t('vsAds')
-      case 'organicsocial':
-        return t('vsSocial')
-      case 'paidsocial':
-        return t('vsPaidSocial')
-      case 'direct':
-        return t('vsDirect')
-    }
+    const label = channelNames.get(raw.toLowerCase().replaceAll(/[\s-]/g, ''))
+    if (label) return t(label)
   }
   return raw
 }
 
-const percent = (value: number | null, locale: Locale) =>
+export const percent = (value: number | null, locale: Locale) =>
   value == null
     ? '–'
     : (value / 100).toLocaleString(locale, {
@@ -71,133 +76,11 @@ const percent = (value: number | null, locale: Locale) =>
         maximumFractionDigits: 1,
       })
 
-// Every measured page with its share, the change and where visits start and end.
-export function VisitorPages({ data }: { data: TrafficReport }) {
-  const { t, locale, site, search, go, path } = usePage()
-  const [order, sort] = useState({ column: 'value', descending: true })
-  const [pageSize, setSize] = useState(10)
-  const pages = data.groups.page
-  if (!pages) return null
-  const metric = data.groupMetric
-  const entries = new Map(data.groups.entry?.map((row) => [row.name, row.value]))
-  const exits = new Map(data.groups.exit?.map((row) => [row.name, row.value]))
-  const details = new Map(data.byPage?.map((row) => [row.path, row]))
-  const rows = sortEntries(
-    pages.map((row) => ({
-      ...row,
-      movement: change(metric, row.value, row.before),
-      entry: entries.get(row.name) ?? null,
-      exit: exits.get(row.name) ?? null,
-      bounce: details.get(row.name)?.bounce ?? null,
-      duration: details.get(row.name)?.duration ?? null,
-    })),
-    order,
-    locale,
-  )
-  type Row = (typeof rows)[number]
-  const max = Math.max(0, ...pages.map((row) => row.value))
-  const total = Math.max(1, Math.ceil(rows.length / pageSize))
-  const page = Math.min(search.page ?? 1, total)
-  const count = (value: number | null) => value?.toLocaleString(locale) ?? '–'
-  const columns: Column<Row>[] = [
-    {
-      id: 'name',
-      title: t('msPageOne'),
-      mobile: true,
-      sort: (r) => r.name,
-      display: (r) =>
-        r.name.startsWith('/') ? (
-          <UrlLink url={'https://' + site.domain + r.name} />
-        ) : (
-          <bdi className="visitor-path">{r.name}</bdi>
-        ),
-    },
-    {
-      id: 'value',
-      title: t(metrics[metric]),
-      mobile: true,
-      numeric: true,
-      sort: (r) => r.value,
-      display: (r) => <BarValue value={r.value} max={max} label={r.value.toLocaleString(locale)} />,
-    },
-    {
-      id: 'movement',
-      title: t('mvDelta'),
-      numeric: true,
-      sort: (r) => r.movement ?? -1,
-      display: (r) => <Difference metric={metric} now={r.value} previous={r.before} />,
-    },
-    {
-      id: 'share',
-      title: t('msShare'),
-      numeric: true,
-      sort: (r) => r.share ?? -1,
-      display: (r) => percent(r.share, locale),
-    },
-  ]
-  if (data.groups.entry)
-    columns.push({
-      id: 'entry',
-      title: t('mvEntries'),
-      numeric: true,
-      sort: (r) => r.entry ?? -1,
-      display: (r) => count(r.entry),
-    })
-  if (data.groups.exit)
-    columns.push({
-      id: 'exit',
-      title: t('mvExits'),
-      numeric: true,
-      sort: (r) => r.exit ?? -1,
-      display: (r) => count(r.exit),
-    })
-  if (data.byPage?.length)
-    for (const key of ['bounce', 'duration'] as const)
-      columns.push({
-        id: key,
-        title: t(metrics[key]),
-        numeric: true,
-        sort: (r) => r[key] ?? -1,
-        display: (r) => metricValue(key, r[key], locale, t),
-      })
-  return (
-    <Panel className="table-panel mv-table mv-pages" title={t(dimensions.page)}>
-      <DataTable
-        caption={t(dimensions.page)}
-        rows={rows.slice((page - 1) * pageSize, page * pageSize)}
-        columns={columns}
-        identify={(r) => r.name}
-        serverSort={{
-          ...order,
-          change: (column, descending) => {
-            sort({ column, descending })
-            if (page > 1) go(path, { ...search, page: undefined }, true)
-          },
-        }}
-        empty={<CardEmpty text={t('msEmptyGroup')} />}
-      />
-      {rows.length > 10 && (
-        <Pager
-          page={page}
-          pageSize={pageSize}
-          total={rows.length}
-          sizes={[10, 25, 50]}
-          text={pagerText(t, locale)}
-          change={(next) => {
-            setSize(next.pageSize)
-            go(path, { ...search, page: next.page > 1 ? next.page : undefined }, true)
-          }}
-        />
-      )}
-    </Panel>
-  )
-}
-
 // Every card holds the same number of lines: five rows and the rest, or a shorter
 // list followed by the start of the card's next view.
 const shown = 5
 const lines = shown + 1
-// One topic (origin, technology, region) as shares: a stacked bar for the
+// One topic (technology, region) as shares: a stacked bar for the
 // whole and the largest rows with value, share and change.
 function ShareCard({
   title,
@@ -215,7 +98,7 @@ function ShareCard({
   const available = options.filter((key) => data[key] !== undefined)
   const group = selected && available.includes(selected) ? selected : available[0]
   if (!group) return null
-  const label = (value: Group) => t(value === 'channel' ? 'msReferrals' : dimensions[value])
+  const label = (value: Group) => t(dimensions[value])
   const all = (data[group] ?? []).toSorted((a, b) => b.value - a.value)
   const sum = all.reduce((n, row) => n + row.value, 0)
   const top = all.slice(0, shown)
@@ -302,7 +185,6 @@ function ShareCard({
 export function VisitorShares({ data }: { data: TrafficReport }) {
   const { t } = usePage()
   const cards: [string, Group[]][] = [
-    [t('msSource'), ['channel', 'referrer']],
     [t('mvTechnology'), ['device', 'browser', 'os']],
     [t('mvRegion'), ['country', 'language']],
   ]
@@ -428,93 +310,6 @@ export function VisitorLive({
               </time>,
             ],
           }))}
-        />
-      )}
-    </Panel>
-  )
-}
-
-// Recorded events: bar, count, change against the previous period and share.
-export function VisitorEvents({ data }: { data: TrafficReport }) {
-  const { t, locale } = usePage()
-  const [order, sort] = useState({ column: 'value', descending: true })
-  const [paging, turn] = useState({ page: 1, pageSize: 10 })
-  const events = data.events
-  if (!events?.length) return null
-  const rows = sortEntries(
-    events.map((row) => ({ ...row, movement: change('views', row.value, row.before) })),
-    order,
-    locale,
-  )
-  const max = Math.max(0, ...events.map((row) => row.value))
-  const pages = Math.max(1, Math.ceil(rows.length / paging.pageSize))
-  const page = Math.min(paging.page, pages)
-  return (
-    <Panel className="table-panel mv-card mv-table" title={t('vsEvents')}>
-      <DataTable
-        caption={t('vsEvents')}
-        rows={rows.slice((page - 1) * paging.pageSize, page * paging.pageSize)}
-        identify={(row) => row.name}
-        empty={null}
-        serverSort={{
-          ...order,
-          change: (column, descending) => {
-            sort({ column, descending })
-            turn({ ...paging, page: 1 })
-          },
-        }}
-        columns={[
-          {
-            id: 'name',
-            title: t('vsEvent'),
-            mobile: true,
-            sort: (r) => r.name,
-            display: (r) => <bdi className="visitor-path">{r.name}</bdi>,
-          },
-          {
-            id: 'value',
-            title: t('vsEventCount'),
-            mobile: true,
-            numeric: true,
-            sort: (r) => r.value,
-            // One line per event. The earlier figure sits in the tooltip and in the change.
-            display: (r) => (
-              <BarValue
-                value={r.value}
-                max={max}
-                label={r.value.toLocaleString(locale)}
-                title={
-                  r.before != null
-                    ? t('msPrevious') + ' · ' + r.before.toLocaleString(locale)
-                    : undefined
-                }
-              />
-            ),
-          },
-          {
-            id: 'movement',
-            title: t('mvDelta'),
-            numeric: true,
-            sort: (r) => r.movement ?? -1,
-            display: (r) => <Difference metric="views" now={r.value} previous={r.before} />,
-          },
-          {
-            id: 'share',
-            title: t('msShare'),
-            numeric: true,
-            sort: (r) => r.share ?? -1,
-            display: (r) => percent(r.share, locale),
-          },
-        ]}
-      />
-      {rows.length > 10 && (
-        <Pager
-          page={page}
-          pageSize={paging.pageSize}
-          total={rows.length}
-          sizes={[10, 25, 50]}
-          text={pagerText(t, locale)}
-          change={turn}
         />
       )}
     </Panel>

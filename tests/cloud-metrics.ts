@@ -85,6 +85,7 @@ export async function cloudFixture(resources: AsyncDisposableStack, password?: s
     owner,
     a,
     foreignOrg,
+    fixture,
     // Owner of the foreign organization, without any right here.
     other: fixture.other,
     editor: fixture.editor,

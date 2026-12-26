@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
-import { Visibility } from '@crawlfoundry/contracts/visibility'
+import { Client } from 'pg'
+import { countAnswers } from '@crawlfoundry/core'
+import { BrandReport } from '@crawlfoundry/contracts/visibility-export'
 import { featureClient, ok } from '../features.ts'
 import { product } from './product.ts'
 
@@ -14,10 +16,18 @@ await test('a check of a brand shows its price first and starts only after the c
   await using p = await product(undefined, undefined, undefined, { marketPurchases: { manual: true } })
   const { site, context, page, visible, click, screens, dialog } = p
   const sent: string[] = []
+  const customers: unknown[] = []
   page.on('request', (req) => {
     const name = /\/checks\/(quote|buy)$/.exec(new URL(req.url()).pathname)?.[1]
     if (name) sent.push(name)
+    if (name === 'quote') customers.push((req.postDataJSON() as { customer?: string }).customer)
   })
+  // A client has a name. A website without one belongs to nobody the form could offer.
+  const db = new Client({ connectionString: site.urls.migrate })
+  await db.connect()
+  await using cleanup = new AsyncDisposableStack()
+  cleanup.defer(() => db.end())
+  await db.query("UPDATE app.customer SET name='Gartenbau Nord' WHERE id=$1", [site.fixture.customerA])
   await page.goto(site.origin + '/#/tools')
   await click('Markencheck')
   await visible('Noch keine Marke geprüft')
@@ -42,10 +52,17 @@ await test('a check of a brand shows its price first and starts only after the c
   assert.equal(await brand.inputValue(), 'Nordlicht Studio')
   assert.ok(!page.url().includes('Nordlicht'))
 
+  // Naming a client is free to choose. The price says whose check it becomes.
+  const client = page.getByRole('combobox', { name: 'Kunde (freiwillig)', exact: true })
+  assert.equal(await client.inputValue(), '')
+  await client.selectOption('Gartenbau Nord')
   await submit.click()
+  await dialog.getByText('Gartenbau Nord', { exact: true }).waitFor()
+  await screens('brand-price-client')
   await confirm.click()
   await page.waitForURL(/\/o\/studio-nord\/checks\/1$/)
   await visible('Nordlicht Studio wird geprüft')
+  assert.deepEqual(customers, [undefined, site.fixture.customerA])
   assert.deepEqual(sent, ['quote', 'quote', 'buy'])
   await screens('brand-running')
 
@@ -70,7 +87,7 @@ await test('the free evaluation never borrows counts, buys or writes a prompt un
   const writes: string[] = []
   const bought: string[] = []
   page.on('request', (req) => {
-    if (req.url().endsWith('/documents/visibility')) reads.push(req.url())
+    if (req.url().endsWith('/documents/visibility-brand-report')) reads.push(req.url())
     if (req.url().endsWith('/documents/save')) writes.push(req.url())
     if (/\/checks\/(quote|buy)$/.test(new URL(req.url()).pathname)) bought.push(req.url())
   })
@@ -165,6 +182,7 @@ await test('the site reader sees only exact brand measurements and can inspect t
   await save('Previous', { ...answer, observedAt: answer.observedAt - 1000, response: 'Kein Treffer' })
   await save('Missing', { ...answer, model: 'Beta', response: 'Kein Treffer' })
   await save('Unrelated', { ...answer, prompt: wrong, model: 'Unrelated' })
+  await countAnswers(site.db, new AbortController().signal)
   await p.context.clearCookies()
   await page.goto(site.origin)
   await page.getByRole('combobox', { name: 'Testzugang wählen' }).selectOption('reader')
@@ -196,10 +214,11 @@ await test('the site reader sees only exact brand measurements and can inspect t
   await page.goto(route)
   await brand.fill('Garten')
   await target.selectOption(site.fixture.a)
-  const endpoint = site.origin + '/api/v1/workspaces/' + site.fixture.a + '/documents/visibility'
+  const endpoint =
+    site.origin + '/api/v1/workspaces/' + site.fixture.a + '/documents/visibility-brand-report'
   await page.route(endpoint, async (route) => {
     const response = await route.fetch()
-    const result = Visibility.parse(await response.json())
+    const result = BrandReport.parse(await response.json())
     await route.fulfill({ response, json: { ...result, workspaceId: site.fixture.b } })
   })
   await click(check)

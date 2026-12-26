@@ -1,8 +1,9 @@
 /**
- * The SEO knowledge base: a pinned, unmodified copy of seo-evidence-skills (CC BY 4.0, see NOTICE).
- * Everything runs offline from the bundled corpus. Read-only and free, so callers need no budget.
+ * The SEO knowledge base: a pinned, unmodified copy of seo-evidence-skills (CC BY 4.0, see NOTICE)
+ * and the guides of this product under its own license. Everything runs offline from the bundled corpus. Read-only and free, so callers need no budget.
  */
 import corpus from './corpus.json' with { type: 'json' }
+import packed from './guides.json' with { type: 'json' }
 import {
   pageMarkdown,
   parseIndex,
@@ -19,6 +20,12 @@ import {
 
 export type { KnowledgeChapter, KnowledgeRule, KnowledgeSource, KnowledgeTier }
 
+/**
+ * How a program does recurring work with the tools of Crawl Foundry, by name. They are part of the
+ * product and not of the pinned copy in content/. tools/pack-guides.mjs packs them.
+ */
+export const guides: Readonly<Record<string, string>> = packed.files
+
 /** A topic or skill is served in at most this many parts. */
 export const KNOWLEDGE_MAX_PARTS = 20
 /** Upper bound of one part in bytes. */
@@ -31,6 +38,14 @@ export interface KnowledgeVersion {
   readonly commit: string
   readonly repository: string
   readonly license: string
+}
+
+/** Whom to name for a text and under which license it may be passed on. */
+export interface KnowledgeOrigin {
+  readonly name: string
+  readonly version: string
+  readonly license: string
+  readonly repository: string
 }
 
 export interface KnowledgeTopicSummary {
@@ -52,6 +67,8 @@ export interface KnowledgeTopicSummary {
 
 export interface KnowledgeSkillSummary {
   readonly skill: string
+  /** A guide of this product and no part of the copied collection. */
+  readonly own: boolean
   readonly description: string
   readonly version: string | null
   readonly ruleIds: readonly string[]
@@ -88,11 +105,13 @@ export interface KnowledgeHit {
   readonly topic: string | null
   readonly title: string
   readonly snippet: string
+  /** A guide of this product and no part of the copied collection. */
+  readonly own: boolean
   readonly score: number
 }
 
 interface Searchable {
-  readonly hit: Omit<KnowledgeHit, 'score'>
+  readonly hit: Omit<KnowledgeHit, 'score' | 'own'>
   readonly title: string
   readonly text: string
 }
@@ -111,6 +130,20 @@ const VERSION: KnowledgeVersion = {
   repository: corpus.repository,
   license: corpus.license,
 }
+
+/** The copied collection, and the guides that belong to this product (LICENSE in the repository). */
+export const origins: { readonly collection: KnowledgeOrigin; readonly own: KnowledgeOrigin } = {
+  collection: {
+    name: 'SEO Evidence Skills',
+    ...{ version: corpus.version, license: corpus.license, repository: corpus.repository },
+  },
+  own: {
+    name: 'Crawl Foundry',
+    ...{ version: packed.version, license: packed.license, repository: packed.repository },
+  },
+}
+/** Whether a skill is a guide of this product. */
+export const isGuide = (skill: string): boolean => Object.hasOwn(guides, skill)
 
 // The missing path is a field, the message stays constant (docs/adr/0013-errors.md).
 export class MissingCorpusFile extends Error {
@@ -189,10 +222,13 @@ function load(): Library {
     }
   }
   const skills = new Map<string, ParsedSkill>()
+  const texts = new Map(Object.entries(guides))
   for (const path of Object.keys(corpus.files).sort()) {
     const name = /^skills\/([a-z0-9-]+)\/SKILL\.md$/.exec(path)?.[1]
-    if (name === undefined) continue
-    const skill = parseSkill(name, text(path))
+    if (name !== undefined) texts.set(name, text(path))
+  }
+  for (const [name, markdown] of texts) {
+    const skill = parseSkill(name, markdown)
     skills.set(name, skill)
     searchable.push({
       hit: { kind: 'skill', id: name, topic: null, title: name, snippet: snippet(skill.description) },
@@ -259,6 +295,7 @@ export function listTopics(): readonly KnowledgeTopicSummary[] {
 export function listSkills(): readonly KnowledgeSkillSummary[] {
   return [...load().skills.values()].map((skill) => ({
     skill: skill.skill,
+    own: isGuide(skill.skill),
     description: skill.description,
     version: skill.version,
     ruleIds: skill.ruleIds,
@@ -329,7 +366,7 @@ export function searchKnowledge(
     }
     if (score === 0) continue
     if (item.title === exact) score += 100
-    hits.push({ ...item.hit, score })
+    hits.push({ ...item.hit, own: item.hit.kind === 'skill' && isGuide(item.hit.id), score })
   }
   return hits.sort((a, b) => b.score - a.score).slice(0, limit)
 }

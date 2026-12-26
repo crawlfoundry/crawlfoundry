@@ -584,16 +584,18 @@ await test('a preview names what a website holds as free and charges only the re
   assert.deepEqual(whole.free, [])
   assert.ok(offer.cents < whole.cents)
 
-  // Every request that left for the check that is there now.
-  const asked = async () =>
+  // Every request that left for the check that is there now. The first one lies in the trash.
+  const asked = async (number: number) =>
     (
       await t.admin.query<{ module: string; step: number }>(
         `SELECT k.module,k.step FROM jobs.check_call k JOIN jobs.check_order o ON o.id=k.order_id
-         WHERE o.check_id IS NOT NULL ORDER BY k.module,k.step`,
+         JOIN data.domain_check c ON c.id=o.check_id WHERE c.number=$1 ORDER BY k.module,k.step`,
+        [number],
       )
     ).rows
   const { number } = await s.bought(wanted(1000))
-  assert.deepEqual(await asked(), [{ module: 'linkTotals', step: 1 }])
+  assert.ok(number)
+  assert.deepEqual(await asked(number), [{ module: 'linkTotals', step: 1 }])
 
   // Loading more keeps both parts for free and asks for the missing rows only.
   const { buyer, offer: more } = await s.preview(wanted(2000))
@@ -610,7 +612,7 @@ await test('a preview names what a website holds as free and charges only the re
     [{ id: 'referrers', rows: Math.min(2000, total) - 1000 }],
   )
   assert.equal((await s.bought(wanted(2000))).number, number)
-  assert.deepEqual(await asked(), [
+  assert.deepEqual(await asked(number), [
     { module: 'linkTotals', step: 1 },
     { module: 'referrers', step: 2 },
   ])

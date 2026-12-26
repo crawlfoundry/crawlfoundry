@@ -5,7 +5,7 @@ import { randomBytes, randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { CreateScheduleInput, NotificationRuleInput } from '@crawlfoundry/contracts/automation'
-import { automationService, Fault } from '@crawlfoundry/core'
+import { automationService, Fault, runService, scheduleService } from '@crawlfoundry/core'
 import { MarketSupplier, simulatedMarket, type SupplierScope } from '@crawlfoundry/core/market-supplier'
 import { providerHub } from '@crawlfoundry/core/provider-settings'
 import type { Transport } from '@crawlfoundry/core/providers'
@@ -49,6 +49,7 @@ await test('scheduled backlink checks', async (suite) => {
   let offer: MarketSupplier | undefined = supplier
   const getMarket = (s: SupplierScope) => (offer && s.site === offer.workspaceId ? offer : undefined)
   const svc = automationService(t.app, undefined, undefined, getMarket)
+  const plans = scheduleService(t.app, { automation: svc, getMarket })
   await t.admin.query('UPDATE billing.wallet SET balance=100000 WHERE organization_id=$1', [org])
 
   const lost = (value = 1): NotificationRuleInput => ({
@@ -184,16 +185,11 @@ await test('scheduled backlink checks', async (suite) => {
         fault('invalid_request'),
       )
     offer = undefined
-    await assert.rejects(svc.createSchedule(manager, a, input()), fault('unavailable'))
+    await assert.rejects(svc.createSchedule(manager, a, input()), fault('not_configured'))
     offer = supplier
     await assert.rejects(svc.createSchedule(other, a, input()), Fault)
-    const preview = await svc.costPreview(manager, a, {
-      toolKind: 'links',
-      scope: { kind: 'links' },
-      rhythm,
-    })
-    assert.ok(preview.mode === 'cents')
-    assert.equal(preview.pricePerRunCents, price)
+    const { expected, problems } = await plans.preview(manager, a, { tool: 'backlinks', rhythm })
+    assert.deepEqual([expected.perRunCents, expected.items, problems], [price, 1000, []])
     assert.equal(await orders(), 0)
   })
 
@@ -209,6 +205,11 @@ await test('scheduled backlink checks', async (suite) => {
     assert.partialDeepStrictEqual(run.summary, { rows: 6, complete: true, priceCents: price })
     assert.equal(await orders(), 1)
     assert.equal(sent, 1)
+    // The run list names the schedule, so its runs can be listed.
+    const { items } = await runService(t.app).list(manager, a, { scheduleId: plan.id })
+    assert.partialDeepStrictEqual(items, [
+      { kind: 'marketLinks', origin: 'schedule', scheduleId: plan.id },
+    ])
     // Neither a loss nor the message about finished runs that the plan switched off.
     const { rowCount } = await t.admin.query(
       'SELECT FROM app.automation_notification WHERE schedule_id=$1',
@@ -306,15 +307,26 @@ await test('scheduled backlink checks', async (suite) => {
     assert.equal(sent, before)
   })
 
-  await suite.test('a pause before dispatch withdraws the order', async () => {
-    await weekLater()
+  await suite.test('a pause lets the run end, a deletion before dispatch withdraws it', async () => {
     const before = sent
-    const at = await start(plan.id)
-    assert.partialDeepStrictEqual(await runAt(plan.id, at), { status: 'started', reason: null })
-    await svc.pauseSchedule(manager, a, plan.id)
-    await deliver()
-    assert.equal(sent, before)
-    assert.equal((await runAt(plan.id, at)).status, 'failed')
+    const paused = async (deleted: number | null) => {
+      await weekLater()
+      answer = { rows: [...all, { domain: `woche-${++week}.example`, links: 1, rank: 5 }] }
+      const at = await start(plan.id)
+      assert.partialDeepStrictEqual(await runAt(plan.id, at), { status: 'started', reason: null })
+      await svc.pauseSchedule(manager, a, plan.id)
+      const mark = (value: number | null) =>
+        t.admin.query('UPDATE jobs.automation_schedule SET deleted_at=$2 WHERE id=$1', [plan.id, value])
+      await mark(deleted)
+      await deliver()
+      await mark(null)
+      return runAt(plan.id, at)
+    }
+    assert.partialDeepStrictEqual(await paused(null), { status: 'completed', cost_cents: price })
+    assert.equal(sent, before + 1)
+    await svc.resumeSchedule(manager, a, plan.id)
+    assert.partialDeepStrictEqual(await paused(1), { status: 'failed', cost_cents: 0 })
+    assert.equal(sent, before + 1)
     const { rows } = await t.admin.query(
       'SELECT reserved FROM billing.wallet WHERE organization_id=$1',
       [org],
@@ -389,22 +401,21 @@ await test('scheduled backlink checks', async (suite) => {
   await suite.test('an own supplier account is priced and held without the wallet', async () => {
     await weekLater()
     offer = marketSupplier(t, a)
-    const plan2 = await svc.costPreview(manager, a, {
-      toolKind: 'links',
-      scope: { kind: 'links' },
-      rhythm: input().rhythm,
+    const { expected, paidFrom, availableCents, problems } = await plans.preview(manager, a, {
+      scheduleId: plan.id,
     })
-    assert.ok(plan2.mode === 'cents' && plan2.pricePerRunCents > 0)
-    assert.equal(plan2.exceedsBalance, false)
+    const { perRunCents } = expected
+    assert.ok(perRunCents > 0)
+    assert.deepEqual([paidFrom, availableCents, problems], ['supplier', null, []])
     const at = await start(plan.id)
     const run = await runAt(plan.id, at)
-    assert.partialDeepStrictEqual(run, { status: 'started', cost_cents: plan2.pricePerRunCents })
+    assert.partialDeepStrictEqual(run, { status: 'started', cost_cents: perRunCents })
     const { rows } = await t.admin.query<{ price: number; direct: boolean; reserved: number }>(
       `SELECT o.price,o.plan ? 'pricing' direct,w.reserved FROM jobs.market_order o
        JOIN billing.wallet w ON w.organization_id=o.organization_id WHERE o.id=$1`,
       [run.market_order_id],
     )
-    assert.deepEqual(rows, [{ price: plan2.pricePerRunCents, direct: true, reserved: 0 }])
+    assert.deepEqual(rows, [{ price: perRunCents, direct: true, reserved: 0 }])
     // Unclear at first it counts in full, after the review only what was charged.
     await t.admin.query('BEGIN')
     const settle = (state: string, charged: number | null) =>

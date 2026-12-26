@@ -33,6 +33,7 @@ export function ColumnsDialog({
   close,
   apply,
   save,
+  remove,
 }: {
   columns: LibraryColumn[]
   views: SavedView[]
@@ -43,8 +44,10 @@ export function ColumnsDialog({
   // Saves the columns into a view: an existing one or a new name. With
   // `filters`, the current filters and sorting are kept in the view as well.
   save: (target: SavedView | string, columns: LibraryColumn[], filters: boolean) => void
+  // Deletes a view for everyone.
+  remove: (view: SavedView) => void
 }) {
-  const { t } = usePage()
+  const { t, site } = usePage()
   const [draft, setDraft] = useState(columns)
   const [choice, choose] = useState<ViewChoice>(() => {
     const view = views.find((v) => v.name === active)
@@ -114,6 +117,19 @@ export function ColumnsDialog({
                     {(view.state.visible?.length ?? defaultColumns.length) + 1}
                   </span>
                 </Button>
+                {site.canStart && (
+                  <Button
+                    variant="ghost"
+                    icon="trash"
+                    className="icon-only"
+                    aria-label={t('klViewDelete', { name: view.name })}
+                    onClick={() => {
+                      if (choice.kind === 'saved' && choice.view.id === view.id)
+                        choose({ kind: 'template', id: 'klStandard' })
+                      remove(view)
+                    }}
+                  />
+                )}
               </li>
             ))}
           </ul>

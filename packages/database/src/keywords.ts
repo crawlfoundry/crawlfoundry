@@ -14,10 +14,12 @@ import {
 import { keywords as k } from './schema.ts'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import * as trash from './trash.ts'
 
 export {
   library,
   rankingsForPage,
+  spellings,
   detail,
   results,
   snapshots,
@@ -43,6 +45,7 @@ const columns = {
   topic: k.topic,
   targetPage: sql<string | null>`target_page`,
   priority: sql<Priority | null>`priority`,
+  note: sql<string | null>`note`,
   lists: k.lists,
   status: sql<KeywordStatus>`status`,
   tags: sql<string[]>`tags`,
@@ -76,6 +79,21 @@ export async function existing(tx: Tx, s: Scope, market: Market, phrases: string
       ),
     )
   return z.array(Keyword).parse(rows)
+}
+// The saved keyword of each phrase in one country and language, by its normalized text. With
+// several of one phrase the watched one, then the one for desktop and the whole country.
+export async function byPhrase(
+  tx: Tx,
+  s: Scope,
+  { market, language }: Pick<Market, 'market' | 'language'>,
+  phrases: string[],
+) {
+  const { rows } = await tx.execute(sql`SELECT DISTINCT ON (normalized) normalized AS key,id
+    FROM data.keyword WHERE workspace_id=${s.site} AND market=${market} AND language=${language}
+      AND normalized=ANY(${sql.param(phrases.map(normalize))}::text[])
+    ORDER BY normalized,tracked DESC,(device='desktop' AND location='') DESC,created_at,id`)
+  const found = z.array(z.object({ key: z.string(), id: KeywordId })).parse(rows)
+  return new Map(found.map(({ key, id }) => [key, id]))
 }
 // Saves new keywords in one statement and returns their ids in the order of the entries.
 export async function add(
@@ -115,6 +133,7 @@ export async function replace(tx: Tx, s: Scope, entry: Keyword, now: number) {
       topic=${entry.topic},
       target_page=${entry.targetPage ?? null},
       priority=${entry.priority ?? null},
+      note=${entry.note ?? null},
       status=coalesce(${entry.status ?? null},status),
       tags=coalesce(${entry.tags ? sql`${sql.param(entry.tags)}::text[]` : null},tags),
       updated_at=greatest(created_at,${now}),
@@ -140,6 +159,7 @@ export async function replaceBatch(tx: Tx, s: Scope, entries: Keyword[], now: nu
       topic: entry.topic,
       target_page: entry.targetPage ?? null,
       priority: entry.priority ?? null,
+      note: entry.note ?? null,
       status: entry.status ?? null,
       tags: entry.tags ?? null,
     }))
@@ -149,28 +169,38 @@ export async function replaceBatch(tx: Tx, s: Scope, entries: Keyword[], now: nu
         topic=v.topic,
         target_page=v.target_page,
         priority=v.priority,
+        note=v.note,
         status=coalesce(v.status,k.status),
         tags=CASE WHEN v.tags IS NULL THEN k.tags ELSE ARRAY(SELECT jsonb_array_elements_text(v.tags)) END,
         updated_at=greatest(k.created_at,${now}),
         version=k.version+1
       FROM jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb)
-        AS v(id uuid,version integer,lists jsonb,tracked boolean,topic text,target_page text,priority text,status text,tags jsonb)
+        AS v(id uuid,version integer,lists jsonb,tracked boolean,topic text,target_page text,priority text,note text,status text,tags jsonb)
       WHERE k.workspace_id=${s.site} AND k.id=v.id AND k.version=v.version
       RETURNING k.id`)
     for (const row of res.rows) saved.add(KeywordId.parse(row.id))
   }
   return saved
 }
+// Into the trash (keyword_trash.sql). Several keywords are one entry there and come back together.
+// Answers that entry, or undefined when nothing was deleted.
 export async function remove(tx: Tx, s: Scope, ids: KeywordId[]) {
-  if (ids.length === 0) return false
-  for (let i = 0; i < ids.length; i += 100) {
-    const batch = ids.slice(i, i + 100)
-    const result = await tx.execute(
-      sql`SELECT data.erase_keywords(${s.site},${sql.param(batch)}::uuid[]) AS erased`,
-    )
-    if (result.rows[0]?.erased !== true) return false
+  const [first] = ids
+  if (first && ids.length === 1) {
+    const entry = await trash.put(tx, s, 'keywords.keyword', first)
+    return 'error' in entry ? undefined : entry.id
   }
-  return true
+  const result = await tx.execute(
+    sql`SELECT data.remove_keywords(${s.site},${sql.param(ids)}::uuid[]) AS entry`,
+  )
+  return z.object({ id: z.uuid() }).safeParse(result.rows[0]?.entry).data?.id
+}
+// Phrases that lie in the trash come back with their history when somebody adds them again.
+export async function recall(tx: Tx, s: Scope, market: Market, phrases: string[]) {
+  const result = await tx.execute(sql`SELECT data.recall_keywords(${s.site},${market.market},
+    ${market.language},${market.device},${market.location ?? ''},${market.engine},
+    ${sql.param(phrases.map(normalize))}::text[]) AS ids`)
+  return new Set(z.array(KeywordId).parse(result.rows[0]?.ids))
 }
 
 const Checked = z.object({

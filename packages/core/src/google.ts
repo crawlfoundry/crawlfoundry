@@ -1,21 +1,11 @@
 import { randomBytes, randomUUID } from 'node:crypto'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
-  overlappingQueries,
-  searchComparison,
-  searchCoverage,
-  searchLoss,
-} from '@crawlfoundry/contracts/content-signals'
-import {
   SearchRowPage,
   SearchRowQuery,
   SearchRowSyncRequest,
   SearchRowSyncResult,
-  searchSummary,
-  positionBand,
-  type SearchRowBandCounts,
   type SearchRowDimension,
-  type SearchRowItem,
   type SearchRowSpan,
   type Window,
 } from '@crawlfoundry/contracts/analytics'
@@ -26,17 +16,17 @@ import {
   AccountList,
   InspectionResult,
   SitemapResult,
-  type Inspection,
   HistoryRequest,
   InspectionHistory,
   publicInspectionPage,
-  type IndexObservation,
   Inspect,
   Forget,
   GoogleChange,
 } from '@crawlfoundry/contracts/google'
-import type { GoogleReport, SearchResult } from '@crawlfoundry/contracts/monitoring'
+import { bingSpans } from '@crawlfoundry/contracts/bing'
+import { nearestStep, type GoogleReport } from '@crawlfoundry/contracts/monitoring'
 import {
+  bing,
   google,
   indexMonitor,
   settings,
@@ -48,6 +38,9 @@ import {
 } from '@crawlfoundry/database'
 import { Fault, digest } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
+import { indexObservation } from './index-status.ts'
+import { besideBing, noGoogle } from './search-beside.ts'
+import { emptySearchRowPage, paginateSnapshot } from './search-rows.ts'
 import {
   manage,
   seal,
@@ -120,207 +113,6 @@ export type SearchRowStore = {
   list: (tx: Tx, s: Scope, rawQuery: SearchRowQuery) => Promise<SearchRowPage | null>
 }
 
-const zeroCounts = (): SearchRowBandCounts => ({
-  all: 0,
-  top: 0,
-  first: 0,
-  second: 0,
-  beyond: 0,
-  unranked: 0,
-})
-
-function emptySearchRowPage(site: WorkspaceId, query: SearchRowQuery): SearchRowPage {
-  return {
-    workspaceId: site,
-    source: 'none',
-    fetchedAt: null,
-    period: null,
-    previousPeriod: null,
-    dimension: query.dimension,
-    page: query.page ?? 1,
-    pageSize: query.pageSize ?? 50,
-    total: 0,
-    unfilteredTotal: 0,
-    counts: zeroCounts(),
-    hasComparison: false,
-    hasOverlap: false,
-    limited: false,
-    unavailable: false,
-    availableDimensions: ['query', 'page', 'queryPage'],
-    items: [],
-  }
-}
-
-function pctChange(now: number, prev: number) {
-  if (now === prev) return 0
-  return prev === 0 ? null : ((now - prev) / prev) * 100
-}
-
-function paginateSnapshot(
-  site: WorkspaceId,
-  report: GoogleReport,
-  fetchedAt: number | null,
-  query: SearchRowQuery,
-): SearchRowPage {
-  const dim = query.dimension
-  const queryDimension = dim === 'query' || dim === 'queryPage'
-  const hasComparison = searchComparison(report) && searchCoverage(report, dim)
-  const overlap = overlappingQueries(report)
-  const unavailableDims = new Set(report.unavailable ?? [])
-  const limitedDims = new Set(report.limited ?? [])
-  const rawList: readonly (SearchResult & { page?: string })[] =
-    dim === 'queryPage' ? (report.queryPages ?? []) : (report.groups[dim] ?? [])
-  const needle = query.search?.trim().toLowerCase() ?? ''
-  const focus = query.focus ?? 'all'
-  const bandFilter = query.band ?? 'all'
-  const sortCol = query.sort ?? 'clicks'
-  const sortDir = query.direction ?? 'desc'
-  const pageNum = query.page ?? 1
-  const pageSize = query.pageSize ?? 50
-  const counts = zeroCounts()
-  const filtered: SearchRowItem[] = []
-
-  function label(row: SearchResult & { page?: string }) {
-    const pairPage = row.page
-    if (dim === 'queryPage' && query.pivot) {
-      const target = query.pivot.field === 'query' ? row.name : pairPage
-      if (target !== query.pivot.value) return undefined
-    }
-    const displayName =
-      dim === 'queryPage' && query.pivot?.field === 'query' && pairPage ? pairPage : row.name
-    if (needle) {
-      const matched =
-        dim === 'queryPage' && !query.pivot
-          ? row.name.toLowerCase().includes(needle) ||
-            (pairPage?.toLowerCase().includes(needle) ?? false)
-          : displayName.toLowerCase().includes(needle)
-      if (!matched) return undefined
-    }
-    return displayName
-  }
-
-  type Metrics = Pick<SearchRowItem, 'position' | 'impressions' | 'clicks' | 'ctr' | 'previous'>
-  function matchesFocus(row: Metrics, isOverlap: boolean) {
-    const { position, impressions, clicks, ctr, previous } = row
-    if (focus === 'near' && (position === null || position < 8 || position > 20)) return false
-    if (
-      focus === 'lowCtr' &&
-      (position === null || position > 10 || impressions < 20 || ctr === null || ctr >= 1)
-    )
-      return false
-    if (focus === 'growth' && (!previous || clicks <= previous.clicks)) return false
-    if (focus === 'decline' && !searchLoss(row, previous).declining) return false
-    if (focus === 'overlap' && !isOverlap) return false
-    return true
-  }
-
-  for (const row of rawList) {
-    const displayName = label(row)
-    if (displayName === undefined) continue
-    const pairPage = row.page
-    const keyQuery = queryDimension ? row.name : undefined
-    const keyPage = dim === 'page' ? row.name : pairPage
-    const { clicks, impressions, position } = searchSummary([row])
-    const ctr = impressions > 0 ? (100 * clicks) / impressions : null
-    const previous = hasComparison && row.previous ? row.previous : null
-    const isOverlap = queryDimension && impressions > 0 && overlap.has(row.name)
-    const metrics = { clicks, impressions, ctr, position, previous }
-    if (!matchesFocus(metrics, isOverlap)) continue
-    const band = positionBand(position)
-    counts[band]++
-    counts.all++
-    if (bandFilter !== 'all' && bandFilter !== band) continue
-    const positionChange =
-      previous && position !== null && previous.position !== null ? previous.position - position : null
-    filtered.push({
-      id: dim === 'queryPage' ? JSON.stringify([row.name, pairPage]) : row.name,
-      name: displayName,
-      ...(keyQuery !== undefined ? { query: keyQuery } : {}),
-      ...(keyPage !== undefined ? { page: keyPage } : {}),
-      ...metrics,
-      clicksChange: previous ? pctChange(clicks, previous.clicks) : null,
-      impressionsChange: previous ? pctChange(impressions, previous.impressions) : null,
-      positionChange,
-      ...(isOverlap ? { overlap: true } : {}),
-    })
-  }
-
-  filtered.sort((a, b) => {
-    const x = a[sortCol]
-    const y = b[sortCol]
-    // Missing values sort last in both directions. All ties use the same fallback.
-    if (x == null || y == null) {
-      if (x != null || y != null) return Number(x == null) - Number(y == null)
-    } else {
-      const cmp =
-        typeof x === 'string' && typeof y === 'string' ? x.localeCompare(y) : Number(x) - Number(y)
-      if (cmp !== 0) return sortDir === 'desc' ? -cmp : cmp
-    }
-    return (
-      b.clicks - a.clicks ||
-      b.impressions - a.impressions ||
-      (a.query ?? a.name).localeCompare(b.query ?? b.name) ||
-      (a.page ?? '').localeCompare(b.page ?? '')
-    )
-  })
-
-  const offset = (pageNum - 1) * pageSize
-  return SearchRowPage.parse({
-    workspaceId: site,
-    source: 'snapshot',
-    fetchedAt,
-    period: report.current.period,
-    previousPeriod: hasComparison && report.previous ? report.previous.period : null,
-    dimension: dim,
-    page: pageNum,
-    pageSize,
-    total: counts[bandFilter],
-    unfilteredTotal: rawList.length,
-    counts,
-    hasComparison,
-    hasOverlap: queryDimension && overlap.size > 0,
-    limited: limitedDims.has(dim),
-    unavailable: unavailableDims.has(dim),
-    availableDimensions: (['query', 'page', 'queryPage'] as const).filter(
-      (d) =>
-        !unavailableDims.has(d) &&
-        (d === 'queryPage' ? report.queryPages !== undefined : report.groups[d] !== undefined),
-    ),
-    items: filtered.slice(offset, offset + pageSize),
-  })
-}
-
-// Store the status codes and validated canonical URLs only. Coverage text,
-// referring pages, sitemap URLs and the original response stay transient.
-function observation(row: Inspection): IndexObservation {
-  const code = (value: string | null, allowed: string[]) =>
-    value && allowed.includes(value) ? value : null
-  return {
-    verdict: code(row.verdict, ['PASS', 'NEUTRAL', 'FAIL']),
-    indexing: code(row.indexing, [
-      'INDEXING_ALLOWED',
-      'BLOCKED_BY_META_TAG',
-      'BLOCKED_BY_HTTP_HEADER',
-      'BLOCKED_BY_ROBOTS_TXT',
-    ]),
-    robots: code(row.robots, ['ALLOWED', 'DISALLOWED']),
-    fetch: code(row.fetch, [
-      'SUCCESSFUL',
-      'SOFT_404',
-      'NOT_FOUND',
-      'ACCESS_DENIED',
-      'SERVER_ERROR',
-      'REDIRECT_ERROR',
-      'ACCESS_FORBIDDEN',
-      'BLOCKED_4XX',
-      'INTERNAL_CRAWL_ERROR',
-      'INVALID_URL',
-    ]),
-    userCanonical: row.userCanonical,
-    googleCanonical: row.googleCanonical,
-    crawledAt: row.crawledAt,
-  }
-}
 export function googleAccounts(
   db: Database,
   origin: string,
@@ -338,8 +130,10 @@ export function googleAccounts(
   function list(actor: Principal, site: WorkspaceId, raw: GoogleProvider) {
     const provider = GoogleProvider.parse(raw)
     return moduleQuery(sourceFeature(provider), db, actor, site, AccountList, async (tx, s) => {
-      const { operator, owner, canManage } = await settings.preferences(tx, s)
-      if (!canManage) throw new Fault('forbidden')
+      if (!(await settings.manages(tx, s))) throw new Fault('forbidden')
+      // Setting up the login itself stays with people.
+      const { operator, owner } =
+        actor.kind === 'session' ? await settings.preferences(tx, s) : { operator: false, owner: false }
       return {
         workspaceId: site,
         organizationId: s.org,
@@ -372,7 +166,7 @@ export function googleAccounts(
       throw new Fault('forbidden')
     // Burn the state before leaving the installation, including cancellations.
     const pending = await db.write(actor, (tx) => google.finish(tx, digest(state)))
-    if (!pending) throw new Fault('forbidden')
+    if (!pending || pending.provider === 'bing') throw new Fault('forbidden')
     const { site, org, stamp, provider, renews } = pending
     const restricted = { ...actor, expectedAccess: stamp }
     if (!code || !/^[!-~]{1,4096}$/.test(code)) return { site, provider, status: 'cancelled' as const }
@@ -518,7 +312,7 @@ export function googleAccounts(
       // A failed batch has no reliable per-URL outcome. Keep every prior reading intact.
       if (!input.remember || (!result.ok && paths.length > 1)) return
       const entries = result.ok
-        ? result.items.map((row) => ({ url: row.url, observation: observation(row) }))
+        ? result.items.map((row) => ({ url: row.url, observation: indexObservation(row) }))
         : paths.map((url) => ({ url }))
       if (
         entries.length &&
@@ -561,7 +355,20 @@ export function googleAccounts(
   async function listSearchRows(actor: Principal, site: WorkspaceId, raw: SearchRowQuery) {
     const query = SearchRowQuery.parse(raw)
     return moduleQuery('googleSearch', db, actor, site, SearchRowPage, async (tx, s) => {
-      if (searchRows?.supported) {
+      // The same rows with those of Bing next to them, also where Search Console has none.
+      const rows = async (report: GoogleReport | null, at: number | null) => {
+        const { dimension: kind, beside, span = 30 } = query
+        if (!beside || kind === 'queryPage')
+          return report ? paginateSnapshot(site, report, at, query) : emptySearchRowPage(site, query)
+        const found = await bing.beside(tx, s, kind, bingSpans[nearestStep(span)])
+        const { from, to } = found
+        // A period names the report on the screen. Without it Google has none.
+        if (!report && (query.period || !(from && to))) return emptySearchRowPage(site, query)
+        const shown = report ?? noGoogle({ from: from ?? '', to: to ?? '' })
+        const next = besideBing(s.domain, kind, shown.groups[kind] ?? [], found)
+        return paginateSnapshot(site, shown, at, query, next)
+      }
+      if (searchRows?.supported && !query.beside) {
         const stored = await searchRows.list(tx, s, query)
         if (stored) return stored
       }
@@ -583,9 +390,9 @@ export function googleAccounts(
             !query.period ||
             (report.current.period.from === query.period.from &&
               report.current.period.to === query.period.to)
-          if (matches) return paginateSnapshot(site, report, saved.fetchedAt, query)
+          if (matches) return rows(report, saved.fetchedAt)
         }
-        return emptySearchRowPage(site, query)
+        return rows(null, null)
       }
       const status = await sources.status(tx, s, 'googleSearch')
       if (status?.provider === 'gsc' && status.snapshot?.kind === 'search') {
@@ -594,10 +401,10 @@ export function googleAccounts(
           (status.snapshot.current.period.from === query.period.from &&
             status.snapshot.current.period.to === query.period.to)
         if (matches && (!query.span || query.span === 30)) {
-          return paginateSnapshot(site, status.snapshot, status.fetchedAt, query)
+          return rows(status.snapshot, status.fetchedAt)
         }
       }
-      return emptySearchRowPage(site, query)
+      return rows(null, null)
     })
   }
   async function syncSearchRows(

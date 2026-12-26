@@ -23,6 +23,7 @@ import {
 } from '@crawlfoundry/contracts/sources'
 import { Day } from '@crawlfoundry/contracts/analytics'
 import { dashboardStart, type PeriodSeries, type ReportData } from '@crawlfoundry/contracts/monitoring'
+import { GoalChoice, type GoalCourse } from '@crawlfoundry/contracts/visitor-goals'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
 
@@ -107,6 +108,8 @@ const PeriodClaim = Claimed.extend({
   }),
   through: Day,
   measuredAt: z.int().positive(),
+  // What counts as a goal, for a source that knows events. Absent before visitor_goals.sql.
+  goals: GoalChoice.nullish(),
 }).or(z.enum(['cached', 'quota']))
 const periodArgs = (s: Scope, q: PeriodRequest) =>
   sql`${s.site},${q.feature},${q.key},${q.span},${JSON.stringify(q.selection ?? {})}::jsonb`
@@ -126,6 +129,11 @@ export async function savedPeriod(tx: Tx, s: Scope, q: PeriodRequest): Promise<P
     issue: saved.issue,
   }
 }
+// The indicators of the website. They name the saved periods of each source.
+export async function indicators(tx: Tx, s: Scope) {
+  const result = await tx.execute(sql`SELECT data.site_indicators(${s.site}) AS value`)
+  return result.rows[0]?.value
+}
 export async function claimPeriod(tx: Tx, s: Scope, q: PeriodRequest) {
   const result = await tx.execute(sql`SELECT data.claim_period(${periodArgs(s, q)}) AS value`)
   return PeriodClaim.nullable().parse(result.rows[0]?.value)
@@ -136,16 +144,20 @@ export async function continuePeriod(tx: Tx, s: Scope, q: PeriodRequest, lease: 
   )
   return result.rows[0]?.ok === true
 }
+// The course of the goals is stored beside the period and never part of its answers.
+export type ReceivedPeriod = { series: PeriodSeries; course?: GoalCourse | undefined }
+export const periodDocument = ({ series, course }: ReceivedPeriod) =>
+  JSON.stringify({ ...series, ...(course && { course }) })
 export async function publishPeriod(
   tx: Tx,
   s: Scope,
   q: PeriodRequest,
   lease: string,
   stamp: string,
-  received: PeriodSeries | SourceFailure,
+  received: ReceivedPeriod | SourceFailure,
 ) {
   const result = await tx.execute(sql`SELECT data.publish_period(${periodArgs(s, q)},${lease},${stamp},
-    ${typeof received === 'string' ? null : JSON.stringify(received)}::jsonb,${typeof received === 'string' ? received : null}) AS ok`)
+    ${typeof received === 'string' ? null : periodDocument(received)}::jsonb,${typeof received === 'string' ? received : null}) AS ok`)
   return result.rows[0]?.ok === true
 }
 

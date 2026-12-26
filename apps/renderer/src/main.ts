@@ -47,6 +47,7 @@ async function start() {
   // Open the socket only after a full offline render ran script, DOM changes and layout.
   server = await serve(process.env.CF_RENDER_SOCKET ?? renderSocket, pool, {
     cacheBytes: whole(process.env.CF_RENDER_CACHE_MB, 64) * 1024 * 1024,
+    launch: () => launchBrowser(executable, heapMb),
   }).catch(async (error: unknown) => {
     await pool.close()
     throw error

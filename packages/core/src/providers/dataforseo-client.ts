@@ -13,13 +13,20 @@ import type { AppProvider } from '@crawlfoundry/contracts/visibility'
 import {
   apiRoot,
   appProducts,
+  bulkProducts,
+  businessProducts,
   discoveryProducts,
   mapsResultRoot,
   products,
   receiptUrl,
   resultRoot,
+  reviewsResultRoot,
+  serpProducts,
+  type BulkProduct,
+  type BusinessProduct,
   type DiscoveryProduct,
   type ProductKey,
+  type SerpProduct,
 } from './dataforseo-products.ts'
 
 // user_data encodes small unit prices in scientific notation (e.g. 3.6e-5).
@@ -33,6 +40,13 @@ const unitRate = z
   .pipe(DecimalAmount)
 const rateList = z.object({
   priority_normal: z.array(z.object({ cost_type: z.string(), cost: unitRate })).min(1),
+})
+
+const only = (rates: z.infer<typeof rateList>['priority_normal'], usd: string) =>
+  rates.length === 1 && rates[0]?.cost_type === 'per_request' && units(rates[0].cost) === units(usd)
+const queued = z.object({
+  task_post: z.object({ priority_high: rateList.shape.priority_normal }),
+  task_get: rateList,
 })
 
 const account = z.object({
@@ -62,6 +76,22 @@ function covers(raw: string, kind: ProductKey, maximumUsd: string): Refusal | nu
     const [only, ...more] = ads.search_volume.live.priority_normal
     const same = only?.cost_type === 'per_request' && units(only.cost) === units(baseUsd)
     return same && !more.length ? short() : 'rates'
+  }
+  // One price per page of ten results. Nothing is fetched later.
+  if (metadata.function === 'live') {
+    const [only, ...more] = z.object({ advanced: rateList }).parse(api.live).advanced.priority_normal
+    const same = only?.cost_type === 'per_request' && units(only.cost) === units(baseUsd)
+    return same && !more.length ? short() : 'rates'
+  }
+  // One price per listing, or per ten reviews of the fast queue. Fetching them later is free.
+  if (metadata.api === 'business_data') {
+    const entry = z.record(z.string(), z.unknown()).parse(api[metadata.se])[metadata.function]
+    if (metadata.function === 'my_business_info')
+      return only(live.parse(entry).live.priority_normal, baseUsd) ? short() : 'rates'
+    const { task_post, task_get } = queued.parse(entry)
+    return only(task_post.priority_high, baseUsd) && only(task_get.priority_normal, '0')
+      ? short()
+      : 'rates'
   }
   const rates = (
     metadata.api === 'serp' ? rateList.parse(api.task_post) : live.parse(api[metadata.function]).live
@@ -97,8 +127,6 @@ function coversApp(raw: string, provider: AppProvider, maximumUsd: string): Refu
   const { engine, standard, priority } = appProducts[provider]
   const api = z.record(z.string(), z.unknown()).parse(price.ai_optimization)
   const { task_post: post, task_get: get } = appRates.parse(api[engine]).llm_scraper
-  const only = (rates: z.infer<typeof rateList>['priority_normal'], usd: string) =>
-    rates.length === 1 && rates[0]?.cost_type === 'per_request' && units(rates[0].cost) === units(usd)
   if (
     !only(post.priority_normal, standard) ||
     !only(post.priority_high, priority) ||
@@ -190,6 +218,11 @@ export async function accountBalance(
 // A paired installation may give up before its hub and then reads the stored answer
 // through status. Everything free or repeatable keeps the short default.
 const liveTimeout = 35000
+// A result page is fetched from the search engine while we wait, up to ten pages for one phrase.
+// The lease of its order lasts 120 seconds from the moment it leaves (keyword-discovery-runner).
+const liveSearchTimeout = 75000
+const timeoutOf = (path: string) =>
+  path.endsWith('/live') ? liveTimeout : path.endsWith('/live/advanced') ? liveSearchTimeout : undefined
 
 // The AI tools have no price per row to compare, so their check covers the login and
 // the prepaid balance. Their prices are fixed ceilings. Asked once per run of a check.
@@ -218,8 +251,18 @@ export async function accountFunds(
 }
 
 type Authorize = () => Promise<boolean>
-const isDiscovery = (kind: ProductKey): kind is DiscoveryProduct =>
-  (discoveryProducts as readonly string[]).includes(kind)
+const researched: readonly string[] = [
+  ...discoveryProducts,
+  ...serpProducts,
+  ...businessProducts,
+  'searchHistory',
+]
+const isDiscovery = (
+  kind: ProductKey,
+): kind is DiscoveryProduct | SerpProduct | BusinessProduct | 'searchHistory' =>
+  researched.includes(kind)
+const isBulk = (kind: ProductKey): kind is BulkProduct =>
+  (bulkProducts as readonly string[]).includes(kind)
 
 // Both live SERP modes use the advanced normal rate. The organic request
 // allows one extra asynchronous overview. AI mode costs two base units.
@@ -277,6 +320,7 @@ export function dataAccount(config: MarketSupplier, override?: Transport, checkV
     if (kind === 'metrics' || kind === 'serp' || kind === 'tracking' || kind === 'maps')
       return settings.keywords
     if (isDiscovery(kind) || kind === 'localKeywordMetrics') return settings.keywords
+    if (isBulk(kind)) return !!config[kind === 'bulkTraffic' ? 'domainSnapshot' : 'marketLinks']
     return !!config[reportKind(kind)]
   }
   return isLinkLogin(settings.login)
@@ -403,7 +447,7 @@ function authorizedAccount(
     if (!product || !entitled(kind)) return 'tariff'
     const purchase = () => {
       // The time limit starts here, so the wait for the check never shortens the purchase.
-      const submit = connect(authorize, product.path.endsWith('/live') ? liveTimeout : undefined)
+      const submit = connect(authorize, timeoutOf(product.path))
       let used = false
       const send: Transport = async (request) => {
         if (used || request.method !== 'POST' || request.url !== apiRoot + product.path || !request.body)
@@ -432,12 +476,13 @@ function authorizedAccount(
   }
   function review(kind: ProductKey, authorize: Authorize): Transport {
     const { metadata } = products[kind]
-    const root = kind === 'maps' ? mapsResultRoot : resultRoot
+    const reviews = kind === 'businessReviews'
+    const root = reviews ? reviewsResultRoot : kind === 'maps' ? mapsResultRoot : resultRoot
     const read = connect(authorize)
     return async (request) => {
       const receipts = request.method === 'POST' && request.url === receiptUrl(metadata.api)
       const result =
-        metadata.api === 'serp' &&
+        (metadata.api === 'serp' || reviews) &&
         request.method === 'GET' &&
         request.body === undefined &&
         request.url.startsWith(root) &&

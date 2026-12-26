@@ -28,6 +28,8 @@ export async function past<T>(db: Client, write: () => Promise<T>) {
   try {
     for (const table of guarded) await db.query(`ALTER TABLE ${table} DISABLE TRIGGER USER`)
     const result = await write()
+    // A moved website still has the check of its connections open.
+    await db.query('SET CONSTRAINTS ALL IMMEDIATE')
     for (const table of guarded) await db.query(`ALTER TABLE ${table} ENABLE TRIGGER USER`)
     await db.query('COMMIT')
     return result

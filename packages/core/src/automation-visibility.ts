@@ -15,7 +15,12 @@ export type VisibilityLookup = (
   scope: Scope,
   providers: readonly VisibilityProvider[],
   agreeing?: { prompts: readonly string[] | null },
-) => Promise<{ terms: VisibilityTerms; account: string | null } | null>
+) => Promise<{
+  terms: VisibilityTerms
+  account: string | null
+  // Whose data the answers are, for schedules of programs.
+  needs?: { supplier: string; product: string; account: string }[]
+} | null>
 type AiScope = Extract<CreateScheduleInput['scope'], { kind: 'visibility' }>
 
 // How many questions a run asks today. Selected questions that are no longer tracked are skipped.
@@ -48,7 +53,8 @@ export async function agreeVisibility(
   scope: Scope,
   config: AiScope,
   rhythm: ScheduleRhythm,
-  caps: { run: number; month: number },
+  // A lower total than the others allow counts.
+  caps: { run: number; month: number; total?: number | undefined },
   except: string | null,
   monthStart: number,
   monthEnd: number,
@@ -59,15 +65,16 @@ export async function agreeVisibility(
   if (others.some((other) => other.id !== except && other.toolKind === 'visibility'))
     throw new Fault('conflict')
   const { terms, account, questions } = await visibilityEstimate(tx, scope, config, getVisibility, true)
-  if (!terms) throw new Fault('unavailable')
+  if (!terms) throw new Fault('not_configured')
   if (!questions) throw new Fault('invalid_request')
   const cost = visibilityRunCents(terms.lines, questions)
   // A limit below the expected cost would leave gaps in the first run already.
   if (caps.run < cost.need) throw new Fault('invalid_request')
   // Whoever pays sees one amount for the whole schedule. Without an end date there is none.
   const now = Date.now()
-  const total = cost.whole ? visibilityTotal(rhythm, caps.run, caps.month, now)?.cents : null
-  if (total === undefined || total === 0) throw new Fault('invalid_request')
+  const most = cost.whole ? visibilityTotal(rhythm, caps.run, caps.month, now)?.cents : null
+  if (most === undefined || most === 0) throw new Fault('invalid_request')
+  const total = most && Math.min(most, caps.total ?? most)
   return {
     config: { ...config, agreed: { ...terms, agreedAt: now, totalCents: total } },
     estimate: cost.estimated,

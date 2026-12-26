@@ -2,6 +2,7 @@ import { createContext, useContext } from 'react'
 import { z } from 'zod'
 import { UrlOrder, UrlKind } from '@crawlfoundry/contracts/reader'
 import { AuditCriterion } from '@crawlfoundry/contracts/audit-insights'
+import { TrashWho } from '@crawlfoundry/contracts/trash'
 import { StructuredType } from '@crawlfoundry/contracts/evidence'
 import { OrderCursor, OrderKind, OrderOrigin } from '@crawlfoundry/contracts/orders'
 import { JobCursor, OperationState } from '@crawlfoundry/contracts/audit'
@@ -16,19 +17,29 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import { PlaceCode } from '@crawlfoundry/contracts/market-places'
 import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
+import { Topic } from '@crawlfoundry/contracts/visibility'
+import { TrendsInput } from '@crawlfoundry/contracts/agent/search-trends'
+import { CheckQuery, ListingKey, ReviewShow, TrendShow } from '@crawlfoundry/contracts/evaluations'
+import { CheckList } from '@crawlfoundry/contracts/agent/bulk-checks'
+import { SearchTerm } from '@crawlfoundry/contracts/agent/common'
 import { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
 import { Assistant, CitationOwner, CitationSort } from '@crawlfoundry/contracts/visibility-citations'
 import { DocumentReportType } from '@crawlfoundry/contracts/market-reports'
 import { TargetLinkReportType, TargetReportType } from '@crawlfoundry/contracts/target-report'
 import {
+  LossKind,
   RankFlag,
   RankingSort,
   RankMeasurement,
   Relation,
   SerpType,
 } from '@crawlfoundry/contracts/rankings'
+import { BingOutcome } from '@crawlfoundry/contracts/bing'
+import { SpeedPageShow } from '@crawlfoundry/contracts/chrome-speed'
 import { IndexAge, IndexMove } from '@crawlfoundry/contracts/index-monitor'
-import { formerRange, ranges } from './period-range.ts'
+import { goalMeasures } from '@crawlfoundry/contracts/visitor-goals'
+import { coreMetrics } from '@crawlfoundry/contracts/vitals'
+import { formerRange, rankingRanges } from './period-range.ts'
 import type { WorkspaceOverview, Dashboard } from '@crawlfoundry/contracts/audit'
 import type { Tone } from '@crawlfoundry/ui'
 import type { workspaceApi } from './api.ts'
@@ -36,6 +47,16 @@ import type { Feed } from './live.ts'
 import type { Feature } from '@crawlfoundry/contracts/modules'
 import type { Label, Locale, Translate } from './messages.ts'
 
+// The programs a person can connect, as the address names them (program-guide.ts).
+export const guideWords = [
+  'claude',
+  'claude-code',
+  'chatgpt',
+  'codex',
+  'grok-build',
+  'antigravity',
+  'own',
+] as const
 const settingsAliases = new Map([
   ['benachrichtigungen', 'notifications'],
   ['agenten', 'agents'],
@@ -48,8 +69,8 @@ const settingsAliases = new Map([
 export const searchSchema = z.object({
   marketDoc: z.uuid().optional().catch('invalid'),
   areaDoc: z.uuid().optional().catch('invalid'),
-  // Local rankings: Google Maps instead of organic results (path).
-  arSurface: z.literal('maps').optional().catch(undefined),
+  // Local rankings: Google Maps or the business profiles instead of organic results (path).
+  arSurface: z.enum(['maps', 'profiles']).optional().catch(undefined),
   linkDoc: z.uuid().optional().catch('invalid'),
   // One saved additional module of the domain overview. Both values open it together.
   reportDoc: z.uuid().optional().catch('invalid'),
@@ -93,7 +114,10 @@ export const searchSchema = z.object({
   // and the metric of the history (ADR 0010).
   cpView: z.enum(['topics', 'keywords', 'duel']).optional().catch(undefined),
   // The tab of the domain overview (path).
-  doTab: z.enum(['opportunities', 'rankings', 'market', 'history']).optional().catch(undefined),
+  doTab: z
+    .enum(['opportunities', 'rankings', 'market', 'history', 'checks'])
+    .optional()
+    .catch(undefined),
   // A full list of the domain overview, its sort column (minus: descending) and
   // quick filter. Page and text filter use page and filter.
   doList: z
@@ -138,10 +162,11 @@ export const searchSchema = z.object({
     .catch(undefined),
   // Rule set 13. The Site Audit's desktop view. Absent means mobile (ADR 0010).
   // Rankings read it the other way round: absent means desktop.
-  device: z.enum(['desktop', 'mobile']).optional().catch(undefined),
+  // Only the loading times of real visitors know all devices together.
+  device: z.enum(['desktop', 'mobile', 'all']).optional().catch(undefined),
   // The product-wide period of a page head (period-range.ts) and the comparison
   // with the previous period.
-  range: z.preprocess(formerRange, z.enum(ranges).optional().catch(undefined)),
+  range: z.preprocess(formerRange, z.enum(rankingRanges).optional().catch(undefined)),
   compare: z.literal('1').optional().catch(undefined),
   quelle: z.enum(['b', 'g', 'a']).optional().catch(undefined),
   ansicht: z
@@ -167,6 +192,7 @@ export const searchSchema = z.object({
       'messungen',
       'keywords',
       'suchergebnisse',
+      'rueckgaenge',
       'bestand',
       'papierkorb',
     ])
@@ -222,15 +248,30 @@ export const searchSchema = z.object({
   zuordnung: z.literal('mine').optional().catch(undefined),
   position: z.union([JobCursor, OrderCursor]).optional().catch(undefined),
   job: z.string().optional().catch('invalid'),
-  tab: z.enum(['besucher', 'google', 'ki', 'agenten']).optional().catch(undefined),
+  tab: z.enum(['besucher', 'ziele', 'google', 'ki', 'agenten']).optional().catch(undefined),
   google: z
     .union([z.uuid(), z.literal('cancelled'), z.literal('failed')])
     .optional()
     .catch(undefined),
+  // The return from Bing (bing-connection.tsx).
+  bing: BingOutcome.optional().catch(undefined),
   // The return from GitHub (repository-connect.tsx).
   github: z.enum(['choose', 'ready', 'failed', 'taken']).optional().catch(undefined),
   entry: z.string().max(64).optional().catch('invalid'),
+  // The program whose guide is open in the settings of an organization.
+  guide: z.enum(guideWords).optional().catch(undefined),
+  // The number of a connected program in the settings of its organization.
+  agent: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   term: z.string().optional().catch('invalid'),
+  // Goals: the channel as its source names it, a part of the period, what the course shows and
+  // whether in days or weeks.
+  glChannel: z.string().trim().min(1).max(100).optional().catch(undefined),
+  glFrom: z.iso.date().optional().catch(undefined),
+  glTo: z.iso.date().optional().catch(undefined),
+  glShow: z.enum(goalMeasures).optional().catch(undefined),
+  glUnit: z.enum(['day', 'week']).optional().catch(undefined),
+  // A result page (its phrase is term): its course over the months, or against the own page.
+  rsView: z.enum(['history', 'compare']).optional().catch(undefined),
   // Google index of the website: the kind of change, the age of the check, text,
   // sort column (minus: descending) and page size. The status uses status.
   ixMove: IndexMove.optional().catch(undefined),
@@ -242,9 +283,27 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   ixSize: z.enum(['25', '50', '100']).optional().catch(undefined),
+  // Loading times: lab or real visitors, the chosen value and the list of pages.
+  spView: z.enum(['lab', 'real']).optional().catch(undefined),
+  spMetric: z.enum(coreMetrics).optional().catch(undefined),
+  // What the comparison with competitors shows instead of their loading times.
+  spBeside: z.enum(['pages']).optional().catch(undefined),
+  spText: z.string().max(200).optional().catch(undefined),
+  spShow: SpeedPageShow.optional().catch(undefined),
+  // Changes with an open step, on their way to the click.
+  cwShow: z.enum(['report', 'google']).optional().catch(undefined),
+  spSort: z
+    .string()
+    .regex(/^-?(path|lcp|inp|cls|change|clicks)$/)
+    .optional()
+    .catch(undefined),
+  spSize: z.enum(['25', '50', '100']).optional().catch(undefined),
   rivals: z.string().max(1280).optional().catch(undefined),
   origin: z.enum(['research', 'tracking', 'database']).optional().catch(undefined),
-  action: z.enum(['plan', 'wirkung', 'laeufe', 'agenten', 'einrichtung']).optional().catch(undefined),
+  action: z
+    .enum(['plan', 'wirkung', 'meldungen', 'laeufe', 'agenten', 'einrichtung'])
+    .optional()
+    .catch(undefined),
   kwPreset: z.enum(['standard', 'potenzial', 'ranking']).optional().catch(undefined),
   kwFilter: z
     .enum(['tracked', 'untracked', 'missing', 'easy', 'top3', 'top10', 'up', 'down', 'new'])
@@ -255,6 +314,32 @@ export const searchSchema = z.object({
   // in the query (ADR 0010).
   kwRun: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   kwList: z.enum(['questions', 'topics', 'ai']).optional().catch(undefined),
+  // Another view of keyword research (path). Search trends have a quick filter, a sort, a text
+  // filter and a schedule instead of the table.
+  kwView: z.literal('trends').optional().catch(undefined),
+  trShow: TrendShow.optional().catch(undefined),
+  trSort: TrendsInput.shape.sort.catch(undefined),
+  trText: z.string().max(200).optional().catch(undefined),
+  trLayout: z.literal('schedule').optional().catch(undefined),
+  // The checks of many domains: list, words, conditions, order and view.
+  dcList: CheckList.optional().catch(undefined),
+  dcText: SearchTerm.optional().catch(undefined),
+  dcKind: z.enum(['domain', 'page']).optional().catch(undefined),
+  dcAuthority: z.coerce.number().int().min(0).max(100).optional().catch(undefined),
+  dcTraffic: z.coerce.number().int().min(0).max(1_000_000_000).optional().catch(undefined),
+  dcSpam: z.coerce.number().int().min(0).max(100).optional().catch(undefined),
+  dcSort: CheckQuery.shape.sort.catch(undefined),
+  dcLayout: z.literal('cloud').optional().catch(undefined),
+  // Business profiles: the chosen listing and those beside it (listingKey), which reviews and a
+  // word in them.
+  lpBusiness: ListingKey.optional().catch(undefined),
+  lpAgainst: z
+    .string()
+    .regex(/^[cp][\w-]{1,255}(?:,[cp][\w-]{1,255}){0,3}$/)
+    .optional()
+    .catch(undefined),
+  lpShow: ReviewShow.exclude(['open']).optional().catch(undefined),
+  lpText: SearchTerm.optional().catch(undefined),
   kwSort: CandidateSort.optional().catch(undefined),
   kwAsc: z.literal('1').optional().catch(undefined),
   kwText: z.string().max(400).optional().catch(undefined),
@@ -297,7 +382,7 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kwWord: z.string().max(20).optional().catch(undefined),
-  kwShow: z.enum(['new', 'questions', 'ai', 'easy', 'volume']).optional().catch(undefined),
+  kwShow: z.enum(['new', 'questions', 'ai', 'easy', 'volume', 'hidden']).optional().catch(undefined),
   // How kwText compares: the phrase begins with it or equals it. Else it contains it.
   kwMatch: z.enum(['starts', 'exact']).optional().catch(undefined),
   // Only the rows one purchase delivered.
@@ -331,6 +416,25 @@ export const searchSchema = z.object({
   ztText: z.string().max(200).optional().catch(undefined),
   ztSort: CitationSort.optional().catch(undefined),
   ztSize: z.enum(['25', '50', '100']).optional().catch(undefined),
+  // Topics of the AI tracking: the shown topic, or the questions without one, and only marked topics.
+  kiView: z.literal('topics').optional().catch(undefined),
+  kiTopic: Topic.optional().catch(undefined),
+  kiWithout: z.literal('topic').optional().catch(undefined),
+  kiMark: z.literal('important').optional().catch(undefined),
+  kiSort: z
+    .enum([
+      'important',
+      'topic',
+      'weight',
+      'searches',
+      'questions',
+      'answers',
+      'mentioned',
+      'cited',
+      'share',
+    ])
+    .optional()
+    .catch(undefined),
   // Rankings table: quick filter, sort, page size and column filters (ADR 0010).
   rkShow: z
     .enum(['top10', 'up', 'down', 'new', 'lost', 'flagged', 'notFound'])
@@ -364,6 +468,18 @@ export const searchSchema = z.object({
     .enum(['keywords', 'position', 'change', 'volume', 'traffic', 'name'])
     .optional()
     .catch(undefined),
+  // Losses: the chosen keyword by its words, by its id only where the words name several, the kind
+  // of loss and the sort order ("-" for descending).
+  rkLoss: z.string().max(180).optional().catch(undefined),
+  // Market, language and place, for words that several keywords share: DE-de~Berlin.
+  rkLossAt: z
+    .string()
+    .max(250)
+    .regex(/^[A-Z]{2}-[a-z-]{2,10}(~.+)?$/)
+    .optional()
+    .catch(undefined),
+  rkLossKind: LossKind.optional().catch(undefined),
+  rkLossSort: z.enum(['loss', 'phrase', '-phrase', 'volume', '-volume']).optional().catch(undefined),
   rkCPage: z.coerce.number().int().min(1).max(10000).optional().catch(undefined),
   rkFeature: SerpType.optional().catch(undefined),
   rkChanged: z.literal('1').optional().catch(undefined),
@@ -447,6 +563,8 @@ export const searchSchema = z.object({
   check: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check', 'checker']).optional().catch(undefined),
   from: z.enum(['jobs', 'history', 'organization', 'action', 'activity']).optional().catch(undefined),
+  // Trash: people, agents or one of them by the key the server names. The area uses filter.
+  binWho: TrashWho.optional().catch(undefined),
   // Coming back from the page of a payment provider: the purchase, or that it was left.
   payment: z
     .union([z.uuid(), z.literal('cancelled')])
@@ -480,6 +598,7 @@ export const routes = [
   '/verbinden',
   '/konto',
   '/org/einstellungen',
+  '/org/papierkorb',
   '/uebersicht',
   '/audit',
   '/action',
@@ -487,12 +606,14 @@ export const routes = [
   '/keywords',
   '/datenbank',
   '/keyword',
+  '/ergebnisse',
   '/rankings',
   '/gebiet',
   '/backlinks',
   '/wissen',
   '/content',
   '/berichte',
+  '/freigaben',
   '/domain',
   '/domains',
   '/ki/prompts',
@@ -501,6 +622,7 @@ export const routes = [
   '/ki/tracking',
   '/ki/zitate',
   '/tools',
+  '/papierkorb',
   '/einstellungen',
 ] as const
 export type Route = (typeof routes)[number]
@@ -525,6 +647,7 @@ export const pageTitles = {
   '/verbinden': 'cnAsk',
   '/konto': 'settings',
   '/org/einstellungen': 'settings',
+  '/org/papierkorb': 'tbTitle',
   '/uebersicht': 'overview',
   '/audit': 'audit',
   '/action': 'acTitle',
@@ -533,12 +656,14 @@ export const pageTitles = {
   '/keywords': 'keywordResearch',
   '/datenbank': 'keywordLibrary',
   '/keyword': 'kwDetails',
+  '/ergebnisse': 'srpTitle',
   '/rankings': 'rankings',
   '/gebiet': 'arTitle',
   '/backlinks': 'blTitle',
   '/wissen': 'knTitle',
   '/content': 'ctTitle',
   '/berichte': 'rpTitle',
+  '/freigaben': 'vaApprovals',
   '/domain': 'domainOverview',
   '/domains': 'competition',
   '/ki/prompts': 'aiPrompts',
@@ -547,12 +672,14 @@ export const pageTitles = {
   '/ki/tracking': 'visibility',
   '/ki/zitate': 'ztTitle',
   '/tools': 'tools',
+  '/papierkorb': 'tbTitle',
 } as const satisfies Record<Route, Label>
 export const optionalPages: Partial<Record<Route, Feature>> = {
   '/domain': 'competition',
   '/keywords': 'keywords',
   '/datenbank': 'keywords',
   '/keyword': 'keywords',
+  '/ergebnisse': 'keywords',
   '/rankings': 'keywords',
   '/gebiet': 'keywords',
   '/backlinks': 'backlinks',
@@ -617,10 +744,12 @@ export function usePage() {
   if (!value) throw new Error('Missing page context')
   return value
 }
-export function displayDate(timestamp: number | undefined, locale: Locale) {
+export function displayDate(timestamp: number | undefined, locale: Locale, timeZone?: string) {
   return timestamp === undefined
     ? '–'
-    : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short' }).format(timestamp)
+    : new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone }).format(
+        timestamp,
+      )
 }
 export function elapsed(start: number, end: number, locale: string) {
   const ms = end - start

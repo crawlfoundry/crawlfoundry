@@ -28,29 +28,41 @@ await test(
      FROM generate_series(1,$3) i`,
       [a, now, size],
     )
-    // Seven of ten keywords carry metrics, every fifth one a measured position.
-    await t.admin.query(
-      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value)
-     SELECT k.workspace_id,k.id,'metrics','manual',$2,jsonb_build_object(
-       'volume',(10+(n*7919)%90000),'difficulty',(n*31)%100,'competition',NULL,
-       'cpc',jsonb_build_object('minor',(n*13)%900,'currency','EUR'),
-       'intent',(ARRAY['informational','navigational','commercial','transactional'])[1+n%4],
-       'trend',jsonb_build_array(jsonb_build_object('month','2026-10-01','volume',100+n%50),
-         jsonb_build_object('month','2026-11-01','volume',100+n%70)))
-     FROM (SELECT id,workspace_id,row_number() OVER (ORDER BY id) n FROM data.keyword WHERE workspace_id=$1) k
-     WHERE n%10<7`,
-      [a, now - 86400000],
-    )
-    await t.admin.query(
-      `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value,depth,position,absolute,landing)
-     SELECT k.workspace_id,k.id,'serp','manual',$2,jsonb_build_object('depth',10,'results',jsonb_build_array(
-       jsonb_build_object('absolute',1,'organic',1,'url','https://rival.example/'||n,'title',NULL))),
-       10,1+n%10,1+n%10,'https://garten.example/'||n
-     FROM (SELECT id,workspace_id,row_number() OVER (ORDER BY id) n FROM data.keyword WHERE workspace_id=$1) k
-     WHERE n%5=0`,
-      [a, now - 86400000],
-    )
-    await t.admin.query('ANALYZE data.keyword; ANALYZE data.keyword_reading')
+    // Seven of ten keywords carry metrics, every fifth one a measured position. They
+    // arrive in parts, as an import saves them. The triggers would plan one large
+    // statement for the empty table and read all earlier rows again for each new one.
+    const term = `(SELECT id,workspace_id,row_number() OVER (ORDER BY id) n FROM data.keyword
+       WHERE workspace_id=$1) k WHERE n>$3 AND n<=$3+$4`
+    const part = 1000
+    for (let from = 0; from < size; from += part) {
+      const values = [a, now - 86400000, from, part]
+      await t.admin.query('DISCARD PLANS')
+      await t.admin.query(
+        `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value)
+       SELECT k.workspace_id,k.id,'metrics','manual',$2,jsonb_build_object(
+         'volume',(10+(n*7919)%90000),'difficulty',(n*31)%100,'competition',NULL,
+         'cpc',jsonb_build_object('minor',(n*13)%900,'currency','EUR'),
+         'intent',(ARRAY['informational','navigational','commercial','transactional'])[1+n%4],
+         'trend',jsonb_build_array(jsonb_build_object('month','2026-10-01','volume',100+n%50),
+           jsonb_build_object('month','2026-11-01','volume',100+n%70)))
+       FROM ${term} AND n%10<7`,
+        values,
+      )
+      await t.admin.query(
+        `INSERT INTO data.keyword_reading(workspace_id,keyword_id,kind,source,observed_at,value,depth,position,absolute,landing)
+       SELECT k.workspace_id,k.id,'serp','manual',$2,jsonb_build_object('depth',10,'results',jsonb_build_array(
+         jsonb_build_object('absolute',1,'organic',1,'url','https://rival.example/'||n,'title',NULL))),
+         10,1+n%10,1+n%10,'https://garten.example/'||n
+       FROM ${term} AND n%5=0`,
+        values,
+      )
+      // Autovacuum does this on a running server.
+      if (from % 10000 === 0)
+        await t.admin.query(
+          'ANALYZE data.keyword,data.keyword_reading,data.rank_point,data.rank_hit,data.rank_latest',
+        )
+    }
+    await t.admin.query('ANALYZE data.keyword,data.keyword_reading')
     for (let i = 0; i < 3; i++)
       await modifyKeywords(t.app, editor, a, {
         kind: 'createList',

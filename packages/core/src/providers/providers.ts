@@ -157,6 +157,7 @@ export function adapters(options: ProviderOptions) {
     span,
     authorize,
     match,
+    goals,
   ) => {
     const guarded = transportFor(authorize)
     if (login.provider === 'tracking' && tracking) {
@@ -193,7 +194,7 @@ export function adapters(options: ProviderOptions) {
       const windows = dashboardWindows(through, span)
       const send = guarded(externalSend)
       if (login.provider === 'ga4' && token && options.google)
-        return ga4(token, send).history(target, identity.domain, windows)
+        return ga4(token, send).history(target, identity.domain, windows, goals)
       if (login.provider === 'matomo')
         return matomo(login, send).history(target, identity.domain, windows)
       if (login.provider === 'plausible')

@@ -19,21 +19,29 @@ const component = `
   import {PageContext} from './context.ts'
   import {translator} from './messages.ts'
   import {workspaceApi} from './api.ts'
-  import {CompanyHint} from './company-profile.tsx'
+  import {useState} from 'react'
+  import {CompanyDialog,CompanyHint,CompanyProposal} from './company-profile.tsx'
   import {useCompany} from './company-profile-api.ts'
-  const site={workspaceId:'${workspaceId}',organizationId:'${organizationId}',accessRevision:'one',revision:1,modules:['knowledge','agents']}
+  const place={workspaceId:'${workspaceId}',organizationId:'${organizationId}',accessRevision:'one',revision:1}
   const snapshot={generation:1}
   // Like the page around it: the hint is held back while nothing can be read.
   function Hint({held}) {
     const company=useCompany().data?.company
     return <CompanyHint hidden={held&&!company?.proposal} start={id=>{window.started=id}}/>
   }
-  function Page({locale,held}) {
+  // Like the knowledge page, which holds the dialog.
+  function Alone() {
+    const [company,review]=useState()
+    return <><CompanyProposal open={review}/>
+      {company&&<CompanyDialog company={company} close={()=>review()} start={()=>{}}/>}</>
+  }
+  function Page({locale,held,alone}) {
+    const site={...place,modules:alone?['knowledge']:['knowledge','agents']}
     const cache=useQueryClient()
     const feed={getSnapshot:()=>snapshot,refresh:()=>void cache.invalidateQueries(),restart:()=>{window.restarted=true}}
     return <PageContext.Provider value={{data:{identity:{session:'test'}},site,generation:1,locale,path:'/action',search:{},
       t:translator(locale),feed,client:workspaceApi('test',site)}}>
-      <main id="main" className="stack"><h1>Action Center</h1><Hint held={held}/></main>
+      <main id="main" className="stack"><h1>{alone?'Wissen':'Action Center'}</h1>{alone?<Alone/>:<Hint held={held}/>}</main>
     </PageContext.Provider>
   }
   let key=0
@@ -222,6 +230,7 @@ await test('a person sees why the plan waits, confirms their own text or learns 
       locale = 'de',
       theme = 'light',
       held = false,
+      alone = false,
     ) => {
       state = { ...fresh, ...next }
       sent = []
@@ -230,6 +239,7 @@ await test('a person sees why the plan waits, confirms their own text or learns 
         locale,
         theme,
         held,
+        alone,
       })
       await page.waitForLoadState('networkidle')
     }
@@ -425,7 +435,36 @@ await test('a person sees why the plan waits, confirms their own text or learns 
 
     await show({ proposal }, 'en', 'dark')
     await button('Review company profile').click()
-    await says('This is how your strategist understands your company. Is it right?')
+    await says('This is how your agents understand your company. Is it right?')
     await screens('english-dark')
+
+    // Without the area Agents an agent connected from outside still sends a proposal.
+    const outside = (next: Partial<typeof fresh>, locale = 'de', theme = 'light') =>
+      show(next, locale, theme, false, true)
+    await outside({})
+    assert.equal(await hint.count(), 0)
+    await outside({ profile: { version: 3 }, proposal: change })
+    await says('Vorschlag für das Firmenprofil')
+    await screens('outside')
+    await button('Firmenprofil prüfen').click()
+    await says('Ein Agent hat etwas Neues gefunden. Soll das Profil so angepasst werden?')
+    await answer('Bestätigen').click()
+    await says('Das Firmenprofil ist bestätigt')
+    await screens('outside-confirmed')
+    await answer('Fertig').click()
+    assert.equal(await hint.count(), 0)
+    // A first profile nobody accepts: there is no strategist who could try again.
+    await outside({ proposal })
+    await button('Firmenprofil prüfen').click()
+    await answer('Ablehnen').click()
+    await answer('Ablehnen').click()
+    await says('Der Vorschlag ist abgelehnt')
+    assert.equal(await answer('Neu analysieren').count(), 0)
+    assert.equal(analyses, 0)
+    await outside({ proposal, canManage: false }, 'en', 'dark')
+    await says('Proposal for the company profile')
+    await button('View proposal').click()
+    assert.equal(await dialog.getByRole('textbox').count(), 0)
+    await screens('outside-read')
   })
 })

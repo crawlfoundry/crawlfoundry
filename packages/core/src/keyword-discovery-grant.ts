@@ -4,7 +4,9 @@ import { runLimits } from '@crawlfoundry/contracts/keyword-discovery'
 import { WebsiteDomain } from '@crawlfoundry/contracts/settings'
 import type { keywordDiscovery as store } from '@crawlfoundry/database'
 import { workspaceSupplier, type DataForSeoProfile } from './provider-settings.ts'
-import { maximumUsd, type DiscoveryRequest } from './providers/dataforseo-discovery.ts'
+import { installationAccount } from './providers/dataforseo-config.ts'
+import { maximumUsd, type PaidRequest } from './providers/dataforseo-discovery.ts'
+import { MarketRequest } from './providers/dataforseo-orders.ts'
 import type { MarketSupplier } from './providers/market-supplier.ts'
 import type { RunnerDeps } from './keyword-discovery-runner.ts'
 
@@ -17,6 +19,11 @@ export function discoveryBinding(p: DataForSeoProfile) {
     eurPerUsd: p.settings.eurPerUsd,
   }
 }
+
+// Its fingerprint, so the agreement for another way out still finds the purchase after the
+// account in the settings has changed (research_opening.sql).
+export const discoveryAccount = (p: DataForSeoProfile) =>
+  installationAccount(p.grantId, p.settings.login)
 
 // The hosted account is known by its digest, never by a grant or its login.
 export function hostedBinding(config: MarketSupplier | undefined) {
@@ -31,7 +38,8 @@ export function hostedBinding(config: MarketSupplier | undefined) {
 
 const limit = z.int().min(10).max(1000)
 const keyword = z.string().min(1)
-const request: z.ZodType<DiscoveryRequest> = z.discriminatedUnion('product', [
+const request: z.ZodType<PaidRequest> = z.discriminatedUnion('product', [
+  ...MarketRequest.options,
   z.strictObject({
     product: z.literal('metrics'),
     keywords: z.array(keyword).min(1).max(runLimits.metricsPerOrder),

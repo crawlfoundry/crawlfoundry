@@ -9,6 +9,9 @@ import { WebsiteDomain } from './settings.ts'
 
 export const GoogleProvider = z.enum(['gsc', 'ga4'])
 export type GoogleProvider = z.infer<typeof GoogleProvider>
+// Bing signs in through the same stored requests and accounts (bing.ts).
+export const LoginPurpose = z.enum([...GoogleProvider.options, 'bing'])
+export type LoginPurpose = z.infer<typeof LoginPurpose>
 export const GoogleDraft = z.strictObject({
   provider: GoogleProvider,
   label: shortText(100),
@@ -174,6 +177,8 @@ export const IndexObservation = z.strictObject({
   crawledAt: z.int().positive().nullable(),
   googleCanonical: address.nullable(),
   userCanonical: address.nullable(),
+  // The number of the status (index-monitor.ts). Checks before 2026-12-25 have none.
+  state: z.int().min(1).max(12).optional(),
 })
 export type IndexObservation = z.infer<typeof IndexObservation>
 const ms = z.int().positive()

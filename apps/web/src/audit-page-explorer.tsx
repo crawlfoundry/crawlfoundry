@@ -32,7 +32,7 @@ import {
   severityCounts,
   urlDepth,
   type Indexability,
-} from './audit-page-facts.ts'
+} from '@crawlfoundry/contracts/audit-export'
 
 // Seiten and Seitenstruktur share one sub navigation inside the pages tab.
 export function PageViews() {

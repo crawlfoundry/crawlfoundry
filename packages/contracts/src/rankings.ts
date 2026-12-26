@@ -1,359 +1,40 @@
 import { z } from 'zod'
-import { Revision, WorkspaceId } from './access.ts'
+import { WorkspaceId } from './access.ts'
 import { KeywordQuote, RankDepth } from './keyword-orders.ts'
 import { DecimalAmount } from './order-money.ts'
-import {
-  Description,
-  Device,
-  FeatureState,
-  KeywordId,
-  ListName,
-  Phrase,
-  RankDoubt,
-  SerpType,
-} from './keywords.ts'
+import { Description, Device, KeywordId, Phrase, SerpType } from './keywords.ts'
 export { SerpType }
-import { Preferences, WebsiteDomain } from './settings.ts'
+import { WebsiteDomain } from './settings.ts'
+import {
+  ExportQuery,
+  KeywordTableQuery,
+  Period,
+  RankFeatures,
+  RankInterval,
+  RankingQuery,
+  RankingRow,
+  competitorLimit,
+  exportLimit,
+  maxPeriodDays,
+  rankingPageLimit,
+} from './ranking-table.ts'
 
-// Server-side rankings read model (docs/rankings-read.md). Days are UTC
-// calendar days, times are UTC ms, positions are organic ranks 1-100.
+// The table with its filters and rows is in ranking-table.ts.
+export * from './ranking-table.ts'
+export * from './ranking-diagnosis.ts'
+export * from './ranking-course.ts'
+export * from './ranking-evidence.ts'
+export * from './ranking-losses.ts'
+export * from './ranking-suggestions.ts'
+export * from './ranking-track.ts'
 
 const day = z.iso.date()
 const time = z.int().min(946684800000).max(8640000000000000)
 const count = z.int().min(0).max(10_000_000_000)
 const rank = z.int().min(1).max(100)
 const percent = z.number().min(0).max(100)
-// A period of at most 16 months (488 days), both days included.
-export const maxPeriodDays = 488
-export const rankingPageSize = 50
-export const rankingPageLimit = 100
-export const exportLimit = 10_000
-export const competitorLimit = 10
 
-export const Period = z
-  .strictObject({ from: day, to: day })
-  .refine(({ from, to }) => from <= to && from >= '2000-01-01', { message: 'period' })
-  .refine(({ from, to }) => (Date.parse(to) - Date.parse(from)) / 86400000 < maxPeriodDays, {
-    message: 'period',
-  })
-export type Period = z.infer<typeof Period>
-
-// Every dimension is optional. location null selects national measurements.
-export const RankingFilter = z.strictObject({
-  device: Device.optional(),
-  market: Preferences.shape.market.optional(),
-  language: Preferences.shape.language.optional(),
-  location: Description.nullable().optional(),
-  list: ListName.optional(),
-  topic: Description.optional(),
-  tracked: z.boolean().optional(),
-  search: z.string().trim().min(1).max(180).optional(),
-})
-export type RankingFilter = z.infer<typeof RankingFilter>
-
-export const RankingQuery = z.strictObject({
-  period: Period,
-  filter: RankingFilter.default({}),
-})
-export type RankingQuery = z.infer<typeof RankingQuery>
-
-// Eight rank groups that add up to the ranked keywords (plan 9.5). Top 3 is
-// the first two groups, top 10 the first three.
-export const RankGroups = z.strictObject({
-  pos1: count,
-  pos2_3: count,
-  pos4_10: count,
-  pos11_20: count,
-  pos21_30: count,
-  pos31_40: count,
-  pos41_50: count,
-  pos51_100: count,
-})
-export type RankGroups = z.infer<typeof RankGroups>
-
-// Measured = ranked + notFound + beyond. notFound needs a check to position
-// 100, beyond counts shallower checks without a hit (no substitute rank).
-export const RankState = z.strictObject({
-  measured: count,
-  ranked: count,
-  notFound: count,
-  beyond: count,
-  // Estimated click share relative to position 1 for every measured keyword.
-  visibility: percent,
-  // The same share weighted by search volume at measurement time, over the
-  // measured keywords with a known volume. Null when the request is not
-  // weighted (weightedByVolume) or no volume is known that day.
-  visibilityVolume: percent.nullable(),
-  volumeKnown: count,
-  averagePosition: z.number().min(1).max(100).nullable(),
-  groups: RankGroups,
-  top3: count,
-  top10: count,
-  top20: count,
-  top50: count,
-  top100: count,
-  // Positions 11-20: close to the top 10.
-  nearTop10: count,
-  // Estimated clicks per month: search volume x click rate of the position
-  // (basis.clickRates, positions 11-100 count 0). An estimate. Null without
-  // any known volume.
-  estimatedClicks: z.number().min(0).nullable(),
-  // Search demand (sum of volumes) per position class. Null without volume.
-  demand: z
-    .strictObject({
-      pos1_3: count,
-      pos4_10: count,
-      pos11_20: count,
-      pos21_100: count,
-      notFound: count,
-      unknownVolume: count,
-    })
-    .nullable(),
-})
-export type RankState = z.infer<typeof RankState>
-
-// Visibility is weighted by search volume only when at least 80 % of the
-// measured keywords on the last day of the period have a known volume.
-// Decided once per request for the whole period, the previous period and
-// every host (docs/rankings-read.md, "Visibility by search volume").
-export const weightedByVolume = (measured: number, volumeKnown: number) =>
-  volumeKnown > 0 && volumeKnown * 5 >= measured * 4
-
-// new: a position now, none at the comparison point or no measurement before.
-// first: a first measurement without a position.
-export const RankStatus = z.enum(['up', 'down', 'unchanged', 'new', 'lost', 'first', 'unknown'])
-// Measurement state of an observed keyword: measured, a loss not confirmed yet,
-// in an open order, or never measured.
-export const RankMeasurement = z.enum(['measured', 'unconfirmed', 'measuring', 'never'])
-export type RankMeasurement = z.infer<typeof RankMeasurement>
-export type RankStatus = z.infer<typeof RankStatus>
-export const StatusCounts = z.strictObject(
-  Object.fromEntries(RankStatus.options.map((key) => [key, count])) as Record<RankStatus, typeof count>,
-)
-export type StatusCounts = z.infer<typeof StatusCounts>
-
-// Current = the state on the last day of the period: the newest measurement
-// of every keyword up to that day (docs/rankings-read.md, "State of a day").
-// Previous = the state on the day before the period. keywords counts the
-// observed keywords of the selection: tracked or measured, the rows of the
-// table. Changes compare keywords measured in both (comparable).
-export const RankingSummary = z.strictObject({
-  workspaceId: WorkspaceId,
-  period: Period,
-  previousPeriod: Period,
-  keywords: count,
-  current: RankState,
-  previous: RankState,
-  comparable: count,
-  // Each current point against the measurement before it. The movers
-  // endpoint also compares with the first measurement of the period.
-  sinceLast: StatusCounts,
-  basis: z.strictObject({
-    visibility: z.literal('ctr'),
-    clickRates: z.array(z.number()).length(10),
-    pageTwo: z.number(),
-  }),
-  lastMeasuredAt: time.nullable(),
-})
-export type RankingSummary = z.infer<typeof RankingSummary>
-
-export const TimelinePoint = RankState.omit({
-  demand: true,
-  top3: true,
-  top10: true,
-  top20: true,
-  top50: true,
-  top100: true,
-}).extend({
-  day,
-  // Observed keywords of the selection created by that day and not yet
-  // measured by it.
-  never: count,
-})
-export type TimelinePoint = z.infer<typeof TimelinePoint>
-export const RankingTimeline = z.strictObject({
-  workspaceId: WorkspaceId,
-  period: Period,
-  // Sums of the measurements of each day. Days without measurement are absent.
-  source: z.enum(['daySums', 'points']),
-  points: z.array(TimelinePoint).max(maxPeriodDays),
-})
-export type RankingTimeline = z.infer<typeof RankingTimeline>
-
-export const Baseline = z.enum(['previous', 'start'])
-export type Baseline = z.infer<typeof Baseline>
-export const RankBand = z.enum(['top3', 'top10', 'top20', 'top50', 'top100', 'notFound', 'beyond'])
-export type RankBand = z.infer<typeof RankBand>
-export const RankingSort = z.enum([
-  'phrase',
-  'position',
-  'change',
-  'volume',
-  'url',
-  'measured',
-  'traffic',
-  'cpc',
-])
-export type RankingSort = z.infer<typeof RankingSort>
-
-// Reasons a keyword stands out, in this order of importance (docs/rankings-read.md).
-export const RankFlag = z.enum([
-  'leftTop100',
-  'leftTop10',
-  'drop',
-  'urlChanged',
-  'multipleUrls',
-  'targetMismatch',
-])
-export type RankFlag = z.infer<typeof RankFlag>
-// A drop is a loss of at least this many positions against the baseline.
-export const dropPositions = 10
-
-const range = <T extends z.ZodNumber>(value: T) =>
-  z
-    .strictObject({ min: value.optional(), max: value.optional() })
-    .refine((r) => r.min === undefined || r.max === undefined || r.min <= r.max, { message: 'range' })
-const words = z.string().trim().min(1).max(180)
-
-export const KeywordTableQuery = RankingQuery.extend({
-  baseline: Baseline.default('previous'),
-  status: RankStatus.optional(),
-  measurement: RankMeasurement.optional(),
-  band: RankBand.optional(),
-  url: z.string().trim().min(1).max(200).optional(),
-  // Column filters. Several values of one column match any of them. A null
-  // location is national, a null topic means no topic.
-  flag: z.union([RankFlag, z.literal('any')]).optional(),
-  position: range(rank).optional(),
-  volume: range(z.int().min(0).max(2_000_000_000)).optional(),
-  change: range(z.int().min(-99).max(99)).optional(),
-  excludePhrase: words.optional(),
-  excludeUrl: z.string().trim().min(1).max(200).optional(),
-  devices: z.array(Device).min(1).max(2).optional(),
-  locations: z.array(Description.nullable()).min(1).max(100).optional(),
-  lists: z.array(ListName).min(1).max(50).optional(),
-  topics: z.array(Description.nullable()).min(1).max(100).optional(),
-  // Counts per value of each column under the other active filters.
-  facets: z.boolean().optional(),
-  sort: RankingSort.default('position'),
-  desc: z.boolean().default(false),
-  page: z.int().min(1).max(10000).default(1),
-  pageSize: z.int().min(1).max(rankingPageLimit).default(rankingPageSize),
-})
-export type KeywordTableQuery = z.infer<typeof KeywordTableQuery>
-export const ExportQuery = KeywordTableQuery.omit({ page: true, pageSize: true, facets: true })
-export type ExportQuery = z.infer<typeof ExportQuery>
-
-const Features = z.strictObject({
-  ai: FeatureState,
-  snippet: FeatureState,
-  local: FeatureState,
-})
-export const Sparkline = z.array(z.strictObject({ day, position: rank.nullable(), depth: rank }))
-export const RankingRow = z.strictObject({
-  id: KeywordId,
-  // The keyword version for quotes (keyword orders).
-  version: Revision,
-  phrase: Phrase,
-  market: Preferences.shape.market,
-  language: Preferences.shape.language,
-  device: Device,
-  location: Description.nullable(),
-  topic: Description.nullable(),
-  lists: z.array(ListName).max(20),
-  tracked: z.boolean(),
-  // Null for a keyword without a measurement (measurement 'measuring' or 'never').
-  measuredAt: time.nullable(),
-  position: rank.nullable(),
-  depth: rank.nullable(),
-  measurement: RankMeasurement,
-  // Absent without a held back measurement. Position, change and history stay
-  // those of the measurement before it.
-  doubt: RankDoubt.optional(),
-  url: z.string().max(2048).nullable(),
-  targetPage: z.string().max(2048).nullable(),
-  // True when a ranking page differs from the chosen target page.
-  targetMismatch: z.boolean(),
-  baseline: z
-    .strictObject({
-      measuredAt: time,
-      position: rank.nullable(),
-      depth: rank,
-      url: z.string().max(2048).nullable(),
-    })
-    .nullable(),
-  status: RankStatus.nullable(),
-  // Positive when the keyword improved. Null without two ranked positions.
-  change: z.int().min(-99).max(99).nullable(),
-  // Every applying reason, most important first. Empty when nothing stands out.
-  flags: z.array(RankFlag).max(6),
-  features: Features,
-  volume: z.int().min(0).nullable(),
-  // Newest cost per click from keyword data, in minor units of its currency.
-  cpc: z.strictObject({ minor: z.int().min(0), currency: z.string().length(3) }).nullable(),
-  // Estimated clicks per month at the current position (volume x click rate).
-  traffic: z.number().min(0).nullable(),
-  // Every element type on the result page. Null for measurements before
-  // these were stored (unknown, never "absent").
-  serp: z
-    .array(z.lazy(() => SerpType))
-    .max(64)
-    .nullable(),
-  // Free addition from imported Google Search rows, never a measured rank.
-  searchConsole: z
-    .strictObject({
-      position: z.number().min(1),
-      clicks: count,
-      impressions: count,
-      from: day,
-      to: day,
-    })
-    .nullable(),
-  sparkline: Sparkline.max(30),
-})
-export type RankingRow = z.infer<typeof RankingRow>
-const facet = <T extends z.ZodType>(value: T, max: number) =>
-  z.array(z.strictObject({ value, count })).max(max)
-export const Facets = z.strictObject({
-  devices: facet(Device, 2),
-  locations: facet(Description.nullable(), 500),
-  lists: facet(ListName, 500),
-  topics: facet(Description.nullable(), 500),
-  statuses: facet(RankStatus.nullable(), 8),
-  measurements: facet(RankMeasurement, 4),
-  flags: facet(RankFlag, 6),
-})
-export type Facets = z.infer<typeof Facets>
-export const RankingTable = z.strictObject({
-  workspaceId: WorkspaceId,
-  period: Period,
-  baseline: Baseline,
-  page: z.int().min(1),
-  pageSize: z.int().min(1).max(rankingPageLimit),
-  total: count,
-  // Rows with a flag under every filter except the flag filter.
-  flaggedCount: count,
-  items: z.array(RankingRow).max(rankingPageLimit),
-  facets: Facets.nullable(),
-})
-export type RankingTable = z.infer<typeof RankingTable>
-
-export const MoverKind = z.enum(['up', 'down', 'new', 'lost'])
-export const RankingMovers = z.strictObject({
-  workspaceId: WorkspaceId,
-  period: Period,
-  sinceLast: StatusCounts,
-  sinceStart: StatusCounts,
-  // The ten largest changes of each kind, measured against the previous
-  // measurement of the keyword or the first measurement in the period.
-  lists: z.strictObject({
-    previous: z.record(MoverKind, z.array(RankingRow).max(10)),
-    start: z.record(MoverKind, z.array(RankingRow).max(10)),
-  }),
-})
-export type RankingMovers = z.infer<typeof RankingMovers>
-
-export const HistoryQuery = z.strictObject({ period: Period })
+export const HistoryQuery = z.strictObject({ period: Period, interval: RankInterval.optional() })
 export type HistoryQuery = z.infer<typeof HistoryQuery>
 export const HistoryPoint = z.strictObject({
   day,
@@ -361,8 +42,10 @@ export const HistoryPoint = z.strictObject({
   position: rank.nullable(),
   depth: rank,
   url: z.string().max(2048).nullable(),
-  features: Features,
+  features: RankFeatures,
   results: z.int().min(0).max(250),
+  // An own measurement (file or typed in). It can go to the trash as rankings.reading.
+  readingId: z.string().max(60).optional(),
   // The first ten organic results of the measurement, while stored (400 days).
   top10: z
     .array(
@@ -436,6 +119,8 @@ export const RankingCompetitors = z.strictObject({
   weighted: z.boolean(),
   own: CompetitorRow.omit({ label: true, fixed: true, shared: true }),
   items: z.array(CompetitorRow).max(100 + competitorLimit),
+  // Days whose sums are still being added up.
+  pendingDays: count,
   canManage: z.boolean(),
 })
 export type RankingCompetitors = z.infer<typeof RankingCompetitors>
@@ -444,6 +129,7 @@ export type RankingCompetitors = z.infer<typeof RankingCompetitors>
 // then the strongest other hosts. Each day counts the measurements of that day.
 export const CompetitorTimelineQuery = RankingQuery.extend({
   limit: z.int().min(0).max(10).default(5),
+  interval: RankInterval.optional(),
 })
 export type CompetitorTimelineQuery = z.infer<typeof CompetitorTimelineQuery>
 export const HostDay = z.strictObject({
@@ -524,8 +210,8 @@ export const MeasurePrice = z.strictObject({
   validUntil: time,
 })
 export type MeasurePrice = z.infer<typeof MeasurePrice>
-// One binding quote per order of at most 100 keywords. Each is confirmed
-// with the keyword order confirmation (POST /api/v1/workspaces/:workspaceId/keywords/orders with an Idempotency-Key).
+// One binding quote per order of at most 100 keywords, up to batchOrders of them. One is
+// confirmed as a keyword order, several together as one batch (keywords/orders/batch).
 export const MeasureQuotes = z.strictObject({
   workspaceId: WorkspaceId,
   keywords: count,
@@ -534,6 +220,10 @@ export const MeasureQuotes = z.strictObject({
   // Provider cost the operator pays with the instance's own account (self-hosting):
   // estimated USD and its EUR budget in cents, rounded up. Null when the balance pays.
   operatorCost: z.strictObject({ usd: DecimalAmount, cents: count.nullable() }).nullable(),
+  // Left out: already being measured, cannot be measured, or kept for the next purchase.
+  pending: count.optional(),
+  unsuited: count.optional(),
+  left: count.optional(),
   quotes: z.array(KeywordQuote).max(100),
 })
 export type MeasureQuotes = z.infer<typeof MeasureQuotes>
@@ -706,9 +396,9 @@ export const RankingScatter = z.strictObject({
 })
 export type RankingScatter = z.infer<typeof RankingScatter>
 
-// Ranking pages, directories, topics and lists of the own website, from the
+// Ranking pages, directories, topics, lists and tags of the own website, from the
 // state on the last day of the period, change against the previous period.
-export const GroupBy = z.enum(['page', 'directory', 'topic', 'list'])
+export const GroupBy = z.enum(['page', 'directory', 'topic', 'list', 'tag'])
 export type GroupBy = z.infer<typeof GroupBy>
 export const GroupQuery = KeywordTableQuery.omit({ facets: true, sort: true, pageSize: true }).extend({
   by: GroupBy,
@@ -729,10 +419,10 @@ const Distribution = z.strictObject({
   beyond: count,
 })
 export const GroupRow = z.strictObject({
-  // URL, directory path, topic or list name. Null: no topic.
+  // URL, directory path, topic, list or tag. Null: no topic.
   name: z.string().max(2048).nullable(),
   keywords: count,
-  // Distinct ranking pages (directories, topics, lists).
+  // Distinct ranking pages (every group but a page).
   pages: count,
   averagePosition: z.number().min(1).max(100).nullable(),
   // Positive when the average position improved.
@@ -792,6 +482,7 @@ export const RankingCannibalization = z.strictObject({
         id: KeywordId,
         phrase: Phrase,
         position: rank.nullable(),
+        depth: rank.describe('Number of organic positions checked.'),
         // Own URLs of the newest result list, best first.
         urls: z.array(z.strictObject({ url, position: rank })).max(10),
         // Ranking URL changes inside the period, newest first.
@@ -936,6 +627,7 @@ export const SerpKeywords = z.strictObject({
         id: KeywordId,
         phrase: Phrase,
         position: rank.nullable(),
+        depth: rank.describe('Number of organic positions checked.'),
         measuredAt: time,
         types: z.array(SerpType).max(64).nullable(),
         volume: count.nullable(),
@@ -955,18 +647,28 @@ export const SerpKeywords = z.strictObject({
 })
 export type SerpKeywords = z.infer<typeof SerpKeywords>
 
-// Result page 1 of the newest measurement of a keyword, for a later Google
-// view. Titles and texts are provider data, shown as plain text only.
+export const SerpPageQuery = z.strictObject({ day: day.optional() })
+export type SerpPageQuery = z.infer<typeof SerpPageQuery>
+// The result page of a keyword in its newest measurement, or in the newest one up
+// to a day. Titles and texts are provider data, shown as plain text only.
 export const SerpPage = z.strictObject({
   workspaceId: WorkspaceId,
   keywordId: KeywordId,
+  // Null without a measurement by that day.
   measuredAt: time.nullable(),
-  source: z.literal('provider'),
+  source: z.enum(['file', 'manual', 'provider']).nullable(),
+  position: rank.nullable(),
+  depth: rank.nullable(),
+  // Element types of the whole page. Null: not stored.
+  types: z.array(SerpType).max(64).nullable(),
+  // page: every element of page 1, kept for the newest measurement only.
+  // results: the organic results of an earlier one. none: nothing is stored.
+  detail: z.enum(['page', 'results', 'none']),
   items: z
     .array(
       z.strictObject({
         type: z.string().max(40),
-        absolute: z.int().min(1).max(200),
+        absolute: z.int().min(1).max(250),
         organic: rank.nullable(),
         title: z.string().max(200).nullable(),
         url: url.nullable(),
@@ -976,7 +678,7 @@ export const SerpPage = z.strictObject({
         owner: Owner,
       }),
     )
-    .max(60),
+    .max(100),
 })
 export type SerpPage = z.infer<typeof SerpPage>
 

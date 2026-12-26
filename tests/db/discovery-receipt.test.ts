@@ -6,6 +6,7 @@ import { setup } from '../setup.ts'
 import {
   fanout,
   quoteAllModels,
+  eraseTrash,
   world,
   listing,
   type Live,
@@ -274,6 +275,7 @@ await test('deleting the research during a review never authorizes writing into 
   assert.equal((await w.runner.sweep()).released, 1)
   const remove = async () => {
     await w.discovery.remove(t.fixture.owner, t.fixture.a, 1)
+    await eraseTrash(t, w.worker)
   }
   assert.deepEqual(await w.review(w.job, remove), openReceipt)
   const archived = await t.admin.query(

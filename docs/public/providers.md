@@ -14,8 +14,31 @@ Rankings, market data and AI answers come from external providers. The operator 
 | Autocomplete                                 | Keyword suggestions                                                                                |
 | OpenAI, Google Gemini, Anthropic, Perplexity | AI visibility                                                                                      |
 | OpenRouter                                   | AI visibility and agents                                                                           |
+| Chrome UX Report                             | Real loading times of Chrome users, free                                                           |
+| Bing Webmaster Tools                         | Search, index and links at Bing, free                                                              |
 
 Changes apply immediately, to scheduled checks within 15 seconds. Only autocomplete needs a restart. Keys are stored encrypted and never shown again. The page shows at most their last four characters. Members, organization owners and API keys cannot read or change providers. If you change a login or a gateway address, enter the secret again.
+
+## Connected programs
+
+Programs connected through [MCP](mcp.md) or the [REST API](rest-api.md) can only buy with your own DataForSEO account, and only read what it bought, after you confirm that your contract allows it. Open DataForSEO under **Admin area** → **Providers**, tick **Connected programs may read purchased data and buy more** and save. This works at any time, and you do not enter the access again. If the box is still empty when you connect a program that may buy, the page says so and opens the same window right there.
+
+- Only the administrator of the installation can tick or clear it, signed in to the app. The events in the admin area name who did it and when.
+- Ticked, programs also read what this account bought earlier. The rights of each connection still apply.
+- Cleared, programs read none of it and buy nothing, not even from a preview they already have. Their schedules pause at the next run, and only a person can resume them. Orders already sent are delivered and charged as usual.
+- It belongs to this account. A new login, removing the provider or restoring a backup clears it. A new password does not.
+- Reports, shared links and exports by people stay as they are.
+
+While the installation buys SEO data through [Connect](connect.md), there is no such box. The agreement of Crawl Foundry decides then.
+
+## Free accesses
+
+These two accesses cost nothing and therefore have no limit in euros. Without them the features are off, and the app says what is missing.
+
+- **Chrome loading times:** Enable the **Chrome UX Report API** in the Google Cloud console and create an API key under **APIs & Services → Credentials**. Restrict it to this API. Google allows 150 requests per minute and project, Crawl Foundry stays at 120 at most. [Google describes the steps](https://developer.chrome.com/docs/crux/api). [Real loading times of Chrome users](site-audit.md#real-loading-times-of-chrome-users) explains the values.
+- **Bing Webmaster Tools:** Create an OAuth client there and enter client ID and client secret. [This is how](bing.md#for-operators).
+
+[IndexNow](index-now.md) needs no access from the operator. The proof is a file on the website itself.
 
 ## Limits
 

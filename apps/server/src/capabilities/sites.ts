@@ -1,0 +1,288 @@
+import { compareInput, instant, periodInput, type Missing } from '@crawlfoundry/contracts/agent/common'
+import {
+  OwnConnection,
+  ProjectContext,
+  ProjectContextInput,
+  SiteList,
+  SiteListInput,
+  SiteOverview,
+  SiteOverviewInput,
+  type AreaOverview,
+} from '@crawlfoundry/contracts/agent/sites'
+import { addresses, agentContext, Fault, library } from '@crawlfoundry/core'
+import { overviewParts, refused } from './overview.ts'
+import { periodOf, slice } from './paging.ts'
+import { purchased, purchases, stateOfPurchases } from './purchased.ts'
+import { area, capability, tool, type Call } from './registry.ts'
+import { card, customers, sitesSave, update } from './site-changes.ts'
+import { markRead, updatesList } from './updates.ts'
+import { budgetOf } from './websites.ts'
+
+function shownRights(rights: SiteList['rights'], archived: boolean) {
+  if (!archived) return rights
+  return Object.fromEntries(
+    Object.entries(rights).map(([area, allowed]) => [area, allowed.filter((right) => right === 'read')]),
+  )
+}
+
+const list = capability({
+  id: 'sites.list',
+  right: 'read',
+  reach: 'connection',
+  paged: true,
+  title: { de: 'Websites auflisten', en: 'List websites' },
+  text: {
+    de: 'Nennt die Websites dieser Verbindung, ihren Kunden und was die Verbindung in jedem Bereich darf.',
+    en: 'Names the websites of this connection, their client and what the connection may do in every area.',
+  },
+  input: SiteListInput,
+  output: SiteList,
+  untrusted: ['customer.name', 'items.name'],
+  rest: { method: 'GET', path: '/sites' },
+  example: {},
+  async run({ db, actor, connection, page }, { search }) {
+    const { organization, customer, sites } = await agentContext.connectionWebsites(db, actor)
+    const text = search?.toLowerCase()
+    const { items, ...rest } = slice(
+      page,
+      text
+        ? sites.filter((s) => s.domain.includes(text) || s.name?.toLowerCase().includes(text))
+        : sites,
+    )
+    return {
+      ...rest,
+      data: { organization, customer, rights: connection.rights, items },
+      source: 'entered',
+    }
+  },
+})
+
+const me = capability({
+  id: 'sites.connection',
+  right: 'read',
+  reach: 'connection',
+  title: { de: 'Eigene Verbindung', en: 'Own connection' },
+  text: {
+    de: 'Sagt, wofür dieser Schlüssel gilt: Kunde, Websites, Rechte, Restbudget und Ablauf.',
+    en: 'Says what this key is for: client, websites, rights, budget left and end.',
+  },
+  input: SiteListInput.pick({}),
+  output: OwnConnection,
+  untrusted: ['customer.name'],
+  rest: { method: 'GET', path: '/me' },
+  example: {},
+  async run({ db, actor, connection }) {
+    const { id, kind, label, sites, rights, createdAt, expiresAt } = connection
+    const [{ organization, customer }, budget] = await Promise.all([
+      agentContext.connectionWebsites(db, actor),
+      budgetOf({ db, actor, connection }),
+    ])
+    return {
+      data: {
+        ...{ id, kind, label, organization, customer, websites: sites, rights, budget },
+        createdAt: instant(createdAt),
+        expiresAt: expiresAt === null ? null : instant(expiresAt),
+      },
+      source: 'entered',
+    }
+  },
+})
+
+const overview = capability({
+  id: 'sites.overview',
+  right: 'read',
+  title: { de: 'Website im Überblick', en: 'Website at a glance' },
+  text: {
+    de: 'Die wichtigsten Zahlen je Bereich mit Tagen, Stand, Link und dem nächsten sinnvollen Schritt. Jeder Bereich endet am letzten Tag mit Daten. Bereiche ohne Daten oder ohne Recht nennen den Grund.',
+    en: 'The main figures of every area with their days, a link and the step that helps most next. Every area ends on its own last day with data. Areas without data or without a right name the reason. Free of charge.',
+  },
+  input: SiteOverviewInput.extend({ ...periodInput, ...compareInput }),
+  output: SiteOverview,
+  rest: { method: 'GET', path: '/overview' },
+  example: { period: '1m' },
+  async run(call, input) {
+    const named = !input.from && !input.to
+    const url = (path: string) => addresses.appUrl(call.origin, call.site.path + path)
+    const areas: AreaOverview[] = []
+    let newest = 0
+    for (const area of input.areas ?? overviewParts.map((part) => part.area)) {
+      const none = { area, figures: [], asOf: null, source: null, link: null }
+      const known = overviewParts.find((part) => part.area === area)
+      const actor = call.as(area, 'read')
+      // Some areas have nothing for programs. sites and team stand for the organization.
+      if (!actor || !known) {
+        areas.push({ ...none, missing: 'no_right' })
+        continue
+      }
+      const { source, link, read, through } = known
+      const part = await (async () => {
+        const last = named && through ? await through(call, actor) : null
+        const span = periodOf({ through: last ?? call.today }, input, '1m')
+        const found = await read(call, actor, span, input)
+        return { ...found, period: found.period ?? (through && span.period) }
+      })().catch(refused)
+      newest = Math.max(newest, part?.asOf ?? 0)
+      areas.push(
+        part
+          ? {
+              area,
+              figures: part.figures.map(({ previous, ...figure }) => ({
+                ...figure,
+                ...(previous !== null && { previous }),
+              })),
+              ...(part.period && { period: part.period }),
+              asOf: part.asOf ? instant(part.asOf) : null,
+              source,
+              ...(part.missing && { missing: part.missing }),
+              ...(part.next && {
+                next: { step: part.next.step, link: url(part.next.link ?? link) },
+              }),
+              link: url(link),
+            }
+          : { ...none, missing: 'no_right' },
+      )
+    }
+    return {
+      data: { areas },
+      asOf: newest || null,
+      source: 'mixed',
+      link: addresses.sitePaths.dashboard,
+    }
+  },
+})
+
+const brief = { most: { goal: 3, rule: 10, decision: 10, fact: 10 }, length: 400 }
+const extensive = { most: { goal: 10, rule: 50, decision: 50, fact: 50 }, length: 4000 }
+async function notes(call: Call, full: boolean) {
+  const actor = call.as('knowledge', 'read')
+  if (!actor) return undefined
+  return agentContext.projectNotes(call.db, actor, call.site.id, full ? extensive : brief).catch(refused)
+}
+async function stock(call: Call) {
+  const actor = call.as('keywords', 'read')
+  if (!actor) return undefined
+  try {
+    const first = { order: 'volume', desc: true, page: 1, size: 5 } as const
+    const { total, withMetrics, withSerp } = await library(call.db, actor, call.site.id, first)
+    const { metrics, serp } = await agentContext.newestReadings(call.db, actor, call.site.id)
+    const withheld = await agentContext.withheldKeywordData(call.db, actor, call.site.id)
+    const row = (kind: 'keyword_metrics' | 'keyword_positions', known: number, at: number | null) => ({
+      kind,
+      known,
+      total,
+      newest: at === null ? null : instant(at),
+    })
+    return {
+      withheld: withheld.length > 0,
+      newest: [metrics ?? 0, serp ?? 0],
+      rows: [row('keyword_metrics', withMetrics, metrics), row('keyword_positions', withSerp, serp)],
+    }
+  } catch (error) {
+    return refused(error)
+  }
+}
+const context = capability({
+  id: 'sites.context',
+  right: 'read',
+  title: { de: 'Projekt kennenlernen', en: 'Get to know the project' },
+  text: {
+    de: 'Marke, Ziele, Regeln und Entscheidungen zur Website, vorhandene Marktdaten samt Alter und die Rechte der Verbindung. Einträge mit confirmed false hat noch niemand bestätigt.',
+    en: 'Brand, goals, rules and decisions about the website, stored market data with its age and the rights of the connection. Nobody has confirmed entries with confirmed false yet.',
+  },
+  input: ProjectContextInput,
+  output: ProjectContext,
+  rest: { method: 'GET', path: '/context' },
+  untrusted: ['website.name', 'website.customer', 'brand', 'goals', 'rules', 'decisions', 'facts'],
+  example: {},
+  async run(call, { full = false }) {
+    const { db, actor, connection, site } = call
+    const { organization, customer, sites } = await agentContext.connectionWebsites(db, actor)
+    const website = sites.find(({ id }) => id === site.id)
+    if (!website) throw new Fault('not_found')
+    const known = await notes(call, full)
+    const data = await stock(call)
+    const bought = await purchased(call)
+    const entries = (category: agentContext.Remark['category']) =>
+      (known?.entries ?? [])
+        .filter((entry) => entry.category === category)
+        .map(({ id, title, text, shortened, confirmed, origin, validUntil, updatedAt }) => ({
+          id,
+          title,
+          text,
+          shortened,
+          confirmed,
+          origin,
+          validUntil,
+          updatedAt: instant(updatedAt),
+        }))
+    const missing: Missing[] = []
+    if (!known)
+      missing.push({ fields: ['brand', 'goals', 'rules', 'decisions', 'facts'], reason: 'no_right' })
+    if (!data) missing.push({ fields: ['data'], reason: 'no_right' })
+    else if (data.withheld) missing.push({ fields: ['data'], reason: 'not_shared' })
+    for (const reason of new Set(bought.hidden.map((area) => area.reason)))
+      missing.push({ fields: ['purchased'], reason })
+    const profile = known?.profile
+    return {
+      data: {
+        website: { ...website, customer: customer.name, organization: organization.name },
+        brand: profile
+          ? {
+              name: profile.brand,
+              audience: profile.audience,
+              offer: profile.offer,
+              tone: profile.tone,
+              shortened: profile.shortened,
+              updatedAt: instant(profile.updatedAt),
+            }
+          : null,
+        goals: entries('goal'),
+        rules: entries('rule'),
+        decisions: entries('decision'),
+        facts: entries('fact'),
+        purchased: stateOfPurchases(bought.items),
+        data: data?.rows ?? [],
+        rights: shownRights(connection.rights, website.archived),
+        ...(website.archived && {
+          next: 'This website is archived. A person restores it in the organization settings under Archive and trash.',
+        }),
+      },
+      asOf:
+        Math.max(
+          0,
+          ...[...(known?.entries ?? [])].map(({ updatedAt }) => updatedAt),
+          ...(data?.newest ?? []),
+        ) || null,
+      source: 'mixed',
+      missing,
+      link: addresses.sitePaths.knowledge,
+    }
+  },
+})
+
+const own = (use: typeof list) => ({ title: use.title, text: use.text, core: true as const })
+export const sites = area(
+  'sites',
+  { de: 'Websites', en: 'Websites' },
+  {
+    tools: [
+      tool({ name: 'sites_list', ...own(list) }, list),
+      tool({ name: 'sites_overview', ...own(overview) }, overview),
+      tool(
+        {
+          name: 'project_context',
+          title: context.title,
+          text: {
+            de: 'Was vor der Arbeit an einer Website wichtig ist. overview: Marke, Ziele, Regeln, Entscheidungen, vorhandene Daten und die Rechte der Verbindung. Einträge mit confirmed false hat noch niemand bestätigt. purchases: was schon gekauft wurde, wie alt es ist und bis wann es niemand noch einmal kaufen muss. Zeilen mit state current nutzt jede Vorschau kostenlos wieder, bei partly berechnet sie nur die veralteten Werte. Kostenlos.',
+            en: 'What matters before working on a website. overview: brand, goals, rules, decisions, stored data and the rights of the connection. Nobody has confirmed entries with confirmed false yet. purchases: what was bought already, how old it is and until when nobody has to buy it again. Previews reuse rows with state current for free and only charge the outdated values of partly. Free.',
+          },
+          core: true,
+        },
+        { view: { overview: context, purchases } },
+      ),
+      updatesList,
+      sitesSave,
+    ],
+    rest: [me, card, customers, update, markRead],
+  },
+)

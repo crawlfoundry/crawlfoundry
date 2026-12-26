@@ -13,6 +13,7 @@ import { google, sources, type Database, type Principal } from '@crawlfoundry/da
 import { Fault } from './access.ts'
 import type { GoogleAccounts } from './google.ts'
 import { moduleQuery } from './modules.ts'
+import { personOrGrant } from './person-or-grant.ts'
 import { batch } from './providers/periods.ts'
 import { sourceFeature, type WebsiteSources } from './sources.ts'
 
@@ -31,18 +32,19 @@ export function googleFinder(
   websites: Pick<WebsiteSources, 'list'>,
   now = Date.now,
 ) {
-  // One entry per person, website and account. Failures are never kept, so the
+  // One entry per person or connection, website and account. Failures are never kept, so the
   // next opening asks again. An unfinished read is joined, never doubled.
   const recent = new Map<string, Entry>()
   function read(
-    actor: Extract<Principal, { kind: 'session' }>,
+    actor: Principal,
     site: WorkspaceId,
     provider: GoogleProvider,
     account: string,
     fresh: boolean,
   ) {
     for (const [key, entry] of recent) if (entry.until <= now()) recent.delete(key)
-    const key = JSON.stringify([actor.subject, site, provider, account])
+    const who = actor.kind === 'session' ? actor.subject : actor.digest
+    const key = JSON.stringify([who, site, provider, account])
     const known = recent.get(key)
     if (known && (!fresh || known.until === Infinity)) return known.value
     // An account that was removed or made private meanwhile drops out.
@@ -64,7 +66,7 @@ export function googleFinder(
   }
   async function find(actor: Principal, site: WorkspaceId, raw: GoogleFind): Promise<GoogleFound> {
     const { provider, fresh } = GoogleFind.parse(raw)
-    if (actor.kind !== 'session') throw new Fault('forbidden')
+    personOrGrant(actor)
     const listed = await accounts.list(actor, site, provider)
     const results = listed.configured
       ? await batch(listed.accounts, parallel[provider], async ({ id }) => ({

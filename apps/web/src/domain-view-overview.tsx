@@ -27,7 +27,7 @@ import {
   type Kpi,
   type PageRow,
   type PageReportRow,
-} from './domain-view-data.ts'
+} from '@crawlfoundry/contracts/domain-view'
 import {
   BarList,
   Columns,

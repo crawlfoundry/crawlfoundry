@@ -101,7 +101,26 @@ export function niceRange(values: number[], invert = false): [number, number] {
   return [low, high]
 }
 
+// The names at the end of the lines from top to bottom, none on top of another.
+const endHeight = 14
+function endsOf(lines: Line[], newest: number, y: (value: number) => number, lowest: number) {
+  const ends = lines
+    .flatMap((line) => {
+      const value = line.values[newest]
+      return value == null ? [] : [{ line, value, text: y(value) }]
+    })
+    .sort((a, b) => a.text - b.text)
+  let least = -Infinity
+  for (const end of ends) least = (end.text = Math.max(end.text, least)) + endHeight
+  let most = lowest
+  for (const end of ends.toReversed()) most = (end.text = Math.min(end.text, most)) - endHeight
+  return ends
+}
+const shortened = (name: string) => (name.length > 18 ? name.slice(0, 17) + '…' : name)
+
 export type Line = { key: string; side: Side; values: (number | null)[] }
+// Where a value stops being good or becomes poor.
+export type Limit = { value: number; label: string; tone: 'good' | 'bad' }
 
 // The drawn width of an element, so the chart keeps its text at its real size.
 function useWidth(initial: number) {
@@ -133,7 +152,12 @@ export function LineChart({
   log = false,
   height = 120,
   width: initial = 280,
+  axis,
+  ends = false,
+  blank,
   label,
+  limits = [],
+  active,
 }: {
   days: string[]
   lines: Line[]
@@ -146,20 +170,35 @@ export function LineChart({
   height?: number
   // First guess of the drawn width before it is measured.
   width?: number
+  // Fixed bounds and marks, so another choice of lines never moves the scale.
+  axis?: { low: number; high: number; ticks: number[] } | undefined
+  // Writes the name at the end of each line. Its room is the same for every choice.
+  ends?: boolean
+  // Days nobody measured stand on a grey ground, so a gap in a line is not mistaken for one.
+  blank?: { days: boolean[]; text: string } | undefined
   label: string
+  limits?: Limit[]
+  // The line that stands out while all others step back.
+  active?: string | undefined
 }) {
   const id = useId()
   const [at, setAt] = useState<number>()
   const [ref, width] = useWidth(initial)
   const all = lines.flatMap((l) => l.values.filter((v): v is number => v !== null))
   const useLog = log && all.length > 0 && all.every((v) => v > 0)
-  const [low, high] = useLog
-    ? [10 ** Math.floor(Math.log10(Math.min(...all))), 10 ** Math.ceil(Math.log10(Math.max(...all)))]
-    : niceRange(all, invert)
-  const left = Math.min(64, 12 + Math.max(...[low, high].map((v) => format(v).length)) * 6.4)
+  const [low, high] = axis
+    ? [axis.low, axis.high]
+    : useLog
+      ? [10 ** Math.floor(Math.log10(Math.min(...all))), 10 ** Math.ceil(Math.log10(Math.max(...all)))]
+      : niceRange(all, invert)
+  const left = Math.min(
+    64,
+    12 + Math.max(...(axis?.ticks ?? [low, high]).map((v) => format(v).length)) * 6.4,
+  )
   const top = 10
   const bottom = 22
-  const right = 10
+  const named = ends && width >= 560
+  const right = named ? 132 : 10
   const n = Math.max(1, days.length - 1)
   const x = (i: number) => left + ((width - left - right) * (days.length > 1 ? i : 0.5)) / n
   const scale = (v: number) =>
@@ -167,9 +206,14 @@ export function LineChart({
       ? (Math.log10(v) - Math.log10(low)) / (Math.log10(high) - Math.log10(low) || 1)
       : (v - low) / (high - low || 1)
   const y = (v: number) => top + (height - top - bottom) * (invert ? scale(v) : 1 - scale(v))
-  const ticks = useLog
-    ? Array.from({ length: Math.round(Math.log10(high) - Math.log10(low)) + 1 }, (_, i) => low * 10 ** i)
-    : [low, low + (high - low) / 4, (low + high) / 2, low + ((high - low) * 3) / 4, high]
+  const ticks =
+    axis?.ticks ??
+    (useLog
+      ? Array.from(
+          { length: Math.round(Math.log10(high) - Math.log10(low)) + 1 },
+          (_, i) => low * 10 ** i,
+        )
+      : [low, low + (high - low) / 4, (low + high) / 2, low + ((high - low) * 3) / 4, high])
   const path = (values: (number | null)[]) => {
     let d = ''
     let pen = false
@@ -195,13 +239,15 @@ export function LineChart({
   const marks = days.map((_, i) => i).filter((i) => i % step === 0 && n - i >= step / 2)
   if (days.length > 1) marks.push(days.length - 1)
   const ordered = [...lines].sort((a, b) => Number(a.side.own) - Number(b.side.own))
+  // The best first, a missing value last.
+  const worth = (line: Line) => {
+    const value = at === undefined ? null : line.values[at]
+    return value == null ? -Infinity : invert ? -value : value
+  }
   const reading =
-    at === undefined
-      ? []
-      : [...lines].sort(
-          (a, b) =>
-            (b.values[at] ?? -Infinity) - (a.values[at] ?? -Infinity) || a.key.localeCompare(b.key),
-        )
+    at === undefined ? [] : [...lines].sort((a, b) => worth(b) - worth(a) || a.key.localeCompare(b.key))
+  const newest = Math.max(-1, ...lines.map((l) => l.values.findLastIndex((v) => v !== null)))
+  const half = (width - left - right) / n / 2
   return (
     <figure className="ca-chart" aria-labelledby={id} ref={ref}>
       <figcaption id={id} className="ca-hidden">
@@ -217,6 +263,21 @@ export function LineChart({
         onPointerMove={(e) => pick(e.clientX, e.currentTarget.getBoundingClientRect())}
         onPointerLeave={() => setAt(undefined)}
       >
+        {days.map((day, i) => {
+          if (!blank?.days[i]) return null
+          const from = Math.max(left, x(i) - half)
+          const to = Math.min(width - right, x(i) + half)
+          return (
+            <rect
+              key={day}
+              className="ca-blank"
+              x={from}
+              y={top}
+              width={to - from}
+              height={height - top - bottom}
+            />
+          )
+        })}
         {ticks.map((v) => (
           <g key={v}>
             <line x1={left} x2={width - right} y1={y(v)} y2={y(v)} className="ca-grid" />
@@ -240,24 +301,56 @@ export function LineChart({
           <path
             key={l.key}
             d={path(l.values)}
-            className={'ca-line' + (l.side.own ? ' own' : '')}
+            className={
+              'ca-line' +
+              ((active ? l.key === active : l.side.own) ? ' own' : '') +
+              (active && l.key !== active ? ' back' : '')
+            }
             stroke={l.side.color}
           />
         ))}
-        {ordered.map((l) => {
-          // A single value has no line: its mark stands alone.
-          const known = l.values.flatMap((v, i) => (v === null ? [] : [i]))
-          return known.length === 1 ? (
-            <Glyph
-              key={'one' + l.key}
-              shape={l.side.shape}
-              color={l.side.color}
-              x={x(known[0]!)}
-              y={y(l.values[known[0]!]!)}
-              r={3.4}
-            />
-          ) : null
-        })}
+        {limits
+          .filter(({ value }) => value > low && value < high)
+          .map(({ value, label, tone }) => (
+            <g key={label} className={'ca-limit ' + tone}>
+              <line x1={left} x2={width - right} y1={y(value)} y2={y(value)} />
+              <text x={width - right} y={y(value) - 5} textAnchor="end">
+                {label}
+              </text>
+            </g>
+          ))}
+        {ordered.flatMap((l) =>
+          // A value without a neighbour has no line: its mark stands alone.
+          l.values.flatMap((v, i) =>
+            v === null || l.values[i - 1] != null || l.values[i + 1] != null ? (
+              []
+            ) : (
+              <Glyph
+                key={'one' + l.key + i}
+                shape={l.side.shape}
+                color={l.side.color}
+                x={x(i)}
+                y={y(v)}
+                r={3.4}
+              />
+            ),
+          ),
+        )}
+        {named &&
+          endsOf(ordered, newest, y, height - bottom).map(({ line, value, text }) => (
+            <g key={'end' + line.key} aria-hidden="true">
+              <Glyph
+                shape={line.side.shape}
+                color={line.side.color}
+                x={x(newest)}
+                y={y(value)}
+                r={3.4}
+              />
+              <text x={x(newest) + 10} y={text + 4} className={'ca-end' + (line.side.own ? ' own' : '')}>
+                {shortened(shortHost(line.side.host))}
+              </text>
+            </g>
+          ))}
         {at !== undefined && (
           <line x1={x(at)} x2={x(at)} y1={top} y2={height - bottom} className="ca-cursor" />
         )}
@@ -279,13 +372,15 @@ export function LineChart({
       {at !== undefined && days[at] && (
         <div className={'ca-tip ' + (x(at) > width / 2 ? 'start' : 'end')} role="status">
           <b>{dayText(days[at])}</b>
-          {reading.map((l) => (
-            <span key={l.key} className={l.side.own ? 'own' : undefined}>
-              <Mark side={l.side} />
-              <bdi>{shortHost(l.side.host)}</bdi>
-              <b>{l.values[at] == null ? '–' : format(l.values[at])}</b>
-            </span>
-          ))}
+          {blank?.days[at] && <span>{blank.text}</span>}
+          {!blank?.days[at] &&
+            reading.map((l) => (
+              <span key={l.key} className={l.side.own ? 'own' : undefined}>
+                <Mark side={l.side} />
+                <bdi>{shortHost(l.side.host)}</bdi>
+                <b>{l.values[at] == null ? '–' : format(l.values[at])}</b>
+              </span>
+            ))}
         </div>
       )}
     </figure>

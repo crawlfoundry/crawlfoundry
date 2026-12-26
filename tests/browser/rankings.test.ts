@@ -218,18 +218,37 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await table.locator('tbody tr').nth(24).waitFor()
   assert.equal(await table.locator('tbody tr').count(), 25)
   await main.getByText('1 bis 25 von 1.240').waitFor()
-  for (const width of [1480, 1100]) {
-    await page.setViewportSize({ width, height: 960 })
-    await page.waitForTimeout(150)
-    assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at ' + width)
-    assert.ok((await oneRow('.rk .table-filter-row')) <= 4, 'tools in one row at ' + width)
-    const clipped = await page.evaluate(() => {
+  // Six areas and the actions share one row down to 1200 px. Beside an open side bar at
+  // 1100 px the areas move below the title as in every other area, nothing is cut.
+  await page.setViewportSize({ width: 1200, height: 960 })
+  await page.waitForTimeout(150)
+  assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at 1200')
+  const clippedTools = () =>
+    page.evaluate(() => {
       const row = document.querySelector('.rk .table-filter-row')!
       const end = row.getBoundingClientRect().right
       return (
         Math.max(...[...row.querySelectorAll('.btn')].map((e) => e.getBoundingClientRect().right)) - end
       )
     })
+  for (const width of [1480, 1100]) {
+    await page.setViewportSize({ width, height: 960 })
+    await page.waitForTimeout(150)
+    if (width === 1480) assert.ok((await oneRow('.page-bar')) <= 4, 'head in one row at ' + width)
+    else {
+      assert.equal(await page.locator('.page-bar').getAttribute('data-fit'), 'wrap')
+      assert.ok((await oneRow('.page-bar > .tabs')) <= 4, 'areas in one row at ' + width)
+    }
+    await noOverflow(page, 'head at ' + width)
+    assert.ok((await oneRow('.rk .table-filter-row')) <= 4, 'tools in one row at ' + width)
+    const clipped = await clippedTools()
+    assert.ok(clipped <= 0, 'tools inside the row at ' + width + ': ' + clipped)
+  }
+  // Between these widths the labels fold away before the tools leave their row.
+  for (const width of [1160, 1200, 1240, 1280, 1340]) {
+    await page.setViewportSize({ width, height: 960 })
+    await page.waitForTimeout(100)
+    const clipped = await clippedTools()
     assert.ok(clipped <= 0, 'tools inside the row at ' + width + ': ' + clipped)
   }
   await page.setViewportSize({ width: 1480, height: 960 })
@@ -619,16 +638,17 @@ await test('rankings: tiles, one period, filters, pages, selection, detail and a
   await page.goto(reopened)
 
   // Layout at three widths, light and dark. Narrow heads fold the period into a select.
-  // Six areas: the period keeps its segments only in very wide windows and
-  // unfolds again when the window grows back.
+  // Six areas: beside them the period is a select. It shows its segments where the areas
+  // have a row of their own (1100) and folds again when they come back into the head.
   for (const width of [1480, 1100, 375, 1920]) {
     await page.setViewportSize({ width, height: 900 })
     await table.locator('tbody tr').first().waitFor()
     await page.waitForTimeout(150)
     await verifyLayout(page, 'rankings ' + width)
     const folded = await main.locator('.period-picker select').count()
-    if (width === 1920) assert.equal(folded, 0, 'wide head shows the segments')
-    if (width === 375) assert.equal(folded, 1, 'narrow head folds the period')
+    assert.equal(folded, width === 1100 ? 0 : 1, 'period at ' + width)
+    if (width === 1920)
+      assert.equal(await page.locator('.page-bar').getAttribute('data-fit'), 'full', 'title and labels')
     await shot(page, 'rankings-' + width + '-light')
     await theme(page, true)
     await shot(page, 'rankings-' + width + '-dark')
@@ -678,9 +698,11 @@ await test('rankings: 10,000 keywords, measuring states and empty states', async
   await main.getByText('1 bis 50 von 10.000').waitFor()
   assert.equal(await table.locator('tbody tr').count(), 50)
   await main.getByRole('button', { name: /Messen\s*300,00 €/ }).click()
-  await dialog.getByText('10.000 Keywords jetzt messen').waitFor()
-  await dialog.getByText(/100 Aufträge zu höchstens 100 Keywords/).waitFor()
-  await dialog.getByRole('button', { name: 'Für höchstens 300,00 € messen' }).waitFor()
+  // One preview and one click cover 30 orders, the rest follows with its own price.
+  await dialog.getByText('3.000 Keywords jetzt messen').waitFor()
+  await dialog.getByText(/30 Aufträge zu höchstens 100 Keywords/).waitFor()
+  await dialog.getByText('7.000 bleiben für den nächsten Abruf').waitFor()
+  await dialog.getByRole('button', { name: 'Für höchstens 90,00 € messen' }).waitFor()
   const all = await sent(ranks.fake.requests, 'measure/quotes', (b) => !!b.selection?.query)
   assert.equal(all.selection?.query?.filter?.device, 'desktop')
   await page.keyboard.press('Escape')

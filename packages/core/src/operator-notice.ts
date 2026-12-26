@@ -2,6 +2,7 @@ import type { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { MailAddress } from '@crawlfoundry/contracts/mail'
 import { familyOf, type OperatorReason } from '@crawlfoundry/contracts/reasons'
 import {
+  chromeSpeed,
   localVolume,
   marketOrders,
   purchaseChannels,
@@ -118,6 +119,53 @@ export async function noticeOperator(
         ...operatorMail(reason, notice.day),
       })
     return true
+  })
+}
+
+// A free service refused the access of this installation, so every website waits for it. The worker
+// asks regularly and sends one mail per service and UTC day.
+const freeServices = {
+  bing: {
+    name: 'Bing Webmaster Tools',
+    fix: [
+      'Prüfe Client-ID und Secret von Bing in den Anbieter-Einstellungen.',
+      'Check the client ID and secret of Bing in the provider settings.',
+    ],
+  },
+  chrome: {
+    name: 'Chrome UX Report',
+    fix: [
+      'Prüfe den Schlüssel in den Anbieter-Einstellungen und ob die Chrome UX Report API in deinem Google-Projekt eingeschaltet ist.',
+      'Check the key in the provider settings and whether the Chrome UX Report API is enabled in your Google project.',
+    ],
+  },
+} as const
+export async function noticeWebmasters(db: Database) {
+  return db.process(async (tx) => {
+    const due = await chromeSpeed.notices(tx)
+    for (const { service, day, operator } of due) {
+      const { name, fix } = freeServices[service]
+      logEvent('warn', 'operator.notice', { code: 'setup', family: 'operator' })
+      const to = MailAddress.safeParse(operator)
+      if (to.success)
+        await enqueueMail(tx, db.queue, {
+          key: ['operator:webmaster', service, day].join(':'),
+          to: to.data,
+          subject: `Crawl Foundry · ${name}: access refused`,
+          text: [
+            'Crawl Foundry · Betreiberhinweis / Operator notice',
+            '',
+            `${name} hat den Zugang dieser Installation abgelehnt. Neue Werte bleiben für alle Websites aus, vorhandene bleiben lesbar.`,
+            fix[0],
+            'Danach geht der automatische Abruf spätestens am nächsten Tag weiter. Diese Mail kommt höchstens einmal je Tag.',
+            '',
+            `${name} refused the access of this installation. No website gets new values, stored ones stay readable.`,
+            fix[1],
+            'The automatic fetch then goes on by the next day at the latest. This mail arrives at most once per day.',
+          ].join('\r\n'),
+        })
+    }
+    return due.length
   })
 }
 

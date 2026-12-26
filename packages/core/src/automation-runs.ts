@@ -15,6 +15,7 @@ import type { Keyword } from '@crawlfoundry/contracts/keywords'
 import { OrderId, type RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { visibilityRunCents } from '@crawlfoundry/contracts/visibility'
 import {
+  agentPurchases,
   automation,
   bind,
   keywordOrders,
@@ -22,6 +23,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
+import { balanceLines } from './supplier-prices.ts'
 import { Fault } from './access.ts'
 import {
   addDaysYmd,
@@ -31,46 +33,42 @@ import {
   zonedParts,
   zonedWallClockToUtcMs,
 } from './automation-schedule.ts'
-import { alertText, evaluateAlert, lowBudget } from './automation-alerts.ts'
+import { lowBudget } from './automation-alerts.ts'
+import {
+  alertText,
+  digestTexts,
+  failedText,
+  finishedText,
+  type Language,
+  lowText,
+  mailText,
+  type Message,
+  reasonText,
+  words,
+} from './automation-texts.ts'
 import { linkEstimate, linkPlans, type MarketLookup } from './automation-links.ts'
 import { visibilityEstimate, type VisibilityLookup } from './automation-visibility.ts'
-import { preparePlan, price, purchaseKey, rateScope, sumLines } from './keyword-quote.ts'
+import { affordable, metricCents } from './keyword-refresh.ts'
+import { crossedLimits } from './watch-alerts.ts'
+import { orderChunks, preparePlan, price, purchaseKey, rateScope, sumLines } from './keyword-quote.ts'
 
-type EstimateOutcome = {
+export type EstimateOutcome = {
   estimatedRunCents: number
   itemCount: number
   cachedCount: number
   priceValidUntil: number | null
   rateVersion: number | null
   lines?: RunLine[]
+  // Where answers cost up to a maximum: the smallest limit that covers a run and the advised one.
+  needCents?: number
+  advisedCents?: number
 }
 
-// An order holds at most 100 keywords. A ranking run is split into orders of that size,
-// and keywords that share one purchase stay in the same order.
-const orderSize = 100
-export function trackingChunks(site: WorkspaceId, keywords: readonly Keyword[]): Keyword[][] {
-  const groups = new Map<string, Keyword[]>()
-  for (const keyword of keywords) {
-    const key = purchaseKey(site, 'tracking', keyword)
-    const group = groups.get(key)
-    if (group) group.push(keyword)
-    else groups.set(key, [keyword])
-  }
-  const chunks: Keyword[][] = []
-  let current: Keyword[] = []
-  for (const group of groups.values()) {
-    if (current.length > 0 && current.length + group.length > orderSize) {
-      chunks.push(current)
-      current = []
-    }
-    current.push(...group)
-  }
-  if (current.length > 0) chunks.push(current)
-  return chunks
-}
+export const trackingChunks = (site: WorkspaceId, keywords: readonly Keyword[]) =>
+  orderChunks(site, 'tracking', keywords)
 
 // Only a protected schedule measures a sudden loss a second time.
-const vulnerable = (
+export const vulnerable = (
   tx: Tx,
   site: WorkspaceId,
   config: TrackingScopeConfig,
@@ -86,9 +84,60 @@ const vulnerable = (
     config.depth,
   )
 
-const purchases = (site: WorkspaceId, chunk: readonly Keyword[]) =>
-  new Set(chunk.map((keyword) => purchaseKey(site, 'tracking', keyword))).size
+const purchases = (
+  site: WorkspaceId,
+  chunk: readonly Keyword[],
+  kind: 'tracking' | 'metrics' = 'tracking',
+) => new Set(chunk.map((keyword) => purchaseKey(site, kind, keyword))).size
 
+const free: EstimateOutcome = {
+  estimatedRunCents: 0,
+  itemCount: 0,
+  cachedCount: 0,
+  priceValidUntil: null,
+  rateVersion: null,
+}
+// What one run costs that measures these keywords. known: those a protected schedule may
+// have to measure a second time.
+export function trackingCost(
+  site: WorkspaceId,
+  config: TrackingScopeConfig,
+  keywords: readonly Keyword[],
+  known: ReadonlySet<Keyword['id']>,
+  rates: RateCard | undefined,
+): EstimateOutcome {
+  const quantities = trackingChunks(site, keywords).map((chunk) => ({
+    units: purchases(site, chunk),
+    rechecks: purchases(
+      site,
+      chunk.filter((k) => known.has(k.id)),
+    ),
+  }))
+  // Each order rounds separately. Direct accounts pay the supplier and owe the wallet zero.
+  const priced = (all: boolean) => {
+    const costs = rates
+      ? quantities.map(({ units, rechecks }) =>
+          price(rates, 'tracking', config.depth, units, config.protect, all ? units : rechecks),
+        )
+      : []
+    const own = rates?.channel === 'selfhost'
+    const cents = costs.reduce((sum, cost) => sum + (own ? cost.exposureCents : cost.maximumCents), 0)
+    return { costs, cents }
+  }
+  const { costs, cents: estimatedRunCents } = priced(false)
+  const lines = sumLines(costs.map((cost) => cost.lines ?? []))
+  if (estimatedRunCents > 2147483647) throw new Fault('limit_reached')
+  return {
+    estimatedRunCents,
+    itemCount: keywords.length,
+    // Once every keyword has a position, each can need its second measurement.
+    advisedCents: Math.ceil(priced(true).cents * 1.25),
+    cachedCount: keywords.length - quantities.reduce((sum, { units }) => sum + units, 0),
+    ...(lines.length && { lines }),
+    priceValidUntil: rates?.validUntil ?? null,
+    rateVersion: rates?.priceVersion ?? null,
+  }
+}
 export async function estimateScopeCost(
   tx: Tx,
   scope: Scope,
@@ -98,43 +147,28 @@ export async function estimateScopeCost(
   getMarket?: MarketLookup,
   getVisibility?: VisibilityLookup,
 ): Promise<EstimateOutcome> {
-  if (toolKind === 'audit' || toolKind === 'reports' || toolKind === 'index') {
-    return {
-      estimatedRunCents: 0,
-      itemCount: 0,
-      cachedCount: 0,
-      priceValidUntil: null,
-      rateVersion: null,
-    }
-  }
-
   if (toolKind === 'tracking' && config.kind === 'tracking') {
     const keywords = await automation.loadTrackingKeywordsForSchedule(tx, scope.site, config)
     const known = await vulnerable(tx, scope.site, config, keywords, rates)
-    const quantities = trackingChunks(scope.site, keywords).map((chunk) => ({
-      units: purchases(scope.site, chunk),
-      rechecks: purchases(
-        scope.site,
-        chunk.filter((k) => known.has(k.id)),
-      ),
-    }))
-    // Each order rounds separately. Direct accounts pay the supplier and owe the wallet zero.
-    const costs = rates
-      ? quantities.map(({ units, rechecks }) =>
-          price(rates, 'tracking', config.depth, units, config.protect, rechecks),
-        )
-      : []
-    const estimatedRunCents = costs.reduce(
-      (sum, cost) => sum + (rates?.channel === 'selfhost' ? cost.exposureCents : cost.maximumCents),
-      0,
+    const cost = trackingCost(scope.site, config, keywords, known, rates)
+    if (!cost.lines || !rates || !(await agentPurchases.throughConnect(tx))) return cost
+    return { ...cost, lines: balanceLines(cost.lines, rates.eurPerUsd) }
+  }
+
+  if (config.kind === 'metrics') {
+    // The most a run can cost: every keyword whose figures the schedule keeps up to date.
+    const keywords = await automation.metricKeywords(tx, scope.site, config, false)
+    const parts = orderChunks(scope.site, 'metrics', keywords).map((chunk) =>
+      purchases(scope.site, chunk, 'metrics'),
     )
-    const lines = sumLines(costs.map((cost) => cost.lines ?? []))
+    const estimatedRunCents = rates
+      ? parts.reduce((sum, units) => sum + metricCents(rates, units), 0)
+      : 0
     if (estimatedRunCents > 2147483647) throw new Fault('limit_reached')
     return {
       estimatedRunCents,
       itemCount: keywords.length,
-      cachedCount: keywords.length - quantities.reduce((sum, { units }) => sum + units, 0),
-      ...(lines.length && { lines }),
+      cachedCount: keywords.length - parts.reduce((sum, units) => sum + units, 0),
       priceValidUntil: rates?.validUntil ?? null,
       rateVersion: rates?.priceVersion ?? null,
     }
@@ -153,8 +187,10 @@ export async function estimateScopeCost(
 
   if (config.kind === 'visibility') {
     const { terms, questions } = await visibilityEstimate(tx, scope, config, getVisibility)
+    const cost = terms && visibilityRunCents(terms.lines, questions)
     return {
-      estimatedRunCents: terms ? visibilityRunCents(terms.lines, questions).estimated : 0,
+      estimatedRunCents: cost?.estimated ?? 0,
+      ...(cost && { needCents: cost.need, advisedCents: cost.advised }),
       itemCount: questions * config.providers.length,
       cachedCount: 0,
       priceValidUntil: null,
@@ -162,20 +198,8 @@ export async function estimateScopeCost(
     }
   }
 
-  const nominal: Record<
-    Exclude<AutomationToolKind, 'audit' | 'tracking' | 'reports' | 'links' | 'visibility' | 'index'>,
-    number
-  > = {
-    competitors: 250,
-    market: 450,
-  }
-  return {
-    estimatedRunCents: nominal[toolKind as keyof typeof nominal] ?? 0,
-    itemCount: 1,
-    cachedCount: 0,
-    priceValidUntil: null,
-    rateVersion: null,
-  }
+  // Site audits, reports and the index watch cost nothing. The other tools belong to their areas.
+  return free
 }
 
 export function nextDigestDueAt(
@@ -233,8 +257,7 @@ async function emitForDecision(
   queue: Database['queue'],
   scheduleId: ScheduleId,
   event: NotificationEvent,
-  title: string,
-  message: string,
+  text: Message,
   detail: Record<string, unknown> | null,
   nowMs: number,
   // What happened, the same after a retry. One mail per person, event and occasion.
@@ -259,6 +282,7 @@ async function emitForDecision(
   const recipientsFallback = ctx.createdBy
   // memberEmails only lists members who may still read this website.
   const allowed = (userId: string) => Object.hasOwn(ctx.memberEmails, userId)
+  const languageOf = (userId: string): Language => ctx.memberLanguages[userId] ?? 'de'
 
   const targets: Array<{
     ruleId: string | null
@@ -291,6 +315,8 @@ async function emitForDecision(
       let emailSent = false
       let digestStatus: 'pending' | null = null
       let digestDue: number | null = null
+      const language = languageOf(userId)
+      const { title, message } = text(language)
 
       const email = wantsEmail ? ctx.memberEmails[userId] : undefined
       if (email && target.bundling === 'immediate') {
@@ -298,7 +324,7 @@ async function emitForDecision(
           key: `auto:${occasion}:${event}:${userId}`,
           to: email,
           subject: `[CrawlFoundry] ${title}`,
-          text: `${message}\n\nWebsite: ${ctx.domain}\nZeitplan: ${ctx.scheduleName}`,
+          text: mailText(message, ctx.domain, ctx.scheduleName, language),
         })
         emailSent = res.queued
       } else if (wantsEmail && target.bundling !== 'immediate') {
@@ -333,8 +359,7 @@ async function emitForDecision(
       ruleId: null,
       recipientUserId: userId,
       event,
-      title,
-      message,
+      ...text(languageOf(userId)),
       detail,
       deliveredInApp: true,
       deliveredEmail: false,
@@ -344,6 +369,8 @@ async function emitForDecision(
   }
 }
 
+// These look at what is stored and are over at once.
+const done = new Set<string>(['admit_index', 'admit_watch'])
 // Only admitted or rejected runs have a durable receipt.
 function claimSummary(claim: automation.ClaimResult) {
   if (!('runId' in claim)) return null
@@ -356,50 +383,13 @@ function claimSummary(claim: automation.ClaimResult) {
     claim.decision === 'admit_report'
   return {
     runId: claim.runId,
-    status: started ? 'started' : claim.decision === 'admit_index' ? 'completed' : claim.decision,
+    status: started ? 'started' : done.has(claim.decision) ? 'completed' : claim.decision,
     ...(claim.decision === 'admit_audit' || claim.decision === 'admit_site_crawl'
       ? { operationId: claim.operationId }
       : {}),
     ...(claim.decision === 'admit_tracking' ? { keywordOrderId: claim.delivery.id } : {}),
     ...('reason' in claim ? { reason: claim.reason } : {}),
   }
-}
-
-// Why a scheduled run did not start, in the words of the notification.
-const reasonTexts: Record<string, string> = {
-  site_busy: 'Für die Website lief bereits ein Crawl. Der Termin wurde übersprungen.',
-  creator_permission:
-    'Die Person, die den Zeitplan angelegt hat, darf auf dieser Website keine Crawls mehr starten. Der Zeitplan ist pausiert.',
-  crawl_limit: 'Das Tageslimit für Crawls dieser Website ist erreicht.',
-  no_price:
-    'Für diesen Abruf gibt es gerade keinen gültigen Preis. Prüfe den Anbieter in den Einstellungen.',
-  order_unresolved:
-    'Eine frühere Bestellung derselben Daten ist noch ungeklärt. Kläre sie unter Käufe, dann läuft der Zeitplan weiter.',
-  crawler_offline: 'Der Crawler war zwei Stunden lang nicht erreichbar.',
-  budget_counter_exceeded: 'Ein Crawl-Budget der Website oder des Kontos ist ausgeschöpft.',
-  site_unavailable: 'Die Website kann nicht gecrawlt werden.',
-  site_quota_exceeded: 'Das Monatskontingent dieser Website ist erreicht.',
-  account_quota_exceeded: 'Das Monatskontingent des Kontos ist erreicht.',
-  no_prompts: 'Es gibt keine beobachteten Fragen mehr.',
-  no_answers:
-    'Kein Anbieter hat eine Antwort geliefert. Berechnet wurde nichts, was nicht geliefert wurde.',
-  removed: 'Der Lauf wurde entfernt.',
-  index_off: 'Der Google-Index dieser Website wird nicht überwacht.',
-  run_cap_exceeded:
-    'Der erwartete Preis liegt über dem Höchstbetrag je Lauf. Passe den Zeitplan an, dann läuft er weiter.',
-  month_cap_exceeded: 'Der Höchstbetrag für diesen Monat reicht für keinen vollständigen Lauf mehr.',
-  total_cap_exceeded:
-    'Der bestätigte Höchstbetrag insgesamt reicht für keinen vollständigen Lauf mehr. Bestätige den Zeitplan neu, dann läuft er weiter.',
-  price_changed: 'Die Preise haben sich geändert. Bestätige den Zeitplan mit den neuen Preisen.',
-  sale_closed:
-    'Der Verkauf für die gewählten Anbieter ist gerade gesperrt. Es wurde nichts berechnet. Sobald er wieder offen ist, läuft der Zeitplan weiter.',
-  account_changed:
-    'Die Antworten aus den Apps kämen jetzt aus einem anderen Konto. Bestätige den Zeitplan neu, dann läuft er weiter.',
-  denied: 'Das Guthaben oder ein Kostenlimit reicht nicht aus.',
-  permission: 'Der Bereich KI-Sichtbarkeit ist für diese Website ausgeschaltet.',
-}
-function reasonText(reason: string | null) {
-  return (reason && reasonTexts[reason]) ?? `Grund: ${reason ?? 'unbekannt'}.`
 }
 
 // The rates for one workspace. Installation profiles derive a card per workspace.
@@ -456,6 +446,42 @@ async function trackingPlans(
   return room !== null && cents > room ? { orders: single() } : { orders: complete, single }
 }
 
+// Figures that are too old, the oldest first and only as many as the limits of the schedule
+// cover. The rest follows on the next date.
+async function metricPlans(
+  tx: Tx,
+  schedule: SlotSchedule,
+  slotAt: number,
+  nowMs: number,
+  getRates?: RateLookup,
+) {
+  if (schedule.scope.kind !== 'metrics') return null
+  const scope = { site: schedule.workspaceId, org: schedule.organizationId }
+  const rates = getRates?.(scope)
+  if (!rates || rates.validUntil <= nowMs) return null
+  const due = await automation.metricKeywords(tx, scope.site, schedule.scope, true)
+  const room = await automation.trackingRoom(tx, schedule.id, slotAt)
+  const covered = affordable(scope.site, rates, due, room ?? 0)
+  // Not even one fits. The claim names the limit that refuses it.
+  const chosen = covered.length ? covered : due.slice(0, 1)
+  return orderChunks(scope.site, 'metrics', chosen).map((chunk) =>
+    preparePlan(
+      scope,
+      OrderId.parse(randomUUID()),
+      rates,
+      {
+        kind: 'metrics',
+        depth: null,
+        fresh: false,
+        targets: chunk.map(({ id, version }) => ({ id, version })),
+      },
+      chunk,
+      new Map(),
+      nowMs,
+    ),
+  )
+}
+
 type TrackingOrders = Awaited<ReturnType<typeof trackingPlans>>
 
 // The balance, the daily limit or the risk limit covers no second measurement.
@@ -494,6 +520,9 @@ type SlotSchedule = Pick<
   automation.DueSchedule,
   'id' | 'workspaceId' | 'organizationId' | 'toolKind' | 'name' | 'scope' | 'rhythm'
 >
+
+// Nothing runs any more until a person looks at it.
+const pausing: ReadonlySet<string> = new Set(['creator_permission', 'agent_access'])
 
 // One slot of one schedule, planned by the worker or started by "Run now". A planned date
 // moves on under the claim's lock. "Run now" never moves the planned date.
@@ -535,14 +564,22 @@ export async function runSlot(
           slotAt,
           await linkPlans(tx, schedule, nowMs, getMarket),
         )
-      : await claimTracking(
-          tx,
-          queue,
-          schedule.id,
-          slotAt,
-          await trackingPlans(tx, schedule, slotAt, nowMs, second, getRates),
-          requester !== null,
-        )
+      : schedule.toolKind === 'metrics'
+        ? await automation.claimAndAdmitSlot(
+            tx,
+            queue,
+            schedule.id,
+            slotAt,
+            await metricPlans(tx, schedule, slotAt, nowMs, getRates),
+          )
+        : await claimTracking(
+            tx,
+            queue,
+            schedule.id,
+            slotAt,
+            await trackingPlans(tx, schedule, slotAt, nowMs, second, getRates),
+            requester !== null,
+          )
   if (!claim) throw new Fault('not_found')
 
   const lastRes = claimSummary(claim)
@@ -570,8 +607,11 @@ export async function runSlot(
       queue,
       schedule.id,
       'budget_low',
-      `${schedule.name}: Kontingent erreicht`,
-      `Geplante Ausführung wurde wegen Monatskontingent blockiert (${claim.reason}).`,
+      words(schedule.name, 'quota', (language) =>
+        language === 'de'
+          ? `Geplante Ausführung wurde wegen Monatskontingent blockiert (${claim.reason}).`
+          : `The scheduled run was blocked by the monthly quota (${claim.reason}).`,
+      ),
       { runId: claim.runId, reason: claim.reason },
       nowMs,
       claim.runId,
@@ -583,8 +623,12 @@ export async function runSlot(
       queue,
       schedule.id,
       'budget_low',
-      `${schedule.name}: Kostenlimit oder Guthaben erreicht`,
-      `Geplante Ausführung wurde nicht gestartet. ${reasonText(claim.reason)}`,
+      words(
+        schedule.name,
+        'budget',
+        (language) =>
+          `${language === 'de' ? 'Geplante Ausführung wurde nicht gestartet.' : 'The scheduled run did not start.'} ${reasonText(claim.reason, language)}`,
+      ),
       { runId: claim.runId, reason: claim.reason },
       nowMs,
       claim.runId,
@@ -596,13 +640,17 @@ export async function runSlot(
       queue,
       schedule.id,
       'failed',
-      `${schedule.name}: ${claim.reason === 'creator_permission' ? 'Zeitplan pausiert' : 'Ausführung fehlgeschlagen'}`,
-      `Geplante Ausführung konnte nicht gestartet werden. ${reasonText(claim.reason)}`,
+      words(
+        schedule.name,
+        pausing.has(claim.reason) ? 'paused' : 'notStarted',
+        (language) =>
+          `${language === 'de' ? 'Geplante Ausführung konnte nicht gestartet werden.' : 'The scheduled run could not start.'} ${reasonText(claim.reason, language)}`,
+      ),
       { runId: claim.runId, reason: claim.reason },
       nowMs,
       claim.runId,
       zone,
-      claim.reason === 'creator_permission',
+      pausing.has(claim.reason),
     )
   } else if (claim.decision === 'completed') {
     await emitForDecision(
@@ -610,8 +658,9 @@ export async function runSlot(
       queue,
       schedule.id,
       'finished',
-      `${schedule.name}: Abgeschlossen`,
-      `Automatisierte Ausführung abgeschlossen.`,
+      words(schedule.name, 'started', (language) =>
+        language === 'de' ? 'Automatisierte Ausführung abgeschlossen.' : 'The scheduled run finished.',
+      ),
       { runId: claim.runId, costCents: claim.costCents },
       nowMs,
       claim.runId,
@@ -689,23 +738,20 @@ export async function processAutomationDelivery(
   if (item?.toolKind === delivery.toolKind) await plannerSlot(db, item, clock, getRates, getMarket)
 }
 
-const lowTexts = {
-  balance: 'Das Guthaben des Kontos ist fast aufgebraucht.',
-  cap: 'Das Monatslimit dieses Zeitplans ist zu mindestens 80 Prozent verbraucht.',
-  quota: 'Das Monatskontingent für geplante Site Audits ist zu mindestens 80 Prozent verbraucht.',
-}
-
 // All messages of one finished run in one transaction with its state. A restart either
 // finds the run untouched or done, so nothing is lost and nothing is sent twice.
 async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
   await db.process(async (tx) => {
     const facts = await automation.alertFacts(tx, runId)
     if (!facts) return
+    const crossed = await crossedLimits(tx, facts, nowMs)
+    // Its answers are still being counted. The next tick asks again.
+    if (!crossed) return
     const { scheduleId, scheduleName, status, rules } = facts
     const send = (
       event: NotificationEvent,
-      title: string,
-      message: string,
+      title: Parameters<typeof words>[1],
+      message: Parameters<typeof words>[2],
       detail: Record<string, unknown> | null,
       occasion: string = runId,
       rule?: string,
@@ -715,8 +761,7 @@ async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
         db.queue,
         scheduleId,
         event,
-        `${scheduleName}: ${title}`,
-        message,
+        words(scheduleName, title, message),
         detail,
         nowMs,
         occasion,
@@ -724,45 +769,29 @@ async function reportRun(db: Database, runId: AutomationRunId, nowMs: number) {
         false,
         rule,
       )
-    if (status === 'completed')
+    if (status === 'completed') {
+      const outcome = {
+        cents: facts.costCents ?? 0,
+        partial: facts.toolKind === 'links' && facts.summary?.complete !== true,
+        unchecked: facts.toolKind === 'index' && !facts.index,
+      }
+      // Looking around is no news of its own.
+      if (facts.toolKind !== 'watch')
+        await send('finished', 'finished', (language) => finishedText(outcome, language), facts.summary)
+    } else
+      await send('failed', 'failed', (language) => failedText(facts.reason, language), facts.summary)
+    for (const { rule, alert } of crossed)
       await send(
-        'finished',
-        'Lauf abgeschlossen',
-        `Automatisierter Lauf beendet (${facts.costCents ?? 0} Cent).` +
-          (facts.toolKind === 'links' && facts.summary?.complete !== true
-            ? ' Die Liste der verweisenden Domains ist nur ein Auszug. Verluste lassen sich damit nicht sicher erkennen.'
-            : '') +
-          (facts.toolKind === 'index' && !facts.index
-            ? ' Seit dem letzten Lauf wurde keine Seite geprüft.'
-            : ''),
-        facts.summary,
+        'threshold_reached',
+        'threshold',
+        (language) => alertText(alert, language),
+        { ...alert, runId },
+        `${runId}:${rule}`,
+        rule,
       )
-    else
-      await send(
-        'failed',
-        'Lauf fehlgeschlagen',
-        `Automatisierter Lauf fehlgeschlagen (${facts.reason ?? 'unbekannt'}).`,
-        facts.summary,
-      )
-    for (const rule of rules) {
-      if (rule.event !== 'threshold_reached') continue
-      const alert = evaluateAlert(facts, rule.threshold)
-      if (alert)
-        await send(
-          'threshold_reached',
-          'Schwellenwert erreicht',
-          alertText(alert),
-          { ...alert, runId },
-          `${runId}:${rule.id}`,
-          rule.id,
-        )
-    }
     const { state, fresh } = lowBudget(facts)
     if (fresh.length && rules.some((rule) => rule.event === 'budget_low'))
-      await send('budget_low', 'Budget niedrig', fresh.map((key) => lowTexts[key]).join(' '), {
-        runId,
-        low: fresh,
-      })
+      await send('budget_low', 'low', (language) => lowText(fresh, language), { runId, low: fresh })
     await automation.closeAlerts(tx, runId, state)
   })
 }
@@ -772,6 +801,7 @@ const digestLength = 90_000
 
 async function sendDigest(db: Database, entries: automation.PendingDigestItem[]) {
   const first = entries[0]!
+  const text = digestTexts[first.language]
   const lines: string[] = []
   let length = 0
   for (const e of entries) {
@@ -781,14 +811,14 @@ async function sendDigest(db: Database, entries: automation.PendingDigestItem[])
     lines.push(line)
   }
   const rest = entries.length - lines.length
-  if (rest) lines.push('', `… und ${rest} weitere Meldungen in Crawl Foundry.`)
+  if (rest) lines.push('', text.rest(rest))
   await db.process(async (tx) => {
     const mail = await automation.enqueueAutomationMail(tx, db.queue, {
       // The first entry keeps a second organization in the same hour from being dropped as a duplicate.
       key: `auto-digest:${first.recipientUserId}:${first.organizationId}:${first.id}`,
       to: first.recipientEmail,
-      subject: `[CrawlFoundry] Automatisierungs-Zusammenfassung (${entries.length})`,
-      text: `Zusammenfassung Ihrer geplanten Läufe:\n\n${lines.join('\n')}`,
+      subject: `[CrawlFoundry] ${text.subject(entries.length)}`,
+      text: `${text.intro}\n\n${lines.join('\n')}`,
     })
     // A full mail queue is tried again on the next tick. Without mail settings nothing can be
     // sent, so the entries close and are not retried forever.

@@ -775,6 +775,10 @@ dialog:has(.kd-detail) {
   font-size: 0.84rem;
   font-weight: 520;
 }
+/* Renaming and deleting stand side by side. */
+.kd-earlier.manage .kd-run-head {
+  padding-inline-end: calc(var(--pad) + 88px);
+}
 .kd-run-head .kd-run-count {
   justify-items: end;
 }
@@ -818,6 +822,12 @@ dialog:has(.kd-detail) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.kd-run-main .sub > svg {
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  vertical-align: -1px;
 }
 .kd-run-count {
   display: grid;

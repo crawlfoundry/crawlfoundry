@@ -24,7 +24,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
-import { digest, Fault, resolveScope, workspaceCommand } from './access.ts'
+import { digest, Fault, requireBuyer, resolveScope, workspaceCommand } from './access.ts'
 import { candidateFilter } from './keyword-discovery-enrich.ts'
 import { findRun } from './keyword-discovery-runs.ts'
 import { placeOf } from './market-places.ts'
@@ -209,7 +209,7 @@ export async function buyLocalVolume(
   input: ConfirmLocalVolume,
   supplier?: SupplierSource,
 ): Promise<LocalVolumeOrder> {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  requireBuyer(actor)
   const consent = ConfirmLocalVolume.parse(input)
   const hash = digest(JSON.stringify([site, 'local_volume.order', consent]))
   let refusal: Awaited<ReturnType<typeof limitCode>> = 'limit_reached'

@@ -198,7 +198,7 @@ await test('an edition repeats the template sections from stored workspace data 
       assert.deepEqual(rankings?.metrics, [
         { label: 'Beobachtet', value: '1' },
         { label: 'Mit Suchergebnissen', value: '1' },
-        { label: 'Top 10', value: '1' },
+        { label: 'Keywords in den Top 10', value: '1' },
       ])
       assert.equal(rankings?.date, iso(observed))
       for (const empty of [work]) {
@@ -224,7 +224,7 @@ await test('an edition repeats the template sections from stored workspace data 
         )
         const ranks = (await edition(Date.now() - 900)).find((s) => s.heading === 'Rankings')
         assert.doesNotMatch(ranks?.text ?? '', /unbestätigt/)
-        assert.deepEqual(ranks?.metrics?.at(-1), { label: 'Top 10', value: '1' })
+        assert.deepEqual(ranks?.metrics?.at(-1), { label: 'Keywords in den Top 10', value: '1' })
       },
     )
 
@@ -251,7 +251,7 @@ await test('an edition repeats the template sections from stored workspace data 
       const app = new Client({ connectionString: t.urls.app })
       await app.connect()
       try {
-        await assert.rejects(app.query('SELECT app.report_edition_parts($1)', [randomUUID()]), {
+        await assert.rejects(app.query('SELECT app.report_edition_read($1)', [randomUUID()]), {
           code: '42501',
         })
       } finally {

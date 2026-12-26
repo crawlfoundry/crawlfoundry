@@ -93,6 +93,60 @@ export const appPaths = {
   run: (org: string, ws: string, run: number) => '/o/' + org + '/w/' + ws + '/audit/runs/' + run,
 }
 
+// Views of one website, appended to appPaths.workspace. The browser reads the same
+// paths in apps/web/src/paths.ts.
+export const sitePaths = {
+  dashboard: '',
+  actions: '/actions',
+  impact: '/actions/impact',
+  changeReports: '/actions/reports',
+  agentRuns: '/actions/runs',
+  agents: '/actions/agents',
+  task: (number: number) => '/actions/packages/' + number,
+  keywords: '/keywords/library',
+  // The query name stands in apps/web/src/path-words.ts.
+  keywordList: (name: string) => '/keywords/library?keywordlist=' + encodeURIComponent(name),
+  keyword: (phrase: string) => '/keywords/k/' + encodeURIComponent(phrase),
+  knowledge: '/knowledge',
+  content: '/content',
+  speed: '/audit/performance',
+  index: '/audit/index',
+  connections: '/settings/connections',
+  // A program asks a person before it buys.
+  approval: (number: number) => '/approvals/' + number,
+  audit: '/audit',
+  // One run, or the newest one, with a view and what is opened in it.
+  auditRun: (number: number | null, ...view: string[]) =>
+    ['/audit', ...(number ? ['runs', number] : []), ...view].join('/'),
+  auditPage: (number: number | null, page: string) => sitePaths.auditRun(number, 'page', '~' + page),
+  auditCompare: (before: number | null, after: number | null) =>
+    before && after ? `/audit/compare/${before}...${after}` : '/audit/compare',
+  search: '/overview/search',
+  visitors: '/overview/visitors',
+  visitorGoals: '/overview/goals',
+  research: '/keywords',
+  researchRun: (number: number) => '/keywords/r/' + number,
+  trends: '/keywords/trends',
+  domain: '/domain',
+  domainChecks: '/domain/checks',
+  domainTab: (tab: 'opportunities' | 'rankings' | 'market' | 'history') => '/domain/' + tab,
+  competitors: '/competitors',
+  duel: (a: string, b: string) =>
+    '/competitors/duel/' + encodeURIComponent(a) + '/' + encodeURIComponent(b),
+  backlinks: '/backlinks',
+  reports: '/reports',
+  report: (number: number) => '/reports/' + number,
+  rankings: '/rankings',
+  local: '/local',
+  localMaps: '/local/maps',
+  localProfiles: '/local/profiles',
+  aiPrompts: '/ai/prompts',
+  aiTracking: '/ai/tracking',
+  aiCitations: '/ai/citations',
+  runs: '/jobs',
+  schedules: '/jobs/schedules',
+}
+
 // Readable address of an authorized workspace, or the dashboard when it is not visible.
 async function pathNames(db: Database, actor: Principal, id: WorkspaceId) {
   const target = WorkspaceId.parse(id)

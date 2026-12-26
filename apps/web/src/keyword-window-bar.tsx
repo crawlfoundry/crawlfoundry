@@ -18,6 +18,7 @@ export function KeywordBar({
   disabled = false,
   priority = 0,
   short,
+  name,
   ...bar
 }: BarProps & {
   // The chosen or new list, null for the database without a list.
@@ -28,10 +29,12 @@ export function KeywordBar({
   disabled?: boolean
   priority?: number
   short?: string
+  // The action itself, if it is more than adding to a list.
+  name?: string
 }) {
   const { t } = usePage()
   const [open, setOpen] = useState(false)
-  const label = t('kwAddToList')
+  const label = name ?? t('kwAddToList')
   return (
     <>
       <SelectionBar

@@ -37,7 +37,7 @@ Verwende für die Nachprüfung dieselbe Auswahl.
 
 ## Daten verbinden
 
-- **Übersicht → Google-Suche** verbindet die Search Console. Melde dich bei Google an und bestätige die passende Property.
+- **Übersicht → Suche** verbindet die Search Console. Melde dich bei Google an und bestätige die passende Property.
 - **Übersicht → Besucher** startet das eingebaute Tracking oder verbindet Umami, Google Analytics, Matomo, Plausible oder Cloudflare Web Analytics.
 - **Organisation → Einstellungen → Verbindungen** zeigt alle Konten mit dem letzten erfolgreichen Abruf.
 
@@ -58,6 +58,11 @@ Bezahlte Daten brauchen ein Konto der Installation oder dein Guthaben. Jeder Kau
 ## Kunden berichten
 
 Wähle unter **Berichte** zuerst **Messstand prüfen**. Jede Quelle endet an ihrem letzten gemessenen Tag. Erstelle danach den Bericht, prüfe ihn und gib ihn frei. Gespeicherte Berichte behalten ihre Werte und Zeiträume. **Erledigte Arbeiten** zählt bestätigte Korrekturen und ihre jüngste Nachprüfung.
+
+- Speichere Kapitel, Reihenfolge und Design als **Vorlage** und beginne den nächsten Bericht damit. Alle Websites der Organisation können sie nutzen.
+- Lade einen fertigen Bericht als HTML, CSV, Excel oder JSON herunter, und als PDF, wenn der Betreiber den [Renderer](renderer.md) eingeschaltet hat.
+- Sende ihn sofort oder zu einem späteren Zeitpunkt. Adressen, die ein Agent oder ein Programm zum ersten Mal nennt, warten, bis du sie einmal bestätigst.
+- Ein gelöschter Bericht bleibt 30 Tage im Papierkorb. Seine Links enden sofort und gelten nach dem Wiederherstellen wieder.
 
 Unter **Organisation → Guthaben** findest du [die Monatsabrechnung je Kunde](billing-report.md).
 

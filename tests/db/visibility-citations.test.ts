@@ -94,6 +94,13 @@ await test('links of AI answers as pages, websites and files', async (suite) => 
       (await list({ kind: 'read' })).rows.map((row) => row.item),
       ['lexikon.example/gelesen'],
     )
+    // Only the first answer names the brand.
+    const missed = await list({ mentioned: false })
+    assert.deepEqual(
+      [missed.answers, missed.rows.map((row) => row.item)],
+      [1, ['garten.example/a', 'lexikon.example/c']],
+    )
+    assert.equal((await list({ mentioned: true })).total, 3)
     const sorted = await list({ sort: 'by:gemini', size: 10, page: 1 })
     assert.deepEqual(
       sorted.rows.slice(0, 2).map((row) => row.item),
@@ -116,6 +123,10 @@ await test('links of AI answers as pages, websites and files', async (suite) => 
       sources: ['gemini', 'openai'],
       answer: gemini,
     })
+    const missed = await readCitationQuestions(t.app, owner, a, {
+      ...{ period, view: 'pages', item: 'garten.example/a', mentioned: false },
+    })
+    assert.partialDeepStrictEqual(missed.questions, [{ answers: 1, of: 1, sources: ['gemini'] }])
     await assert.rejects(
       readCitationQuestions(t.app, owner, a, { period, view: 'pages', item: 'fremd.example/a' }),
     )

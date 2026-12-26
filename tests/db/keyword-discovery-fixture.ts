@@ -9,7 +9,7 @@ import {
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
 import type { ProviderRequest } from '@crawlfoundry/core/providers'
-import type { Principal } from '@crawlfoundry/database'
+import { trash, type Database, type Principal } from '@crawlfoundry/database'
 import type { DiscoveryBudget, DiscoveryQuote } from '@crawlfoundry/contracts/keyword-discovery'
 import { priceReply } from '../dataforseo-rates.ts'
 import type { setup } from '../setup.ts'
@@ -142,6 +142,8 @@ type Hooks = {
 }
 type Site = System['fixture']['a']
 type World = AsyncDisposable & {
+  // Opens the stored provider settings, also for a server on the same installation.
+  key: Buffer
   discovery: KeywordDiscovery
   runner: ReturnType<typeof discoveryRunner>
   worker: Awaited<ReturnType<System['worker']>>
@@ -275,6 +277,7 @@ export async function world(t: System, hooks: Hooks = {}): Promise<World> {
   const expire = (id: string) =>
     t.admin.query('UPDATE data.discovery_task SET lease_until=1 WHERE id=$1 AND lease IS NOT NULL', [id])
   return {
+    key,
     discovery,
     runner,
     refresh: async () => {
@@ -302,6 +305,11 @@ export const fanout = {
   scope: 'compact' as const,
 }
 
+// What lies in the trash ends for good, as it does by itself after 30 days.
+export async function eraseTrash(t: Pick<System, 'admin'>, worker: Database) {
+  await t.admin.query('UPDATE app.trash_entry SET expires_at=1')
+  assert.deepEqual((await trash.empty(worker)).failed, [])
+}
 export async function quoteAllModels(w: World, { owner, a }: System['fixture'], prompts?: string[]) {
   const { models } = await w.discovery.models(owner, a)
   const quote = await w.discovery.quote(owner, a, 1, {

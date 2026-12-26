@@ -5,15 +5,21 @@ import { WorkspaceId, AuditId } from '@crawlfoundry/contracts/access'
 import { WorkPackage, SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
 import type { AuditSummary } from '@crawlfoundry/contracts/audit'
 import { DocumentId, Report } from '@crawlfoundry/contracts/documents'
-import { ReportSectionPart, reportText } from '@crawlfoundry/contracts/shared-reports'
+import {
+  reportParts,
+  reportPeriod,
+  ReportSectionPart,
+  reportSections,
+  reportText,
+} from '@crawlfoundry/contracts/shared-reports'
 import { SourceState } from '@crawlfoundry/contracts/sources'
 import { Comparison, Library } from '@crawlfoundry/contracts/keywords'
 import { Visibility } from '@crawlfoundry/contracts/visibility'
-import { reportParts, reportPeriod, reportSections } from '../../apps/web/src/reports-data.ts'
-import { measuredPeriod, dayCoverage } from '../../apps/web/src/reports-period.ts'
 import {
   TrafficReport,
   GoogleReport,
+  dayCoverage,
+  measuredPeriod,
   reportSpans,
   periodWindow,
 } from '@crawlfoundry/contracts/monitoring'

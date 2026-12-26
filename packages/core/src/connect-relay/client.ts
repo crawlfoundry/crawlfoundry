@@ -5,6 +5,7 @@ import { z } from 'zod'
 import {
   CloseReply,
   LinkStatus,
+  LinkUses,
   OpenReply,
   PairCollected,
   PairOpened,
@@ -154,6 +155,7 @@ export function linkClient(
   return {
     status: (confirmedEpoch = false) =>
       call(LinkStatus, { action: 'status', ...(confirmedEpoch && { confirmedEpoch }) }),
+    uses: () => call(LinkUses, { action: 'uses' }),
     rotate: async (next: Identity) =>
       (await call(state, { action: 'rotate', publicKey: next.publicKey })).state,
     leave: async () => (await call(state, { action: 'leave' })).state,

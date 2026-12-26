@@ -138,6 +138,7 @@ export const connectMessages = {
   cnProduct_areaMaps: ['Google-Maps-Rankings', 'Google Maps rankings'],
   cnProduct_domainSnapshot: ['Domainanalysen', 'Domain analyses'],
   cnProduct_marketLinks: ['Backlinks', 'Backlinks'],
+  cnProduct_businessProfiles: ['Unternehmensprofile und Rezensionen', 'Business profiles and reviews'],
   cnProduct_visibility: ['KI-Sichtbarkeit', 'AI visibility'],
   cnProduct_other: ['Weitere Daten', 'Other data'],
   cnBuys: ['Letzte Käufe', 'Recent purchases'],

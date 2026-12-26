@@ -77,7 +77,11 @@ node cf.mjs limit-connect --home "$INSTANCE" --euros 500 --confirm
 node cf.mjs open-sales --home "$INSTANCE" --channel connect --supplier dataforseo --confirm
 ```
 
-`agreement.json` holds `channel` set to `connect`, `supplier`, `accountHash` (SHA-256 of the lowercase login), `products`, `uses` with at least `wallet` and `connect`, `reference`, `startsAt` and `endsAt` as dates or `null`. The products and uses are listed in [`supplier-contract.ts`](../packages/contracts/src/supplier-contract.ts). Add `app` when customers may keep data after a disconnection, and `export` for exports. The command stores the digest of the contract, never its text.
+`agreement.json` holds `channel` set to `connect`, `supplier`, `accountHash` (SHA-256 of the lowercase login), `products`, `uses` with at least `wallet`, `connect`, `app` and `export`, `reference`, `startsAt` and `endsAt` as dates or `null`. The products and uses are listed in [`supplier-contract.ts`](../packages/contracts/src/supplier-contract.ts). With `app` customers keep their data after a disconnection, with `export` they may export it. The command accepts an agreement without these two, but connected installations then buy nothing. Add `api` and `mcp` when programs may buy and read the data, `report` for reports of clients and `reuse` for other websites of an organization. Name only what the supplier has confirmed in writing. The command stores the digest of the contract, never its text. Keep the contract itself, quotes from it and its file number out of the repository, and choose a `reference` of your own.
+
+**To add a use later,** record a second agreement with all products and uses, then end the former one with `end-agreement`. Connected installations learn of it within five minutes if they run this release, and programs then also read what was bought before. Update the relay first. Older installations keep everything in the app.
+
+**When you change the supplier account,** keep the agreement of the former account recorded as long as it covers what was bought with it. Otherwise programs lose access to all data of the affected products.
 
 **After an update from a version without this limit, set it right away.** Installations that are already connected buy again only once `limit-connect` is set. Nobody has to confirm anything again, only an expired offer needs a new one. While the limit is missing, `status` shows `"connectLimit": "missing"`.
 

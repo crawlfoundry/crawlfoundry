@@ -13,8 +13,6 @@ import {
   BulkActionResult,
   BulkScheduleCommand,
   CalendarResponse,
-  CostPreviewRequest,
-  CostPreviewResponse,
   CreateScheduleInput,
   IsoDate,
   JobScheduleBackref,
@@ -27,10 +25,17 @@ import {
   UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
 import {
+  SaveSchedule,
+  Schedule,
+  SchedulePreview,
+  SchedulePreviewInput,
+} from '@crawlfoundry/contracts/schedules'
+import {
   automationService,
   type MarketLookup,
   type VisibilityLookup,
   type RateLookup,
+  scheduleService,
   type VisibilityService,
 } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
@@ -81,6 +86,7 @@ export function automationRoutes(
 ) {
   const { db, actor } = services
   const service = automationService(db, getRates, visibilityPrices, getMarket, getVisibility)
+  const plans = scheduleService(db, { automation: service, getRates, getMarket, getVisibility })
   const siteId = (raw: string) => input(WorkspaceId, raw)
   const schedId = (raw: string) => input(ScheduleId, raw)
 
@@ -303,14 +309,30 @@ export function automationRoutes(
           )
         },
       )
+      // The dialog asks after every change and saves exactly what the last answer showed.
       .post(
         '/workspaces/:workspaceId/automation/preview',
-        validator('json', (raw) => input(CostPreviewRequest, raw)),
+        validator('json', (raw) => input(SchedulePreviewInput, raw)),
         async (c) =>
           respond(
             c,
-            CostPreviewResponse,
-            await service.costPreview(
+            SchedulePreview,
+            await plans.preview(
+              await actor(c.req.raw),
+              siteId(c.req.param('workspaceId')),
+              c.req.valid('json'),
+            ),
+            200,
+          ),
+      )
+      .post(
+        '/workspaces/:workspaceId/automation/save',
+        validator('json', (raw) => input(SaveSchedule, raw)),
+        async (c) =>
+          respond(
+            c,
+            Schedule,
+            await plans.save(
               await actor(c.req.raw),
               siteId(c.req.param('workspaceId')),
               c.req.valid('json'),

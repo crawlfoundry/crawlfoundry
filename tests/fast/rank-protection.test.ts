@@ -15,7 +15,7 @@ import {
 } from '../../packages/core/src/keyword-quote.ts'
 import { recheckPlan } from '../../packages/core/src/keyword-recheck.ts'
 import { products } from '../../packages/core/src/providers/dataforseo-products.ts'
-import { suggestionsOf } from '../../apps/web/src/rankings-suggestions-data.ts'
+import { suggestionsOf } from '@crawlfoundry/contracts/rankings'
 import { exampleRates } from '../keyword-orders.ts'
 
 const now = Date.now()

@@ -13,6 +13,7 @@ import {
   type IndexPageQuery,
   type IndexPageRequest,
 } from '@crawlfoundry/contracts/index-monitor'
+import { IndexObservation } from '@crawlfoundry/contracts/google'
 import { identifier, type Database, type Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
@@ -54,7 +55,7 @@ const Reading = z.strictObject({
   canonical: z.string().min(8).max(1100).nullable(),
 })
 export type Reading = z.infer<typeof Reading>
-const PathReading = Reading.extend({ path: z.string() })
+const PathReading = Reading.extend({ path: z.string(), observation: IndexObservation.optional() })
 const PageReading = Reading.partial().extend({ id: z.int().positive() })
 export type PageReading = z.infer<typeof PageReading>
 

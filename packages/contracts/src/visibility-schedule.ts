@@ -95,6 +95,8 @@ export const VisibilityGap = z
     'module',
     'permission',
     'schedule',
+    // A person stopped the run before this question was sent.
+    'cancelled',
     'prompt',
     'invalid',
     'interrupted',
@@ -123,7 +125,14 @@ export const VisibilityRunLine = z.strictObject({
 })
 export type VisibilityRunLine = z.infer<typeof VisibilityRunLine>
 
-export const VisibilityRunStatus = z.enum(['running', 'completed', 'partial', 'unresolved', 'failed'])
+export const VisibilityRunStatus = z.enum([
+  'running',
+  'completed',
+  'partial',
+  'unresolved',
+  'failed',
+  'cancelled',
+])
 export type VisibilityRunStatus = z.infer<typeof VisibilityRunStatus>
 export const VisibilityRun = z.strictObject({
   id: z.uuid(),
@@ -140,6 +149,14 @@ export const VisibilityRun = z.strictObject({
 export type VisibilityRun = z.infer<typeof VisibilityRun>
 
 const question = { prompt: DocumentId, version: Revision, text: Prompt.shape.text }
+// One run, and the questions in it that have no answer.
+export const VisibilityRunDetail = z.strictObject({
+  run: VisibilityRun,
+  missing: z.array(
+    z.strictObject({ ...question, provider: VisibilityProvider, reason: VisibilityGap.nullable() }),
+  ),
+})
+export type VisibilityRunDetail = z.infer<typeof VisibilityRunDetail>
 export const VisibilityOverview = z.strictObject({
   canManage: z.boolean(),
   canBuy: z.boolean(),

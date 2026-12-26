@@ -1,8 +1,8 @@
 import { z } from 'zod'
 import { Cents, OrganizationId, Revision, WorkspaceId } from './access.ts'
 import { Budget, BudgetUsage, DecimalAmount as decimal } from './order-money.ts'
-import { KeywordId } from './keywords.ts'
-import { reasonEnum } from './errors.ts'
+import { bulkLimit, KeywordId, KeywordSelection } from './keywords.ts'
+import { ErrorCode, reasonEnum } from './errors.ts'
 
 const instant = z.int().positive()
 const stamp = z.string().regex(/^[a-f0-9]{64}$/)
@@ -171,6 +171,80 @@ export const KeywordOrders = z.strictObject({
   orders: z.array(KeywordOrder).max(30),
 })
 export type KeywordOrders = z.infer<typeof KeywordOrders>
+
+// A purchase of more than 100 keywords: several orders with one preview and one
+// confirmation. Every order keeps its own binding price, limits and receipt.
+export const batchOrders = 10
+export const BatchQuoteRequest = z
+  .strictObject({
+    kind: Measurement,
+    depth: RankDepth.nullable(),
+    fresh: z.boolean(),
+    selection: KeywordSelection,
+  })
+  .refine((v) => (v.kind === 'metrics') === (v.depth === null) && (v.kind !== 'tracking' || v.fresh))
+export type BatchQuoteRequest = z.infer<typeof BatchQuoteRequest>
+const selected = z.int().min(0).max(bulkLimit)
+export const BatchQuote = z
+  .strictObject({
+    workspaceId: WorkspaceId,
+    // Each keyword of the selection counts in exactly one of these figures.
+    // keywords: part of the orders below. reused: a current value is stored, free.
+    // pending: another order is fetching it. unsuited: cannot be ordered this way,
+    // for example a keyword with a place. left: beyond this purchase, for the next one.
+    keywords: selected,
+    reused: selected,
+    pending: selected,
+    unsuited: selected,
+    left: selected,
+    // The most the balance is charged. Zero with an own provider account.
+    maximumCents: Cents,
+    // The most an own provider account is charged. Null when the balance pays.
+    externalUsd: decimal.nullable(),
+    // The first price to expire ends the preview. Null without anything to buy.
+    expiresAt: instant.nullable(),
+    quotes: z.array(KeywordQuote).max(batchOrders),
+    // For purchases of programs: who pays, the oldest and newest stored value that is
+    // reused, and the orders that fetch the pending ones.
+    channel,
+    reusedAt: z.array(instant).max(2),
+    running: z.array(OrderId).max(50),
+  })
+  .refine((v) => (v.quotes.length === 0) === (v.expiresAt === null))
+export type BatchQuote = z.infer<typeof BatchQuote>
+export const ConfirmBatch = z
+  .strictObject({
+    orders: z.array(ConfirmOrder).min(1).max(batchOrders),
+    // The totals the person agreed to. They must match the orders exactly.
+    maximumCents: Cents,
+    externalUsd: decimal.nullable(),
+    confirmed: z.literal(true),
+  })
+  .refine(
+    (v) =>
+      new Set(v.orders.map((o) => o.id)).size === v.orders.length &&
+      v.orders.reduce((sum, o) => sum + o.maximumCents, 0) === v.maximumCents &&
+      v.orders.every((o) => (o.externalUsd === null) === (v.externalUsd === null)),
+  )
+export type ConfirmBatch = z.infer<typeof ConfirmBatch>
+// partial: the purchase stopped at the first refused order. Nothing was charged for
+// the orders in open. A refused order stays refused for this key, so the rest needs
+// a new preview.
+export const BatchOrders = z.discriminatedUnion('state', [
+  z.strictObject({
+    state: z.literal('accepted'),
+    workspaceId: WorkspaceId,
+    orders: z.array(KeywordOrder).min(1).max(batchOrders),
+  }),
+  z.strictObject({
+    state: z.literal('partial'),
+    workspaceId: WorkspaceId,
+    orders: z.array(KeywordOrder).min(1).max(batchOrders),
+    open: z.array(OrderId).min(1).max(batchOrders),
+    reason: ErrorCode,
+  }),
+])
+export type BatchOrders = z.infer<typeof BatchOrders>
 
 // Private operator policy. Never return rates, technical identities or
 // evidence of supplier acceptance in a workspace response.

@@ -30,6 +30,7 @@ import {
   renderPageLimit,
   unverifiedPageLimit,
 } from '@crawlfoundry/contracts/audit'
+import type { ExternalTargets } from '@crawlfoundry/contracts/external-links'
 import type { Renderer } from '@crawlfoundry/contracts/render'
 import { crawlPulseEvery, type CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import { assetStatus } from './asset-status.ts'
@@ -456,6 +457,7 @@ export function samples(
         )
       }
       // Rule set 10. Every confirmed public HTML crawl checks its external links once.
+      let external: ExternalTargets | undefined
       if (publicHtml && 'external' in result && result.external) {
         // A stop during the checks keeps the HTML result as a checkpoint.
         if (!input.assets) await save?.(details)
@@ -487,7 +489,8 @@ export function samples(
           target.organizationId,
         )
         await writing
-        details = checked
+        details = checked.details
+        external = checked.external
       }
       return {
         id,
@@ -498,6 +501,7 @@ export function samples(
         ...('crawl' in result && result.crawl && { crawl: result.crawl }),
         ...(render && { render }),
         ...(device && { device }),
+        ...(external && { external }),
       }
     },
     lookup() {

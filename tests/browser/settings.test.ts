@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { randomUUID } from 'node:crypto'
 import { test } from 'node:test'
 import { Issued, Settings } from '@crawlfoundry/contracts/settings'
 import { local } from '../../tools/local.ts'
 import { launch } from './browser.ts'
 import { verifyLayout, accessibility } from './checks.ts'
 import { readHeaders } from '../client.ts'
+import { featureClient, ok } from '../features.ts'
 
 await test('settings save individual sections, drive the audit dialog and revoke a single read key without persisting it in the browser', async () => {
   await using t = await local({ web: true, worker: false })
@@ -71,23 +73,26 @@ await test('settings save individual sections, drive the audit dialog and revoke
     await dialog.getByRole('button', { name: 'Abbrechen' }).click()
     await navigate('Einstellungen')
     await navigate('Zugriff')
-    await click('Leseschlüssel erstellen')
-    await page.getByRole('combobox', { name: 'Schnittstelle' }).selectOption('api')
-    await page.getByLabel('Client-Name').fill('external-reader')
-    await dialog.getByText('garten.example', { exact: true }).waitFor()
-    const received = page.waitForResponse(
-      (r) => r.request().method() === 'POST' && r.url().endsWith('/readers'),
+    // Keys of one website come from before "Connected agents". The page lists and revokes them.
+    const owner = await featureClient(t, 'owner')
+    const issued = Issued.parse(
+      await ok(
+        await owner.call('settings/readers', {
+          requestId: randomUUID(),
+          client: 'external-reader',
+          domain: 'garten.example',
+          kind: 'api',
+          scope: 'audit:read',
+          confirmed: true,
+        }),
+      ),
     )
-    await dialog.getByRole('button', { name: 'Leseschlüssel erstellen' }).click()
-    const issued = Issued.parse(await (await received).json())
-    await dialog.getByText(/Dein einmalig sichtbarer Schlüssel/).waitFor()
-    assert.ok(issued.token === (await dialog.locator('input').inputValue()))
+    await page.reload()
     const endpoint = t.origin + '/api/v1/workspaces/' + t.fixture.a + '/context'
     const read = (grant = { token: issued.token, identity: { client: issued.client } }) =>
       context.request.get(endpoint, { headers: readHeaders(grant) })
     assert.equal((await read()).status(), 200)
     assert.equal((await read(t.fixture.apiKey)).status(), 200)
-    await page.keyboard.press('Escape')
     const revoke = 'Widerrufen · external-reader'
     await button(revoke).waitFor()
     assert.ok(!requests.some((url) => url.includes(issued.token)))

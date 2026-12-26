@@ -424,7 +424,7 @@ export function BuyReports({
 }
 
 function BuyRankings({ group, close }: Part) {
-  const { t, locale, generation, data, linked } = usePage()
+  const { t, locale, generation, data } = usePage()
   const client = useClients()
   const active = useMounted()
   const qc = useQueryClient()
@@ -468,14 +468,8 @@ function BuyRankings({ group, close }: Part) {
       />
     )
   const quotes = offers.data.map((offer) => offer.quote)
-  // Paid from the balance at Crawl Foundry, the maximum counts in euros.
-  const held = linked ? quotes.map((quote) => quote.availability?.budget?.maximumCents) : []
-  const inEuro = held.length > 0 && held.every((value) => value !== undefined)
-  const cents = quotes.reduce(
-    (sum, quote, i) => sum + quote.maximumCents + (inEuro ? (held[i] ?? 0) : 0),
-    0,
-  )
-  const external = inEuro ? '0' : sumUsd(quotes.flatMap((quote) => quote.externalUsd ?? []))
+  const cents = quotes.reduce((sum, quote) => sum + quote.maximumCents, 0)
+  const external = sumUsd(quotes.flatMap((quote) => quote.externalUsd ?? []))
   const amount = [
     ...(cents > 0 || !/[1-9]/.test(external) ? [euro(cents, locale)] : []),
     ...(/[1-9]/.test(external) ? [usdCeiling(external, locale)] : []),
@@ -511,7 +505,7 @@ function BuyRankings({ group, close }: Part) {
               })}
             </dt>
             <dd className="rk-num">
-              {line.usd !== null && !inEuro
+              {line.usd !== null
                 ? usdCeiling(line.usd, locale)
                 : line.cents !== null && euro(line.cents, locale)}
             </dd>

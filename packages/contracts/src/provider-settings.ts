@@ -15,8 +15,13 @@ export const ProviderKind = z.enum([
   'anthropic',
   'perplexity',
   'openrouter',
+  'crux',
+  'bing',
 ])
 export type ProviderKind = z.infer<typeof ProviderKind>
+// Free services with a key of the operator. They have no models, prices or limits.
+export const FreeProviderKind = z.enum(['crux', 'bing'])
+export type FreeProviderKind = z.infer<typeof FreeProviderKind>
 export const AiProviderKind = z.enum(['openai', 'gemini', 'anthropic', 'perplexity', 'openrouter'])
 export type AiProviderKind = z.infer<typeof AiProviderKind>
 export type ProviderReceipt = {
@@ -90,8 +95,18 @@ export const AiSettings = z.strictObject({
 })
 export type AiSettings = z.infer<typeof AiSettings>
 
+// The public name of the sign-in client. Its secret is the sealed part.
+export const BingSettings = z.strictObject({
+  clientId: z
+    .string()
+    .min(8)
+    .max(200)
+    .regex(/^[!-~]+$/),
+})
+export type BingSettings = z.infer<typeof BingSettings>
+
 const version = z.int().min(0)
-// Omitting the secret keeps the stored one. Changing the login or gateway needs it again.
+// Omitting the secret keeps the stored one. Changing the login, client or gateway needs it again.
 export const ProviderSettingsInput = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('dataforseo'),
@@ -111,6 +126,19 @@ export const ProviderSettingsInput = z.discriminatedUnion('kind', [
   ai('perplexity'),
   // Models of other makers through OpenRouter count as provider openrouter.
   ai('openrouter'),
+  // The Chrome UX Report takes nothing but a key.
+  z.strictObject({
+    kind: z.literal('crux'),
+    version,
+    settings: z.strictObject({}),
+    secret: secret(16, 512).optional(),
+  }),
+  z.strictObject({
+    kind: z.literal('bing'),
+    version,
+    settings: BingSettings,
+    secret: secret(8, 1024).optional(),
+  }),
 ])
 function ai<K extends AiProviderKind>(kind: K) {
   return z.strictObject({
@@ -130,6 +158,27 @@ export const TestProviderSettings = z.strictObject({ kind: ProviderKind, version
 
 export const ProviderTestOutcome = z.enum(['ok', 'auth', 'unavailable', 'invalid'])
 export type ProviderTestOutcome = z.infer<typeof ProviderTestOutcome>
+// What the administrator confirms once for the own account of the installation. The window shows
+// this sentence and the agreement keeps it word for word (program_consent.sql).
+export function consentWording(language: 'de' | 'en') {
+  return language === 'de'
+    ? {
+        allow: 'Verbundene Programme dürfen gekaufte Daten lesen und einkaufen',
+        confirm: 'Damit bestätigst du, dass dein Vertrag mit DataForSEO das erlaubt.',
+      }
+    : {
+        allow: 'Connected programs may read purchased data and buy more',
+        confirm: 'This confirms that your contract with DataForSEO allows it.',
+      }
+}
+// version: the stored account the administrator saw. Only a person in the browser sends this.
+export const ProgramConsentInput = z.strictObject({
+  version: z.int().min(1),
+  allowed: z.boolean(),
+  language: z.enum(['de', 'en']),
+  confirmed: z.literal(true),
+})
+export type ProgramConsentInput = z.infer<typeof ProgramConsentInput>
 const Usage = z.strictObject({ dayCents: z.int().min(0), monthCents: z.int().min(0) })
 export const ProviderSetting = z.strictObject({
   kind: ProviderKind,
@@ -155,6 +204,9 @@ export const ProviderSettings = z.strictObject({
   // The service that buys SEO data, only for installations that run it separately.
   // stopped: configured but not running. missing: not part of this installation yet.
   market: z.enum(['ready', 'stopped', 'missing']).optional(),
+  // Whether connected programs may read and buy with the own account. Missing where the
+  // administrator has none to decide about: Cloud and Connect.
+  programs: z.boolean().optional(),
 })
 export type ProviderSettings = z.infer<typeof ProviderSettings>
 export const ProviderResult = z.discriminatedUnion('ok', [

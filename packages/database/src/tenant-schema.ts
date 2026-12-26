@@ -224,6 +224,7 @@ export const workspaces = app
     },
     (t) => [
       unique().on(t.organizationId, t.domain),
+      unique('workspace_customer').on(t.id, t.organizationId, t.customerId),
       check(
         'workspace_defaults',
         sql`${t.market} ~ '^[A-Z]{2}$' and ${t.language} in ('de','en') and ${t.pageLimit} between 1 and 5000 and ${t.preferencesRevision}>=0 and (${t.displayName} is null or length(${t.displayName}) between 1 and 100) and (not ${t.offline} or ${t.origin} is null)`,
@@ -377,6 +378,8 @@ export const organizationEvents = app
       target: text(),
       before: text(),
       after: text(),
+      // The connection that did it. By default the one of the current transaction.
+      grantId: uuid('grant_id'),
     },
     (t) => [
       index('organization_history').on(t.organizationId, t.at.desc(), t.id),
@@ -404,8 +407,15 @@ export const grants = app.table(
   {
     id: uuid().primaryKey(),
     userId: text('user_id').notNull(),
-    workspaceId: workspace(),
+    // A key names one website. A connection names a customer and app.grant_site (agent_access.sql).
+    workspaceId: uuid('workspace_id')
+      .$type<WorkspaceId>()
+      .references(() => workspaces.id),
+    customerId: uuid('customer_id'),
     organizationId: organization(),
+    preset: text(),
+    label: text(),
+    createdAt: millis('created_at'),
     kind: text().notNull(),
     client: text().notNull(),
     resource: text().notNull(),
@@ -422,9 +432,27 @@ export const grants = app.table(
       columns: [t.userId, t.organizationId],
       foreignColumns: [memberships.userId, memberships.organizationId],
     }),
+    foreignKey({
+      columns: [t.organizationId, t.customerId],
+      foreignColumns: [customers.organizationId, customers.id],
+    }),
     unique().on(t.userId, t.workspaceId, t.requestId),
+    unique('access_grant_customer').on(t.id, t.organizationId, t.customerId),
+    uniqueIndex('access_grant_connection_request')
+      .on(t.userId, t.requestId)
+      .where(sql`${t.customerId} is not null`),
+    index('access_grant_connections')
+      .on(t.organizationId, t.customerId)
+      .where(sql`${t.customerId} is not null and not ${t.revoked}`),
     check('credential_kind', sql`${t.kind} in ('mcp','api')`),
-    check('read_only', sql`${t.scope}='audit:read' and ${t.maximumCents}=0`),
+    check(
+      'read_only',
+      sql`${t.maximumCents}=0 and ${t.scope}=case when ${t.customerId} is null then 'audit:read' else ${t.kind} end`,
+    ),
+    check(
+      'connection_kind',
+      sql`case when ${t.customerId} is null then ${t.workspaceId} is not null and num_nonnulls(${t.preset},${t.label},${t.createdAt})=0 else ${t.workspaceId} is null and num_nulls(${t.preset},${t.label},${t.createdAt})=0 and ${t.preset} in ('view','work','buy','custom') and length(${t.label}) between 1 and 80 end`,
+    ),
   ],
 )
 // Only the creation of a new, explicitly approved reader can add this permission.

@@ -49,6 +49,11 @@ export function ActionMenu({
         aria-label={label}
         className="ac-menu"
         onKeyDown={move}
+        // The browser may paint once between opening and `toggle`. Until its place is known the menu
+        // stays invisible.
+        onBeforeToggle={(event) => {
+          if (event.newState === 'open') event.currentTarget.style.visibility = 'hidden'
+        }}
         onToggle={(event) => {
           const menu = event.currentTarget
           const anchor = menu.previousElementSibling?.getBoundingClientRect()
@@ -56,6 +61,7 @@ export function ActionMenu({
           const width = menu.offsetWidth
           menu.style.top = Math.min(anchor.bottom + 4, innerHeight - menu.offsetHeight - 8) + 'px'
           menu.style.left = Math.max(8, Math.min(anchor.right - width, innerWidth - width - 8)) + 'px'
+          menu.style.visibility = 'visible'
           menu.querySelector<HTMLElement>('[role="menuitem"]')?.focus()
         }}
       >

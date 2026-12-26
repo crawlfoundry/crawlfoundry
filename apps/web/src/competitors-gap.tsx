@@ -5,46 +5,20 @@ import { usePage } from './context.ts'
 import { formatDay } from './analytics-labels.ts'
 import { usePoolMembers } from './competitor-pool.tsx'
 import { CompetitorPool } from './competitor-pool.tsx'
-import { rivalRows, shortHost, type KeywordGap, type Line, type Side } from './competitors-data.ts'
+import {
+  keywordGapRows,
+  rivalRows,
+  shortHost,
+  type KeywordGap,
+  type Line,
+  type Side,
+} from './competitors-data.ts'
 import { Mark, Meter } from './competitors-chart.tsx'
 import { Card, DomainName, FetchButton, type Shared } from './competitors-parts.tsx'
 
 // Market views of the analysis: keyword gaps, organic competitors as pool
 // suggestions and the compact hint where only the own measurement could answer.
 
-// Keywords of the rivals the domain lacks, one row per keyword, the most traffic first.
-type GapRow = {
-  phrase: string
-  volume: number | null
-  traffic: number
-  rivals: { side: Side; position: number }[]
-}
-function gapRows(shared: Shared, rivals: Side[]) {
-  const rows = new Map<string, GapRow>()
-  for (const side of rivals) {
-    const gap = shared.keywordGaps.get(side.host)
-    for (const row of gap?.report.rows ?? []) {
-      const key = row.phrase.toLowerCase()
-      const entry = rows.get(key) ?? {
-        phrase: row.phrase,
-        volume: row.stats?.volume ?? null,
-        traffic: 0,
-        rivals: [],
-      }
-      entry.rivals.push({ side, position: row.position })
-      entry.traffic += row.traffic ?? 0
-      entry.volume ??= row.stats?.volume ?? null
-      rows.set(key, entry)
-    }
-  }
-  return [...rows.values()].toSorted(
-    (a, b) =>
-      b.rivals.length - a.rivals.length ||
-      (b.volume ?? 0) - (a.volume ?? 0) ||
-      b.traffic - a.traffic ||
-      a.phrase.localeCompare(b.phrase),
-  )
-}
 function gapLines(shared: Shared, domain: string | undefined, rivals: Side[]): Line[] {
   return domain
     ? rivals
@@ -141,7 +115,8 @@ export function KeywordGapTable({ shared, rivals }: { shared: Shared; rivals?: S
   const { fmt } = shared
   const list = rivals ?? shared.sides.slice(1)
   const [shown, setShown] = useState(50)
-  const rows = gapRows(shared, list)
+  const sideOf = new Map(list.map((side) => [side.host, side]))
+  const rows = keywordGapRows(shared.keywordGaps, [...sideOf.keys()])
   const lines = gapLines(shared, shared.gapDomain, list)
   const date = newestGap(shared.keywordGaps)
   const fetched = list.filter((s) => shared.keywordGaps.has(s.host)).length
@@ -191,10 +166,10 @@ export function KeywordGapTable({ shared, rivals }: { shared: Shared; rivals?: S
                   <td className="number">{fmt.int(row.volume)}</td>
                   <td>
                     <span className="ca-marks">
-                      {row.rivals.map(({ side, position }) => (
-                        <span key={side.host} title={side.host} className="ca-mark-chip">
-                          <Mark side={side} />
-                          {shortHost(side.host)} · {position}
+                      {row.rivals.map(({ host, position }) => (
+                        <span key={host} title={host} className="ca-mark-chip">
+                          <Mark side={sideOf.get(host)!} />
+                          {shortHost(host)} · {position}
                         </span>
                       ))}
                     </span>

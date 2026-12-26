@@ -1,6 +1,7 @@
 import { useState } from 'react'
-import { type Answer, Prompt, type DocumentId } from '@crawlfoundry/contracts/documents'
-import { answerLinks, evidence, mentions, type Question } from '@crawlfoundry/contracts/visibility'
+import { Prompt, type DocumentId } from '@crawlfoundry/contracts/documents'
+import { answerLinks, mentions, type Question } from '@crawlfoundry/contracts/visibility'
+import type { AnswerDetail } from '@crawlfoundry/contracts/visibility-export'
 import type { WorkspaceOverview } from '@crawlfoundry/contracts/audit'
 import { Badge, Button, Check, Dialog, Field, Notice, Select, TextArea } from '@crawlfoundry/ui'
 import { useQuery } from '@tanstack/react-query'
@@ -186,20 +187,19 @@ export function AddPrompt({
     </Dialog>
   )
 }
-export function AnswerEvidence({
-  answer,
+function AnswerEvidence({
+  detail,
   brand,
   domain,
-  localRun,
 }: {
-  answer: Answer
+  detail: AnswerDetail
   brand: string
   domain: string
-  localRun?: 'once' | 'scheduled' | undefined
 }) {
   const { t, locale } = usePage()
+  const { localRun } = detail
+  const answer = detail.record.body
   const links = answerLinks(answer)
-  const result = evidence(answer, brand, domain, links)
   const [other, setOther] = useState('')
   const comparison = other.trim() ? mentions(answer.response, other) : undefined
   return (
@@ -219,13 +219,13 @@ export function AnswerEvidence({
       </div>
       <div className="feature-row">
         <strong className="data-heading">{brand}</strong>
-        <Badge tone={result.mentioned ? 'teal' : 'neutral'}>
-          {t(result.mentioned ? 'visYes' : 'visNo')}
+        <Badge tone={detail.mentioned ? 'teal' : 'neutral'}>
+          {t(detail.mentioned ? 'visYes' : 'visNo')}
         </Badge>
-        <Badge tone={result.cited ? 'teal' : 'neutral'}>
-          {t(result.cited ? 'visCited' : 'visNotCited')} · {domain}
+        <Badge tone={detail.cited ? 'teal' : 'neutral'}>
+          {t(detail.cited ? 'visCited' : 'visNotCited')} · {domain}
         </Badge>
-        {result.mentioned && answer.mentionRank && (
+        {detail.mentioned && answer.mentionRank && (
           <Badge>
             {t('visPlace')} {answer.mentionRank}
           </Badge>
@@ -294,41 +294,31 @@ export function ReadAnswer({
   question,
   id,
   close,
-  localRun,
 }: {
   question: Question
   id: DocumentId
   close: () => void
-  localRun?: 'once' | 'scheduled' | undefined
 }) {
-  const { site, t } = usePage()
-  const read = useAnswerReader()
-  const query = useSiteQuery(['document', 'answer', id], (signal) => read(id, question.id, signal))
+  const { client, site, t } = usePage()
+  const query = useSiteQuery(['visibility-answer', id], async (signal) => {
+    const detail = await client.answerDetail(id, signal)
+    if (detail.workspaceId !== site.workspaceId || detail.record.body.prompt !== question.id)
+      throw new RequestError('proxy')
+    return detail
+  })
   return (
     <Dialog title={t('visEvidence')} closeLabel={t('close')} close={close}>
       <ResultPanel query={query}>
-        {(record) =>
-          record.workspaceId === site.workspaceId &&
-          question.workspaceId === site.workspaceId &&
-          record.body.kind === 'answer' &&
-          record.body.prompt === question.id ? (
-            <div className="stack">
-              <strong className="data-heading">{question.body.text}</strong>
-              <AnswerEvidence
-                answer={record.body}
-                domain={site.domain}
-                brand={question.body.brand}
-                localRun={localRun}
-              />
-              <div className="actions end">
-                <RemoveDocument record={record} done={close} />
-                <Button onClick={close}>{t('close')}</Button>
-              </div>
+        {(detail) => (
+          <div className="stack">
+            <strong className="data-heading">{question.body.text}</strong>
+            <AnswerEvidence detail={detail} domain={site.domain} brand={question.body.brand} />
+            <div className="actions end">
+              <RemoveDocument record={detail.record} done={close} />
+              <Button onClick={close}>{t('close')}</Button>
             </div>
-          ) : (
-            <Notice title={t('notAvailable')} />
-          )
-        }
+          </div>
+        )}
       </ResultPanel>
     </Dialog>
   )

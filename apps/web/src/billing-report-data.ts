@@ -28,6 +28,7 @@ export const services = {
   discovery: 'fundsDiscovery',
   area: 'fundsArea',
   brief: 'odBrief',
+  review_answer: 'odReviewAnswer',
   local_volume: 'odVolume',
   metrics: 'koMetrics',
   serp: 'kwSerp',

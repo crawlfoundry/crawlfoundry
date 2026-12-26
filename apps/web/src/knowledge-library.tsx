@@ -12,6 +12,8 @@ import {
   Segments,
   Select,
 } from '@crawlfoundry/ui'
+import type { Company } from './company-profile-api.ts'
+import { CompanyProposal } from './company-profile.tsx'
 import { useLocked } from './empty-state-owner.tsx'
 import { usePage } from './context.ts'
 import { Pages } from './documents.tsx'
@@ -33,7 +35,12 @@ import { KnowledgeUsage } from './knowledge-usage.tsx'
 
 const views = ['all', 'profile', 'note', 'sources', 'usage'] as const
 type View = (typeof views)[number]
-type Props = { manage: boolean; edit: (target: Editing) => void; profile: DocumentInfo | undefined }
+type Props = {
+  manage: boolean
+  edit: (target: Editing) => void
+  review: (company: Company) => void
+  profile: DocumentInfo | undefined
+}
 
 function FiltersBar({
   value,
@@ -84,7 +91,7 @@ function FiltersBar({
   )
 }
 
-export function KnowledgeLibrary({ manage, edit, profile }: Props) {
+export function KnowledgeLibrary({ manage, edit, review, profile }: Props) {
   const { t, site, search, go, filterText, setFilterText, client } = usePage()
   const day = useToday()
   const [choosing, choose] = useState(false)
@@ -129,6 +136,7 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
   const total = docs.data ? (docs.data.noteTotal ?? docs.data.total) + pinned.length : undefined
   const empty = docs.isSuccess && total === 0 && !text && !key && !meta && view === 'all' && page === 1
   const canProfile = manage && !profile
+  const alone = !site.modules?.includes('agents')
   function navigate(status: View, next = 1, entry?: string, replace = false, criteria = filters) {
     go(
       '/wissen',
@@ -181,6 +189,7 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
     return (
       <div className="stack">
         <PageHeader title={t('knTitle')} />
+        {alone && <CompanyProposal open={review} />}
         <KnowledgeEmpty
           action={add || undefined}
           note={t(canProfile ? 'knEmptyHint' : 'knEmptyEditor')}
@@ -191,6 +200,7 @@ export function KnowledgeLibrary({ manage, edit, profile }: Props) {
   return (
     <div className="stack">
       <PageHeader title={t('knTitle')} actions={add} />
+      {alone && <CompanyProposal open={review} />}
       <Panel className="kn-library">
         <div className="feature-toolbar">
           <Segments<View>

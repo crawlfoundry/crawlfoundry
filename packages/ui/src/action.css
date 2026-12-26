@@ -532,3 +532,22 @@ ul.ac-ticks li {
 .ac-timeline time {
   white-space: nowrap;
 }
+.ac-what {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.ac-out {
+  color: var(--teal);
+  overflow-wrap: anywhere;
+}
+.ac-answer {
+  grid-column: 2 / -1;
+  color: var(--fg);
+}
+.ac-results li {
+  padding: 14px var(--pad);
+}
+.ac-results li + li {
+  border-top: 1px solid var(--line);
+}

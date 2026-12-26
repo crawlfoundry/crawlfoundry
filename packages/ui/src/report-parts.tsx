@@ -72,6 +72,8 @@ export function ChipInput({
   commit,
   open,
   listId,
+  type = 'email',
+  keepOne = false,
   children,
 }: {
   items: string[]
@@ -84,29 +86,36 @@ export function ChipInput({
   commit: () => void
   open: boolean
   listId?: string
+  type?: 'email' | 'text'
+  // The last chip cannot be removed.
+  keepOne?: boolean
   children?: ReactNode
 }) {
+  const fixed = keepOne && items.length < 2
   const key = (e: KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter' || e.key === ',' || e.key === ';') {
       e.preventDefault()
       commit()
     }
     const last = items.at(-1)
-    if (e.key === 'Backspace' && !value && last !== undefined) remove(last)
+    if (e.key === 'Backspace' && !value && last !== undefined && !fixed) remove(last)
   }
   return (
     <div className="rs-recipients">
       {items.map((item) => (
         <span key={item} className="rs-chip">
           {item}
-          <button type="button" aria-label={removeLabel(item)} onClick={() => remove(item)}>
-            <Icon name="close" />
-          </button>
+          {!fixed && (
+            <button type="button" aria-label={removeLabel(item)} onClick={() => remove(item)}>
+              <Icon name="close" />
+            </button>
+          )}
         </span>
       ))}
       {open && (
         <input
-          type="email"
+          type={type}
+          maxLength={type === 'text' ? 120 : undefined}
           list={listId}
           aria-label={label}
           placeholder={label}

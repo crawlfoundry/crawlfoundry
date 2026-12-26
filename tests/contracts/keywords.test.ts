@@ -13,9 +13,12 @@ import {
   rivalLimit,
 } from '@crawlfoundry/contracts/keywords'
 import { Modules } from '@crawlfoundry/contracts/modules'
+import { policy } from '@crawlfoundry/core'
+import { openDatabase } from '@crawlfoundry/database'
 import { local } from '../../tools/local.ts'
 import { expectProblem } from '../client.ts'
 import { featureClient, ok } from '../features.ts'
+import { eraseTrash } from '../db/keyword-discovery-fixture.ts'
 import { rankChange } from '../../apps/web/src/keyword-library-data.ts'
 
 await test('tracked rankings retain yesterday across twelve checks today and compare the latest two raw readings', async () => {
@@ -477,8 +480,20 @@ await test('an imported library and SERP history belong to one explicitly chosen
     }),
   )
   await expectProblem(await manager.call(detail), 404)
-  assert.equal(
-    (await admin.query('SELECT FROM data.keyword_reading WHERE keyword_id=$1', [id])).rowCount,
-    0,
-  )
+  const readings = async () =>
+    (await admin.query('SELECT FROM data.keyword_reading WHERE keyword_id=$1', [id])).rowCount
+  // The readings wait with their keyword in the trash and end with it.
+  assert.ok(await readings())
+  const worker = await openDatabase({
+    url: t.urls.worker,
+    role: 'worker',
+    epoch: t.epoch,
+    policy,
+  })
+  try {
+    await eraseTrash({ admin }, worker)
+  } finally {
+    await worker.close()
+  }
+  assert.equal(await readings(), 0)
 })

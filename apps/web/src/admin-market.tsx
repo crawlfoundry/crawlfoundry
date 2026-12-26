@@ -1,7 +1,7 @@
 import './admin-market.css'
 import type { ProviderSettings } from '@crawlfoundry/contracts/provider-settings'
 import { Button, Notice } from '@crawlfoundry/ui'
-import { useSessionPage } from './context.ts'
+import type { Translate } from './messages.ts'
 
 const home = '--home "$HOME/crawl/instance"'
 const commands = {
@@ -12,15 +12,16 @@ const commands = {
 // Data can only be bought while its service runs. Nobody can start it from here,
 // so the notice names the command for the server.
 export function MarketNotice({
+  t,
   market,
   busy,
   refresh,
 }: {
+  t: Translate
   market: ProviderSettings['market']
   busy: boolean
   refresh: () => void
 }) {
-  const { t } = useSessionPage()
   if (!market || market === 'ready') return null
   return (
     <div className="ad-market">

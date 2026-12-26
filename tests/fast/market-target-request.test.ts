@@ -467,17 +467,14 @@ await test('a quote never brings its own sort, filter or mode', () => {
 
 await test('each sort fits only its own lists', () => {
   const fits = (report: MarketReport | undefined, sort: string, links = false) => {
-    const base = terms(
-      {
-        ...request(report),
-        ...frozen(request(report), config),
-        selection: {
-          ...request(report).selection,
-          kind: links ? ('marketLinks' as const) : ('domainSnapshot' as const),
-        },
+    const wanted = {
+      ...request(report),
+      selection: {
+        ...request(report).selection,
+        kind: links ? ('marketLinks' as const) : ('domainSnapshot' as const),
       },
-      config,
-    )
+    }
+    const base = terms({ ...wanted, ...frozen(wanted, config) }, config)
     return MarketPlan.safeParse({ ...base, order: sort }).success
   }
   assert.ok(fits(undefined, 'traffic'))
@@ -526,13 +523,15 @@ await test('a kept answer of a folder is read again without a request', () => {
 
 // ---------------------------------------------------------------- sort of a whole domain
 
-await test('a list of a whole domain follows the sort in its plan', async () => {
+await test('a new list of a whole domain asks for the most traffic, an older plan keeps its sort', async () => {
+  // An order from before the change has no sort in its plan and stays valid.
   const byPosition = terms(request(), config)
   assert.equal(byPosition.order, undefined)
-  assert.deepEqual(freshTerms(request(), config), byPosition)
+  assert.ok(validateMarketPlan(byPosition, config))
   await run(byPosition, [])
   assert.deepEqual(sent.at(-1)?.order_by, ['ranked_serp_element.serp_item.rank_group,asc'])
-  const byTraffic = terms({ ...request(), order: 'traffic' }, config)
+  const byTraffic = freshTerms(request(), config)
+  assert.equal(byTraffic.order, 'traffic')
   assert.ok(validateMarketPlan(byTraffic, config))
   assert.deepEqual(
     [byTraffic.key, byTraffic.rows, byTraffic.maximumCents],

@@ -1,0 +1,146 @@
+import { useState } from 'react'
+import { Button, Dialog, Field, Notice, Segments, TextArea } from '@crawlfoundry/ui'
+import type { DocumentInfo } from '@crawlfoundry/contracts/documents'
+import type { DeliveredReport, ReportDeliveries } from '@crawlfoundry/contracts/shared-reports'
+import { displayDate, usePage } from './context.ts'
+import { localTime } from './delimited.ts'
+import { ResultPanel, useCommand, useSiteQuery } from './feature-state.tsx'
+import type { Label } from './messages.ts'
+import { deliveryApi, reportApi } from './reports-api.ts'
+import { Recipients } from './reports-create.tsx'
+
+type Mail = ReportDeliveries['items'][number]
+const failures: Record<NonNullable<Mail['failure']>, Label> = {
+  access: 'rlFailAccess',
+  report: 'rlFailReport',
+  recipients: 'rlFailRecipients',
+  unavailable: 'rlFailUnavailable',
+}
+const states: Record<Mail['state'], Label> = {
+  planned: 'rlStatePlanned',
+  sent: 'rlStateSent',
+  failed: 'rlStateFailed',
+  cancelled: 'rlStateCancelled',
+}
+
+// A finished report by mail, now or at a chosen time, and what went out before.
+export function SendDialog({ record, close }: { record: DocumentInfo; close: () => void }) {
+  const { t, locale, site, data } = usePage()
+  const api = reportApi(data.identity.session, site)
+  const delivery = deliveryApi(data.identity.session, site)
+  const suggestions = useSiteQuery(['report-recipients'], (signal) => delivery.recipients(signal))
+  const mails = useSiteQuery(['report-deliveries', record.id], (signal) =>
+    api.deliveries(record.id, signal),
+  )
+  const { run, pending, problem } = useCommand('report-send')
+  const [list, setList] = useState<string[]>([])
+  const [note, setNote] = useState('')
+  const [when, setWhen] = useState<'now' | 'later'>('now')
+  const [at, setAt] = useState(() => localTime(Date.now() + 3_600_000))
+  const [result, setResult] = useState<DeliveredReport>()
+  const due = when === 'later' ? new Date(at).getTime() : undefined
+  const ready = list.length > 0 && (due === undefined || due > Date.now())
+  const refresh = () => {
+    mails.refetch().catch(() => undefined)
+  }
+  return (
+    <Dialog title={t('rsByMail')} closeLabel={t('close')} close={close}>
+      <div className="stack rs-done">
+        <Recipients list={list} change={setList} suggestions={suggestions.data ?? []} />
+        <TextArea label={t('rsNote')} rows={2} maxLength={2000} value={note} change={setNote} />
+        <div className="rs-template">
+          <Segments<'now' | 'later'>
+            label={t('rlWhen')}
+            value={when}
+            change={setWhen}
+            options={[
+              { value: 'now', label: t('rlNow') },
+              { value: 'later', label: t('rlLater') },
+            ]}
+          />
+          {when === 'later' && (
+            <Field label={t('rlAt')} type="datetime-local" value={at} change={setAt} />
+          )}
+        </div>
+        {problem}
+        {result && (
+          <Notice
+            icon={result.state === 'waiting' ? 'warning' : 'mail'}
+            tone={result.state === 'waiting' ? 'amber' : 'neutral'}
+            title={
+              result.state === 'sent'
+                ? t('rsSentTo', { count: result.queued })
+                : t(result.state === 'planned' ? 'rlPlanned' : 'rlHeld')
+            }
+          />
+        )}
+        <div className="actions">
+          <Button onClick={close}>{t('close')}</Button>
+          <Button
+            variant="primary"
+            icon={due === undefined ? 'mail' : 'clock'}
+            disabled={!ready || pending}
+            onClick={() =>
+              run(
+                () =>
+                  api.deliver(record.id, {
+                    recipients: list,
+                    expiry: '90d',
+                    confirmed: true,
+                    ...(note.trim() && { note: note.trim() }),
+                    ...(due !== undefined && { at: due }),
+                  }),
+                (answer) => {
+                  setResult(answer)
+                  setList([])
+                  refresh()
+                },
+              )
+            }
+          >
+            {due === undefined
+              ? list.length
+                ? t('rlSend', { count: list.length })
+                : t('rsCreateSendNone')
+              : t('rlPlan')}
+          </Button>
+        </div>
+        <ResultPanel query={mails}>
+          {({ items }) =>
+            items.length > 0 && (
+              <ul className="rs-rows" aria-label={t('rlList')}>
+                {items.map((mail) => (
+                  <li key={mail.id}>
+                    <span>
+                      <strong>{t(states[mail.state], { date: displayDate(mail.at, locale) })}</strong>
+                      <small>
+                        {mail.recipients.map((r) => r.address).join(', ')}
+                        {mail.failure && ' · ' + t(failures[mail.failure])}
+                      </small>
+                    </span>
+                    {mail.state === 'planned' && (
+                      <Button
+                        disabled={pending}
+                        onClick={() =>
+                          run(
+                            () => api.cancelDelivery(mail.id),
+                            () => {
+                              setResult(undefined)
+                              refresh()
+                            },
+                          )
+                        }
+                      >
+                        {t('rlCancelMail')}
+                      </Button>
+                    )}
+                  </li>
+                ))}
+              </ul>
+            )
+          }
+        </ResultPanel>
+      </div>
+    </Dialog>
+  )
+}

@@ -395,7 +395,7 @@ await test('rankings data depth', async (suite) => {
   await suite.test('page 1 of the newest measurement', async () => {
     const first = await service.serpPage(owner, a, rosen)
     assert.equal(first.measuredAt, at(today - 1))
-    assert.equal(first.source, 'provider')
+    assert.deepEqual([first.source, first.detail, first.position], ['manual', 'page', 15])
     assert.deepEqual(
       first.items.map((i) => [i.type, i.owner]),
       [
@@ -405,8 +405,14 @@ await test('rankings data depth', async (suite) => {
       ],
     )
     assert.equal(first.items[2]?.title, '<b>Titel</b>')
-    const none = await service.serpPage(owner, a, hecke)
-    assert.deepEqual([none.measuredAt, none.items], [null, []])
+    // Without a stored page the organic results of the measurement answer.
+    const plain = await service.serpPage(owner, a, hecke)
+    assert.deepEqual(
+      [plain.measuredAt, plain.detail, plain.items.length, plain.items[1]?.owner],
+      [at(today - 1), 'results', 100, 'own'],
+    )
+    const none = await service.serpPage(owner, a, teich)
+    assert.deepEqual([none.measuredAt, none.detail, none.items], [null, 'none', []])
   })
 
   await suite.test('keywords of a measurement order', async () => {

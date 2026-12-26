@@ -64,6 +64,7 @@ await test('all topics and skills are readable in at most 20 parts', () => {
   const skills = listSkills()
   assert.ok(skills.length >= 24)
   assert.ok(skills.some((s) => s.skill === 'seo-knowledge'))
+  assert.ok(skills.some((s) => s.skill === 'crawlfoundry-tasks' && s.version && s.description))
   assert.ok(!skills.some((s) => ['conductor', 'maker', 'reviewer', 'watcher'].includes(s.skill)))
   for (const skill of skills) {
     assert.ok(skill.partCount >= 1 && skill.partCount <= KNOWLEDGE_MAX_PARTS, skill.skill)

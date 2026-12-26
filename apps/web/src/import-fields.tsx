@@ -2,6 +2,7 @@ import { useRef, useState } from 'react'
 import { Button, FileField, Notice, TextArea } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import { csvTemplate, importSize, RowError } from './delimited.ts'
+import { isWorkbook, readWorkbook } from './xlsx-read.ts'
 
 // Excel saves CSV in the Windows code page, some SEO tools in UTF-16.
 function decode(data: ArrayBuffer) {
@@ -59,7 +60,9 @@ export function ImportFields({
     change('', true)
     try {
       if (!file || file.size > maxBytes) throw new Error('size')
-      const text = decode(await file.arrayBuffer())
+      const data = await file.arrayBuffer()
+      const text = isWorkbook(data) ? await readWorkbook(data) : decode(data)
+      if (text.length > maxBytes) throw new Error('size')
       // Control characters mark a spreadsheet or another binary file.
       if (text.includes('\0')) throw new Error('binary')
       if (version.current === current) edit(text, true)
@@ -72,7 +75,7 @@ export function ImportFields({
       <div className="feature-row">
         <FileField
           label={t('kwCsv')}
-          accept=".csv,.tsv,text/csv,text/tab-separated-values"
+          accept=".csv,.tsv,.xlsx,text/csv,text/tab-separated-values,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
           change={(files) => {
             select(files[0]).catch(() => setFailed(true))
           }}

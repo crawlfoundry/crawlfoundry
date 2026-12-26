@@ -1,0 +1,145 @@
+/* Contents that share one place (layers.tsx). */
+.layers {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.layers > * {
+  grid-area: 1 / 1;
+  min-width: 0;
+}
+.layers > .behind {
+  visibility: hidden;
+}
+
+/* Pages of the website beside pages of its competitors: the card, and the window with every value. */
+.rv-compare .col-response {
+  width: 34%;
+}
+.rv-compare .col-clean {
+  width: 8.5rem;
+}
+.rv-compare .layers :is(.empty-state, .loading, .notice) {
+  min-height: 318px;
+}
+/* Two lines are no higher than a bar with its count, so rows stay when the pages are read. */
+.rv-compare td.col-clean {
+  line-height: 1.3;
+}
+.sc-clean {
+  display: grid;
+  gap: 3px;
+  font-size: 13px;
+}
+.sc-clean .medium {
+  fill: var(--viz-warn);
+}
+.sc-counts {
+  display: grid;
+  font-size: 13px;
+}
+dialog:has(.sc-window) {
+  width: min(1180px, calc(100vw - 28px));
+}
+/* The card that opens it is narrow. The columns go by the window. */
+.sc-window {
+  container-type: inline-size;
+  font-variant-numeric: tabular-nums;
+}
+.sc-window table {
+  table-layout: fixed;
+  width: 100%;
+}
+.sc-window :is(th, td) {
+  padding-inline: 8px;
+}
+.sc-window .col-name {
+  width: auto;
+}
+.sc-window .col-clean {
+  width: 104px;
+}
+.sc-window .col-response {
+  width: 92px;
+}
+.sc-window :is(.col-size, .col-files) {
+  width: 74px;
+}
+.sc-window :is(.col-title, .col-heading, .col-images) {
+  width: 82px;
+}
+.sc-window :is(.col-description, .col-structured, .col-index) {
+  width: 100px;
+}
+.sc-window td svg:not(.rv-shares) {
+  width: 15px;
+  height: 15px;
+  vertical-align: -2px;
+}
+/* Six websites at once, more of them scroll inside. */
+.sc-sites {
+  max-height: 318px;
+  overflow-y: auto;
+}
+.sc-sites thead th {
+  position: sticky;
+  z-index: 1;
+  top: 0;
+  background: var(--surface);
+}
+.sc-sites .row-marked td {
+  background: var(--inset);
+}
+.sc-pages {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+}
+.sc-pages h3 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sc-findings {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+  margin: 0;
+  padding: 0;
+  font-size: 13.5px;
+  list-style: none;
+}
+.sc-page {
+  overflow-wrap: anywhere;
+}
+.sc-phone {
+  display: none;
+}
+@container audit (max-width: 980px) {
+  .rv-compare .layers :is(.empty-state, .loading, .notice) {
+    min-height: 214px;
+  }
+}
+@container audit (max-width: 480px) {
+  .rv-compare .col-response {
+    width: 38%;
+  }
+  .rv-compare .col-clean {
+    width: 6rem;
+  }
+}
+@container (max-width: 49.3rem) {
+  .sc-window .col-clean {
+    width: 84px;
+  }
+  .sc-window .col-response {
+    width: 84px;
+  }
+  .sc-window :is(th, td) {
+    padding-inline: 5px;
+  }
+  .sc-sites {
+    max-height: none;
+  }
+  .sc-phone {
+    display: inline;
+  }
+}

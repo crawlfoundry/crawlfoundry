@@ -151,6 +151,7 @@ function BrandForm({
   const api = deliveryApi(data.identity.session, site)
   const [scope, setScope] = useState<Scope>(state.site || !state.canManageOrg ? 'site' : 'org')
   const [inherit, setInherit] = useState(!state.site)
+  const [taken, setTaken] = useState<'rbSuggested' | 'rbNothing' | 'rbUnread'>()
   const [draft, setDraft] = useState<Draft>(() => draftOf(state, state.site ? 'site' : 'org', fallback))
   const { run, pending, problem } = useCommand('report-brand')
   const set = (patch: Partial<Draft>) => setDraft((d) => ({ ...d, ...patch }))
@@ -175,6 +176,19 @@ function BrandForm({
         }),
       close,
     )
+  }
+  function suggest() {
+    run(api.suggestBrand, ({ reached, primary, accent, font, logoLight, logoDark }) => {
+      set({
+        ...(primary && { primary }),
+        ...(accent && { accent }),
+        ...(font && { font }),
+        ...(logoLight && { logoLight }),
+        ...(logoDark && { logoDark }),
+      })
+      const found = primary ?? accent ?? font ?? logoLight ?? logoDark
+      setTaken(found ? 'rbSuggested' : reached ? 'rbNothing' : 'rbUnread')
+    })
   }
   const shown = locked ? draftOf(state, 'org', fallback) : draft
   const preview = ReportBrand.safeParse({
@@ -205,6 +219,11 @@ function BrandForm({
         />
         {scope === 'site' && (
           <Check label={t('rsBrandInherit')} checked={inherit} change={setInherit} disabled={!allowed} />
+        )}
+        {allowed && !locked && (
+          <Button icon="refresh" disabled={pending} onClick={suggest}>
+            {t('rbSuggest')}
+          </Button>
         )}
       </div>
       <div className="rs-brand-grid">
@@ -336,6 +355,12 @@ function BrandForm({
         </div>
       </div>
       {problem}
+      {taken && (
+        <Notice
+          icon={taken === 'rbSuggested' ? 'check' : 'info'}
+          title={t(taken, { domain: site.domain })}
+        />
+      )}
       <div className="actions">
         <Button onClick={close}>{t('cancel')}</Button>
         <Button variant="primary" disabled={!valid || !allowed || pending} onClick={save}>

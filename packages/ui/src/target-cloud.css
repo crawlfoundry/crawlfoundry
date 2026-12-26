@@ -1,0 +1,63 @@
+/* Domains and pages between two figures, target-cloud.tsx. */
+.cloud {
+  min-width: 0;
+  overflow: hidden;
+  & svg {
+    display: block;
+  }
+  & text {
+    fill: var(--sub);
+    font-size: 12px;
+    font-variant-numeric: tabular-nums;
+  }
+}
+.cloud-zone {
+  fill: var(--viz-good-soft);
+}
+.cloud-line line {
+  stroke: var(--line);
+}
+.cloud-point {
+  cursor: pointer;
+  & .reach {
+    fill: transparent;
+  }
+  & .dot {
+    fill: var(--viz-neutral);
+    fill-opacity: 0.62;
+    stroke: transparent;
+    stroke-width: 2;
+  }
+  &.bad .dot {
+    fill: var(--viz-bad);
+  }
+  &:hover .dot {
+    fill-opacity: 1;
+  }
+  &.on .dot {
+    fill: var(--primary);
+    fill-opacity: 1;
+    stroke: var(--surface);
+  }
+  &.on.bad .dot {
+    fill: var(--viz-bad);
+  }
+}
+/* The keyboard marks the point it stands on, not the room around all of them. */
+.cloud .cloud-points:focus-visible {
+  outline: none;
+  & .current .dot {
+    fill-opacity: 1;
+    stroke: var(--fg);
+    stroke-width: 3;
+  }
+}
+.cloud .cloud-names text {
+  fill: var(--fg);
+  font-weight: 600;
+  pointer-events: none;
+  paint-order: stroke;
+  stroke: var(--surface);
+  stroke-width: 3px;
+  stroke-linejoin: round;
+}

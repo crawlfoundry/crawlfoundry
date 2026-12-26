@@ -1,6 +1,9 @@
 import { z } from 'zod'
 import { AuditId, OperationId, Revision, WorkspaceId } from './access.ts'
 import { AuditJobInput, PublicAudit } from './audit.ts'
+import { TreeFolder } from './audit-insights.ts'
+import { Rule } from './evidence.ts'
+import { CrawlPath } from './fetch.ts'
 
 // A profile is a template for a new public request. It cannot carry proof or consent.
 export const AuditProfile = z
@@ -72,3 +75,53 @@ export const AuditPreferences = z
   })
   .refine(({ canManage, settings }) => canManage === !!settings)
 export type AuditPreferences = z.infer<typeof AuditPreferences>
+
+// A rule the team accepts for one page, one folder or the whole website. Findings and
+// the score keep counting it, readers show it separately. One per rule and place.
+export const ExceptionId = z.uuid().brand<'AuditException'>()
+export type ExceptionId = z.infer<typeof ExceptionId>
+export const exceptionLimit = 500
+const exceptionPlace = {
+  rule: Rule,
+  scope: z.enum(['site', 'folder', 'page']),
+  path: CrawlPath.optional(),
+}
+const reason = z.string().trim().min(1).max(500)
+const placed = ({ scope, path }: { scope: string; path?: string | null | undefined }) =>
+  scope === 'site' ? !path : !!path && (scope === 'page' || TreeFolder.safeParse(path).success)
+export const SaveException = z
+  .strictObject({ ...exceptionPlace, reason, expiresAt: z.int().positive().optional() })
+  .refine(placed)
+export type SaveException = z.infer<typeof SaveException>
+export const SaveExceptions = z.strictObject({
+  exceptions: z.array(SaveException).min(1).max(Rule.options.length),
+})
+export type SaveExceptions = z.infer<typeof SaveExceptions>
+export const ChangeException = z
+  .strictObject({ reason: reason.optional(), expiresAt: z.int().positive().nullable().optional() })
+  .refine((value) => value.reason !== undefined || value.expiresAt !== undefined)
+export type ChangeException = z.infer<typeof ChangeException>
+export const AuditException = z.strictObject({
+  exceptionId: ExceptionId,
+  rule: Rule,
+  scope: exceptionPlace.scope,
+  path: CrawlPath.nullable(),
+  reason,
+  expiresAt: z.int().positive().nullable(),
+  // Null when the account no longer exists.
+  createdBy: z.string().nullable(),
+  createdAt: z.int().positive(),
+  updatedAt: z.int().positive(),
+})
+export type AuditException = z.infer<typeof AuditException>
+export const AuditExceptions = z.strictObject({
+  workspaceId: WorkspaceId,
+  exceptions: z.array(AuditException).max(exceptionLimit),
+})
+export type AuditExceptions = z.infer<typeof AuditExceptions>
+export const SavedExceptions = z.strictObject({ ids: z.array(ExceptionId) })
+export const isActive = (entry: Pick<AuditException, 'expiresAt'>, now: number) =>
+  entry.expiresAt === null || entry.expiresAt > now
+export const covers = (entry: Pick<AuditException, 'scope' | 'path'>, path: string) =>
+  entry.scope === 'site' ||
+  (entry.scope === 'page' ? path === entry.path : path.startsWith(entry.path ?? '\0'))

@@ -22,6 +22,7 @@ import {
   RunStatusBadge,
   euroCents,
   formatScope,
+  formatTotal,
   nextSlots,
   runReason,
   toolIcon,
@@ -33,6 +34,7 @@ import { AutomationModal } from './automation-modal.tsx'
 import { displayDate, usePage } from './context.ts'
 import type { Locale, Translate } from './messages.ts'
 import { dayParts, CalendarGrid, WebsiteGrid, Legend } from './automation-grids.tsx'
+import { useBinned } from './trash-api.ts'
 
 type DisplayMode = 'calendar' | 'website'
 type StateFilter = '' | 'active' | 'paused' | 'ended'
@@ -83,13 +85,17 @@ function rhythmLines(row: UnifiedScheduleRow, locale: Locale, t: Translate): [st
   }
 }
 
-function slotLines(at: number | null, locale: Locale): [string, string] {
+// In the time zone of the schedule, as its rhythm beside it.
+function slotLines(at: number | null, locale: Locale, timeZone?: string): [string, string] {
   if (at === null) return ['–', '']
   const date = new Date(at)
   const tag = locale === 'de' ? 'de-DE' : 'en-US'
   return [
-    new Intl.DateTimeFormat(tag, { weekday: 'short', day: '2-digit', month: '2-digit' }).format(date),
-    new Intl.DateTimeFormat(tag, { hour: '2-digit', minute: '2-digit' }).format(date),
+    new Intl.DateTimeFormat(tag, {
+      ...{ weekday: 'short', day: '2-digit', month: '2-digit' },
+      timeZone,
+    }).format(date),
+    new Intl.DateTimeFormat(tag, { hour: '2-digit', minute: '2-digit', timeZone }).format(date),
   ]
 }
 
@@ -165,6 +171,7 @@ export function AutomationPlannedView({
   workspaceId?: WorkspaceId
 }) {
   const { data, locale, t, openSite } = usePage()
+  const binned = useBinned()
   const qc = useQueryClient()
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>('calendar')
@@ -278,6 +285,7 @@ export function AutomationPlannedView({
     const ids = [...selectedIds]
     if (ids.length === 0) return
     if (action === 'delete' && !window.confirm(t('autoConfirmDelete'))) return
+    const chosen = allSchedules.filter((s) => selectedIds.has(s.id))
     setRowNotes({})
     setBulkNote(null)
     try {
@@ -304,13 +312,18 @@ export function AutomationPlannedView({
       setSelectedIds(new Set(failed))
       if (failed.length > 0)
         setBulkNote({ failed: true, text: t('autoBulkFailed', { count: failed.length }) })
-      else
-        setNotice(
-          action === 'run_now'
-            ? t('autoStartedNotice')
-            : action === 'delete'
-              ? t('autoDeletedNotice')
-              : t('autoSavedNotice'),
+      else if (action !== 'delete')
+        setNotice(t(action === 'run_now' ? 'autoStartedNotice' : 'autoSavedNotice'))
+      if (action === 'delete')
+        binned(
+          ...chosen
+            .filter((s) => !failed.includes(s.id))
+            .map((s) => ({
+              kind: 'automation.schedule',
+              items: [s.id],
+              name: s.name,
+              at: { site: s.workspaceId },
+            })),
         )
     } catch (err) {
       setBulkNote({ failed: true, text: failureText(err) })
@@ -457,7 +470,12 @@ export function AutomationPlannedView({
                     sched.workspaceId,
                     sched.id,
                   )
-                  setNotice(t('autoDeletedNotice'))
+                  binned({
+                    kind: 'automation.schedule',
+                    items: [sched.id],
+                    name: sched.name,
+                    at: { site: sched.workspaceId },
+                  })
                   return null
                 }).catch(() => undefined)
               }}
@@ -510,22 +528,32 @@ export function AutomationPlannedView({
           <span className="sub">{t('autoSectionScope')}</span>
           <b>{sched ? formatScope(sched.scope, locale) : row.scopeSummary}</b>
           <small className="sub">
-            {row.toolKind === 'audit'
-              ? t('autoIncludedTariff')
+            {row.toolKind === 'audit' || row.toolKind === 'watch'
+              ? t(row.toolKind === 'audit' ? 'autoIncludedTariff' : 'autoWatchNoCost')
               : row.capPerMonthCents !== null
                 ? t('autoMaxAmount', { amount: euroCents(row.capPerMonthCents, locale) })
                 : t('autoNoCap')}
           </small>
+          {sched && row.capPerMonthCents !== null && (
+            <small className="sub">{formatTotal(sched, t, locale)}</small>
+          )}
         </div>
         <div>
           <span className="sub">{t('autoNextDates')}</span>
           <span className="auto-date-chips">
-            {next.length > 0 ? next.map((at) => <span key={at}>{slotLines(at, locale)[0]}</span>) : '–'}
+            {next.length > 0
+              ? next.map((at) => (
+                  <span key={at}>{slotLines(at, locale, sched?.rhythm.timezone)[0]}</span>
+                ))
+              : '–'}
           </span>
         </div>
-        <Button variant="ghost" icon="rows" onClick={() => openTool(row)}>
-          {t('autoAllRuns')}
-        </Button>
+        {/* What only watches has no results of its own to open. */}
+        {row.toolKind !== 'watch' && (
+          <Button variant="ghost" icon="rows" onClick={() => openTool(row)}>
+            {t('autoAllRuns')}
+          </Button>
+        )}
       </div>
     )
   }
@@ -705,7 +733,11 @@ export function AutomationPlannedView({
                   const open = expandedId === row.id
                   const active = row.state === 'active'
                   const [rhythm, rhythmSub] = rhythmLines(row, locale, t)
-                  const [nextDay, nextTime] = slotLines(row.nextRunAt, locale)
+                  const [nextDay, nextTime] = slotLines(
+                    row.nextRunAt,
+                    locale,
+                    row.automationSchedule?.rhythm.timezone,
+                  )
                   return (
                     <Fragment key={row.id}>
                       <tr

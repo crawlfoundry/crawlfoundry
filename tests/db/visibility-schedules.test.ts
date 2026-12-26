@@ -6,6 +6,7 @@ import { test } from 'node:test'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import {
   ScheduleRhythm,
+  type AutomationRunId,
   type CreateScheduleInput,
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
@@ -16,14 +17,23 @@ import { questionsWithin, visibilityRunCents } from '@crawlfoundry/contracts/vis
 import { visibilityTotal } from '@crawlfoundry/contracts/visibility-schedule'
 import {
   automationService,
+  countAnswers,
   dashboard,
   ordersPage,
+  readVisibilityRun,
   storeDocument,
   visibilityService,
 } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
-import { listScopes, readSpending, readSpendingJobs, type Principal } from '@crawlfoundry/database'
+import {
+  listScopes,
+  measurementAlerts,
+  readSpending,
+  readSpendingJobs,
+  type Principal,
+} from '@crawlfoundry/database'
 import { compareInvoice, Invoice } from '../../packages/core/src/invoice.ts'
+import { measurementMeasures } from '../../packages/core/src/measurement-alerts.ts'
 import { ProviderResponse } from '../../packages/core/src/providers/provider-http.ts'
 import { invoiceEvidence } from '../../packages/database/src/maintenance-invoice.ts'
 import { setup } from '../setup.ts'
@@ -332,6 +342,22 @@ await test('one AI schedule covers all questions and providers of a website', as
     assert.equal(after.runs[0]?.source, 'manual')
     assert.equal(after.runs[0]?.status, 'completed')
     assert.equal(after.missing.length, 0)
+    // The earlier run still names what it lacks, for this website and its readers only.
+    const earlier = await readVisibilityRun(t.app, reader, a, run.id)
+    assert.deepEqual(earlier.run, {
+      ...run,
+      maximumCents: null,
+      costCents: null,
+      restCents: null,
+      lines: earlier.run.lines,
+    })
+    assert.deepEqual(
+      earlier.missing.map(({ provider, prompt, version }) => ({ provider, prompt, version })),
+      partial.missing,
+    )
+    assert.ok(earlier.missing.every((row) => row.text && row.reason === 'request'))
+    await assert.rejects(readVisibilityRun(t.app, owner, b, run.id), { code: 'not_found' })
+    await assert.rejects(readVisibilityRun(t.app, other, a, run.id))
   })
 
   await suite.test('an answer without a receipt stays reserved for a day at most', async () => {
@@ -398,6 +424,11 @@ await test('one AI schedule covers all questions and providers of a website', as
     const runs = list.rows.filter((o) => o.kind === 'visibility' && o.detail.channel === 'visibilityRun')
     assert.equal(runs.length, (await page()).runs.length)
     assert.equal(list.rows.length, runs.length)
+    // A scheduled run names its schedule, so its runs can be listed.
+    const plans = list.rows.flatMap(({ origin, detail }) =>
+      origin === 'schedule' && 'lines' in detail ? [detail.scheduleId] : [],
+    )
+    assert.deepEqual([...new Set(plans)], [(await page()).schedule?.id])
     await assert.rejects(ai.schedulePage(owner, c))
   })
 
@@ -428,6 +459,40 @@ await test('one AI schedule covers all questions and providers of a website', as
       assert.ok(spending.month.consumedCents > 0)
     },
   )
+
+  await suite.test('two runs are compared for the limits', async () => {
+    await countAnswers(t.app, signal)
+    const { rows } = await t.admin.query<{ id: AutomationRunId; batch: string }>(
+      `SELECT r.id,b.id AS batch FROM jobs.automation_run r JOIN jobs.visibility_batch b ON b.automation_run_id=r.id
+       WHERE r.status='completed' AND EXISTS(SELECT FROM data.visibility_answer a WHERE a.run=b.id)
+       ORDER BY r.slot_at DESC LIMIT 2`,
+    )
+    const [now, before] = rows
+    assert.ok(now && before)
+    const facts = () => worker.process((tx) => measurementAlerts.visibility(tx, now.id))
+    const stored = await facts()
+    assert.ok(stored)
+    assert.equal(stored.waiting, 0)
+    const both = stored.pairs.filter((pair) => pair.answers && pair.answers_before)
+    assert.ok(both.length)
+    const set = (batch: string, mentioned: boolean) =>
+      t.admin.query('UPDATE data.visibility_answer SET mentioned=$2 WHERE run=$1', [batch, mentioned])
+    await set(before.batch, true)
+    await set(now.batch, false)
+    // Only what both runs asked counts.
+    const drop = await facts()
+    assert.ok(drop)
+    assert.ok(drop.pairs.every((pair) => pair.mentioned === 0))
+    const same = { ...drop, pairs: drop.pairs.filter((pair) => pair.answers && pair.answers_before) }
+    assert.partialDeepStrictEqual(measurementMeasures.mentions_drop(same, 100), { before: 100, now: 0 })
+    await t.admin.query(
+      'UPDATE data.visibility_answer SET mentioned=NULL,cited=NULL,counted_at=NULL,rule=0 WHERE run=$1',
+      [now.batch],
+    )
+    const open = await facts()
+    assert.ok(open?.waiting)
+    assert.equal(measurementMeasures.mentions_drop(open, 1), null)
+  })
 
   await suite.test('the invoice check finds every booking of a run', async () => {
     const period = { organization: org, workspace: a, fromMs: Date.now() - 86_400_000 }

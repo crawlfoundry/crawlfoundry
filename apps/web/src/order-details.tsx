@@ -31,6 +31,7 @@ const kinds = {
   marketLinks: 'odLinks',
   visibility: 'odQuery',
   companyBrief: 'odBrief',
+  reviewAnswer: 'odReviewAnswer',
   localVolume: 'odVolume',
 } as const
 const origins = { manual: 'odManual', schedule: 'odSchedule', automatic: 'odAutomatic' } as const
@@ -64,11 +65,15 @@ export function OrderStatusBadge({ status }: { status: OrderStatus }) {
 type Detail = SingleOrder['detail']
 const testOrder = (d: Order['detail']) => 'simulated' in d && d.simulated
 const fromBalance = (d: Detail) => d.channel === 'brief' && d.priceVersion !== null
-function billingLabel(d: Detail): Label | null {
+// A purchase through Connect names no supplier price, see jobs.market_charges.
+const viaConnect = (d: Detail, linked: boolean) =>
+  linked && d.channel === 'market' && !d.simulated && !d.budget && d.externalUsd == null
+function billingLabel(d: Detail, linked: boolean): Label | null {
   if (d.channel === 'audit' || d.channel === 'visibility') return null
   if (d.channel === 'brief') return fromBalance(d) ? channels.cloud : 'odDirect'
   if (d.channel === 'visibilityRun') return d.payer === 'operator' ? 'odDirect' : null
-  if (d.channel === 'market') return d.simulated ? null : 'odDirect'
+  if (d.channel === 'market')
+    return d.simulated ? null : viaConnect(d, linked) ? channels.connect : 'odDirect'
   if (d.channel === 'localVolume')
     return d.simulated ? null : d.externalUsd === null ? channels.cloud : 'odDirect'
   return channels[d.channel]
@@ -109,7 +114,7 @@ function releasedCents(d: Detail, maximumCents: number) {
 }
 
 function Charges({ order }: { order: SingleOrder }) {
-  const { t, locale } = usePage()
+  const { t, locale, linked } = usePage()
   const d = order.detail
   const { chargedCents, maximumCents } = d
   if (maximumCents === null) return <p className="sub">{t('odHidden')}</p>
@@ -125,7 +130,7 @@ function Charges({ order }: { order: SingleOrder }) {
     order.status,
   )
   const missing = t(pending ? 'koOpenAmount' : 'odNoAmount')
-  const billing = billingLabel(d)
+  const billing = billingLabel(d, linked)
   return (
     <section className="ko-summary">
       <div className="feature-row split">
@@ -191,7 +196,12 @@ function Charges({ order }: { order: SingleOrder }) {
   )
 }
 
-const briefSources = { stored: 'audit', address: 'abPage', document: 'abFile' } as const
+const briefSources = {
+  stored: 'audit',
+  address: 'abPage',
+  document: 'abFile',
+  review: 'odReview',
+} as const
 function Scope({ detail: d }: { detail: Detail }) {
   const { t, locale } = usePage()
   if (d.channel === 'audit') return null
@@ -321,7 +331,13 @@ export function orderHint(
   failure: ReturnType<typeof useFailureLabel>,
 ): Label | null {
   if (d.channel === 'brief')
-    return status === 'unresolved' ? 'odBriefOpen' : d.result === 'little' ? 'odBriefLittle' : null
+    return status === 'unresolved'
+      ? 'odBriefOpen'
+      : d.result !== 'little'
+        ? null
+        : d.source === 'review'
+          ? 'odReviewAnswerLittle'
+          : 'odBriefLittle'
   if (d.channel === 'localVolume') return volumeHint(d, status) ?? (d.failure && failure(d.failure))
   if (d.channel === 'visibility') {
     if (d.failure)

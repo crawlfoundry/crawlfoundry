@@ -7,6 +7,7 @@ import type { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { Detail } from '@crawlfoundry/contracts/keywords'
 import type { Note, Profile } from '@crawlfoundry/contracts/documents'
 import { ConnectResult, PeriodResult, SourceState } from '@crawlfoundry/contracts/sources'
+import { ReportSnapshot } from '@crawlfoundry/contracts/shared-reports'
 import { WorkPackage, ActionList, SearchWorkPackage } from '@crawlfoundry/contracts/evidence'
 import { addReading, importKeywords, importSite, policy, registerSite } from '@crawlfoundry/core'
 import type { Transport } from '@crawlfoundry/core/providers'
@@ -664,7 +665,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await visible('Nachprüfung starten')
   // Put the decision in the saved reporting period. Neither the system date
   // nor the original evidence is changed by the historical chart fixture.
-  let decidedAt = Date.parse(connected.current.period.from + 'T15:00:00Z')
+  const decidedAt = Date.parse(connected.current.period.from + 'T15:00:00Z')
   await page.route('**/workspaces/' + workspaceId + '/work-packages', async (route) => {
     const response = await route.fetch()
     const list = ActionList.parse(await response.json())
@@ -715,7 +716,14 @@ await test('content links observed HTML, query and page evidence and saved ranki
   await chart.getByRole('slider', { name: /Ø Position/ }).press('Home')
   await chart.getByRole('tooltip').getByText('Als umgesetzt markiert · 1', { exact: true }).waitFor()
   // The report covers complete UTC days up to yesterday, independent of Google's fixture clock.
-  decidedAt = Date.now() - 86400000
+  await page.route('**/workspaces/' + workspaceId + '/report-builder/readings', async (route) => {
+    const response = await route.fetch()
+    const snapshot = ReportSnapshot.parse(await response.json())
+    const applied = snapshot.readings.work?.find((row) => row.packageId === task.packageId)
+    assert.ok(applied && applied.decision === 'applied')
+    applied.decidedAt = Date.now() - 86400000
+    await route.fulfill({ response, json: snapshot })
+  })
   await page.goto(site.origin + '/#/berichte?site=' + workspaceId + '&entry=new')
   const work = page.getByRole('checkbox', { name: 'Erledigte Arbeiten' })
   await work.waitFor()
@@ -735,6 +743,7 @@ await test('content links observed HTML, query and page evidence and saved ranki
   )
   await screens('reports-work')
   await page.unroute('**/workspaces/' + workspaceId + '/work-packages')
+  await page.unroute('**/workspaces/' + workspaceId + '/report-builder/readings')
   for (const [section, query] of [
     ['.ct-queries', 'rosen 180'],
     ['.ct-empty', null],

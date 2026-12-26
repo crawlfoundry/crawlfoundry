@@ -1,0 +1,319 @@
+import { useEffect, useState, type ReactNode } from 'react'
+import {
+  Button,
+  Check,
+  ChoiceRows,
+  Dialog,
+  Field,
+  Loading,
+  Notice,
+  Segments,
+  SuggestField,
+} from '@crawlfoundry/ui'
+import type { DocumentId } from '@crawlfoundry/contracts/documents'
+import { promptLimit, Topic, type Question } from '@crawlfoundry/contracts/visibility'
+import {
+  topicMoveLimit,
+  type TopicFigures,
+  type TopicUndo,
+} from '@crawlfoundry/contracts/visibility-export'
+import { usePage } from './context.ts'
+import { Pages } from './documents.tsx'
+import { LoadProblem } from './evidence.tsx'
+import { useCommand } from './feature-state.tsx'
+import { useVisibility } from './visibility-query.ts'
+import { sameTopic, useReload } from './visibility-topics-query.ts'
+import './closure.css'
+
+export type Note = {
+  text: string
+  undo?: TopicUndo | null
+  // Topics whose mark goes back.
+  marks?: { topics: string[]; important: boolean }
+}
+
+// What just happened, with the way back while the server can go it.
+export function TopicNote({
+  note,
+  raised,
+  pending,
+  undo,
+  say,
+}: {
+  note: Note
+  // Above the actions of a selection.
+  raised: boolean
+  pending: boolean
+  undo: () => void
+  say: (note: Note | undefined) => void
+}) {
+  const { t } = usePage()
+  useEffect(() => {
+    const timer = setTimeout(() => say(undefined), 15000)
+    return () => clearTimeout(timer)
+  }, [note, say])
+  return (
+    <div className={'closure-toast' + (raised ? ' kt-raised' : '')} role="status">
+      <span>{note.text}</span>
+      {(note.undo ?? note.marks) && (
+        <span className="closure-toast-links">
+          <Button variant="link" disabled={pending} onClick={undo}>
+            {t('ktUndo')}
+          </Button>
+        </span>
+      )}
+      <Button
+        variant="ghost"
+        icon="close"
+        className="icon-only"
+        aria-label={t('close')}
+        title={t('close')}
+        onClick={() => say(undefined)}
+      />
+    </div>
+  )
+}
+
+// One name stays, and what that changes stands here before.
+export function JoinTopics({
+  topics,
+  pending,
+  problem,
+  join,
+  close,
+}: {
+  topics: { topic: string; questions: number }[]
+  pending: boolean
+  problem: ReactNode
+  join: (to: string) => void
+  close: () => void
+}) {
+  const { t } = usePage()
+  const largest = topics.reduce((best, row) => (row.questions > best.questions ? row : best))
+  const [name, choose] = useState(largest.topic)
+  const all = topics.reduce((sum, row) => sum + row.questions, 0)
+  const moved = all - (topics.find((row) => row.topic === name)?.questions ?? 0)
+  return (
+    <Dialog
+      title={t('ktJoinTitle', { count: topics.length })}
+      closeLabel={t('close')}
+      close={() => {
+        if (!pending) close()
+      }}
+    >
+      <div className="stack">
+        <ChoiceRows
+          legend={t('ktJoinName')}
+          value={name}
+          change={choose}
+          disabled={pending}
+          options={topics.map((row) => ({
+            value: row.topic,
+            title: row.topic,
+            fact: t('ktQuestions', { count: row.questions }),
+          }))}
+        />
+        {/* Every text takes its room, so another choice never moves the window. */}
+        <div className="kt-same">
+          {topics.map(({ topic }) => (
+            <p
+              key={topic}
+              className={topic === name ? undefined : 'kt-away'}
+              aria-hidden={topic !== name}
+            >
+              {t('ktJoinText', { count: all, name: topic })}{' '}
+              {moved > topicMoveLimit ? t('ktJoinFinal', { limit: topicMoveLimit }) : t('ktJoinBack')}
+            </p>
+          ))}
+        </div>
+        {problem}
+        <div className="actions end">
+          <Button disabled={pending} onClick={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            variant="primary"
+            icon={pending ? 'loading' : undefined}
+            disabled={pending}
+            onClick={() => join(name)}
+          >
+            {t('ktJoin')}
+          </Button>
+        </div>
+      </div>
+    </Dialog>
+  )
+}
+
+export function AssignQuestions({
+  names,
+  close,
+  done,
+}: {
+  names: TopicFigures['names']
+  close: () => void
+  done: (note: Note) => void
+}) {
+  const { t, client } = usePage()
+  const reload = useReload()
+  const { run, pending, problem } = useCommand('assign')
+  const [view, look] = useState<'without' | 'all'>('without')
+  const [text, find] = useState('')
+  const [page, turn] = useState(1)
+  const [name, write] = useState('')
+  const [picked, pick] = useState<ReadonlyMap<DocumentId, Question>>(new Map())
+  const words = text.trim()
+  const list = useVisibility({
+    page,
+    ...(words && { text: words }),
+    ...(view === 'without' && { topic: null }),
+  })
+  const questions = list.data?.questions ?? []
+  const next = Topic.safeParse(name)
+  const topic = next.success
+    ? (names.find((row) => sameTopic(row.topic, next.data))?.topic ?? next.data)
+    : undefined
+  const toggle = (rows: readonly Question[], on: boolean) => {
+    const chosen = new Map(picked)
+    for (const row of rows)
+      if (!on) chosen.delete(row.id)
+      else if (chosen.size < promptLimit) chosen.set(row.id, row)
+    pick(chosen)
+  }
+  const send = () => {
+    if (!topic || !picked.size) return
+    const rows = [...picked.values()]
+    run(
+      () => client.assignTopic({ prompts: rows.map((row) => row.id), topic }),
+      ({ done: moved }) => {
+        // What each question had before goes back with one click.
+        const former = new Map<string | null, DocumentId[]>()
+        for (const row of rows)
+          if (moved.includes(row.id) && !sameTopic(row.topic ?? null, topic))
+            former.set(row.topic ?? null, [...(former.get(row.topic ?? null) ?? []), row.id])
+        const lost = rows.length - moved.length
+        reload()
+        done({
+          text: [
+            ...(moved.length ? [t('ktMoved', { count: moved.length, name: topic })] : []),
+            ...(lost ? [t('ktAssignRefused', { count: lost })] : []),
+          ].join(' '),
+          undo: former.size
+            ? { from: topic, back: [...former].map(([before, prompts]) => ({ topic: before, prompts })) }
+            : null,
+        })
+      },
+    )
+  }
+  const every = !!questions.length && questions.every((row) => picked.has(row.id))
+  return (
+    <Dialog
+      title={t('ktAssignTitle')}
+      closeLabel={t('close')}
+      close={() => {
+        if (!pending) close()
+      }}
+    >
+      <form
+        className="kt-dialog"
+        onSubmit={(event) => {
+          event.preventDefault()
+          if (!pending) send()
+        }}
+      >
+        <div className="kt-assign-head">
+          <strong>{t('ktTopic')}</strong>
+          <SuggestField
+            label={t('ktAssignName')}
+            value={name}
+            change={write}
+            pick={write}
+            icon="tag"
+            disabled={pending}
+            suggestions={names
+              .filter((row) => row.topic.toLowerCase().includes(name.trim().toLowerCase()))
+              .slice(0, 6)
+              .map((row) => ({
+                id: row.topic,
+                label: row.topic,
+                detail: t('ktQuestions', { count: row.questions }),
+              }))}
+          />
+          <strong>{t('vtQuestions')}</strong>
+          <div className="feature-row split">
+            <Segments
+              label={t('ktAssignShow')}
+              value={view}
+              options={[
+                { value: 'without', label: t('ktWithout') },
+                { value: 'all', label: t('ktAssignAll') },
+              ]}
+              change={(value) => {
+                look(value)
+                turn(1)
+              }}
+            />
+            <Field
+              label={t('ktAssignFind')}
+              value={text}
+              maxLength={200}
+              change={(value) => {
+                find(value)
+                turn(1)
+              }}
+            />
+          </div>
+        </div>
+        <div className="kt-pick" aria-busy={list.isFetching}>
+          {list.isError ? (
+            <LoadProblem query={list} />
+          ) : !list.data ? (
+            <Loading label={t('loading')} />
+          ) : !questions.length ? (
+            <Notice
+              icon="check"
+              title={t(view === 'without' && !words ? 'ktAssignDone' : 'ktAssignNone')}
+            />
+          ) : (
+            <>
+              <Check
+                label={t('ktAssignEvery')}
+                checked={every}
+                disabled={pending}
+                change={(on) => toggle(questions, on)}
+              />
+              {questions.map((row) => (
+                <Check
+                  key={row.id}
+                  label={row.body.text}
+                  note={row.topic ?? t('ktWithout')}
+                  checked={picked.has(row.id)}
+                  disabled={pending || (!picked.has(row.id) && picked.size >= promptLimit)}
+                  change={(on) => toggle([row], on)}
+                />
+              ))}
+              <Pages page={page} total={list.data.total} limit={promptLimit} change={turn} />
+            </>
+          )}
+        </div>
+        {problem}
+        <div className="kt-dialog-foot">
+          <span className="sub" aria-live="polite">
+            {t('ktSelected', { count: picked.size })}
+          </span>
+          <Button disabled={pending} onClick={close}>
+            {t('cancel')}
+          </Button>
+          <Button
+            type="submit"
+            variant="primary"
+            icon={pending ? 'loading' : undefined}
+            disabled={pending || !topic || !picked.size}
+          >
+            {t('ktAssignGo')}
+          </Button>
+        </div>
+      </form>
+    </Dialog>
+  )
+}

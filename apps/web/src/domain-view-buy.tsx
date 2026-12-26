@@ -10,7 +10,7 @@ import { formatDay } from './analytics-labels.ts'
 import { decimal, euro, shortPrice, usdCeiling } from './order-money.tsx'
 import { OwnLimit } from './team-spending-request.tsx'
 import type { Label } from './messages.ts'
-import { blockNames, blocks, lineKey as keyOf, moduleDate } from './domain-view-data.ts'
+import { blockNames, blocks, lineKey as keyOf, moduleDate } from '@crawlfoundry/contracts/domain-view'
 import type { Line, OrderLine, Shared, TargetLine } from './domain-view-model.ts'
 import {
   buyReviewed,

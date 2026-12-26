@@ -1,4 +1,12 @@
 export const documentRemovalMessages = {
+  drmKept: [
+    '„{name}“ aus {domain} löschen? Du kannst den Eintrag 30 Tage lang aus dem Papierkorb zurückholen.',
+    'Delete “{name}” from {domain}? You can restore the entry from the trash for 30 days.',
+  ],
+  drmTrash: [
+    '„{name}“ in den Papierkorb legen? Agenten, Suche und Berichte nutzen den Eintrag dann nicht mehr. Du kannst ihn 30 Tage lang aus dem Papierkorb zurückholen.',
+    'Move “{name}” to the trash? Agents, search and reports no longer use the entry. You can restore it from the trash for 30 days.',
+  ],
   drmPaid: ['Gekaufter Stand: Folgen des Löschens', 'Purchased snapshot: what deleting changes'],
   drmImported: ['Importierter Stand: Folgen des Löschens', 'Imported snapshot: what deleting changes'],
   drmDeleteLabel: ['Gespeicherten Stand löschen: {name}', 'Delete saved snapshot: {name}'],

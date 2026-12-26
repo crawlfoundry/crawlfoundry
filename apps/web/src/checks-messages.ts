@@ -33,6 +33,8 @@ export const checksMessages = {
   ],
   ckOptional: ['Freiwillig', 'Optional'],
   ckAmount: ['Umfang', 'Scope'],
+  ckClient: ['Kunde (freiwillig)', 'Client (optional)'],
+  ckNoClient: ['Ohne Kunde', 'No client'],
   ckUpTo: ['Bis {count} Links', 'Up to {count} links'],
   ckUpToBoth: ['Bis {count} Links und Domains', 'Up to {count} links and domains'],
   ckPlace: ['Markt und Sprache', 'Market and language'],
@@ -216,9 +218,10 @@ export const checksMessages = {
   ],
 
   ckRemove: ['Prüfung löschen', 'Delete check'],
-  ckRemoveAsk: [
-    'Die Prüfung von {name} verschwindet für alle in {team}. Bereits bezahlte Daten kommen nicht zurück.',
-    'The check of {name} disappears for everyone in {team}. Data already paid for does not come back.',
+  ckTrash: ['In den Papierkorb', 'Move to trash'],
+  ckTrashAsk: [
+    'Die Prüfung von {name} verschwindet für alle in {team}. Sie liegt danach 30 Tage im Papierkorb und wird dann endgültig gelöscht. Bezahlte Abrufe werden nicht erstattet.',
+    'The check of {name} disappears for everyone in {team}. It stays in the trash for 30 days and is then deleted for good. Paid fetches are not refunded.',
   ],
   ckAdopt: ['Domain übernehmen', 'Use this domain'],
   ckAdoptTitle: ['{name} übernehmen', 'Use {name}'],

@@ -4,11 +4,14 @@ import {
   AiProviderKind,
   AiSettings,
   AutocompleteSettings,
+  BingSettings,
   DataForSeoSettings,
+  ProgramConsentInput,
   ProviderKind,
   ProviderSettingsInput,
   RemoveProviderSettings,
   TestProviderSettings,
+  consentWording,
   type ProviderResult,
   type ProviderSettings,
   type ProviderTest,
@@ -33,6 +36,7 @@ export type { AppAccount }
 import { apiRoot } from './providers/dataforseo-products.ts'
 import { MarketSupplier, supplierScope } from './providers/market-supplier.ts'
 import { checkAccount } from './providers/check-account.ts'
+import { chromeHistory } from './providers/chrome-ux.ts'
 import { keywordRates } from './providers/dataforseo-config.ts'
 import { ProviderResponse, providerHttp, type Transport } from './providers/provider-http.ts'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
@@ -79,7 +83,13 @@ function credential(keys: ProfileKeys, kind: ProviderKind, settings: Record<stri
   // A mistaken mount of the shared key cannot reopen a legacy row in isolated mode.
   const context = isolated ? 'crawl-foundry/agent-secret/v1' : 'crawl-foundry/provider-secret/v1'
   const identity =
-    kind === 'dataforseo' ? settings.login : kind === 'autocomplete' ? settings.address : kind
+    kind === 'dataforseo'
+      ? settings.login
+      : kind === 'autocomplete'
+        ? settings.address
+        : kind === 'bing'
+          ? settings.clientId
+          : kind
   return { key, aad: Buffer.from(JSON.stringify([context, kind, identity ?? null])) }
 }
 // The key of a Connect link. It is created before the link has an ID.
@@ -118,6 +128,9 @@ export type InstallationProfile = {
   dataforseo?: DataForSeoProfile
   autocomplete?: AutocompleteConfig
   ai: Partial<Record<AiProviderKind, AiProfile>>
+  // Free services: the Chrome UX Report and Bing Webmaster Tools.
+  chrome?: { key: string }
+  bing?: { clientId: string; clientSecret: string }
   // Where AI answers come from. Missing outside the web server.
   answers?: { own: boolean; link?: LinkedAnswers }
 }
@@ -176,6 +189,10 @@ export function openProfile(
             ? { direct: 'google-web' }
             : { address: settings.address, token: secret },
         )
+      } else if (row.kind === 'crux') {
+        if (secret) profile.chrome = { key: secret }
+      } else if (row.kind === 'bing') {
+        if (secret) profile.bing = { ...BingSettings.parse(row.settings), clientSecret: secret }
       } else if (row.kind !== 'dataforseo' && secret)
         profile.ai[row.kind] = {
           ...(row.kind === 'openrouter' && { agentReady: row.agentReady === true }),
@@ -299,6 +316,14 @@ export async function probeProvider(
       })
       return 'ok'
     }
+    if (kind === 'crux') {
+      if (!profile.chrome) return 'invalid'
+      // A website Chrome always knows. The question is free like every other.
+      await chromeHistory(send, profile.chrome.key, { origin: 'https://web.dev' }, 'all')
+      return 'ok'
+    }
+    // Microsoft describes no way to test a client. The first sign-in proves it.
+    if (kind === 'bing') return 'invalid'
     const ai = profile.ai[kind]
     if (!ai) return 'invalid'
     const request = {
@@ -341,7 +366,10 @@ export async function probeProvider(
     z.object({}).passthrough().parse(JSON.parse(raw))
     return 'ok'
   } catch (error) {
-    if (error instanceof ProviderError) return error.issue === 'access' ? 'auth' : 'unavailable'
+    if (error instanceof ProviderError)
+      return error.issue === 'access' || (kind === 'crux' && error.issue === 'setup')
+        ? 'auth'
+        : 'unavailable'
     return 'unavailable'
   }
 }
@@ -492,6 +520,13 @@ export function providerHub(
       return () => listeners.delete(listen)
     },
     installation: () => !!profile.dataforseo,
+    // No real account: every price is an example and comes off the balance.
+    onlyExamples: () => {
+      const { marketSupplier: market, keywordRates: card } = fallback
+      const known = [market, card].filter((source) => source !== undefined)
+      if (hosted || profile.dataforseo || !known.length) return false
+      return known.every((source) => source.simulated) && card?.channel !== 'selfhost'
+    },
     // The source of the installation files counts only while none is stored. A stored
     // one that cannot be opened is unavailable: search terms never go to a source the
     // operator did not choose.
@@ -723,12 +758,12 @@ export function providerSettingsService(
   }
   async function visible(
     actor: Principal,
-    { items }: Pick<ProviderSettings, 'items'>,
+    { items, programs }: Awaited<ReturnType<typeof store.settings>>,
   ): Promise<ProviderSettings> {
     const fallback = hub.fallback()
     if (direct) {
       const market = await db.read(actor, (tx) => marketServiceState(db, tx))
-      return { items, fallback, ...(market && { market }) }
+      return { items, fallback, ...(market && { market }), ...(programs !== null && { programs }) }
     }
     return {
       directMarket: false,
@@ -756,6 +791,16 @@ export function providerSettingsService(
     await hub.refresh()
     return { ok: true, settings: await visible(actor, settings) }
   }
+  // Only the own account of a self-hosted installation. SQL checks both again.
+  async function allowPrograms(actor: Principal, raw: unknown): Promise<ProviderResult> {
+    if (!direct) throw new Fault('forbidden')
+    const { version, allowed, language } = ProgramConsentInput.parse(raw)
+    const { allow, confirm } = consentWording(language)
+    const words = `${allow}. ${confirm}`
+    const { issue, settings } = await store.allowPrograms(db, operator(actor), allowed, version, words)
+    if (issue !== 'ok') return { ok: false, issue }
+    return { ok: true, settings: await visible(actor, settings) }
+  }
   async function test(actor: Principal, raw: unknown): Promise<ProviderTest> {
     permit(raw)
     const input = TestProviderSettings.parse(raw)
@@ -771,7 +816,7 @@ export function providerSettingsService(
     const { settings } = await store.recordTest(db, who, input.kind, input.version, outcome)
     return { outcome, settings: await visible(actor, settings) }
   }
-  return { view, save, remove, test }
+  return { view, save, remove, allowPrograms, test }
 }
 
 // The AI providers of the installation for prompt runs, the Prompt Explorer

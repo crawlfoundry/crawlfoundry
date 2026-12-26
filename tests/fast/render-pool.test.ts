@@ -40,6 +40,8 @@ const options = (patch: Partial<PoolOptions> = {}): PoolOptions => ({
   recycleAfter: 1000,
   ...patch,
 })
+// Without this the pool reads the memory of the machine that runs the tests.
+const calm = () => undefined
 const ok: RenderResult = { ok: true, html: '<p>x</p>' }
 const later =
   (ms: number, result: RenderResult = ok) =>
@@ -73,7 +75,7 @@ await test('defaults follow the cores and every setting stays within bounds', ()
 })
 
 await test('runs take turns, so a large run never blocks a small one behind its queue', async () => {
-  const pool = new RenderPool(() => Promise.resolve(stub()), options({ slots: 1 }), assert.fail)
+  const pool = new RenderPool(() => Promise.resolve(stub()), options({ slots: 1 }), assert.fail, calm)
   const order: string[] = []
   const signal = AbortSignal.timeout(10_000)
   const job = (name: string) => () => {
@@ -96,6 +98,7 @@ await test('a run never holds more tabs than its share and a full queue answers 
     () => Promise.resolve(stub()),
     options({ slots: 4, perScope: 2, queue: 3, scopeQueue: 2 }),
     assert.fail,
+    calm,
   )
   const signal = AbortSignal.timeout(10_000)
   let running = 0,
@@ -123,6 +126,7 @@ await test('a page that waits too long or whose caller left leaves the queue', a
     () => Promise.resolve(stub()),
     options({ slots: 1, queueWaitMs: 30 }),
     assert.fail,
+    calm,
   )
   const signal = AbortSignal.timeout(10_000)
   const running = pool.submit('a', later(100), signal)
@@ -146,6 +150,7 @@ await test('a browser is replaced after its page limit and after a crash, the ol
     },
     options({ slots: 2, recycleAfter: 3 }),
     assert.fail,
+    calm,
   )
   const signal = AbortSignal.timeout(10_000)
   const seen: PoolBrowser[] = []
@@ -183,6 +188,7 @@ await test('three failed launches stop the process for a container restart', asy
     () => Promise.reject(new Error('no sandbox')),
     options(),
     () => stalled++,
+    calm,
   )
   const signal = AbortSignal.timeout(10_000)
   for (let i = 0; i < 3; i++)

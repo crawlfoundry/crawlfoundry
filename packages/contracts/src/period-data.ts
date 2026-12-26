@@ -46,9 +46,17 @@ export function trafficTotals(days: AnalyticsDay[]) {
 // The traffic adapters may stop the two native periods at the same UTC time.
 // Those paired totals are comparable. Their final buckets are not full days
 // and cannot be stitched into a different calendar period.
-export function measurementTime(data: PeriodSeries) {
-  if (data.kind !== 'traffic' || !data.measuredThrough) return
-  const ends = Date.parse(data.current.period.to)
-  if (data.measuredThrough < ends || data.measuredThrough >= ends + 86400000 - 1) return
-  return new Date(data.measuredThrough).toISOString().slice(11, 16)
+export function openDay({
+  current,
+  measuredThrough,
+}: {
+  current: { period: { to: string } }
+  measuredThrough?: number | undefined
+}) {
+  if (!measuredThrough) return
+  const ends = Date.parse(current.period.to)
+  if (measuredThrough < ends || measuredThrough >= ends + 86400000 - 1) return
+  return new Date(measuredThrough).toISOString().slice(11, 16)
 }
+export const measurementTime = (data: PeriodSeries) =>
+  data.kind === 'traffic' ? openDay(data) : undefined

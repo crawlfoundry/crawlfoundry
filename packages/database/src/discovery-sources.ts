@@ -72,8 +72,13 @@ const Snapshot = z.object({
 // Search Console queries of the website: the stored query rows of the newest
 // row set, else the queries of the stored connection snapshot (the report the
 // Search Console page shows). Each query carries its best page by clicks, then
-// impressions. null: the module is off or the person has no access.
+// impressions. null: the module is off, the person has no access or the program may not
+// read Search Console.
 export async function searchQueries(tx: Tx, site: string) {
+  const right = await tx.execute(
+    sql`SELECT app.channel()='app' OR app.grant_allows(${site},'search_console','read') IS TRUE AS ok`,
+  )
+  if (!right.rows[0]?.ok) return null
   try {
     return await tx.transaction(async (sp) => {
       const stored = await sp.execute(sql`SELECT data.list_search_rows(${site},NULL,NULL,NULL,'query',

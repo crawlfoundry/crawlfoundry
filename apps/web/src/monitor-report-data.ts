@@ -1,20 +1,15 @@
-import type { PeriodSeries, ReportData, SearchResult } from '@crawlfoundry/contracts/monitoring'
-import { searchSummary, type Measure, type Measures } from './analytics-data.ts'
-import { isRate } from './analytics-labels.ts'
+import type { ReportData } from '@crawlfoundry/contracts/monitoring'
+import { measuredWindow, readings } from '@crawlfoundry/contracts/monitoring'
 
-export { measurementTime } from '@crawlfoundry/contracts/monitoring'
+export { change, searchEntry, type SearchEntry } from '@crawlfoundry/contracts/measures'
+export {
+  comparison,
+  measuredWindow,
+  measurementTime,
+  readings,
+} from '@crawlfoundry/contracts/monitoring'
 
 type Series = ReportData['current']
-export function readings(row: Series['values']): Measures {
-  return 'clicks' in row ? searchSummary([row]) : row
-}
-
-export function measuredWindow({ period, availableFrom }: Series) {
-  return availableFrom && availableFrom > period.from && availableFrom <= period.to
-    ? { from: availableFrom, to: period.to }
-    : period
-}
-
 // A day after the last delivered one: open, to be named as such, never zero.
 export function undelivered({ availableTo }: Series, date: string) {
   return !!availableTo && date > availableTo
@@ -31,47 +26,6 @@ export function days(series: Series) {
   })
 }
 
-export function comparison({ current, previous }: PeriodSeries) {
-  if (
-    !previous ||
-    previous.period.to >= current.period.from ||
-    current.availableFrom ||
-    previous.availableFrom
-  )
-    return null
-  const duration = (s: Series) => Date.parse(s.period.to) - Date.parse(s.period.from)
-  return duration(previous) === duration(current) ? previous : null
-}
-
-// Rank movements count places gained. A lower bounce rate is good too, but
-// its direction stays negative because the unit is percentage points.
-export function change(
-  metric: Measure,
-  now: number | null | undefined,
-  previous: number | null | undefined,
-) {
-  if (now == null || previous == null) return null
-  if (now === previous) return 0
-  if (metric === 'position') return previous - now
-  if (metric === 'duration' || isRate(metric)) return now - previous
-  return previous === 0 ? null : ((now - previous) / previous) * 100
-}
-
-type SearchMetric = keyof ReturnType<typeof searchSummary>
-export function searchEntry(row: SearchResult) {
-  const current = searchSummary([row])
-  const prior = row.previous && searchSummary([row.previous])
-  const movement = (key: SearchMetric) => change(key, current[key], prior?.[key])
-  return {
-    name: row.name,
-    ...current,
-    prior,
-    clicksChange: movement('clicks'),
-    impressionsChange: movement('impressions'),
-    positionChange: movement('position'),
-  }
-}
-export type SearchEntry = ReturnType<typeof searchEntry>
 type Order = { column: string; descending: boolean }
 
 // Compare the entire filtered result before limiting visible rows. Unknown

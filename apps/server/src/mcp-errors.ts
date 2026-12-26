@@ -1,7 +1,15 @@
 import { randomUUID } from 'node:crypto'
-import { errorRules, problemBody, shortReference, type Retry } from '@crawlfoundry/contracts/errors'
+import {
+  errorRules,
+  problemBody,
+  shortReference,
+  type ConflictReason,
+  type Retry,
+  type WatchingIssue,
+} from '@crawlfoundry/contracts/errors'
 import { Fault } from '@crawlfoundry/core'
 import { logContext } from '@crawlfoundry/core/log'
+import { connecting } from './capabilities/registry.ts'
 import { codeFor, logFailure } from './transport.ts'
 
 const advice: Record<Retry, (seconds?: number) => string> = {
@@ -11,24 +19,79 @@ const advice: Record<Retry, (seconds?: number) => string> = {
   reload: () => 'Read the current state again, then decide.',
 }
 
+const again = 'Call the same preview tool again and confirm its new previewId.'
+// What happened and what to do now, where the code alone leaves it open.
+const reasonAdvice: Partial<Record<ConflictReason, string>> = {
+  needs_purchase:
+    'Nothing started, because it costs money here. Get the price with audit_preview, then use purchases_confirm.',
+  preview_expired: `This preview expired. Nothing was charged. ${again}`,
+  preview_outdated: `The price or what it covers changed since this preview. Nothing was charged. ${again}`,
+  already_bought:
+    'The same was bought since this preview or is on its way. Nothing was charged. runs_get shows what is running, a new preview what is still missing.',
+  paused:
+    'This schedule is paused. Nothing started and nothing was charged. Resume it first with schedules_save, action set_state.',
+  ended: 'This schedule ended. It needs a new end date first, see schedules_preview.',
+  already_running:
+    'A run of this schedule is still under way, so no other one started. schedules_list with view runs shows it.',
+  changed_since:
+    'Somebody changed this schedule since that version, so nothing was saved. Read it again with schedules_list, view one, and send its new version.',
+}
+
+// Why the watched keywords stay as they are, and what a person can do about it.
+function watchingAdvice({ by, schedule, room }: WatchingIssue) {
+  if (by === 'campaign')
+    return ' An approved ranking campaign still measures this keyword. Try again when its measurements are finished.'
+  const name = `The paid schedule ${JSON.stringify(schedule)}`
+  return room === undefined
+    ? ` ${name} measures these keywords at every run, so this needs the right to buy in rankings and a tool of rankings. A person can grant it to this connection or change the watched keywords in the app.`
+    : ` ${name} has a confirmed limit per run. ${room} more keywords fit, nothing was changed. A person can raise the limit of the schedule in the app.`
+}
+
 // The one shape of a failed MCP tool call (docs/adr/0013-errors.md). The model
 // reads the text line, programs read structuredContent with the same fields
 // as an HTTP problem. Server faults are logged under the same request ID.
 // Expected outcomes such as a refused purchase are tool results, not errors.
-export function toolFailure(error: unknown, tool: string) {
+// `elsewhere` names another tool of the same connection when the source of this one is not set up.
+export function toolFailure(error: unknown, tool: string, elsewhere?: string) {
   const code = codeFor(error)
   const rule = errorRules[code]
   const requestId = logContext().requestId ?? randomUUID()
   logFailure('tool', error, { requestId, status: rule.status, code, tool })
   const problem = problemBody(code, requestId, error instanceof Fault ? error.details : {})
-  const next = advice[rule.retry](problem.retryAfter)
+  const why = problem.reason && reasonAdvice[problem.reason]
+  const next =
+    (problem.callWith ? 'Call ' + problem.callWith + ' instead.' : undefined) ??
+    why ??
+    (code === 'not_configured' && problem.fields?.some((field) => field.path === 'repository')
+      ? connecting.person
+      : undefined) ??
+    (problem.reason === 'consent_missing'
+      ? `Repeating the call does not help. ${connecting.consent}`
+      : code === 'not_configured' && problem.fields?.some(({ path }) => path === 'crawler')
+        ? 'Repeating the call does not help. The operator of this installation has to start the crawler, see the admin area under System. Tell the user.'
+        : code === 'not_configured' && problem.fields
+          ? `Repeating the call does not help, this installation has no service for it.${problem.fields.some(({ allowed }) => allowed) ? ' Use one of the allowed values.' : ''} The operator can set the service up.`
+          : code === 'not_configured'
+            ? `Repeating the call does not help. The operator of this installation has to set up the source of this data in the admin area under Providers. Tell the user.` +
+              (elsewhere ? ' ' + elsewhere : '')
+            : code === 'not_found' && problem.fields
+              ? 'sites_list names the websites this connection reaches. For others a person has to add them to the connection.'
+              : advice[rule.retry](problem.retryAfter))
+  const fields = problem.fields
+    ?.map(({ path, issue, allowed, matches }) => {
+      const ids = matches?.map(({ id, name }) => `${id} is ${name}`).join(', ')
+      const choice = allowed ? `, allowed: ${allowed.join(', ')}` : ''
+      return `${path || 'input'} (${issue}${choice}${ids ? `, use one of these IDs: ${ids}` : ''})`
+    })
+    .join(', ')
   return {
     isError: true as const,
     structuredContent: problem,
     content: [
       {
         type: 'text' as const,
-        text: `${code}: ${rule.title}. ${next} Reference ${shortReference(requestId)}.`,
+        // A known reason says more than the title of the code.
+        text: `${code}:${why ? '' : ` ${rule.title}.`}${fields ? ` Check ${fields}.` : ''}${problem.watching ? watchingAdvice(problem.watching) : ''} ${next} Reference ${shortReference(requestId)}.`,
       },
     ],
   }

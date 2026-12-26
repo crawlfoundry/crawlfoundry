@@ -22,6 +22,7 @@ import {
   oauthAccessTokenPrefix,
   oauthAccessTtlSeconds,
   oauthClientIdPrefix,
+  oauthConnectionScopes,
   oauthCodePrefix,
   oauthCodeTtlMs,
   oauthRefreshTokenPrefix,
@@ -37,7 +38,7 @@ import { Fault, digest, resolveScope, workspaceQuery } from './access.ts'
 
 export type OAuthProtocolFailure = {
   ok: false
-  status: 400 | 401 | 429
+  status: 400 | 401
   error:
     | 'invalid_request'
     | 'invalid_client'
@@ -48,7 +49,6 @@ export type OAuthProtocolFailure = {
     | 'invalid_client_metadata'
     | 'unsupported_grant_type'
     | 'unauthorized_client'
-    | 'too_many_requests'
   error_description: string
 }
 
@@ -59,31 +59,28 @@ export type ClientCredentials = {
   malformed?: boolean
 }
 
-const registrations = new Map<string, { start: number; count: number }>()
-
-function checkRegistrationLimit(key: string, limit = 200, window = 60_000) {
-  const now = Date.now()
-  const prior = registrations.get(key)
-  const entry = prior && now - prior.start < window ? prior : { start: now, count: 0 }
-  if (entry.count >= limit) return false
-  entry.count += 1
-  registrations.set(key, entry)
-  if (registrations.size > 1000)
-    for (const [k, v] of registrations) if (now - v.start >= window) registrations.delete(k)
-  return true
-}
-
-export function resourceUrl(origin: string) {
+// The address of the MCP server. With a customer it only takes connections of this one,
+// so a program can hold one server entry per customer.
+export function mcpAddress(origin: string, customer?: string) {
   if (new URL(origin).origin !== origin) throw new Error('Invalid origin')
-  return origin + '/mcp'
+  return origin + '/mcp' + (customer ? '/' + customer : '')
+}
+export const customerOf = (path: string) =>
+  /\/mcp\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})$/.exec(path)?.[1]
+// A resource named by a client, or the plain address. Null for any other. Which tools a program
+// loads at once is a wish in its address and changes nothing about the access.
+function requestedAddress(origin: string, raw: string | null) {
+  if (raw === null) return mcpAddress(origin)
+  const plain = raw.replace(/\?tools=(?:full|compact)$/, '')
+  return plain === mcpAddress(origin, customerOf(plain)) ? plain : null
 }
 
-export function protectedResourceMetadata(origin: string): ProtectedResourceMetadata {
+export function protectedResourceMetadata(origin: string, customer?: string): ProtectedResourceMetadata {
   return ProtectedResourceMetadata.parse({
-    resource: resourceUrl(origin),
+    resource: mcpAddress(origin, customer),
     authorization_servers: [origin],
     bearer_methods_supported: ['header'],
-    scopes_supported: [...oauthScopesSupported],
+    scopes_supported: [...(customer ? oauthConnectionScopes : oauthScopesSupported)],
     resource_name: 'Crawl Foundry MCP',
   })
 }
@@ -105,10 +102,14 @@ export function authorizationServerMetadata(origin: string): AuthorizationServer
   })
 }
 
+const connectionScope = oauthConnectionScopes.join(' ')
 function normalizeScopeString(raw?: string | null) {
-  if (!raw || raw.trim() === '') return 'audit:read offline_access'
+  if (!raw || raw.trim() === '') return connectionScope
   const parsed = parseOAuthScopes(raw)
   if (!parsed) return null
+  // Two different kinds of access. Nobody can approve both at once.
+  if (parsed.includes('mcp'))
+    return parsed.every((item) => item === 'mcp' || item === 'offline_access') ? connectionScope : null
   const normalized = new Set<string>(['audit:read'])
   for (const item of parsed) normalized.add(item === 'mcp:read' ? 'audit:read' : item)
   if (parsed.includes('offline_access')) normalized.add('offline_access')
@@ -118,16 +119,7 @@ function normalizeScopeString(raw?: string | null) {
 export async function registerClient(
   db: Database,
   raw: unknown,
-  rateKey = 'default',
-  limits?: { limit?: number; window?: number },
 ): Promise<{ ok: true; client: OAuthClientRegistrationResponse } | OAuthProtocolFailure> {
-  if (!checkRegistrationLimit(rateKey, limits?.limit, limits?.window))
-    return {
-      ok: false,
-      status: 429,
-      error: 'too_many_requests',
-      error_description: 'Too many client registrations',
-    }
   const parsed = OAuthClientRegistrationRequest.safeParse(raw)
   if (!parsed.success) {
     const redirectIssue = parsed.error.issues.some((issue) => issue.path[0] === 'redirect_uris')
@@ -203,7 +195,6 @@ export async function beginAuthorize(
   origin: string,
   params: URLSearchParams,
 ): Promise<{ ok: true; requestToken: string } | OAuthProtocolFailure> {
-  const expectedResource = resourceUrl(origin)
   const clientId = params.get('client_id')
   const redirectUri = params.get('redirect_uri')
   const responseType = params.get('response_type')
@@ -250,15 +241,17 @@ export async function beginAuthorize(
       error: 'invalid_request',
       error_description: 'Invalid state parameter',
     }
-  if (rawResource !== null && rawResource !== expectedResource)
+  const resource = requestedAddress(origin, rawResource)
+  if (!resource)
     return {
       ok: false,
       status: 400,
       error: 'invalid_target',
       error_description: 'Invalid resource indicator',
     }
-  const scope = normalizeScopeString(rawScope)
-  if (!scope)
+  const customer = customerOf(resource) !== undefined
+  const scope = normalizeScopeString(rawScope ?? (customer ? connectionScope : null))
+  if (!scope || (customer && scope !== connectionScope))
     return {
       ok: false,
       status: 400,
@@ -272,7 +265,7 @@ export async function beginAuthorize(
       requestHash: digest(requestToken),
       clientId,
       redirectUri,
-      resource: expectedResource,
+      resource,
       scope,
       state: rawState,
       codeChallenge,
@@ -415,8 +408,10 @@ export async function tokenEndpoint(
       error_description: 'Malformed client authentication',
     }
   const grantType = params.grant_type
-  const expectedResource = resourceUrl(origin)
-  const requestedResource = params.resource ?? null
+  // SQL compares it with the address that the person approved.
+  const named = params.resource !== undefined
+  const requestedResource = named ? requestedAddress(origin, params.resource ?? null) : null
+  const foreignResource = named && !requestedResource
 
   if (grantType === 'authorization_code') {
     const code = params.code
@@ -441,7 +436,7 @@ export async function tokenEndpoint(
         error: 'invalid_grant',
         error_description: 'Invalid code_verifier',
       }
-    if (requestedResource !== null && requestedResource !== expectedResource)
+    if (foreignResource)
       return {
         ok: false,
         status: 400,
@@ -499,7 +494,7 @@ export async function tokenEndpoint(
         error: 'invalid_grant',
         error_description: 'Invalid refresh_token',
       }
-    if (requestedResource !== null && requestedResource !== expectedResource)
+    if (foreignResource)
       return {
         ok: false,
         status: 400,
@@ -590,10 +585,15 @@ export async function revokeToken(
   return { ok: true }
 }
 
-export async function lookupAccessToken(db: Database, accessToken: string, origin: string) {
+export async function lookupAccessToken(
+  db: Database,
+  accessToken: string,
+  origin: string,
+  customer?: string,
+) {
   const parsed = OAuthAccessToken.safeParse(accessToken)
   if (!parsed.success) return undefined
-  const resource = resourceUrl(origin)
+  const resource = mcpAddress(origin, customer)
   const tokenHash = digest(parsed.data)
   const resolved = await db.entry((tx) => oauth.lookupAccessToken(tx, tokenHash, resource))
   if (!resolved) return undefined

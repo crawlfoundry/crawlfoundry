@@ -6,6 +6,7 @@ import type {
   RunSummary,
   Topics,
 } from '@crawlfoundry/contracts/keyword-discovery'
+import { aiPrompts, difficultyBand, relatedTo, trendChange } from '@crawlfoundry/contracts/research'
 import { errorLabel } from './api.ts'
 import { usePage } from './context.ts'
 import { useDetail, usePrice, type Discovery } from './keyword-discovery-data.ts'
@@ -16,7 +17,7 @@ import {
   intentLabels,
   SourceMarks,
 } from './keyword-discovery-table.tsx'
-import { difficultyBand, trendChange, type Row } from './keyword-discovery-view.ts'
+import type { Row } from './keyword-discovery-view.ts'
 import { euro } from './order-money.tsx'
 
 // Large trend line of the last months with the highest month marked.
@@ -162,14 +163,9 @@ function Details({
   )
   const topic = topics?.topics.find((item) => item.id === row.topic)
   const history = detail?.history ?? []
-  const related = (detail?.related ?? []).slice(0, 3)
-  const questions = (detail?.questions ?? [])
-    .filter((q) => !related.some((r) => r.key === q.key))
-    .slice(0, 3)
+  const { related, questions } = relatedTo(detail, 3)
   const change = metrics ? trendChange(metrics.trend) : null
-  const prompts = row.provenance.filter(
-    (p) => (p.source === 'fanout' || p.source === 'fanout_stated') && p.prompt,
-  )
+  const prompts = aiPrompts(row.provenance)
   const facts: { label: string; value: ReactNode }[] = [
     ...(metrics
       ? [

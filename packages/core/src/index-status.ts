@@ -1,4 +1,4 @@
-import type { Inspection } from '@crawlfoundry/contracts/google'
+import type { IndexObservation, Inspection } from '@crawlfoundry/contracts/google'
 import type { IndexStatus } from '@crawlfoundry/contracts/index-monitor'
 
 type Facts = Pick<Inspection, 'verdict' | 'coverage' | 'robots' | 'indexing' | 'fetch'>
@@ -36,4 +36,36 @@ export function indexStatus({ verdict, coverage, robots, indexing, fetch }: Fact
   )
     return 'fetch'
   return 'other'
+}
+
+// Store the status codes and validated canonical URLs only. Coverage text,
+// referring pages, sitemap URLs and the original response stay transient.
+export function indexObservation(row: Inspection): IndexObservation {
+  const code = (value: string | null, allowed: string[]) =>
+    value && allowed.includes(value) ? value : null
+  return {
+    verdict: code(row.verdict, ['PASS', 'NEUTRAL', 'FAIL']),
+    indexing: code(row.indexing, [
+      'INDEXING_ALLOWED',
+      'BLOCKED_BY_META_TAG',
+      'BLOCKED_BY_HTTP_HEADER',
+      'BLOCKED_BY_ROBOTS_TXT',
+    ]),
+    robots: code(row.robots, ['ALLOWED', 'DISALLOWED']),
+    fetch: code(row.fetch, [
+      'SUCCESSFUL',
+      'SOFT_404',
+      'NOT_FOUND',
+      'ACCESS_DENIED',
+      'SERVER_ERROR',
+      'REDIRECT_ERROR',
+      'ACCESS_FORBIDDEN',
+      'BLOCKED_4XX',
+      'INTERNAL_CRAWL_ERROR',
+      'INVALID_URL',
+    ]),
+    userCanonical: row.userCanonical,
+    googleCanonical: row.googleCanonical,
+    crawledAt: row.crawledAt,
+  }
 }

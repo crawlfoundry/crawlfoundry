@@ -9,10 +9,16 @@ import {
   issueReader,
   readerAccess,
   revokeReader,
+  startAudit,
+  storeDocument,
   visitorDays,
+  contentSummary,
 } from '@crawlfoundry/core'
+import { DocumentId } from '@crawlfoundry/contracts/documents'
+import { processAudit } from '@crawlfoundry/core/worker'
 import { bind, listScopes, type Principal } from '@crawlfoundry/database'
-import { setup } from '../setup.ts'
+import { sampleSource } from '@crawlfoundry/worker/sample'
+import { setup, standard } from '../setup.ts'
 
 await test('measurement projections enforce the permission and selected connection in PostgreSQL', async (suite) => {
   await using t = await setup()
@@ -120,6 +126,30 @@ await test('measurement projections enforce the permission and selected connecti
       )
     },
   )
+  await suite.test('the content summary counts stored reviews as before and no audits', async () => {
+    const summary = () => contentSummary(t.app, reader, { workspaceId: a, span: 7 })
+    const { operationId } = await startAudit(t.app, owner, a, randomUUID(), standard)
+    const worker = await t.worker()
+    await processAudit(worker, sampleSource, operationId)
+    await worker.close()
+    const empty = await summary()
+    assert.deepEqual(
+      [empty.reviews, empty.pages, empty.lastUpdatedAt, empty.nextAction],
+      [0, 0, null, 'no_saved_records'],
+    )
+    for (const path of ['rosen', 'rosen', 'balkon'])
+      await storeDocument(t.app, owner, a, {
+        ...{ id: DocumentId.parse(randomUUID()), version: null, title: path, maximumCents: 0 },
+        body: {
+          ...{ kind: 'review', url: 'https://garten.example/' + path, title: path },
+          ...{ text: 'Entwurf', purpose: 'Prüfung', term: null },
+        },
+      })
+    const { reviews, pages, lastUpdatedAt, nextAction, ...rest } = await summary()
+    assert.deepEqual([reviews, pages, nextAction], [3, 2, 'review_records'])
+    assert.ok(lastUpdatedAt)
+    assert.ok(!('inventory' in rest))
+  })
   await suite.test(
     'wrong windows and filtered selections cannot substitute for site-wide totals',
     async () => {

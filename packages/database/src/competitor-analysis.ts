@@ -294,8 +294,9 @@ export async function duel(
         WHERE x.a IS NOT NULL OR x.b IS NOT NULL),
       lead AS (SELECT id,day,a,b,CASE WHEN coalesce(a,999)<coalesce(b,999) THEN 'a'
           WHEN coalesce(b,999)<coalesce(a,999) THEN 'b' END AS leader FROM pts),
-      seq AS (SELECT l.*,lag(l.leader) OVER (PARTITION BY l.id ORDER BY l.day) AS prev FROM lead l
-        WHERE l.leader IS NOT NULL),
+      seq AS (SELECT l.*,lag(l.leader) OVER w AS prev,lag(l.day) OVER w AS was,lag(l.a) OVER w AS a0,
+          lag(l.b) OVER w AS b0 FROM lead l WHERE l.leader IS NOT NULL
+        WINDOW w AS (PARTITION BY l.id ORDER BY l.day)),
       changed AS MATERIALIZED (SELECT x.*,r.phrase,r.volume FROM seq x JOIN sel r ON r.id=x.id
         WHERE x.prev IS NOT NULL AND x.prev<>x.leader),
       bh AS MATERIALIZED (SELECT DISTINCT ON (r.id,data.rank_page(h.url)) r.id,r.volume,
@@ -305,7 +306,7 @@ export async function duel(
           AND h.profile=r.profile AND h.organic IS NOT NULL AND h.url IS NOT NULL AND NOT h.cut
           AND ${b === null ? sql`false` : belongs(sql`h.host`, sql`${b}::text`)}
         ORDER BY r.id,data.rank_page(h.url),h.organic)
-    SELECT (SELECT count(*) FROM latest) AS total,
+    SELECT (SELECT count(*) FROM latest) AS total,(SELECT max(day) FROM pts) AS day,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('url',g.url,'keywords',g.keywords,'top10',g.top10,
           'best',g.best,'volume',g.volume,'shared',g.shared) ORDER BY g.volume DESC,g.keywords DESC,g.url),'[]')
         FROM (SELECT min(url) AS url,count(*) AS keywords,count(*) FILTER (WHERE organic<=10) AS top10,
@@ -316,13 +317,14 @@ export async function duel(
         SELECT * FROM latest ORDER BY volume DESC NULLS LAST,phrase LIMIT ${limit}) l) AS points,
       (SELECT count(DISTINCT id) FROM changed) AS changes,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('phrase',c.phrase,'day',c.day,'a',c.a,'b',c.b,
-          'leader',c.leader) ORDER BY c.day DESC,c.volume DESC NULLS LAST,c.phrase),'[]') FROM (
+          'leader',c.leader,'before',jsonb_build_object('day',c.was,'a',c.a0,'b',c.b0)) ORDER BY c.day DESC,c.volume DESC NULLS LAST,c.phrase),'[]') FROM (
         SELECT * FROM (SELECT DISTINCT ON (id) * FROM changed ORDER BY id,day DESC) z
         ORDER BY z.day DESC,z.volume DESC NULLS LAST,z.phrase LIMIT 5) c) AS recent`)
   const side_ = int.nullable()
   return z
     .object({
       total: n,
+      day: n.nullable(),
       points: z.array(z.object({ phrase: z.string(), volume: n.nullable(), a: side_, b: side_ })),
       changes: n,
       pages: z.array(
@@ -342,6 +344,7 @@ export async function duel(
           a: side_,
           b: side_,
           leader: z.enum(['a', 'b']),
+          before: z.object({ day: n, a: side_, b: side_ }),
         }),
       ),
     })

@@ -13,7 +13,7 @@ import {
   ruleLevel,
   type Rule,
 } from '@crawlfoundry/contracts/evidence'
-import { ruleGuidance } from '@crawlfoundry/contracts/audit-export'
+import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import {
   FetchJob,
   HttpsBinding,
@@ -85,7 +85,7 @@ await test('a clean page has no rule set 10 finding and older rule sets never ap
 
 await test('every rule set 10 rule is a notice or a warning with guidance', () => {
   for (const rule of ten) {
-    assert.ok(ruleGuidance[rule][0] && ruleGuidance[rule][1], rule)
+    assert.ok(ruleText(rule).title && ruleText(rule).fix, rule)
     assert.notEqual(ruleLevel(rule), 'error', rule)
   }
   assert.equal(ruleLevel('external_link_broken'), 'warning')
@@ -336,7 +336,7 @@ await test('external targets are checked once through the gateway: HEAD, GET on 
   assert.deepEqual(crawled.external[0], links)
   // The second page repeats one target. It is requested once for both pages.
   const targets = [links, [links[0]!]]
-  const checked = await externalStatus(
+  const { details: checked, external: list } = await externalStatus(
     randomUUID(),
     crawled.details,
     targets,
@@ -357,6 +357,13 @@ await test('external targets are checked once through the gateway: HEAD, GET on 
       ['https://nowhere.linkfixture.auditfixture/x', 'broken', undefined],
       ['https://moved.linkfixture.auditfixture/old', 'redirect', 301],
     ],
+  )
+  // The stored list keeps every address once, with all pages that link to it.
+  assert.equal(list.length, links.length)
+  assert.deepEqual(list[0]?.slice(3), [2, [0, 1]])
+  assert.deepEqual(
+    list.find(([url]) => url === 'https://gone.linkfixture.auditfixture/missing')?.slice(1),
+    [0, 404, 1, [0, 0]],
   )
   const rules = checked.pages[0]?.issues.map((i) => i.rule) ?? []
   assert.ok(rules.includes('external_link_broken') && rules.includes('external_link_redirect'))

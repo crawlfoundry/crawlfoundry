@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises'
 import { test } from 'node:test'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import type { CreateScheduleInput } from '@crawlfoundry/contracts/automation'
-import { automationService, Fault, importKeywords } from '@crawlfoundry/core'
+import { automationService, Fault, importKeywords, scheduleService } from '@crawlfoundry/core'
 import { reconcileAutomationCompletions, runAutomationPlannerTick } from '@crawlfoundry/core/worker'
 import { sql } from 'drizzle-orm'
 import { bind, keywordWork, listScopes, type Principal } from '@crawlfoundry/database'
@@ -129,13 +129,16 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
         capPerMonthCents: Cents.parse(0),
       } satisfies CreateScheduleInput
       await t.admin.query('UPDATE billing.wallet SET balance=0 WHERE organization_id=$1', [org])
-      const preview = await direct.costPreview(manager, a, request)
-      assert.partialDeepStrictEqual(preview, {
-        mode: 'cents',
-        itemCount: 101,
-        pricePerRunCents: 15,
-        exceedsRunCap: true,
-        exceedsBalance: false,
+      const plans = scheduleService(t.app, { automation: direct, getRates: () => card })
+      const { scope, rhythm } = request
+      const limits = { perRunCents: Cents.parse(14) }
+      const draft = await plans.preview(manager, a, { tool: 'tracking', scope, rhythm, limits })
+      assert.partialDeepStrictEqual(draft, {
+        previewId: null,
+        paidFrom: 'supplier',
+        expected: { items: 101, perRunCents: 15 },
+        tightest: 'run',
+        problems: ['below_expected'],
       })
       const plan = await direct.createSchedule(manager, a, request)
       const orders = async () =>
@@ -239,12 +242,6 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
         (row) => row.id === plan.id,
       )
       assert.equal(entry?.monthSpentCents, 4)
-      const editing = await direct.costPreview(manager, a, { ...request, excludeScheduleId: plan.id })
-      assert.partialDeepStrictEqual(editing, {
-        mode: 'cents',
-        monthSpentCents: 4,
-        exceedsMonthCap: true,
-      })
       // Replay the upgrade on a legacy run with a zero wallet price, including the idempotent retry.
       const migration = await readFile(
         new URL('../../packages/database/migrations/automation_exposure.sql', import.meta.url),
@@ -278,16 +275,14 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
 
   await t.admin.query('UPDATE billing.wallet SET balance=500000 WHERE organization_id=$1', [org])
   await suite.test('a run covers every keyword in orders of at most 100 under one ceiling', async () => {
-    const preview = await svc.costPreview(manager, a, {
-      toolKind: 'tracking',
-      scope: tracking.scope,
-      rhythm: tracking.rhythm,
-    })
-    assert.equal(preview.mode, 'cents')
-    if (preview.mode !== 'cents') return
+    const { scope, rhythm } = tracking
+    const { expected } = await scheduleService(t.app, {
+      automation: svc,
+      getRates: () => rates,
+    }).preview(manager, a, { tool: 'tracking', scope, rhythm })
     // 250 national and one local desktop keyword. The mobile keyword is outside the scope.
-    assert.equal(preview.itemCount, 251)
-    assert.ok(preview.pricePerRunCents > 250)
+    assert.equal(expected.items, 251)
+    assert.ok(expected.perRunCents > 250)
     const plan = await svc.createSchedule(manager, a, tracking)
     // A ceiling below the price of all three orders blocks the whole run.
     const blocked = await svc.runNow(manager, a, plan.id)
@@ -299,7 +294,7 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
       0,
     )
     await svc.updateSchedule(manager, a, plan.id, {
-      capPerRunCents: Cents.parse(preview.pricePerRunCents),
+      capPerRunCents: Cents.parse(expected.perRunCents),
     })
     const started = await svc.runNow(manager, a, plan.id)
     assert.equal(started.status, 'started')
@@ -316,7 +311,7 @@ await test('schedule end, ranking runs over 100 keywords, run now and missed dat
     )
     assert.ok(orders.rows.some((r) => r.location))
     const total = orders.rows.reduce((sum, r) => sum + r.price, 0)
-    assert.equal(total, preview.pricePerRunCents)
+    assert.equal(total, expected.perRunCents)
     // The run books the price of all orders, and settles once all of them have settled.
     assert.equal(
       (

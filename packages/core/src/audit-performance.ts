@@ -19,7 +19,8 @@ import {
 import { pathOnly } from '@crawlfoundry/contracts/fetch'
 import { AuditDevices } from '@crawlfoundry/contracts/audit-devices'
 import { auditPerformance as stored, type Database, type Principal } from '@crawlfoundry/database'
-import { workspaceCommand, workspaceQuery, Fault } from './access.ts'
+import { workspaceCommand, workspaceQuery, Fault, requireAccess } from './access.ts'
+import { personOrGrant } from './person-or-grant.ts'
 
 // Resource counts of one HTML document without parsing it into a tree. Comments
 // and script or style bodies are skipped. A crawl keeps only these numbers.
@@ -436,6 +437,16 @@ function desktopView(data: Loaded): Loaded {
   }
 }
 
+// The figures of one run as the app shows them, mobile unless asked otherwise.
+export function performanceSummary(loaded: Loaded, desktop: boolean) {
+  const summary = summarize(desktop ? desktopView(loaded) : loaded)
+  if (desktop) summary.lab = { ...summary.lab, profile: desktopLabProfile }
+  if (loaded.run) summary.lab.desktop = loaded.run.desktop ?? 'none'
+  return summary
+}
+export const performanceRows = (loaded: Loaded, desktop: boolean) =>
+  toRows(desktop ? desktopView(loaded) : loaded)
+
 // Signed-in session reads of one run. The database checks scope and publication again.
 export async function getAuditPerformance(
   db: Database,
@@ -443,7 +454,7 @@ export async function getAuditPerformance(
   target: { workspaceId: string; auditId: string },
   params: unknown,
 ) {
-  if (actor.kind !== 'session' || !actor.expectedAccess) throw new Fault('forbidden')
+  requireAccess(actor)
   const workspaceId = WorkspaceId.parse(target.workspaceId)
   const auditId = AuditId.parse(target.auditId)
   const query = AuditPerformanceQuery.parse(params)
@@ -451,14 +462,14 @@ export async function getAuditPerformance(
     const loaded = await stored.rows(tx, s, auditId)
     if (!loaded) return undefined
     const desktop = query.device === 'desktop'
-    const data = desktop ? desktopView(loaded) : loaded
-    const rows = toRows(data)
-    if (query.part === 'summary') {
-      const summary = summarize(data, rows)
-      if (desktop) summary.lab = { ...summary.lab, profile: desktopLabProfile }
-      if (loaded.run) summary.lab.desktop = loaded.run.desktop ?? 'none'
-      return { part: query.part, workspaceId, auditId, summary }
-    }
+    if (query.part === 'summary')
+      return {
+        part: query.part,
+        workspaceId,
+        auditId,
+        summary: performanceSummary(loaded, desktop),
+      }
+    const rows = performanceRows(loaded, desktop)
     if (query.part === 'page') {
       const row = rows.find((candidate) => candidate.urlId === query.urlId)
       if (!row) return undefined
@@ -485,7 +496,7 @@ export async function getAuditDevices(
   actor: Principal,
   target: { workspaceId: string; auditId: string },
 ) {
-  if (actor.kind !== 'session' || !actor.expectedAccess) throw new Fault('forbidden')
+  requireAccess(actor)
   const workspaceId = WorkspaceId.parse(target.workspaceId)
   const auditId = AuditId.parse(target.auditId)
   return workspaceQuery(db, actor, workspaceId, AuditDevices, async (tx, s) => {
@@ -495,7 +506,7 @@ export async function getAuditDevices(
 }
 
 export async function getPerformanceSettings(db: Database, actor: Principal, workspaceId: string) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  personOrGrant(actor)
   const id = WorkspaceId.parse(workspaceId)
   return workspaceQuery(db, actor, id, PerformanceSettings, async (tx, s) => ({
     workspaceId: id,
@@ -510,7 +521,7 @@ export async function setPerformanceSettings(
   workspaceId: string,
   body: unknown,
 ) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
+  personOrGrant(actor)
   const id = WorkspaceId.parse(workspaceId)
   const { labPages: pages } = PerformanceSettingsInput.parse(body)
   return workspaceCommand(db, actor, id, async (tx, s) => {

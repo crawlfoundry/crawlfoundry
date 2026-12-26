@@ -30,11 +30,13 @@ import {
 } from './checks-data.ts'
 import { OfferDialog } from './checks-dialogs.tsx'
 import { useSessionPage, type Search } from './context.ts'
+import { customerLabels, type Customer } from './customers-data.ts'
 import type { KnownSite } from './brand-input.ts'
 import { DomainAnswer } from './domain-field.tsx'
 import { foundDomain } from './domain-input.ts'
 import type { Label } from './messages.ts'
 import { euro } from './order-money.tsx'
+import { useSiteClients } from './organization-views.ts'
 import { SiteField } from './site-field.tsx'
 import { useEngineName } from './tools-parts.tsx'
 
@@ -94,9 +96,16 @@ export function useOwnSites(team: Organization): KnownSite[] {
   const { data } = useSessionPage()
   return data.sites.filter((site) => site.organizationId === team.organizationId)
 }
+// The clients a check of this area can be for. A question of one website needs no choice.
+export function useCheckClients(team: Organization, area: Area) {
+  const clients = useSiteClients(team.organizationId)
+  return area.site ? [] : clients
+}
 
 export type Form = {
   sites: KnownSite[]
+  // Whom a check can be for. None inside the area of one website.
+  clients: Customer[]
   kind: CheckKind
   draft: Draft
   change: (part: Partial<Draft>) => void
@@ -176,7 +185,8 @@ export function Options({
 }) {
   const { t, locale } = useSessionPage()
   const engineName = useEngineName()
-  const { kind, draft, change, terms, sites } = form
+  const { kind, draft, change, terms, sites, clients } = form
+  const clientName = customerLabels(clients)
   const { prices } = terms
   const place = draftPlace(kind, draft, locale)
   const price = (cents: number) => t('ckAtMostShort', { price: euro(roundUp(cents), locale) })
@@ -238,6 +248,19 @@ export function Options({
               change={(value) =>
                 change({ place: checkPlaces.find((item) => placeKey(item) === value) ?? null })
               }
+            />
+          </Labeled>
+        )}
+        {clients.length > 0 && (
+          <Labeled name={t('ckClient')}>
+            <Select
+              label={t('ckClient')}
+              value={clients.some(({ id }) => id === draft.customer) ? draft.customer : ''}
+              options={[
+                { value: '', label: t('ckNoClient') },
+                ...clients.map((client) => ({ value: client.id, label: clientName(client) })),
+              ]}
+              change={(customer) => change({ customer })}
             />
           </Labeled>
         )}
@@ -337,7 +360,10 @@ export function usePurchase(
   setTried: (on: boolean) => void,
 ) {
   const { t, locale } = useSessionPage()
-  const { kind, draft, change, terms, sites } = form
+  const { kind, change, terms, sites, clients } = form
+  // A client that is gone since an earlier check is no choice any more.
+  const client = clients.find(({ id }) => id === form.draft.customer)
+  const draft = { ...form.draft, customer: client?.id ?? '' }
   const [step, setStep] = useState<'topic' | 'name' | CheckRequest>()
   const [guess, setGuess] = useState('')
   const close = () => setStep(undefined)
@@ -397,7 +423,13 @@ export function usePurchase(
         </form>
       </Dialog>
     ) : step ? (
-      <OfferDialog title={title} request={step} {...{ team, terms, close }} open={area.open} />
+      <OfferDialog
+        title={title}
+        request={step}
+        {...{ team, terms, close }}
+        client={client && customerLabels(clients)(client)}
+        open={area.open}
+      />
     ) : null
   return { start, dialog }
 }

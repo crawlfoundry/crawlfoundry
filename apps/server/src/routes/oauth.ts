@@ -1,4 +1,4 @@
-import { Hono } from 'hono'
+import { Hono, type MiddlewareHandler } from 'hono'
 import { validator } from 'hono/validator'
 import type { ApplyGlobalResponse } from 'hono/client'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
@@ -13,14 +13,17 @@ import { Fault, oauth } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
 import { input, respond, type FailureStatus } from '../transport.ts'
 
+// Only for the addresses of the sign-in: the list of purchases has a cursor.
+const plain: MiddlewareHandler = async (c, next) => {
+  if (new URL(c.req.url).search) throw new Fault('invalid_request')
+  if (c.req.method === 'POST' && !c.req.header('X-Crawl-Session')) throw new Fault('forbidden')
+  await next()
+}
 export function oauthApiRoutes({ db, actor }: Services) {
   return new Hono()
     .basePath('/api/v1')
-    .use('*', async (c, next) => {
-      if (new URL(c.req.url).search) throw new Fault('invalid_request')
-      if (c.req.method === 'POST' && !c.req.header('X-Crawl-Session')) throw new Fault('forbidden')
-      await next()
-    })
+    .use('/oauth/*', plain)
+    .use('/workspaces/:workspaceId/oauth/*', plain)
     .post(
       '/oauth/request/preview',
       validator('json', (raw) => input(OAuthRequestTicket, raw)),

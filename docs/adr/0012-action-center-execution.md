@@ -93,6 +93,8 @@ Default limits per run: 2 vCPU, 4 GiB memory, 512 processes, 10 GiB disk, 10 min
 
 **17. Delivery in phases.** Phase A puts the Action Center of round 4 on real data: agents, briefs, steps, actions, board, task detail, agents view, impact, runs, setup and settings, the knowledge base and our own agent as default. Its runs have no repository write access and produce suggestions and instructions. Phase B adds the GitHub App, forge, preview check and merge. Phase C adds the Firecracker sandbox and the self-hosted agent container with plan login.
 
+**18. One's own agent needs no team here.** A person can work through tasks with their own session of Claude Code, Codex or Gemini CLI. The connection takes a task without a strategist, an agent of the team or a model price. It reserves up to ten tasks for at most four hours each, renews the time with every report and asks questions inside the task, which stop its work until a person answers. It hands in an instruction, also with new contents for files of the connected project, a research, a file, its own pull request or "implemented". Every step belongs to the run of that connection and stands in the history. No key approves a result, not even its own. "Implemented" counts only after a later crawl confirms it. The proposal key of decision 7 keeps working unchanged.
+
 ### Rejected alternatives
 
 - **A sandbox vendor (E2B Cloud, Modal, Daytona, Vercel Sandbox).** Rejected by the product owner. Customer code and repository tokens would leave our control.
@@ -232,6 +234,8 @@ Standardgrenzen je Lauf: 2 vCPU, 4 GiB Speicher, 512 Prozesse, 10 GiB Platte, 10
 **16. SEO-Wissensbasis als Paket.** `seo-evidence-skills` (CC BY 4.0, Skripte MIT) wird auf einem angehefteten Commit 1:1 nach `packages/knowledge` kopiert, ohne Videonotizen. Ein Sync-Skript mit `--check` wacht darüber. Agenten lesen sie über ein Werkzeug `seo_knowledge`, im MCP und in der Agentenschleife. Jeder Lauf hält die gelesene Wissensversion fest.
 
 **17. Lieferung in Phasen.** Phase A stellt das Action Center aus Runde 4 auf echte Daten: Agenten, Briefs, Schritte, Aktionen, Board, Aufgabendetail, Agentenansicht, Wirkung, Läufe, Einrichtung und Einstellungen, die Wissensbasis und unseren eigenen Agenten als Standard. Seine Läufe haben keinen Repository-Schreibzugriff und erzeugen Vorschläge und Anweisungen. Phase B ergänzt GitHub-App, Forge, Vorschauprüfung und Merge. Phase C ergänzt Firecracker-Sandbox und Self-Host-Agent-Container mit Abo-Login.
+
+**18. Der eigene Agent braucht hier kein Team.** Eine Person kann Aufgaben mit ihrer eigenen Sitzung von Claude Code, Codex oder Gemini CLI abarbeiten. Die Verbindung übernimmt eine Aufgabe ohne Strategen, ohne Agenten des Teams und ohne Modellpreis. Sie reserviert bis zu zehn Aufgaben für jeweils höchstens vier Stunden, verlängert die Zeit mit jedem Zwischenstand und stellt Fragen in der Aufgabe, die ihre Arbeit bis zur Antwort eines Menschen anhalten. Sie reicht eine Anweisung ein, auch mit neuen Inhalten für Dateien des verbundenen Projekts, eine Recherche, eine Datei, einen eigenen Pull Request oder „umgesetzt“. Jeder Schritt gehört zum Lauf dieser Verbindung und steht im Verlauf. Kein Schlüssel gibt ein Ergebnis frei, auch nicht das eigene. „Umgesetzt“ zählt erst, wenn ein späterer Crawl es bestätigt. Der Vorschlagsschlüssel aus Entscheidung 7 funktioniert unverändert weiter.
 
 ### Verworfene Alternativen
 

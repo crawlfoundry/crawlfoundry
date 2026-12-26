@@ -20,6 +20,10 @@
   box-shadow: 0 10px 34px #15243b29;
   white-space: nowrap;
 }
+/* A dialog opened from the bar wraps its text again. */
+.floating-selection dialog {
+  white-space: normal;
+}
 .floating-selection-count {
   display: flex;
   align-items: center;

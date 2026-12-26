@@ -12,7 +12,7 @@ import {
   PublicReportResult,
   publicLinkDays,
 } from '@crawlfoundry/contracts/shared-reports'
-import { reportLinks, type Database, type Principal } from '@crawlfoundry/database'
+import { reportLibrary, reportLinks, type Database, type Principal } from '@crawlfoundry/database'
 import { Fault } from './access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 
@@ -38,12 +38,7 @@ async function checkPassword(password: string, stored: string) {
   return expected.length === actual.length && timingSafeEqual(expected, actual)
 }
 
-function requireSession(actor: Principal) {
-  if (actor.kind !== 'session') throw new Fault('forbidden')
-}
-
 export function listLinks(db: Database, actor: Principal, id: WorkspaceId, report: DocumentId) {
-  requireSession(actor)
   return moduleQuery('reports', db, actor, WorkspaceId.parse(id), PublicLinks, async (tx, s) => {
     const value = await reportLinks.list(tx, s, DocumentId.parse(report))
     return value ?? undefined
@@ -70,26 +65,26 @@ export async function createLink(
   input: CreatePublicLink,
   now = Date.now(),
 ) {
-  requireSession(actor)
   const request = CreatePublicLink.parse(input)
-  const secret = token(32)
-  const link = token(9)
-  const days = publicLinkDays[request.expiry]
+  const link = newLink(request.expiry, now)
   const password = request.password ? await hashPassword(request.password) : null
-  const stored = await moduleCommand('reports', db, actor, WorkspaceId.parse(id), (tx, s) =>
-    reportLinks.create(tx, s, DocumentId.parse(report), {
-      id: link,
-      digest: digest(secret),
+  const document = DocumentId.parse(report)
+  const stored = await moduleCommand('reports', db, actor, WorkspaceId.parse(id), async (tx, s) => {
+    // The address opens the whole report, so nobody gets it who may not see all of it.
+    const whole = await reportLibrary.shareable(tx, s, document)
+    if (whole !== true) throw new Fault(whole === null ? 'not_found' : 'not_shared')
+    return reportLinks.create(tx, s, document, {
+      id: link.id,
+      digest: link.digest,
       password,
-      expiresAt: days === null ? null : now + days * day,
-    }),
-  )
+      expiresAt: link.expiresAt,
+    })
+  })
   if ('error' in stored) throw new Fault(stored.error)
-  return CreatedPublicLink.parse({ ...stored, secret })
+  return CreatedPublicLink.parse({ ...stored, secret: link.secret })
 }
 
 export async function revokeLink(db: Database, actor: Principal, id: WorkspaceId, link: string) {
-  requireSession(actor)
   const target = PublicLinkId.parse(link)
   const value = await moduleCommand('reports', db, actor, WorkspaceId.parse(id), (tx, s) =>
     reportLinks.revoke(tx, s, target),

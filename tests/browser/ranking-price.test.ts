@@ -200,7 +200,27 @@ await test('ranking purchases need the displayed preview or explicit confirmatio
       terms.fake.confirmed.slice(before).map((entry) => entry.body.maximumCents),
       [300, 3],
     )
+    // Both orders carry the key of the one confirmation.
+    assert.equal(new Set(terms.fake.confirmed.slice(before).map((entry) => entry.key)).size, 1)
   })
+  await suite.test(
+    'a refusal in between keeps what was accepted and prices the rest again',
+    async () => {
+      const before = terms.fake.confirmed.length
+      terms.fake.refuseFrom = 1
+      await page.goto(base)
+      assert.equal(await outcome(main.getByRole('button', { name: /^Messen\s*3,03\s€$/ })), 'review')
+      await dialog.getByRole('button', { name: 'Für höchstens 3,03 € messen' }).click()
+      await dialog.getByText(/^1 von 2 Aufträgen sind angenommen/).waitFor()
+      assert.equal(terms.fake.confirmed.length, before + 1)
+      const priced = page.waitForRequest('**/rankings/measure/quotes')
+      await dialog.getByRole('button', { name: 'Rest neu prüfen' }).click()
+      await priced
+      await dialog.getByRole('button', { name: 'Für höchstens 3,03 € messen' }).waitFor()
+      terms.fake.refuseFrom = undefined
+      await page.keyboard.press('Escape')
+    },
+  )
   await suite.test(
     'permission arriving after the click cannot authorize a quiet ranking order',
     async () => {

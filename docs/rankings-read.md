@@ -4,7 +4,7 @@ The rankings pages read summaries, charts and tables from the server. Every requ
 
 ## What is stored
 
-- A **ranking point** holds one keyword on one UTC day: position, checked depth, ranking URL, features of the result page, the national search volume known at that time and the number of own pages. The newest measurement of the day wins, also between supplier and manual measurements.
+- A **ranking point** holds one keyword on one UTC day: position, checked depth, ranking URL, features of the result page, the national search volume known at that time and the number of own pages. A manual point belongs to no data account and takes the volume bought for the customer of the website. The newest measurement of the day wins, also between supplier and manual measurements.
 - An own volume or click price of a **keyword with a place** is true for that place only. Points, table and history skip it (`marketSql`, `data.rank_known_volume`, `data.rank_capture`) and use bought data or keyword research instead. Agents get no volume for it (`data.evidence_rankings`).
 - **Day sums** hold measured and ranked keywords, position groups and volumes per website, day and segment (device, market, language, location, topic). They change in the same transaction as the reading.
 - **State steps** hold the change of the state per day and segment, so a chart adds up steps instead of reading the history.
@@ -33,7 +33,9 @@ An order triggers at most one second measurement, in the transaction that settle
 
 Every tile, chart and competitor line uses this definition. The state of a day contains the newest measurement of each keyword up to and including that day, however old it is. A day therefore never drops to zero because few keywords were measured on it. **Current** is the last day of the period, **previous** the last day of the equally long period before.
 
-Observed keywords are the tracked keywords plus every keyword with a measurement. Tiles and table count the same rows and mark each keyword as measured, being measured or never measured.
+Tiles, charts, table and reports count the tracked keywords only. A keyword that was measured once without being tracked keeps its history and changes none of these figures. Tiles and table count the same rows and mark each keyword as measured, being measured or never measured.
+
+Visibility and average position compare the keywords measured on both days (`comparison`, for programs `compared`), and the answer says how many those are. A keyword that joins later changes the state and never the difference.
 
 ## How values are calculated
 
@@ -56,6 +58,12 @@ One purchase keeps more than positions, at no extra cost.
 - Page 1 of the newest measurement is kept in order with title, URL, host and a snippet of 300 characters. It is read as plain text only.
 - Measurements stored before this carry neither. Every read shows them as unknown, never as absent.
 - Heatmap, scatter, pages, topics, cannibalization, competitors and result page changes use the selection of the table and the state of the last day. Estimated clicks are volume × click rate and always an estimate.
+
+## Losses
+
+The tab Losses lists keywords whose state at the end of the period is worse than its beginning and has not recovered. It uses the comparison of the column Change. List, detail and the view `diagnosis` of `rankings_keywords` share one set of signals (`signalsOf`), so a person and a program read the same reasons. Lost links are read for one page at a time, so only the detail and `diagnosis` name them. They are always a weak signal and stand last.
+
+Detail puts positions, competitors, page checks and result page elements of one keyword on one time axis. A page check or a measurement only proves its own day. What changed in between keeps both days and is drawn as a hatched span. Search Console is stored as sums of two periods, so its lane has two blocks and is open before them. The figures come from the loaded rows of all queries, otherwise from the stored report. A query without a row of its own is told apart from days without data and from a missing connection.
 
 ## Limits and retention
 

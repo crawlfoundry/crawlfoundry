@@ -8,6 +8,7 @@ export const apiOrigin = 'https://api.dataforseo.com'
 export const apiRoot = apiOrigin + '/v3/'
 export const resultRoot = apiRoot + 'serp/google/organic/task_get/advanced/'
 export const mapsResultRoot = apiRoot + 'serp/google/maps/task_get/advanced/'
+export const reviewsResultRoot = apiRoot + 'business_data/google/reviews/task_get/'
 export const locationCodes = {
   DE: 2276,
   AT: 2040,
@@ -29,8 +30,31 @@ export type PurchaseKind = MarketSelection['kind'] | Measurement
 // Keyword discovery expansions. They need the keyword data tariff.
 export const discoveryProducts = ['relatedKeywords', 'keywordSuggestions', 'keywordIdeas'] as const
 export type DiscoveryProduct = (typeof discoveryProducts)[number]
+// Result pages of any phrase, at once, and the first results of each of the last twelve months.
+export const serpProducts = ['liveSerp', 'historicalSerps'] as const
+export type SerpProduct = (typeof serpProducts)[number]
+// One figure for up to a thousand domains and pages in a single request.
+export const bulkProducts = [
+  'bulkTraffic',
+  'bulkRanks',
+  'bulkReferrers',
+  'bulkLinks',
+  'bulkSpam',
+] as const
+export type BulkProduct = (typeof bulkProducts)[number]
+// The listing of a business on Google Maps and its reviews.
+export const businessProducts = ['businessProfile', 'businessReviews'] as const
+export type BusinessProduct = (typeof businessProducts)[number]
 export type ProductKey =
-  PurchaseKind | MarketReportType | DiscoveryProduct | 'maps' | 'localKeywordMetrics'
+  | PurchaseKind
+  | MarketReportType
+  | DiscoveryProduct
+  | SerpProduct
+  | BulkProduct
+  | BusinessProduct
+  | 'searchHistory'
+  | 'maps'
+  | 'localKeywordMetrics'
 
 // One catalogue binds each purchase to a price, exact submission endpoint
 // and expected receipt metadata. Tracking uses the same organic task.
@@ -94,6 +118,37 @@ export const products = {
   relatedKeywords: labs('related_keywords'),
   keywordSuggestions: labs('keyword_suggestions'),
   keywordIdeas: labs('keyword_ideas'),
+  // One price per page of ten results, for one phrase per request.
+  liveSerp: {
+    path: 'serp/google/organic/live/advanced',
+    metadata: { api: 'serp', function: 'live', se: 'google', se_type: 'organic' },
+    baseUsd: '0.002',
+    rowUsd: null,
+  },
+  // Only each delivered page counts, the request itself is free.
+  historicalSerps: labs('historical_serps', '0'),
+  // Each target that is found counts as one row.
+  bulkTraffic: labs('bulk_traffic_estimation'),
+  bulkRanks: backlinks('bulk_ranks'),
+  bulkReferrers: backlinks('bulk_referring_domains'),
+  bulkLinks: backlinks('bulk_backlinks'),
+  bulkSpam: backlinks('bulk_spam_score'),
+  // Monthly searches since 2019. A keyword without data costs nothing.
+  searchHistory: labs('historical_search_volume'),
+  // One price per listing.
+  businessProfile: {
+    path: 'business_data/google/my_business_info/live',
+    metadata: { api: 'business_data', function: 'my_business_info', se: 'google' },
+    baseUsd: '0.0054',
+    rowUsd: null,
+  },
+  // One price per ten reviews. There is no live request, the fast queue takes about a minute.
+  businessReviews: {
+    path: 'business_data/google/reviews/task_post',
+    metadata: { api: 'business_data', function: 'reviews', se: 'google' },
+    baseUsd: '0.0015',
+    rowUsd: null,
+  },
   // Google Ads search volume of a town. One price per task, whatever the number of keywords.
   localKeywordMetrics: {
     path: 'keywords_data/google_ads/search_volume/live',

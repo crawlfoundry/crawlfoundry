@@ -17,6 +17,8 @@ import {
   windowEnding,
   type GoogleReport,
 } from '@crawlfoundry/contracts/monitoring'
+import { intervals } from '@crawlfoundry/contracts/periods'
+import { ImpactQuery, WorkImpact, type ImpactSum } from '@crawlfoundry/contracts/task-work'
 import {
   agents,
   google,
@@ -204,6 +206,57 @@ export function agentImpact(db: Database, actor: Principal, site: WorkspaceId) {
     const records = await agents.impact(tx, s)
     const { runs } = await agents.runs(tx, s, 200)
     return impactView(s.site, records, runs, ...(await connection(tx, s)), Date.now())
+  })
+}
+// The same measurements over a free period. The course of the whole website in
+// Google search comes from the search reports, not from here.
+function impactSum(records: readonly Measured[], counted: ReadonlySet<Measured>): ImpactSum {
+  const results = records.filter(finished).filter((r) => counted.has(r))
+  const costs = records.every((r) => r.chargedCents !== null)
+  const cents = costs ? sum(records, (r) => r.chargedCents ?? 0) : null
+  // Work people did on their own costs nothing here and lowers no average.
+  const paid = records.filter((r) => r.chargedCents).length
+  return {
+    live: records.length,
+    measuring: records.filter((r) => r.state === 'measuring').length,
+    measured: records.filter(finished).length,
+    counted: results.length,
+    clicksBefore: results.length ? sum(results, (r) => r.before.clicks) : null,
+    clicksAfter: results.length ? sum(results, (r) => r.after.clicks) : null,
+    cents,
+    centsPerChange: cents !== null && paid ? Math.round(cents / paid) : null,
+  }
+}
+export function impactReport(all: readonly Measured[], query: z.output<typeof ImpactQuery>) {
+  const { period, compare, interval, agent, limit } = query
+  // A change that was taken back is not live.
+  const records = all.filter((r) => r.state !== 'ended' && (!agent || r.agentId === agent))
+  const counted = new Set<Measured>(impactOnce(records.filter(finished)))
+  const within = ({ from, to }: Window) =>
+    records.filter((r) => iso(r.liveAt) >= from && iso(r.liveAt) <= to)
+  const total = (window: Window) => impactSum(within(window), counted)
+  const items = within(period)
+  const start = Number(query.cursor ?? 0)
+  const next = start + limit
+  return {
+    current: total(period),
+    compare: compare && total(compare),
+    series: interval ? intervals(period, interval).map((part) => ({ ...part, sum: total(part) })) : null,
+    agents: [...Map.groupBy(items, (r) => r.agentId)].map(([agentId, own]) => ({
+      agentId,
+      sum: impactSum(own, counted),
+    })),
+    items: items.slice(start, next),
+    total: items.length,
+    nextCursor: next < items.length ? String(next) : null,
+  }
+}
+export function workImpact(db: Database, actor: Principal, site: WorkspaceId, raw: ImpactQuery) {
+  const query = ImpactQuery.parse(raw)
+  return moduleQuery('agents', db, actor, WorkspaceId.parse(site), WorkImpact, async (tx, s) => {
+    const [state] = await connection(tx, s)
+    const records = await agents.impact(tx, s)
+    return { workspaceId: s.site, connection: state, ...impactReport(records, query) }
   })
 }
 async function view(tx: Tx, s: Scope, id: PackageId): Promise<TaskImpact> {

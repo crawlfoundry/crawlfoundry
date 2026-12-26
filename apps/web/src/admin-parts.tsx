@@ -50,6 +50,12 @@ export function Fold({
     </li>
   )
 }
+// What happened and, where the log names somebody, who did it.
+export function useEventText() {
+  const { t } = useSessionPage()
+  return ({ event, by }: NonNullable<Admin['status']>['events'][number]) =>
+    by ? t('adEventBy', { event: t(event), name: by }) : t(event)
+}
 export function Stamp({ at }: { at: number }) {
   const { locale } = useSessionPage()
   return <time dateTime={new Date(at).toISOString()}>{displayDate(at, locale)}</time>

@@ -673,7 +673,7 @@ th.rk-vs-pos.own {
 .rk .segment .btn {
   position: relative;
 }
-@container (max-width: 60rem) {
+@container (max-width: 68rem) {
   .rk .table-filters.compact .segment-label,
   .rk .table-filters.compact .table-filter-label {
     position: absolute;

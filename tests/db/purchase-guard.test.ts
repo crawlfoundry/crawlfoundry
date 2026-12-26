@@ -67,19 +67,26 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
      VALUES($1,$2,$3,1,'["Kaffee"]','DE','de','{base}',$4,$5,$5)`,
     [run, a, org, actor, now],
   )
-  const discovery = randomUUID()
-  await insert(cash, 'data.discovery_task', {
-    ...place,
-    id: discovery,
-    run_id: run,
-    kind: 'metrics',
-    state: 'quoted',
-    plan: { binding: { accountHash: profile } },
-    maximum_cents: 10,
-    actor,
-    created_at: now,
-    expires_at: now + 300000,
-  })
+  // With a research, or without one for data that belongs to the website alone.
+  const discovery = async (kind: string, products: string[] = []) => {
+    const id = randomUUID()
+    await insert(cash, 'data.discovery_task', {
+      ...place,
+      id,
+      run_id: kind === 'metrics' ? run : null,
+      kind,
+      state: 'quoted',
+      plan: {
+        binding: { accountHash: profile },
+        requests: products.map((product) => ({ product, targets: ['firma.example'] })),
+      },
+      maximum_cents: 10,
+      actor,
+      created_at: now,
+      expires_at: now + 300000,
+    })
+    return id
+  }
 
   const areaRun = async (surface: 'organic' | 'maps', config: object, points = 9) => {
     const [schedule, id] = [randomUUID(), randomUUID()]
@@ -315,7 +322,12 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ['keyword', await keyword('metrics'), 'keywordMetrics'],
     ['keyword', await keyword('serp'), 'organic'],
     ['keyword', await keyword('tracking'), 'organic'],
-    ['discovery', discovery, 'keywordDiscovery'],
+    ['discovery', await discovery('metrics'), 'keywordDiscovery'],
+    ['discovery', await discovery('search_trends'), 'keywordDiscovery'],
+    ['discovery', await discovery('target_check', ['bulkTraffic']), 'domainSnapshot'],
+    ['discovery', await discovery('target_check', ['bulkRanks']), 'marketLinks'],
+    ['discovery', await discovery('business_profiles'), 'businessProfiles'],
+    ['discovery', await discovery('business_reviews'), 'businessProfiles'],
     ['area', area, 'area'],
     ['area', mapsGrid, 'areaMaps'],
     ['area', mapsSearch, 'areaMaps'],
@@ -327,7 +339,7 @@ async function everyOrder({ cash, org, a, owner, epoch, profile, rates, scope }:
     ['agent', await work(null), 'agent'],
     ['local_volume', volume, 'localKeywordMetrics'],
   ]
-  return { orders, market, keyword, answer, exploration, approvedWork }
+  return { orders, market, keyword, discovery, answer, exploration, approvedWork }
 }
 
 async function fixture(resources: AsyncDisposableStack) {
@@ -383,7 +395,7 @@ async function fixture(resources: AsyncDisposableStack) {
 
 await test('a reservation needs an agreement for exactly the product its order buys', async () => {
   await using resources = new AsyncDisposableStack()
-  const { cloud, reserve, during, revoke, orders, market, keyword } = await fixture(resources)
+  const { cloud, reserve, during, revoke, orders, market, keyword, discovery } = await fixture(resources)
   const { sell, foreignOrg } = cloud
   const allowed = async () => {
     const open: string[] = []
@@ -440,6 +452,12 @@ await test('a reservation needs an agreement for exactly the product its order b
     await cloud.cash.query("UPDATE data.discovery_task SET plan='{}' WHERE id=$1", [research])
     assert.equal(await reserve('discovery', research), false, 'order without an account')
   })
+  // A check of visitors and links buys two products and needs the agreement for both.
+  const both = await discovery('target_check', ['bulkTraffic', 'bulkRanks'])
+  await during(only, async () => assert.equal(await reserve('discovery', both), false))
+  await during({ products: ['domainSnapshot', 'marketLinks'] }, async () =>
+    assert.equal(await reserve('discovery', both), true),
+  )
   // A follow-up order for the same product and account, after the first one ended.
   await during({ products: ['keywordMetrics'] }, async () => {
     const first = buying('keywordMetrics')[0]!

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { periodWindow } from '@crawlfoundry/contracts/monitoring'
 import { moduleState, pickTrend } from '../../packages/core/src/domain-profile-states.ts'
-import { kpis, readDocs, trendPlaceholder, withTrends } from '../../apps/web/src/domain-view-data.ts'
+import { kpis, readDocs, trendPlaceholder, withTrends } from '@crawlfoundry/contracts/domain-view'
 import { translator } from '../../apps/web/src/messages.ts'
 
 const domain = 'shop.example'

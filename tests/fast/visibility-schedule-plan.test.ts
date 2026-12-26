@@ -118,6 +118,7 @@ await test('opened from one question, the window starts with it and keeps what r
       runCount: 0,
       recentRuns: [],
       rules: [],
+      version: 1,
       createdBy: crypto.randomUUID(),
       createdByName: null,
       createdAt: 1,
@@ -225,6 +226,13 @@ await test('a paid schedule suggests twelve months and always names its end and 
   assert.equal(price({ ...draft, endDate: '' }, data, now).problem?.label, 'vsNeedEnd')
   assert.equal(price({ ...draft, endDate: '20270-01-01' }, data, now).problem?.label, 'vsNeedEnd')
   assert.equal(price({ ...draft, endDate: '2026-12-01' }, data, now).problem?.label, 'vsNeedLater')
+
+  // A smaller total is somebody's own choice, a larger one would never be spent.
+  const own = (totalCap: string) => price({ ...draft, totalCap }, data, now)
+  assert.equal(own('5,00').totalCents, 500)
+  assert.equal(own('99999').totalCents, offer.totalCents)
+  assert.equal(own('0,01').problem?.label, 'vsNeedTotal')
+  assert.equal(own('viel').problem?.label, 'vsNeedAmount')
 
   // Free answers may go on without an end.
   const free = {

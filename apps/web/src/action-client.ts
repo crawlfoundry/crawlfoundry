@@ -3,6 +3,7 @@ import type { PackageId, Site } from '@crawlfoundry/contracts/access'
 import {
   AgentEnvironment,
   AgentResult,
+  AgentSchedule,
   AgentsView,
   type AssignTask,
   type IssueProposer,
@@ -10,7 +11,6 @@ import {
   ProposerIssued,
   ProposerRevoked,
   StartQuote,
-  TaskApproved,
   TaskAssigned,
   TaskDetail,
   type AddInstruction,
@@ -21,8 +21,15 @@ import {
   type ConfigureAgent,
   type RemoveAgent,
   type RemoveTask,
+  type SetAgentSchedule,
   type SetEnvironment,
 } from '@crawlfoundry/contracts/agents'
+import {
+  StopResult,
+  TaskApproved,
+  TaskChanged,
+  type UpdateTask,
+} from '@crawlfoundry/contracts/task-work'
 import { read, RequestError } from './api-response.ts'
 
 // Action Center routes of the agents work (plan, ADR 0012). Each one may still be
@@ -95,6 +102,7 @@ export function actionClient(
     return value
   }
   const inSite = (row: { workspaceId: string }) => row.workspaceId === site.workspaceId
+  const changed = (packageId: PackageId) => TaskChanged.refine((row) => row.packageId === packageId)
   const result = (agentId: AgentId) =>
     AgentResult.refine(
       ({ agent }) => agent.organizationId === site.organizationId && agent.agentId === agentId,
@@ -192,6 +200,31 @@ export function actionClient(
       done(
         read(send(task(packageId) + '/instructions', { method: 'POST', body, key: body.key }), Accepted),
       ),
+    stop: (packageId: PackageId) =>
+      done(
+        read(
+          send(task(packageId) + '/stop', { method: 'POST', body: {} }),
+          StopResult.refine((row) => inSite(row) && row.packageId === packageId),
+        ),
+      ),
+    change: (packageId: PackageId, body: UpdateTask) =>
+      done(read(send(task(packageId), { method: 'PATCH', body }), changed(packageId))),
+    restore: (packageId: PackageId) =>
+      done(read(send(task(packageId) + '/restore', { method: 'POST', body: {} }), changed(packageId))),
+    finish: (packageId: PackageId, finished: boolean) =>
+      done(
+        read(
+          send(task(packageId) + '/finish', { method: 'POST', body: { done: finished } }),
+          changed(packageId),
+        ),
+      ),
+    setSchedule: (body: SetAgentSchedule) =>
+      done(
+        read(
+          send(org + '/agents/schedule', { method: 'PUT', body, organization: true }),
+          AgentSchedule.refine((row) => row.organizationId === site.organizationId),
+        ),
+      ),
     review: (packageId: PackageId, body: ReviewTask) =>
       required(read(send(task(packageId) + '/review', { method: 'POST', body }), TaskReview)),
     approve: (packageId: PackageId, body: ApproveTask) =>
@@ -213,6 +246,11 @@ export function actionClient(
           send(org + '/agents', { organization: true, signal }),
           AgentsView.refine((view) => view.organizationId === site.organizationId),
         ),
+      ),
+    schedule: (signal: AbortSignal) =>
+      read(
+        send(org + '/agents/schedule', { organization: true, signal }),
+        AgentSchedule.refine((row) => row.organizationId === site.organizationId),
       ),
     detail: (packageId: PackageId, signal: AbortSignal) =>
       optional(

@@ -26,6 +26,7 @@ await test('company proposals stay behind their functions and block a site trans
   assert.deepEqual(rows, [
     { name: 'begin_company_analysis', ...person },
     { name: 'company_available', ...inner },
+    { name: 'company_card', ...inner },
     { name: 'company_overview', ...person },
     { name: 'company_ready', ...inner },
     { name: 'company_stamp', ...inner },
@@ -36,6 +37,8 @@ await test('company proposals stay behind their functions and block a site trans
     { name: 'run_company', ...run },
     { name: 'run_company_note', ...run },
     { name: 'run_site_pages', ...run },
+    { name: 'suggest_company', ...person },
+    { name: 'task_company', ...person },
   ])
 
   const blocks = async () =>

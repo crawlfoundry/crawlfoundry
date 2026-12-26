@@ -180,7 +180,7 @@ function Name({ text, own }: { text: string; own: boolean }) {
 }
 
 // The share of voice, or the one step that is missing for it.
-function Brands({ data }: { data: VisibilitySummary }) {
+export function Brands({ data }: { data: VisibilitySummary }) {
   const { t, locale, site } = usePage()
   const [naming, name] = useState<DocumentId>()
   const { share } = data
@@ -267,7 +267,15 @@ function NameRival({ id, close }: { id: DocumentId; close: () => void }) {
   )
 }
 
-function Sources({ total, scope }: { total: Measured; scope: Search }) {
+export function Sources({
+  total,
+  scope,
+  open,
+}: {
+  total: Measured
+  scope: Search
+  open?: (domain: string) => void
+}) {
   const { t, site, openSite, href } = usePage()
   if (!total.sources.length)
     return (
@@ -287,7 +295,13 @@ function Sources({ total, scope }: { total: Measured; scope: Search }) {
         rows={sourceRows(total.sources).map((row) => ({
           id: row.domain,
           title: row.domain,
-          name: <Name text={row.domain} own={row.own} />,
+          name: open ? (
+            <Button variant="link" onClick={() => open(row.domain)}>
+              <Name text={row.domain} own={row.own} />
+            </Button>
+          ) : (
+            <Name text={row.domain} own={row.own} />
+          ),
           cells: [<BarValue key="named" value={row.answers} max={total.answers} label={row.answers} />],
         }))}
       />

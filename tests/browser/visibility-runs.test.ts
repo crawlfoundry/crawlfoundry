@@ -85,7 +85,7 @@ await test('operator-paid requests show the direct maximum once and in the share
   await click('Abfragen planen')
   await dialog.getByRole('checkbox', { name: 'Wer verkauft Rosen?', checked: true }).waitFor()
   await dialog.getByText('Eigener Zugang beim Anbieter').waitFor()
-  await dialog.getByText(/^Insgesamt höchstens .+ bis /u).waitFor()
+  await dialog.getByLabel(/^Insgesamt höchstens bis /u).waitFor()
   // The suggested limit of 1 € covers the dearest single answer of 0,74 €. A month has up to five weeks.
   await dialog.getByRole('button', { name: 'Zeitplan starten · höchstens 5,00 € im Monat' }).waitFor()
   assert.equal(sent.length, 1)

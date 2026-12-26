@@ -73,6 +73,7 @@ export function toCandidate(row: store.CandidateRow): Enriched {
     sources: row.sources as Candidate['sources'],
     provenance: row.provenance as Candidate['provenance'],
     saved: row.saved,
+    ...(row.hidden && { hidden: true as const }),
     metrics: toMetrics(row),
     position:
       row.position === null || row.position_source === null
@@ -160,6 +161,15 @@ export function stale(run: store.RunRow, now: number) {
   const at = run.enriched_at ?? null
   return at === null || at < run.updated_at || at < now - enrichmentAge
 }
+// A connected program may see less than a person, for example no Search Console. It only
+// fills in what nobody has computed for the current keywords yet, dated so that the next
+// person computes it again.
+const isProgram = (actor: Principal) => actor.kind !== 'session'
+const programStamp = (run: store.RunRow) => run.updated_at - 1
+export const staleFor = (actor: Principal, run: store.RunRow, now: number) =>
+  isProgram(actor) ? (run.enriched_at ?? 0) < programStamp(run) : stale(run, now)
+export const enrichFor = (actor: Principal, tx: Tx, s: Scope, run: store.RunRow, now: number) =>
+  enrich(tx, s, run, isProgram(actor) ? programStamp(run) : now)
 
 // Computes and stores the enrichment of one run with the reader's access.
 // Readers may store it: it only derives data they already see.
@@ -174,12 +184,12 @@ export function refreshEnrichment(
     const s = await resolveScope(tx, site, 'read')
     await modules.ensure(tx, s, 'keywords')
     const run = await store.runById(tx, s.site, runId)
-    if (!run || !stale(run, now)) return false
-    return enrich(tx, s, run, now)
+    if (!run || !staleFor(actor, run, now)) return false
+    return enrichFor(actor, tx, s, run, now)
   })
 }
 export async function enrich(tx: Tx, s: Scope, run: store.RunRow, now: number) {
-  const rows = await store.candidateKeys(tx, s.site, run.id)
+  const rows = await store.candidateKeys(tx, s.site, run.id, true)
   const { saved, positions } = await context(tx, s, run)
   const topics = cluster(
     rows.map((r) => ({ key: r.key, phrase: r.phrase, volume: null, difficulty: null, position: null })),
@@ -206,58 +216,5 @@ export async function enrich(tx: Tx, s: Scope, run: store.RunRow, now: number) {
       }
     }),
     topics.slice(0, 5000).map((t, rank) => ({ id: t.id, rank, name: t.name.slice(0, 120) })),
-  )
-}
-// Spreadsheet formulas never execute from an exported phrase.
-function cell(value: string | number | null) {
-  if (value === null) return ''
-  const text = String(value)
-  const safe = /^[=+\-@\t\r]/.test(text) ? "'" + text : text
-  return /[",\n]/.test(safe) ? '"' + safe.replaceAll('"', '""') + '"' : safe
-}
-// town: the chosen place, whose values follow the national ones.
-export function csv(rows: readonly Enriched[], town?: string) {
-  const head = [
-    'keyword',
-    'volume',
-    'difficulty',
-    'cpc_minor',
-    'cpc_currency',
-    'intent',
-    'position',
-    'opportunity',
-    'sources',
-    ...(town ? ['local_place', 'local_volume', 'local_state', 'local_cpc_usd', 'local_at'] : []),
-  ]
-  return (
-    head.join(',') +
-    '\n' +
-    rows
-      .map((r) =>
-        [
-          r.phrase,
-          r.metrics?.volume ?? null,
-          r.metrics?.difficulty ?? null,
-          r.metrics?.cpc?.minor ?? null,
-          r.metrics?.cpc?.currency ?? null,
-          r.metrics?.intent ?? null,
-          r.position?.position ?? null,
-          r.opportunity,
-          r.sources.join(' '),
-          ...(town
-            ? [
-                town,
-                r.local?.volume ?? null,
-                r.local?.state ?? null,
-                r.local?.cpc ? r.local.cpc.minor / 100 : null,
-                r.local?.observedAt ? new Date(r.local.observedAt).toISOString() : null,
-              ]
-            : []),
-        ]
-          .map(cell)
-          .join(','),
-      )
-      .join('\n') +
-    '\n'
   )
 }

@@ -125,15 +125,17 @@ export function TableFilters({
           </span>
         )}
         <span className="table-filter-end">
-          <Button
-            icon="filter"
-            aria-haspopup="dialog"
-            title={compact ? text.filter : undefined}
-            onClick={() => setOpen('filter')}
-          >
-            {compact ? <span className="table-filter-label">{text.filter}</span> : text.filter}
-            {shown.length > 0 && <b className="table-count">{shown.length}</b>}
-          </Button>
+          {fields.length > 0 && (
+            <Button
+              icon="filter"
+              aria-haspopup="dialog"
+              title={compact ? text.filter : undefined}
+              onClick={() => setOpen('filter')}
+            >
+              {compact ? <span className="table-filter-label">{text.filter}</span> : text.filter}
+              {shown.length > 0 && <b className="table-count">{shown.length}</b>}
+            </Button>
+          )}
           {views && (
             <Button
               icon="bookmark"

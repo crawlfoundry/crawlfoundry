@@ -21,6 +21,6 @@ The spending report lists every purchase under its website as soon as the amount
 - People who were members before the update keep spending without a personal limit.
 - Schedules and agents spend on behalf of the person who created them or gave the order. They pause when that permission is not enough.
 - The month follows the time zone of the organization's monthly limit. Spending is counted from the update onwards.
-- API keys and MCP cannot purchase.
+- Older read keys cannot purchase. [Connected agents](mcp.md#budget-and-purchases) buy only within a budget or after a person has approved the purchase.
 
 A refused purchase answers with `spending_limit`. When their own permission is not enough, the member sees who can allow it at the purchase and may ask that person there. The request and the answer appear in the **Notifications**. When the budget of the organization, client or website is tighter, the purchase says so instead. Every change is listed in the organization's activity with person and time.

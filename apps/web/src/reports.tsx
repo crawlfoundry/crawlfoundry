@@ -16,10 +16,15 @@ import {
   Segments,
 } from '@crawlfoundry/ui'
 import { documentPage, ReportStatus, type DocumentInfo } from '@crawlfoundry/contracts/documents'
-import type { ReleaseState, ReportActivity } from '@crawlfoundry/contracts/shared-reports'
+import {
+  defaultReportSettings,
+  periodLabel,
+  type ReleaseState,
+  type ReportActivity,
+} from '@crawlfoundry/contracts/shared-reports'
 import { usePage } from './context.ts'
 import { useMarketExport } from './market-export.tsx'
-import { Pages, RemoveDocument, useDocument, useBrowse } from './documents.tsx'
+import { Pages, useDocument, useBrowse } from './documents.tsx'
 import { ResultPanel, useSiteQuery } from './feature-state.tsx'
 import { ReportPage } from './shared-reports-document.tsx'
 import {
@@ -31,13 +36,12 @@ import {
 import { JobScheduleBackrefButton } from './automation-job-backref.tsx'
 import { AutomationHeadControl, AutomationToolView } from './automation-tool.tsx'
 import { ReportEditions, ScheduleButton } from './shared-reports-schedule.tsx'
-import { periodLabel } from './reports-data.ts'
 import { deliveryApi } from './reports-api.ts'
 import { SourceBoard } from './reports-board.tsx'
-import { sourceOrder } from './reports-chapters.ts'
 import { CreateReportModal, PlanButton, useReportDraft, useSourceStatus } from './reports-create.tsx'
 import { BrandModal } from './reports-brand.tsx'
 import { MeasurementCoverage } from './reports-measurement.tsx'
+import { NewRecipients, ReportMenu } from './reports-more.tsx'
 import { CreateReport, EditReport, ReportsBack } from './reports-editor.tsx'
 
 type Row = {
@@ -235,9 +239,9 @@ function FirstReport({ create }: { create: () => void }) {
   const { t, site, locale, openSite } = usePage()
   const [depth, setDepth] = useState<'changes' | 'full'>('changes')
   const [layout, setLayout] = useState<'letter' | 'ledger' | 'cards'>('cards')
-  const draft = useReportDraft({ theme: 'seo', depth, layout, order: sourceOrder, hidden: [] })
+  const draft = useReportDraft({ ...defaultReportSettings(locale), depth, layout })
   if (draft.loading) return <Loading label={t('loading')} />
-  if (!draft.body.success)
+  if (!draft.body)
     return (
       <EmptyState
         state="connect"
@@ -289,8 +293,8 @@ function FirstReport({ create }: { create: () => void }) {
           ]}
         />
         <ol className="rs-first-chapters">
-          {draft.arranged.map((c, i) => (
-            <li key={c.chapter + i}>{c.section.heading}</li>
+          {draft.body.sections.map((section, i) => (
+            <li key={i}>{section.heading}</li>
           ))}
         </ol>
         {site.canStart && (
@@ -300,13 +304,7 @@ function FirstReport({ create }: { create: () => void }) {
         )}
       </div>
       <div className="rs-first-preview">
-        <ReportPage
-          domain={site.domain}
-          locale={locale}
-          title={draft.title}
-          body={draft.body.data}
-          preview
-        />
+        <ReportPage domain={site.domain} locale={locale} title={draft.title} body={draft.body} preview />
       </div>
     </Panel>
   )
@@ -407,6 +405,7 @@ function ReportsIndex() {
         </>
       ) : (
         <>
+          <NewRecipients />
           {!empty && (query.data || query.isError || narrowed) && <ReportSources />}
           {query.isError ? (
             <ResultPanel query={query}>{() => null}</ResultPanel>
@@ -459,7 +458,6 @@ function Actions({
       {!draft && <PlanButton report={record.id} />}
       <ScheduleButton record={record} />
       <JobScheduleBackrefButton workspaceId={site.workspaceId} jobId={record.id} />
-      <RemoveDocument record={record} done={() => openSite(site, '/berichte')} />
       {output.problem}
       <Button
         variant="primary"
@@ -473,6 +471,7 @@ function Actions({
       >
         {t('rpPrintInternal')}
       </Button>
+      <ReportMenu record={record} draft={draft} removed={() => openSite(site, '/berichte')} />
     </div>
   )
 }

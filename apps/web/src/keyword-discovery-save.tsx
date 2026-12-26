@@ -7,21 +7,6 @@ import { usePage } from './context.ts'
 import { useKeywordLists } from './keyword-lists-dialogs.tsx'
 import type { Discovery } from './keyword-discovery-data.ts'
 
-// Every key of the current filter, at most one save request (1,000 keywords).
-async function allKeys(discovery: Discovery, run: number, query: CandidateQuery) {
-  const keys: string[] = []
-  for (let page = 1; keys.length < 1000; page++) {
-    const part = await discovery.api.candidates(
-      run,
-      { ...query, page, pageSize: 200 },
-      AbortSignal.timeout(20000),
-    )
-    keys.push(...part.rows.map((row) => row.key))
-    if (part.rows.length < 200) break
-  }
-  return keys.slice(0, 1000)
-}
-
 export type SaveRequest = { keys: string[] | 'all'; count: number; tracked: boolean }
 
 // "Save to a list" in the shared dialog frame: an existing or a new list, and
@@ -41,7 +26,7 @@ export function SaveDialog({
   close: () => void
   saved: (result: SavedCandidates) => void
 }) {
-  const { t, locale } = usePage()
+  const { t } = usePage()
   const lists = useKeywordLists(true)
   const manual = lists.data?.lists.filter((list) => list.mode === 'manual') ?? []
   const [choice, choose] = useState('')
@@ -56,13 +41,12 @@ export function SaveDialog({
     setBusy(true)
     setError(undefined)
     try {
-      const keys = request.keys === 'all' ? await allKeys(discovery, run, query) : request.keys
       const answer = await discovery.api.save(run, {
-        keys,
+        ...(request.keys === 'all' ? { filter: query } : { keys: request.keys }),
         list: choice === 'new' ? (list?.data ?? null) : choice || null,
         tracked,
       })
-      if (answer.reason === 'language_unsupported') setResult(answer)
+      if (answer.reason) setResult(answer)
       else saved(answer)
     } catch (failure) {
       setError(failure)
@@ -70,9 +54,11 @@ export function SaveDialog({
       setBusy(false)
     }
   }
-  const count = Math.min(request.count, 1000)
+  const { count } = request
+  // Part of a large selection can already be saved when a limit is reached.
+  const leave = () => (result && result.added + result.existing > 0 ? saved(result) : close())
   return (
-    <Dialog title={t(tracked ? 'kdTrackTitle' : 'kdSaveTitle')} close={close} closeLabel={t('close')}>
+    <Dialog title={t(tracked ? 'kdTrackTitle' : 'kdSaveTitle')} close={leave} closeLabel={t('close')}>
       <form
         className="stack kd-buy"
         onSubmit={(event) => {
@@ -86,11 +72,7 @@ export function SaveDialog({
           </span>
           <div>
             <strong>{t('kdSaveLine', { count })}</strong>
-            <span className="sub">
-              {request.count > 1000
-                ? t('kdSaveFirst', { total: request.count.toLocaleString(locale) })
-                : t('kdSaveHint')}
-            </span>
+            <span className="sub">{t('kdSaveHint')}</span>
           </div>
         </div>
         <div className="field">
@@ -113,9 +95,16 @@ export function SaveDialog({
         {result?.reason === 'language_unsupported' && (
           <Notice tone="amber" title={t('kdSaveLanguage')} />
         )}
+        {result?.reason === 'limit_reached' && (
+          <Notice
+            tone="amber"
+            title={t('kdSaveSkipped', { count: result.skipped })}
+            description={t('kdSavedResult', { added: result.added, existing: result.existing })}
+          />
+        )}
         {error !== undefined && <Notice tone="red" alert title={t(errorLabel(error))} />}
         <div className="actions end">
-          <Button onClick={close}>{t('cancel')}</Button>
+          <Button onClick={leave}>{t(result ? 'close' : 'cancel')}</Button>
           <Button
             type="submit"
             variant="primary"

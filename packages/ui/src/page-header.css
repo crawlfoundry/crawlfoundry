@@ -221,6 +221,16 @@
   padding: 0;
   justify-content: center;
 }
+/* The tool of the area (PageTool) takes little room, so full rows keep their tabs. */
+.page-actions > .btn.page-tool {
+  width: 24px;
+  margin-inline: -5px;
+  color: var(--sub);
+}
+/* At the end of the row it must not stick out, which would fold the whole head. */
+.page-actions > .btn.page-tool:last-child {
+  margin-right: 0;
+}
 /* A period in a card head sits at the end of one row and folds into its select
    when the card is too narrow for the segments. */
 .panel-title:has(> .period-picker) {

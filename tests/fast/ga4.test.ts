@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { TrafficReport } from '@crawlfoundry/contracts/monitoring'
+import { PeriodSeries, TrafficReport } from '@crawlfoundry/contracts/monitoring'
 import {
   ga4,
   ProviderResponse,
@@ -231,9 +231,9 @@ await test('GA4 reads 30 days and the 30 days before and keeps groups and daily 
     ])
   assert.deepEqual(
     requests.map((batch) => batch.length),
-    [4, 5, 4, 1],
+    [4, 5, 4, 5, 1, 1],
   )
-  assert.deepEqual(requests[3]?.[0]?.dateRanges, [{ startDate: '2026-03-31', endDate: '2026-03-31' }])
+  assert.deepEqual(requests[5]?.[0]?.dateRanges, [{ startDate: '2026-03-31', endDate: '2026-03-31' }])
   const last = calls.at(-1)
   assert.equal(last?.url, 'https://analyticsdata.googleapis.com/v1beta/properties/42:runRealtimeReport')
   for (const call of calls) {
@@ -251,8 +251,8 @@ await test('GA4 separates the apex and www workspaces on the same property for e
     await ga4(token, sample(calls)).report('42', website, now)
     const streamOnly = { filter: { fieldName: 'streamId', inListFilter: { values: [id] } } }
     const reports = calls.filter((r) => r.url.endsWith(':batchRunReports')).flatMap(batchRequests)
-    // Twelve reports for the two windows and one for the running day.
-    assert.equal(reports.length, 14)
+    // Nineteen reports for the two windows, six of them about goals, and one for the running day.
+    assert.equal(reports.length, 20)
     for (const query of reports) {
       assert.deepEqual(query.dimensionFilter, {
         andGroup: {
@@ -387,4 +387,94 @@ await test('GA4 rejects malformed, mismatched and private provider failures with
   await assert.rejects(ga4(token, () => Promise.resolve('{"nextPageToken":"same"}')).sites(domain), {
     issue: 'invalid',
   })
+})
+
+await test('GA4 reads key events, revenue, site search and the channel of every first page', async () => {
+  const named = (metric: string, dimensions: string[], rows: object[], metadata?: object) => ({
+    ...(metadata && { metadata }),
+    dimensionHeaders: dimensions.map((name) => ({ name })),
+    metricHeaders: metric.split(' ').map((name) => ({ name })),
+    rows,
+  })
+  let broken = false
+  const answer = (query: Query) => {
+    const dimensions = query.dimensions?.map(({ name }) => name) ?? []
+    const metrics = query.metrics.map(({ name }) => name).join(' ')
+    if (metrics.startsWith('keyEvents ecommerce'))
+      return named(
+        metrics,
+        ['dateRange'],
+        [row([12, 2, 249.9], 'current'), row([8, 0, 0], 'previous')],
+        { currencyCode: 'EUR' },
+      )
+    if (dimensions[0] === 'eventName')
+      return named(
+        metrics,
+        ['eventName', 'dateRange'],
+        [
+          row([9], 'form_sent', 'current'),
+          row([6], 'form_sent', 'previous'),
+          row([3], 'call', 'current'),
+          row([0], 'scroll', 'current'),
+        ],
+      )
+    if (metrics === 'sessions keyEvents')
+      return named(
+        metrics,
+        dimensions,
+        dimensions[0] === 'landingPage'
+          ? [row([30, 4], '/start?utm=1'), row([10, 1], '/start'), row([5, 0], '(not set)')]
+          : [row([40, 7], 'Organic Search'), row([3, 0], '(not set)')],
+      )
+    if (dimensions.length === 2)
+      return named(metrics, dimensions, [
+        row([25], '/start?utm=1', 'Organic Search'),
+        row([5], '/start', 'Organic Search'),
+        row([10], '/start', 'Direct'),
+      ])
+    if (dimensions[0] === 'searchTerm')
+      return broken
+        ? { error: { code: 400 } }
+        : named(metrics, dimensions, [row([7], 'garden shears'), row([2], 'mail@example.org')])
+    return report(query)
+  }
+  const send: Transport = (input) =>
+    input.url.endsWith(':batchRunReports')
+      ? Promise.resolve(JSON.stringify({ reports: batchRequests(input).map(answer) }))
+      : sample([])(input)
+  const goals = {
+    events: { value: 12, before: 8 },
+    purchases: { value: 2, before: 0 },
+    revenue: { currency: 'EUR', value: 249.9, before: 0 },
+    byEvent: [
+      { name: 'form_sent', value: 9, before: 6 },
+      { name: 'call', value: 3, before: 0 },
+    ],
+    channels: [{ name: 'Organic Search', visits: 40, events: 7 }],
+    // Both variants of the address count as one page.
+    entries: [{ path: '/start', visits: 40, events: 5 }],
+    entryChannels: [
+      { path: '/start', channel: 'Organic Search', visits: 30 },
+      { path: '/start', channel: 'Direct', visits: 10 },
+    ],
+    searches: [{ term: 'garden shears', count: 7 }],
+  }
+  const provider = ga4(token, send)
+  assert.deepEqual(TrafficReport.parse(await provider.report('42', domain, now)).goals, goals)
+  const windows = {
+    current: { from: '2026-03-01', to: '2026-03-30' },
+    previous: { from: '2026-01-30', to: '2026-02-28' },
+  }
+  // Longer periods carry their breakdowns too.
+  const period = PeriodSeries.parse(await provider.history('42', domain, windows))
+  assert.ok(period.kind === 'traffic')
+  assert.deepEqual(period.breakdown?.goals, goals)
+  assert.deepEqual(period.breakdown?.groups.page, [
+    { name: '/welcome', value: 10, before: 5, share: 50 },
+  ])
+  // A failed read of the goals never costs the report.
+  broken = true
+  const partial = TrafficReport.parse(await provider.report('42', domain, now))
+  assert.equal(partial.goals, null)
+  assert.equal(partial.current.values.visitors, 20)
 })

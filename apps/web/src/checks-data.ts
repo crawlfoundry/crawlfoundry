@@ -37,6 +37,8 @@ export type Draft = {
   place: CheckPlace | null
   engines: AiEngine[]
   mood: boolean
+  // Whose check it becomes. Empty: only the organization's.
+  customer: string
 }
 export const emptyDraft: Draft = {
   lead: '',
@@ -50,6 +52,7 @@ export const emptyDraft: Draft = {
   // By far the most expensive one. A person adds it on purpose.
   engines: aiEngines.filter((engine) => engine !== 'claude'),
   mood: true,
+  customer: '',
 }
 
 // Markets whose language the product can ask in.
@@ -207,7 +210,7 @@ export function requestOf(
   return CheckRequest.safeParse({
     check,
     ...(kind !== 'links' && { place }),
-    ...(kind === 'prompt' && site && { site }),
+    ...(kind === 'prompt' && site ? { site } : draft.customer && { customer: draft.customer }),
   }).data
 }
 
@@ -235,6 +238,7 @@ export function draftOf(entry: CheckEntry): Draft & { brandName: string | null }
     brandName: text(asked.brand) || null,
     facts: facts.map((fact) => fact.label + ': ' + fact.value).join(', '),
     place: placeOf(market),
+    customer: entry.customer ?? '',
     ...(kind === 'links' && {
       amount: Math.max(rowsOf(entry, 'links') ?? 0, rowsOf(entry, 'referrers') ?? 0) || 1000,
       parts: linkParts.filter(

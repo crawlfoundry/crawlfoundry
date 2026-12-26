@@ -173,6 +173,22 @@ export const BriefSummary = WorkBrief.pick({
   verify: WorkBrief.shape.verify,
 })
 export type BriefSummary = z.infer<typeof BriefSummary>
+// Whose order a task is. What another program wrote is one only after a person confirmed or
+// assigned the task (task_orders.sql). Until then a program finds it in proposed, not in its brief.
+export const TaskOrder = z.strictObject({
+  // Of the goal and the acceptance. Null without any.
+  writer: ActorRef.nullable(),
+  proposed: WorkBrief.pick({
+    goal: true,
+    acceptance: true,
+    constraints: true,
+    userInstructions: true,
+  }).nullable(),
+  // The names of the programs that wrote here.
+  names: z.record(z.string(), z.string()),
+})
+export type TaskOrder = z.infer<typeof TaskOrder>
+export const PreviousTask = z.strictObject({ packageId: PackageId, number: z.int().positive() })
 
 // An outbound agent chooses a locally hosted model. Only its name crosses
 // the MCP boundary. The owner selects the website and consent stays local.
@@ -228,6 +244,15 @@ export const StepKind = z.enum([
   'woken',
   'removed',
   'fallback',
+  // Steps of a connection, and what people answer to it (task_work.sql).
+  'claimed',
+  'noted',
+  'asked',
+  'answered',
+  'submitted',
+  'withdrawn',
+  'linked',
+  'restored',
 ])
 export type StepKind = z.infer<typeof StepKind>
 export const AgentRunState = z.enum([
@@ -258,6 +283,9 @@ export const TaskStep = z.strictObject({
   toActor: ActorRef.nullable(),
   briefVersion: z.int().nonnegative(),
   costCents: cents.nullable(),
+  // The number of the question an answer belongs to.
+  replyTo: z.int().positive().optional(),
+  options: z.array(text(120)).min(2).max(6).optional(),
 })
 export type TaskStep = z.infer<typeof TaskStep>
 
@@ -286,14 +314,16 @@ export const Dismissal = z.strictObject({
 })
 export type Dismissal = z.infer<typeof Dismissal>
 
-export const Runner = z.enum(['platform', 'external_mcp'])
+// connection: a person's own agent, which needs no agent of the team.
+export const Runner = z.enum(['platform', 'external_mcp', 'connection'])
 export type Runner = z.infer<typeof Runner>
 // Queue message of agent-v1. The run row is the durable state.
 export const AgentRunMessage = z.strictObject({ v: z.literal(1), runId: AgentRunId })
 export type AgentRunMessage = z.infer<typeof AgentRunMessage>
 export const AgentRun = z.strictObject({
   runId: AgentRunId,
-  agentId: AgentId,
+  // Null for a run of a connection.
+  agentId: AgentId.nullable(),
   packageId: PackageId.nullable(),
   state: AgentRunState,
   runner: Runner,
@@ -309,10 +339,11 @@ export const AgentRun = z.strictObject({
   createdAt: at,
   startedAt: at.nullable(),
   finishedAt: at.nullable(),
+  // Name of the connection that works.
+  client: z.string().max(80).optional(),
 })
 export type AgentRun = z.infer<typeof AgentRun>
 
-// Phase A results are instructions for a person or the user's own agent.
 export const ProposalState = z.enum(['ready', 'approved', 'superseded', 'withdrawn'])
 export type ProposalState = z.infer<typeof ProposalState>
 export const Instruction = z.strictObject({
@@ -328,13 +359,30 @@ export const Instruction = z.strictObject({
     .max(50),
 })
 export type Instruction = z.infer<typeof Instruction>
+// What a task can end with. "implemented" counts after the next crawl confirms it.
+export const ResultKind = z.enum(['instruction', 'research', 'artifact', 'pull_request', 'implemented'])
+export type ResultKind = z.infer<typeof ResultKind>
+export const ResultBody = Instruction.extend({
+  // Findings for a research. Empty when the summary says it all.
+  steps: z.array(text(1000)).max(30),
+  url: z
+    .string()
+    .max(1024)
+    .regex(/^https:\/\/[^/\s]+\/\S*$/)
+    .optional(),
+  commit: z
+    .string()
+    .regex(/^[0-9a-f]{7,64}$/)
+    .optional(),
+})
+export type ResultBody = z.infer<typeof ResultBody>
 export const ChangeProposal = z.strictObject({
   proposalId: ProposalId,
   runId: AgentRunId,
-  source: z.literal('instruction'),
+  source: ResultKind,
   state: ProposalState,
   summary: z.string().max(4000),
-  instruction: Instruction,
+  instruction: ResultBody,
   briefVersion: z.int().positive(),
   createdAt: at,
   approvedAt: at.nullable(),
@@ -371,7 +419,7 @@ const impactRange = z.strictObject({ from: Day, to: Day })
 const clickPair = z.strictObject({ before: z.int().nonnegative(), after: z.int().nonnegative() })
 // What else may explain a change, as far as stored data and Search Console tell.
 export const ImpactContext = z.strictObject({
-  // Clicks of the whole website in the same two windows.
+  // Clicks of the whole website in the same two windows. Null is unknown, never zero.
   site: clickPair.nullable(),
   // Clicks of the same pages 52 weeks earlier.
   lastYear: clickPair.nullable(),
@@ -473,11 +521,14 @@ export const Requester = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('agent'), agentId: AgentId, type: AgentType }),
   z.strictObject({ kind: z.literal('source'), source: OriginKind }),
   z.strictObject({ kind: z.literal('user'), mine: z.boolean() }),
+  z.strictObject({ kind: z.literal('connection') }),
 ])
 export type Requester = z.infer<typeof Requester>
 // live: a finished change of the website on its way to the live website.
 export const Lane = z.enum(['review', 'planned', 'working', 'live', 'done'])
 export type Lane = z.infer<typeof Lane>
+export const TaskPriority = z.enum(['high', 'normal', 'low'])
+export type TaskPriority = z.infer<typeof TaskPriority>
 // Board card extension of an action package. The card names the requester.
 // The working agent appears only in the detail.
 export const AgentWork = z.strictObject({
@@ -488,8 +539,14 @@ export const AgentWork = z.strictObject({
   lane: Lane,
   // A finished proposal waits for its approval. Otherwise the start is missing.
   proposed: z.literal(true).optional(),
+  // Somebody working on it waits for an answer.
+  asks: z.literal(true).optional(),
   plannedAt: at.optional(),
   deferredUntil: at.optional(),
+  // Missing for the usual priority.
+  priority: TaskPriority.optional(),
+  // An approved report "done on my side". The next crawl confirms it.
+  implemented: z.literal(true).optional(),
 })
 export type AgentWork = z.infer<typeof AgentWork>
 
@@ -502,6 +559,47 @@ export const TaskWorker = z.strictObject({
   chosenBy: ChosenBy,
 })
 export type TaskWorker = z.infer<typeof TaskWorker>
+// What belongs to a task. number addresses reports and documents in the app.
+export const TaskLinkKind = z.enum(['list', 'report', 'document', 'order'])
+export type TaskLinkKind = z.infer<typeof TaskLinkKind>
+export const TaskLink = z.strictObject({
+  linkId: z.uuid(),
+  kind: TaskLinkKind,
+  target: z.uuid(),
+  title: z.string(),
+  number: z.int().positive().optional(),
+  actor: ActorRef,
+  at,
+})
+export type TaskLink = z.infer<typeof TaskLink>
+// Every result of a task with its decision, the newest first.
+export const TaskResult = ChangeProposal.pick({
+  proposalId: true,
+  runId: true,
+  source: true,
+  state: true,
+  summary: true,
+  createdAt: true,
+  approvedAt: true,
+}).extend({ actor: ActorRef })
+export type TaskResult = z.infer<typeof TaskResult>
+// Names behind proposer:<id>.
+export const TaskConnection = z.strictObject({
+  id: z.uuid(),
+  name: z.string().max(80),
+  person: z.string(),
+})
+export type TaskConnection = z.infer<typeof TaskConnection>
+// What a person or a connected agent stated as evidence of a task without a stored finding.
+export const StatedEvidence = z.strictObject({
+  label: text(300),
+  value: z.union([z.string().max(300), z.number()]).optional(),
+  url: z
+    .url({ protocol: /^https?$/ })
+    .max(1024)
+    .optional(),
+})
+export type StatedEvidence = z.infer<typeof StatedEvidence>
 export const TaskDetail = z.strictObject({
   workspaceId: WorkspaceId,
   packageId: PackageId,
@@ -510,6 +608,7 @@ export const TaskDetail = z.strictObject({
   worker: TaskWorker.nullable(),
   briefVersion: z.int().nonnegative(),
   summary: BriefSummary.nullable(),
+  stated: z.array(StatedEvidence).max(20).default([]),
   steps: z.array(TaskStep).max(agentLimits.steps),
   handedBack: z.int().nonnegative(),
   proposal: ChangeProposal.nullable(),
@@ -517,6 +616,13 @@ export const TaskDetail = z.strictObject({
   wake: Wake.nullable(),
   dismissal: Dismissal.nullable(),
   lane: Lane,
+  priority: TaskPriority.default('normal'),
+  results: z.array(TaskResult).max(20).default([]),
+  links: z.array(TaskLink).max(50).default([]),
+  connections: z.array(TaskConnection).default([]),
+  order: TaskOrder.nullable().default(null),
+  // The done task about the same matter that this one follows.
+  previous: PreviousTask.nullable().default(null),
 })
 export type TaskDetail = z.infer<typeof TaskDetail>
 const directApproval = z.strictObject({
@@ -555,7 +661,12 @@ export const StartQuote = z.strictObject({
   availableCents: z.int().nonnegative(),
 })
 export type StartQuote = z.infer<typeof StartQuote>
-export const AddInstruction = z.strictObject({ text: text(agentLimits.instruction), key })
+// replyTo names the question this answers.
+export const AddInstruction = z.strictObject({
+  text: text(agentLimits.instruction),
+  key,
+  replyTo: z.int().positive().optional(),
+})
 export type AddInstruction = z.infer<typeof AddInstruction>
 const assignmentVersion = {
   key,
@@ -668,12 +779,6 @@ export const ApproveTask = z.discriminatedUnion('target', [
   ReviewTask.extend({ target: z.literal('result'), ...TaskReview.shape }),
 ])
 export type ApproveTask = z.infer<typeof ApproveTask>
-export const TaskApproved = z.strictObject({
-  workspaceId: WorkspaceId,
-  packageId: PackageId,
-  status: z.enum(['approved', 'same']),
-  target: z.enum(['start', 'result']),
-})
 
 export const AvailableModel = z.strictObject({
   provider: ModelProvider,
@@ -916,10 +1021,3 @@ export const SetAgentSchedule = z.discriminatedUnion('active', [
   z.strictObject({ active: z.literal(false), revision: z.int().positive() }),
 ])
 export type SetAgentSchedule = z.infer<typeof SetAgentSchedule>
-export const StopResult = z.strictObject({
-  workspaceId: WorkspaceId,
-  packageId: PackageId,
-  // stopping: ends before its next model call and pays what it used.
-  status: z.enum(['stopping', 'stopped', 'idle']),
-})
-export type StopResult = z.infer<typeof StopResult>

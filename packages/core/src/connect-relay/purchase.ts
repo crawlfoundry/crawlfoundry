@@ -133,6 +133,8 @@ export function purchases({
       }
   }
 
+  // What the supplier charged us stays here. Installations from before insist on the field.
+  const answered = (answer: string): PartReply => ({ state: 'answered', answer, costUsd: '0' })
   async function view(caller: Caller, operation: string, n: number): Promise<PartReply> {
     const part = await store.partRead(caller, operation, n)
     if (part.state === 'unknown') return no('unknown')
@@ -140,7 +142,7 @@ export function purchases({
     if (part.state !== 'answered')
       return { state: part.state, ...(part.costUsd !== null && !units(part.costUsd) && { free: true }) }
     if (part.answer === null) return no('closed')
-    return { state: 'answered', answer: ownTags(part.answer, { ...part, n }), costUsd: part.costUsd! }
+    return answered(ownTags(part.answer, { ...part, n }))
   }
   async function fetch(caller: Caller, { operation, part }: Pick<Call<'fetch'>, 'operation' | 'part'>) {
     const first = await store.partRead(caller, operation, part)
@@ -224,7 +226,7 @@ export function purchases({
     if (!leave) return no('busy')
     try {
       const raw = await supplier.read(call.task)
-      return { state: 'answered', answer: ownTags(raw, { ...part, n: call.part }), costUsd: '0' }
+      return answered(ownTags(raw, { ...part, n: call.part }))
     } catch {
       return { state: 'pending' }
     } finally {

@@ -15,6 +15,8 @@ import {
   DiscoveryPrice,
   DiscoveryQuote,
   DiscoveryReceipt,
+  EditCandidates,
+  EditedCandidates,
   FanoutMatrix,
   FanoutModels,
   LiveSuggestions,
@@ -31,7 +33,8 @@ import {
   RunListQuery,
   PriceDiscovery,
   QuoteDiscovery,
-  type SaveCandidates,
+  SaveCandidates,
+  type UpdateRun,
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { quietHeaders, read, RequestError } from './api.ts'
@@ -57,7 +60,10 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
     create: (json: CreateRun) => read(route.runs.$post({ param, json }), RunSummary),
     get: (number: number, signal: AbortSignal) =>
       read(runs.$get({ param: runParam(number) }, { init: { signal } }), RunSummary),
-    // Deletes a run. A run with open orders or an open hold answers 409.
+    // Name, pin and note of a run.
+    update: (number: number, json: UpdateRun) =>
+      read(runs.$patch({ param: runParam(number), json }), RunSummary),
+    // Moves a run to the trash. A run with open orders or an open hold answers 409.
     remove: (number: number) => read(runs.$delete({ param: runParam(number) }), DeletedRun),
     extend: (number: number, json: ExtendRun) =>
       read(runs.seeds.$post({ param: runParam(number), json }), RunSummary),
@@ -68,6 +74,12 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
           { init: { signal } },
         ),
         CandidatePage,
+      ),
+    // Hides rows or shows them again.
+    edit: (number: number, json: EditCandidates) =>
+      read(
+        runs.candidates.$patch({ param: runParam(number), json: EditCandidates.parse(json) }),
+        EditedCandidates,
       ),
     // Position history and related candidates of one candidate. Free.
     detail: (number: number, key: string, signal: AbortSignal) =>
@@ -80,7 +92,10 @@ export function keywordDiscoveryApi(session: string, { workspaceId, accessRevisi
     fanout: (number: number, signal: AbortSignal) =>
       read(runs.fanout.$get({ param: runParam(number) }, { init: { signal } }), FanoutMatrix),
     save: (number: number, json: SaveCandidates) =>
-      read(runs.save.$post({ param: runParam(number), json }), SavedCandidates),
+      read(
+        runs.save.$post({ param: runParam(number), json: SaveCandidates.parse(json) }),
+        SavedCandidates,
+      ),
     preview: (number: number, json: QuoteDiscovery, signal: AbortSignal) =>
       read(
         runs.preview.$post(

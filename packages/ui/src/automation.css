@@ -343,8 +343,13 @@ dialog:has(.auto-modal-shell) > .dialog-content {
   background: var(--inset);
   font-weight: 600;
 }
-.auto-cost-box > div:nth-last-child(2):not(.is-total) {
+.auto-cost-box > div:last-child,
+.auto-cost-box > div:has(+ .is-total) {
   border-bottom: 0;
+}
+/* Fields share the height of the boxes beside them. */
+.auto-cost-box > div:has(input) {
+  flex-grow: 1;
 }
 .auto-cost-box dt {
   color: var(--sub);
@@ -354,6 +359,8 @@ dialog:has(.auto-modal-shell) > .dialog-content {
 }
 .auto-cost-box dd {
   margin: 0;
+  /* An amount never breaks inside, a long name still may. */
+  overflow-wrap: break-word;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
   text-align: right;

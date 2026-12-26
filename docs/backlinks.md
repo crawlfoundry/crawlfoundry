@@ -25,6 +25,32 @@ The entry page shows each referring domain once, keyed by its registrable domain
 - The change of the link strength compares two complete calculations. The earlier check takes its growth from the period before it. If one of the two lacks a figure the other one has, no change is shown.
 - A missing row in a partial list proves no loss. Only complete lists of the same domain are compared.
 
+## Marks
+
+A person marks a referring domain as important or ignored and can add a note. The mark belongs to the website and stays when a newer list arrives.
+
+## Free link check
+
+`linkCheckService` checks whether saved links still stand. The own crawler opens the linking pages through the same protected fetch service as every audit. It follows robots.txt and buys nothing.
+
+| Result        | Meaning                                                                      |
+| ------------- | ---------------------------------------------------------------------------- |
+| `present`     | The link stands as saved                                                     |
+| `changed`     | It now has another target, another text or another follow attribute          |
+| `gone`        | The page was read without the link, or it answers 404 or 410                 |
+| `unreachable` | The page could not be judged. The reason is stored and proves nothing at all |
+
+- Only links of the newest saved list can be checked. Nobody can name a page freely.
+- One check runs per website, with at most 500 links. A website checks at most 1,000 links a day. The newest twenty checks stay.
+- A host gets one request at a time with a pause of five seconds, across all websites of the installation.
+- A page that fails for a moment is tried three times, ten minutes apart. A check ends after 24 hours at the latest.
+- Saved addresses have no query. A script such as `thread.php` is therefore another page without it, so a missing link there counts as `unreachable` with the reason `incomplete`. An address that cannot be opened at all has the reason `address`.
+- Rights are checked before every request. If the module closes, the check stops.
+
+## Trash
+
+Link lists of the own website, imports and link checks of other domains go into the trash for 30 days. Every view then acts as if they had never been fetched. A program brings them back through REST. A list in the trash is not reused, a new fetch costs again.
+
 ## Purchases
 
 - A failed part stores one short code in `jobs.market_order.failure`, never a supplier answer. `marketFailureFamily` in the contract says who can fix it.

@@ -1,12 +1,14 @@
 import { z } from 'zod'
 import { useEffect } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
-import { OrganizationId, PackageId, WorkspaceId } from '@crawlfoundry/contracts/access'
+import { OrganizationId, type PackageId } from '@crawlfoundry/contracts/access'
 import { AgentModelsView, type SetModelSelection } from '@crawlfoundry/contracts/agent-model-catalog'
-import { AgentWork, Environment, ImpactView, RunsView } from '@crawlfoundry/contracts/agents'
+import { Environment, ImpactView, RunsView } from '@crawlfoundry/contracts/agents'
+import { TaskBoard } from '@crawlfoundry/contracts/task-work'
 import { read, RequestError } from './api.ts'
 import { usePage } from './context.ts'
 import { useSiteQuery } from './feature-state.tsx'
+import { withAgentWork } from './action-data.ts'
 import { actionClient, optional } from './action-client.ts'
 export { Missing } from './action-client.ts'
 
@@ -24,11 +26,6 @@ const Basics = z.object({
     .max(200),
 })
 export type Basics = z.infer<typeof Basics>
-// Local copy of TaskBoard (core/tasks). The browser never imports core.
-const TaskBoard = z.object({
-  workspaceId: WorkspaceId,
-  tasks: z.array(AgentWork.extend({ packageId: PackageId })).max(5000),
-})
 
 function useActionClient() {
   const { data, site } = usePage()
@@ -91,13 +88,19 @@ export function useAgentModels(enabled = true) {
   )
 }
 
+// Whether the team starts by itself. Asked only by those who may confirm it.
+export function useAgentSchedule() {
+  const { site } = usePage()
+  const client = useActionClient()
+  return useSiteQuery(['agent-schedule', site.organizationId], (signal) => client.schedule(signal))
+}
+
 export function useProposers() {
   const client = useActionClient()
   return useSiteQuery(['proposers'], async (signal) => ({ proposers: await client.proposers(signal) }))
 }
 
-// Agent work of the board. The server does not attach it to the packages yet,
-// so the browser joins it by package.
+// Agent work of the board, joined by package, and the tasks without evidence.
 export function useTaskBoard() {
   const { site } = usePage()
   const { send } = useActionClient()
@@ -106,10 +109,13 @@ export function useTaskBoard() {
       read(send('/workspaces/' + site.workspaceId + '/tasks', { signal }), TaskBoard),
     )
     if (board && board.workspaceId !== site.workspaceId) throw new RequestError('proxy')
-    return new Map((board?.tasks ?? []).map(({ packageId, ...work }) => [packageId as string, work]))
+    const work = new Map(
+      (board?.tasks ?? []).map(({ packageId, ...work }) => [packageId as string, work]),
+    )
+    return { work, free: withAgentWork(board?.free ?? [], work) }
   })
   // A started agent works in the background, so its card follows by itself.
-  const working = [...(query.data?.values() ?? [])].some((work) => work.lane === 'working')
+  const working = [...(query.data?.work.values() ?? [])].some((work) => work.lane === 'working')
   const { refetch } = query
   useEffect(() => {
     if (!working) return

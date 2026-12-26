@@ -260,7 +260,7 @@ export const googleAccounts = app
     (t) => [
       check(
         'google_account_bound',
-        sql`${t.provider} in ('gsc','ga4') and length(${t.label}) between 1 and 100 and length(${t.sealed}) between 48 and 32768`,
+        sql`${t.provider} in ('gsc','ga4','bing') and length(${t.label}) between 1 and 100 and length(${t.sealed}) between 48 and 32768`,
       ),
       index('google_account_list').on(t.organizationId, t.provider, t.epoch, t.userId),
     ],
@@ -290,7 +290,7 @@ export const googleRequests = app
     (t) => [
       check(
         'google_request_bound',
-        sql`${t.provider} in ('gsc','ga4') and length(${t.label}) between 1 and 100 and ${t.digest} ~ '^[0-9a-f]{64}$' and ${t.sessionHash} ~ '^[0-9a-f]{64}$' and ${t.accessStamp} ~ '^[0-9a-f]{64}$'`,
+        sql`${t.provider} in ('gsc','ga4','bing') and length(${t.label}) between 1 and 100 and ${t.digest} ~ '^[0-9a-f]{64}$' and ${t.sessionHash} ~ '^[0-9a-f]{64}$' and ${t.accessStamp} ~ '^[0-9a-f]{64}$'`,
       ),
       index('google_request_expiry').on(t.expiresAt),
     ],
@@ -396,6 +396,7 @@ export const visibilityRuns = data
       authority: text().notNull(),
       profile: text().notNull(),
       queryHash: text('query_hash'),
+      accountHash: text('account_hash'),
       model: text().notNull(),
       ...visibilityPricing(),
       chargedCents: integer('charged_cents'),
@@ -407,6 +408,7 @@ export const visibilityRuns = data
       unique('visibility_request').on(t.workspaceId, t.request),
       index('visibility_usage').on(t.startedAt),
       index('visibility_history').on(t.workspaceId, t.prompt, t.startedAt),
+      check('visibility_run_account', sql`${t.accountHash} ~ '^[0-9a-f]{64}$'`),
       check(
         'visibility_run_bound',
         sql`(${t.request} is null)<>(${t.plan} is null) and ${t.provider} in ${visibilityRunProviders}

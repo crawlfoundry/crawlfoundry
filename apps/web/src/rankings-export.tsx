@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { Button } from '@crawlfoundry/ui'
 import {
   rankingPageLimit,
@@ -36,8 +36,14 @@ export function useRankingExport(
   const [selection, select] = useState<Set<string>>(new Set())
   const [open, setOpen] = useState<'head' | 'picked'>()
   const ready = offered && !blocked && (table ? table.total : total) > 0
+  // A row was on the screen when it was ticked, so its keyword is known here.
+  const seen = useRef(new Map<string, RankingRow>())
+  for (const row of table?.items ?? []) seen.current.set(row.id, row)
   return {
-    picked: { selection, select, export: () => setOpen('picked') },
+    picked: {
+      ...{ selection, select, export: () => setOpen('picked') },
+      rows: () => [...selection].flatMap((id) => seen.current.get(id) ?? []),
+    },
     button: ready && (
       <Button icon="download" title={t('klExport')} onClick={() => setOpen('head')}>
         <span className="rk-head-label">{t('klExport')}</span>

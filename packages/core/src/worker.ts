@@ -13,6 +13,7 @@ import { work, type Database, type Tx } from '@crawlfoundry/database'
 
 import { CrawlData, RenderSummary } from '@crawlfoundry/contracts/evidence'
 import { DeviceSummary } from '@crawlfoundry/contracts/devices'
+import { ExternalTargets } from '@crawlfoundry/contracts/external-links'
 import type { CrawlPulse } from '@crawlfoundry/contracts/audit-crawl-log'
 import {
   AssetRequestPath,
@@ -49,6 +50,8 @@ export {
   type Observation,
 } from './crawl.ts'
 export { analyze, check, inspectHtml, parserNodeLimit, scriptPaths } from './rules.ts'
+export { emptyTrash } from './trash.ts'
+export { expireExports, printExport } from './exports.ts'
 export {
   compareRender,
   pathPattern,
@@ -58,7 +61,7 @@ export {
   type RawSignals,
 } from './render-sampling.ts'
 export { compareDevices, desktopFacts, deviceRules, type DeviceView } from './device-rules.ts'
-export { applyExternal, applyHttp, type ExternalResult } from './external.ts'
+export { applyExternal, applyHttp, externalTargets, type ExternalResult } from './external.ts'
 export { httpStep, type HttpHop } from './host-rules.ts'
 const FailedFetch = z.strictObject({ id: z.uuid(), effectId: z.uuid(), failure: FetchFailure })
 // How the crawl went: its final mode, the first reason for unchecked pages, the
@@ -103,6 +106,8 @@ export const Receipt = z.strictObject({
   render: RenderSummary.optional(),
   // Rule set 13. Which pages the site crawl also fetched as desktop.
   device: DeviceSummary.optional(),
+  // Rule set 10. Every external address of the run with its status and linking pages.
+  external: ExternalTargets.optional(),
   metrics: AuditSummary.pick({
     pagesChecked: true,
     coverage: true,
@@ -486,7 +491,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       await work.defer(tx, lease, now, schedule.next, schedule.alert && !intent.alerted)
       return
     }
-    const { metrics, charge, id, details, crawl, render, device } = parsed.data
+    const { metrics, charge, id, details, crawl, render, device, external } = parsed.data
     if (job.cancelRequested) {
       await work.stop(tx, lease, now, 'cancelled', null, id, charge)
       return
@@ -522,6 +527,7 @@ function finish(db: Database, lease: work.Lease, now: number, value: unknown, st
       deriveLinks,
       details && render && !job.input.render ? render : undefined,
       details && device && !job.input.render && !job.input.packageId ? device : undefined,
+      external,
     )
   })
 }
@@ -742,6 +748,7 @@ export {
 export {
   noticeLostVolume,
   noticeOperator,
+  noticeWebmasters,
   reportOutage,
   warnAgreements,
   warnSupply,

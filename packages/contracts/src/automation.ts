@@ -1,6 +1,7 @@
 import { z } from 'zod'
-import { Cents, OperationId, OrganizationId, WorkspaceId } from './access.ts'
+import { Cents, OperationId, OrganizationId, Revision, WorkspaceId } from './access.ts'
 import { OrderId, QuoteLine, RankDepth } from './keyword-orders.ts'
+import { Market } from './keyword-filters.ts'
 import { promptLimit, runProviderLimit, VisibilityConsent, VisibilityProvider } from './visibility.ts'
 
 export const DomainName = z.string().trim().min(1).max(255)
@@ -18,17 +19,24 @@ export type NotificationRuleId = z.infer<typeof NotificationRuleId>
 export const NotificationId = z.uuid()
 export type NotificationId = z.infer<typeof NotificationId>
 
+// local, market and competitors have dates of their own area. Nobody creates them here.
 export const AutomationToolKind = z.enum([
   'audit',
+  // Looks at what is already stored and only reports (core/src/watch-alerts.ts).
+  'watch',
   'tracking',
+  'metrics',
   'visibility',
   'market',
   'links',
   'competitors',
   'reports',
   'index',
+  'local',
 ])
 export type AutomationToolKind = z.infer<typeof AutomationToolKind>
+export const NewScheduleTool = AutomationToolKind.exclude(['market', 'competitors', 'local'])
+export type NewScheduleTool = z.infer<typeof NewScheduleTool>
 
 export const ScheduleFrequency = z.enum(['once', 'daily', 'weekly', 'monthly'])
 export type ScheduleFrequency = z.infer<typeof ScheduleFrequency>
@@ -55,27 +63,29 @@ export function validTimezone(value: string) {
 export const Timezone = z.string().trim().min(1).max(64).refine(validTimezone, 'Invalid timezone')
 export type Timezone = z.infer<typeof Timezone>
 
-export const ScheduleRhythm = z
-  .strictObject({
-    frequency: ScheduleFrequency,
-    weekdays: z
-      .array(WeekdayNumber)
-      .max(7)
-      .refine((days) => new Set(days).size === days.length)
-      .optional(),
-    monthDay: z.int().min(1).max(31).nullable().optional(),
-    timeOfDay: TimeOfDay,
-    timezone: Timezone,
-    startDate: IsoDate,
-    // Optional last day with a run, in the schedule's time zone ("Ends on").
-    endDate: IsoDate.nullable().optional(),
-  })
-  .refine((value) => {
-    if (value.endDate && value.endDate < value.startDate) return false
-    if (value.frequency === 'weekly' && value.weekdays !== undefined && value.weekdays.length === 0)
-      return false
-    return true
-  })
+const rhythm = z.strictObject({
+  frequency: ScheduleFrequency,
+  weekdays: z
+    .array(WeekdayNumber)
+    .max(7)
+    .refine((days) => new Set(days).size === days.length)
+    .optional(),
+  monthDay: z.int().min(1).max(31).nullable().optional(),
+  timeOfDay: TimeOfDay,
+  timezone: Timezone,
+  startDate: IsoDate,
+  // Optional last day with a run, in the schedule's time zone ("Ends on").
+  endDate: IsoDate.nullable().optional(),
+})
+// Only what differs from a stored rhythm or from the usual one.
+export const RhythmChange = rhythm.partial()
+export type RhythmChange = z.infer<typeof RhythmChange>
+export const ScheduleRhythm = rhythm.refine((value) => {
+  if (value.endDate && value.endDate < value.startDate) return false
+  if (value.frequency === 'weekly' && value.weekdays !== undefined && value.weekdays.length === 0)
+    return false
+  return true
+})
 export type ScheduleRhythm = z.infer<typeof ScheduleRhythm>
 
 export const ScheduleState = z.enum(['active', 'paused'])
@@ -115,6 +125,17 @@ export const TrackingScopeConfig = z.strictObject({
 })
 export type TrackingScopeConfig = z.infer<typeof TrackingScopeConfig>
 
+// Bought keyword figures that are bought again once they are older than this. It names no keywords
+// (jobs.metric_keywords), so whoever sorts them never decides what is paid for.
+export const MetricsScopeConfig = z.strictObject({
+  kind: z.literal('metrics'),
+  // Just under the shortest month, so a monthly date always finds the figures of the last one.
+  olderThanDays: z.int().min(27).max(365).default(27),
+  // Only keywords of this country. Left out: all of them.
+  market: Market.shape.market.optional(),
+})
+export type MetricsScopeConfig = z.infer<typeof MetricsScopeConfig>
+
 export const GenericToolScopeConfig = z.strictObject({
   kind: z.enum(['market', 'links', 'competitors', 'reports']),
   label: z.string().trim().max(120).optional(),
@@ -144,12 +165,16 @@ export type VisibilityScopeConfig = z.infer<typeof VisibilityScopeConfig>
 
 // The Google index watch of the website. It evaluates stored checks and has nothing to choose.
 export const IndexScopeConfig = z.strictObject({ kind: z.literal('index') })
+// Its rules say what it looks at.
+export const WatchScopeConfig = z.strictObject({ kind: z.literal('watch') })
 
 export const ScheduleScope = z.discriminatedUnion('kind', [
   AuditScopeConfig,
   TrackingScopeConfig,
+  MetricsScopeConfig,
   VisibilityScopeConfig,
   IndexScopeConfig,
+  WatchScopeConfig,
   GenericToolScopeConfig,
 ])
 export type ScheduleScope = z.infer<typeof ScheduleScope>
@@ -169,8 +194,19 @@ export const NotificationThreshold = z.strictObject({
     'errors_min',
     'rank_drop',
     'visibility_drop',
+    'top10_lost',
+    'target_changed',
     'links_lost',
     'index_dropped',
+    'mentions_drop',
+    'voice_drop',
+    'citations_lost',
+    'clicks_drop',
+    'visits_drop',
+    'measurement_stopped',
+    'local_found_drop',
+    'local_top3_drop',
+    'tasks_waiting',
     'budget_below_pct',
   ]),
   value: z.number().finite().min(0).max(1000000),
@@ -178,13 +214,23 @@ export const NotificationThreshold = z.strictObject({
 export type NotificationThreshold = z.infer<typeof NotificationThreshold>
 
 // The limits a tool can measure. A new alert adds its metric here, its facts to
-// jobs.automation_alert_facts and its comparison to core/src/automation-alerts.ts.
+// jobs.automation_alert_facts and its comparison to core/src/automation-alerts.ts. What a schedule
+// of its own does not measure is a limit of watch (core/src/watch-alerts.ts).
 export type MeasuredMetric = Exclude<NotificationThreshold['metric'], 'budget_below_pct'>
 export const thresholdMetrics: Partial<Record<AutomationToolKind, readonly MeasuredMetric[]>> = {
   audit: ['errors_min', 'score_drop'],
-  tracking: ['rank_drop', 'visibility_drop'],
+  tracking: ['rank_drop', 'top10_lost', 'target_changed', 'visibility_drop'],
+  visibility: ['mentions_drop', 'voice_drop', 'citations_lost'],
   links: ['links_lost'],
   index: ['index_dropped'],
+  watch: [
+    'clicks_drop',
+    'visits_drop',
+    'measurement_stopped',
+    'local_found_drop',
+    'local_top3_drop',
+    'tasks_waiting',
+  ],
 }
 
 export const NotificationRuleInput = z.strictObject({
@@ -288,6 +334,13 @@ export const AutomationSchedule = z.strictObject({
     .nullable(),
   capPerRunCents: Cents.nullable(),
   capPerMonthCents: Cents.nullable(),
+  // Until the end, counted from the agreement. Null for schedules from before it existed.
+  capTotalCents: Cents.nullable().optional(),
+  totalLeftCents: Cents.nullable().optional(),
+  // Since when these limits count.
+  agreedAt: z.int().nonnegative().nullable().optional(),
+  // Every change of a member raises it. A change that names an older one is refused.
+  version: Revision,
   monthSpentCents: Cents,
   quotaRef: QuotaRef.nullable(),
   estimatedRunCents: Cents,
@@ -303,13 +356,15 @@ export type AutomationSchedule = z.infer<typeof AutomationSchedule>
 
 export const CreateScheduleInput = z
   .strictObject({
-    toolKind: AutomationToolKind,
+    toolKind: NewScheduleTool,
     name: z.string().trim().min(1).max(120),
     scope: ScheduleScope,
     rhythm: ScheduleRhythm,
     state: ScheduleState.optional(),
     capPerRunCents: Cents.nullable().optional(),
     capPerMonthCents: Cents.nullable().optional(),
+    // From now until the end. Left out, only the limits per run and month apply.
+    capTotalCents: Cents.positive().optional(),
     rules: z.array(NotificationRuleInput).max(8).optional(),
   })
   .refine((v) => v.scope.kind === v.toolKind, 'Scope kind must match toolKind')
@@ -322,12 +377,14 @@ export type CreateScheduleInput = z.infer<typeof CreateScheduleInput>
 
 export const UpdateScheduleInput = z
   .strictObject({
+    version: Revision.optional(),
     name: z.string().trim().min(1).max(120).optional(),
     scope: ScheduleScope.optional(),
     rhythm: ScheduleRhythm.optional(),
     state: ScheduleState.optional(),
     capPerRunCents: Cents.nullable().optional(),
     capPerMonthCents: Cents.nullable().optional(),
+    capTotalCents: Cents.positive().optional(),
     rules: z.array(NotificationRuleInput).max(8).optional(),
   })
   .refine(
@@ -371,6 +428,18 @@ export const UnifiedScheduleRow = z.strictObject({
   lastRunAt: z.int().nonnegative().nullable(),
   lastStatus: z.string().nullable(),
   estimatedRunCents: Cents,
+  // Null when no keywords remain for the next run.
+  expectedRunCents: Cents.nullable().optional(),
+  // Why the current estimate is unavailable and how to restore it.
+  missing: z
+    .array(
+      z.strictObject({
+        fields: z.array(z.literal('expectedRunCents')),
+        reason: z.literal('not_found'),
+        next: z.string(),
+      }),
+    )
+    .optional(),
   capPerMonthCents: Cents.nullable(),
   monthSpentCents: Cents,
   runCount: z.int().nonnegative(),
@@ -391,63 +460,9 @@ export const ScheduleListResponse = z.strictObject({
 })
 export type ScheduleListResponse = z.infer<typeof ScheduleListResponse>
 
-export const CostPreviewRequest = z
-  .strictObject({
-    toolKind: AutomationToolKind,
-    scope: ScheduleScope,
-    rhythm: ScheduleRhythm,
-    capPerRunCents: Cents.nullable().optional(),
-    capPerMonthCents: Cents.nullable().optional(),
-    excludeScheduleId: ScheduleId.optional(),
-  })
-  .refine((v) => v.scope.kind === v.toolKind, 'Scope kind must match toolKind')
-export type CostPreviewRequest = z.infer<typeof CostPreviewRequest>
-
 // The items of one ranking run across all of its orders. They add up to its price.
 export const RunLine = QuoteLine.extend({ quantity: z.int().positive() })
 export type RunLine = z.infer<typeof RunLine>
-
-export const CostPreviewResponse = z.discriminatedUnion('mode', [
-  z.strictObject({
-    mode: z.literal('quota'),
-    pricePerRunCents: z.literal(0),
-    payerName: z.string(),
-    siteUsedThisMonth: z.int().nonnegative(),
-    sitePlannedThisMonth: z.int().nonnegative(),
-    siteLimit: z.int().positive(),
-    accountUsedThisMonth: z.int().nonnegative(),
-    accountPlannedThisMonth: z.int().nonnegative(),
-    accountLimit: z.int().positive(),
-    thisScheduleRunsInMonth: z.int().nonnegative(),
-    priceValidUntil: z.int().nonnegative(),
-    nextDates: z.array(z.int().nonnegative()).max(6),
-    exceedsSiteQuota: z.boolean(),
-    exceedsAccountQuota: z.boolean(),
-  }),
-  z.strictObject({
-    mode: z.literal('cents'),
-    pricePerRunCents: Cents,
-    itemCount: z.int().nonnegative(),
-    cachedCount: z.int().nonnegative(),
-    lines: z.array(RunLine).min(2).max(3).optional(),
-    capPerRunCents: Cents.nullable(),
-    capPerMonthCents: Cents.nullable(),
-    payerName: z.string(),
-    // Null for people who may buy but do not see the billing.
-    availableCents: Cents.nullable(),
-    monthSpentCents: Cents,
-    monthPlannedCents: Cents,
-    thisScheduleMonthCents: Cents,
-    runsInMonth: z.int().nonnegative(),
-    priceValidUntil: z.int().nonnegative().nullable(),
-    rateVersion: z.int().positive().nullable(),
-    nextDates: z.array(z.int().nonnegative()).max(6),
-    exceedsRunCap: z.boolean(),
-    exceedsMonthCap: z.boolean(),
-    exceedsBalance: z.boolean(),
-  }),
-])
-export type CostPreviewResponse = z.infer<typeof CostPreviewResponse>
 
 export const CalendarDayItem = z.strictObject({
   scheduleId: z.string().min(1),

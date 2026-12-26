@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { availableParallelism } from 'node:os'
 import type { Browser } from 'playwright-core'
-import { renderQueueWaitMs, renderTimeoutMs, type RenderResult } from '@crawlfoundry/contracts/render'
+import { renderQueueWaitMs, renderTimeoutMs, type RenderFailure } from '@crawlfoundry/contracts/render'
 
 export type PoolBrowser = Pick<Browser, 'newContext' | 'isConnected' | 'close'> & {
   once(event: 'disconnected', listener: () => void): unknown
@@ -23,11 +23,14 @@ export type PoolOptions = {
   hardMs: number
 }
 export type Busy = { busy: true; retryAfter: number }
+// What a page answers when it never ran.
+type Failed = { ok: false; reason: RenderFailure }
+type Outcome = { ok: boolean }
 type Job = {
   scope: string
-  run: (browser: PoolBrowser, signal: AbortSignal) => Promise<RenderResult>
+  run: (browser: PoolBrowser, signal: AbortSignal) => Promise<Outcome>
   signal: AbortSignal
-  finish: (result: RenderResult | Busy) => void
+  finish: (result: Outcome | Failed | Busy) => void
   timer: NodeJS.Timeout
 }
 type Generation = { browser: PoolBrowser; pages: number; active: number; retiring: boolean }
@@ -201,11 +204,11 @@ export class RenderPool {
     return Math.max(1, Math.min(60, Math.ceil((waiting / this.options.slots) * this.#seconds)))
   }
 
-  submit(
+  submit<T extends Outcome>(
     scope: string,
-    run: (browser: PoolBrowser, signal: AbortSignal) => Promise<RenderResult>,
+    run: (browser: PoolBrowser, signal: AbortSignal) => Promise<T>,
     signal: AbortSignal,
-  ): Promise<RenderResult | Busy> {
+  ): Promise<T | Failed | Busy> {
     const queue = this.#queues.get(scope) ?? []
     if (this.#closed || this.#queued >= this.options.queue || queue.length >= this.options.scopeQueue) {
       this.stats.rejected++
@@ -216,7 +219,8 @@ export class RenderPool {
         scope,
         run,
         signal,
-        finish: resolve,
+        // Only this page's own `run` and the pool itself answer.
+        finish: (result) => resolve(result as T | Failed | Busy),
         // A page that waited too long goes back to the worker, which retries later.
         timer: setTimeout(() => {
           if (this.#dequeue(job)) {
@@ -301,7 +305,7 @@ export class RenderPool {
     // A browser call that never settles cannot hold the service: the owner stops the
     // process, and the container restarts with a fresh browser.
     const watchdog = setTimeout(this.#stalled, this.options.hardMs + 3000)
-    let result: RenderResult
+    let result: Outcome | Failed
     try {
       generation = await this.#generation()
       generation.active++

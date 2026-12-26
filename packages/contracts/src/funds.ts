@@ -50,6 +50,7 @@ const Booking = z.strictObject({
       'discovery',
       'area',
       'brief',
+      'review_answer',
       'local_volume',
       'connect',
     ])

@@ -10,7 +10,7 @@ import {
   slowResponseMs,
   type Rule,
 } from '@crawlfoundry/contracts/evidence'
-import { ruleGuidance } from '@crawlfoundry/contracts/audit-export'
+import { ruleText } from '@crawlfoundry/contracts/audit-export'
 import { analyze, check } from '../../packages/core/src/rules.ts'
 
 // Rule set 9 ends where rule set 10 begins (audit-rules-ten.test.ts).
@@ -171,7 +171,7 @@ await test('older rule sets never apply rule set 9', () => {
 })
 
 await test('rule set 9 is registered for exports, levels and comparisons', async () => {
-  for (const rule of nine) assert.ok(ruleGuidance[rule][0] && ruleGuidance[rule][1], rule)
+  for (const rule of nine) assert.ok(ruleText(rule).title && ruleText(rule).fix, rule)
   const sql = await readFile(
     new URL('../../packages/database/migrations/rule_set_nine.sql', import.meta.url),
     'utf8',

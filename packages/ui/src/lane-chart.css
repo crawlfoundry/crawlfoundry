@@ -1,0 +1,289 @@
+/* Several kinds of data on one time axis (lane-chart.tsx). Every lane has a fixed height. */
+
+.lanes {
+  --lane-names: 158px;
+}
+.lane {
+  display: grid;
+  grid-template-columns: var(--lane-names) minmax(0, 1fr);
+  border-top: 1px solid var(--line);
+}
+.lane-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding-inline-start: var(--pad);
+  font-size: 0.88rem;
+  font-weight: 540;
+}
+.lane-name svg {
+  flex: none;
+  width: 16px;
+  color: var(--sub);
+}
+.lane-plot {
+  position: relative;
+  min-width: 0;
+  margin-inline-end: var(--pad);
+}
+.lane-line .lane-plot {
+  height: 176px;
+}
+.lane-lines .lane-plot {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-evenly;
+  height: 112px;
+}
+.lane-blocks .lane-plot {
+  height: 42px;
+}
+.lane-bars .lane-plot {
+  height: 62px;
+}
+.lane-axis {
+  color: var(--sub);
+  font-size: 0.78rem;
+}
+.lane-axis .lane-plot {
+  height: 26px;
+  overflow: hidden;
+}
+.lane-axis .lane-plot span {
+  position: absolute;
+  top: 4px;
+  white-space: nowrap;
+}
+
+.lane-band {
+  position: absolute;
+  inset-block: 0;
+  background: color-mix(in srgb, var(--viz-bad) 11%, transparent);
+}
+.lane-band-text {
+  position: absolute;
+  top: 5px;
+  padding-inline: 8px;
+  font-size: 0.84rem;
+  font-weight: 560;
+  white-space: nowrap;
+}
+
+/* Places. */
+.lane-places {
+  position: absolute;
+  inset: 30px 0 23px;
+}
+.lane-places svg,
+.lane-item-line svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+.lane-places line,
+.lane-item-line line {
+  stroke: var(--viz-source-rankings);
+  stroke-width: 2;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+.lane-places line.lost {
+  stroke-dasharray: 3 4;
+}
+.lane-grid {
+  position: absolute;
+  inset-inline: 0;
+  border-top: 1px solid var(--line);
+}
+.lane-grid span {
+  position: absolute;
+  right: 100%;
+  transform: translateY(-50%);
+  padding-inline-end: 8px;
+  color: var(--sub);
+  font-size: 0.78rem;
+  font-variant-numeric: tabular-nums;
+}
+.lane-dot {
+  position: absolute;
+  width: 7px;
+  height: 7px;
+  margin: -3.5px 0 0 -3.5px;
+  border-radius: 50%;
+  background: var(--viz-source-rankings);
+}
+.lane-dot.small {
+  width: 4px;
+  height: 4px;
+  margin: -2px 0 0 -2px;
+}
+.lane-dot.lost {
+  background: var(--surface);
+  box-shadow: inset 0 0 0 2px var(--viz-source-rankings);
+}
+.lane-now {
+  position: absolute;
+  transform: translate(calc(-100% + 4px), 5px);
+  padding: 0 4px;
+  border-radius: 3px;
+  background: var(--surface);
+  font-size: 0.84rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.lane-now.above {
+  transform: translate(calc(-100% + 4px), calc(-100% - 5px));
+}
+.lane-now.after {
+  transform: translate(8px, -50%);
+}
+
+/* Small lines below each other. */
+.lane-item {
+  position: relative;
+  height: 32px;
+}
+.lane-item-text {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  height: 17px;
+  color: var(--fg);
+  font-size: 0.82rem;
+  line-height: 17px;
+}
+.lane-item-text bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.lane-item-text > span {
+  color: var(--sub);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.lane-item-line {
+  position: absolute;
+  inset: 18px 0 0;
+}
+.lane-item-line line {
+  stroke: currentColor;
+}
+.lane-item-line .lane-dot {
+  background: currentColor;
+}
+
+/* Blocks and bars. */
+.lane-block {
+  position: absolute;
+  inset-block: 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 3px;
+  padding-inline: 8px;
+  overflow: hidden;
+  border-radius: 3px;
+  background: var(--viz-source-audit-soft);
+  font-size: 0.82rem;
+  white-space: nowrap;
+}
+.lane-block bdi {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.lane-block b {
+  flex: none;
+  font-weight: 600;
+}
+.lane-block:empty {
+  padding: 0;
+}
+.lane-block.hatched {
+  background: repeating-linear-gradient(
+    45deg,
+    var(--viz-neutral-soft) 0 5px,
+    color-mix(in srgb, var(--viz-neutral) 38%, var(--viz-neutral-soft)) 5px 7px
+  );
+}
+.lane-block.mark {
+  background: var(--viz-warn);
+}
+.lane-block.faded {
+  background: var(--viz-warn-soft);
+}
+.lane-block.open {
+  justify-content: center;
+  padding: 0;
+  background: none;
+  color: var(--sub);
+}
+.lane-block.open:not(:empty) {
+  border: 1px dashed var(--line);
+}
+.lane-note {
+  position: absolute;
+  inset-block: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.82rem;
+  font-weight: 560;
+  white-space: nowrap;
+}
+.lane-note small {
+  font-size: inherit;
+  color: var(--sub);
+  font-weight: 500;
+}
+.lane-bar {
+  position: absolute;
+  inset-block: 6px 0;
+  display: flex;
+  align-items: end;
+}
+.lane-bar > i {
+  position: absolute;
+  inset: auto 3px 0 0;
+  min-height: 2px;
+  border-radius: 3px 3px 0 0;
+  background: color-mix(in srgb, var(--viz-source-search-clicks-2) 55%, transparent);
+}
+.lane-bar > span {
+  position: relative;
+  padding: 0 11px 8px 8px;
+  overflow: hidden;
+  font-size: 0.82rem;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.lane-bar small {
+  display: block;
+  font-size: inherit;
+}
+
+/* On a phone the name stands above its lane. */
+@media (max-width: 960px) {
+  .lane {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .lane-name {
+    padding-top: 8px;
+  }
+  .lane-axis .lane-name {
+    display: none;
+  }
+  .lane-plot {
+    margin-inline-start: calc(var(--pad) + 14px);
+  }
+}
+@media (max-width: 560px) {
+  .lane-axis .lane-plot span:nth-child(even) {
+    display: none;
+  }
+}

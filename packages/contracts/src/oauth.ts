@@ -12,9 +12,15 @@ export const oauthRefreshTtlMs = 30 * 24 * 60 * 60 * 1000
 export const oauthCodeTtlMs = 60 * 1000
 export const oauthRequestTtlMs = 10 * 60 * 1000
 
-export const oauthScopesSupported = ['audit:read', 'offline_access'] as const
-export const oauthAllowedRequestScopes = ['audit:read', 'mcp:read', 'offline_access'] as const
+// Announced to every client. Programs ask for all of them, and nobody can approve two
+// kinds of access at once, so audit:read is no longer announced. It keeps working for
+// programs that ask for it by name (docs/adr/0020-agent-access.md).
+export const oauthConnectionScopes = ['mcp', 'offline_access'] as const
+export const oauthScopesSupported = oauthConnectionScopes
+export const oauthAllowedRequestScopes = ['audit:read', 'mcp:read', 'mcp', 'offline_access'] as const
 
+// Installed programs return to a scheme of their own. Those of the system and the browser open
+// something else, and a person ends up there after a refusal as well.
 const forbiddenSchemes = new Set([
   'http:',
   'https:',
@@ -31,7 +37,11 @@ const forbiddenSchemes = new Set([
   'mailto:',
   'tel:',
   'sms:',
+  ...['search:', 'search-ms:', 'shell:', 'intent:', 'ssh:', 'smb:', 'ldap:', 'ldaps:', 'telnet:'],
+  ...['view-source:', 'filesystem:', 'jar:', 'res:', 'chrome:', 'chrome-extension:', 'edge:'],
+  ...['moz-extension:', 'resource:'],
 ])
+const systemScheme = /^ms-/
 
 export function isAllowedRedirectUri(raw: string): boolean {
   if (!raw || raw.length > 512 || /[\p{Cc}\s]/u.test(raw)) return false
@@ -42,7 +52,11 @@ export function isAllowedRedirectUri(raw: string): boolean {
     return (
       parsed.hostname === '127.0.0.1' || parsed.hostname === 'localhost' || parsed.hostname === '[::1]'
     )
-  if (!/^[a-z][a-z0-9+.-]{1,31}:$/.test(parsed.protocol) || forbiddenSchemes.has(parsed.protocol))
+  if (
+    !/^[a-z][a-z0-9+.-]{1,31}:$/.test(parsed.protocol) ||
+    forbiddenSchemes.has(parsed.protocol) ||
+    systemScheme.test(parsed.protocol)
+  )
     return false
   return parsed.hostname.length > 0 || parsed.pathname.length > 0
 }
@@ -115,6 +129,13 @@ export const AuthorizationServerMetadata = z.strictObject({
 })
 export type AuthorizationServerMetadata = z.infer<typeof AuthorizationServerMetadata>
 
+// A name stands in the sentence that asks a person for access. Marks that turn the direction
+// of the text, hide in it or pile up over the lines around it could disguise that sentence.
+const disguise =
+  /[\p{Bidi_Control}\p{Co}\p{Cs}\p{Zl}\p{Zp}]|(?!\u200c|\u200d|\ufe0e|\ufe0f)\p{Default_Ignorable_Code_Point}|\p{M}{4,}/u
+const visible = /[^\s\p{Default_Ignorable_Code_Point}\p{M}]/u
+const ProgramName = OAuthClientName.refine((name) => !disguise.test(name) && visible.test(name))
+
 // Registration metadata only. Both client types use the same redirect and consent checks.
 const applicationType = z.enum(['native', 'web']).optional()
 const OAuthRedirectUri = z.string().max(512).refine(isAllowedRedirectUri)
@@ -122,7 +143,7 @@ const OAuthPublicUrl = z.string().max(256).refine(isAllowedPublicUrl)
 
 export const OAuthClientRegistrationRequest = z.strictObject({
   application_type: applicationType,
-  client_name: OAuthClientName.optional(),
+  client_name: ProgramName.optional(),
   redirect_uris: z.array(OAuthRedirectUri).min(1).max(10),
   grant_types: z
     .array(z.enum(['authorization_code', 'refresh_token']))

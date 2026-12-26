@@ -202,25 +202,3 @@ export async function updateList(tx: Tx, s: Scope, id: ListId, input: UpdateList
   const [list] = await projectLists(tx, s, [listRow.parse(updated.rows[0])])
   return { status: 'ok' as const, list: list! }
 }
-export async function deleteList(tx: Tx, s: Scope, id: ListId, now: number) {
-  await tx.execute(sql`SELECT pg_advisory_xact_lock(hashtextextended(${'kw-org:' + s.site}, 0))`)
-  const found = await tx.execute(
-    sql`SELECT name,mode FROM data.keyword_list WHERE workspace_id=${s.site} AND id=${id} FOR UPDATE`,
-  )
-  const row = found.rows[0]
-  if (!row) return false
-  const parsed = z.strictObject({ name: ListName, mode: z.enum(['manual', 'smart']) }).parse(row)
-  if (parsed.mode === 'manual') {
-    await tx.execute(
-      sql`UPDATE data.keyword
-        SET lists=array_remove(lists,${parsed.name}),
-            updated_at=greatest(updated_at,${now}),
-            version=version+1
-        WHERE workspace_id=${s.site} AND ${parsed.name}=ANY(lists)`,
-    )
-  }
-  const deleted = await tx.execute(
-    sql`DELETE FROM data.keyword_list WHERE workspace_id=${s.site} AND id=${id} RETURNING id`,
-  )
-  return deleted.rows.length === 1
-}

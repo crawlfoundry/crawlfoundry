@@ -8,7 +8,13 @@ import {
   windowEnding,
 } from '@crawlfoundry/contracts/monitoring'
 import { pageSearch, periodStart, periodStep } from '../../apps/web/src/period.ts'
-import { periodOf, previousOf, rangeDays, ranges } from '../../apps/web/src/period-range.ts'
+import {
+  periodOf,
+  previousOf,
+  rangeDays,
+  rankingRanges,
+  ranges,
+} from '../../apps/web/src/period-range.ts'
 
 const day = 86400000
 const days = ({ from, to }: { from: string; to: string }) =>
@@ -91,13 +97,18 @@ await test('an address of an older version marks the nearest step that is at lea
   assert.equal(periodStart('90', Date.parse('2026-12-18T10:30:00Z')), Date.parse('2026-09-19'))
 })
 
-await test('rankings use the same six steps and keep measurements of the running day', () => {
+await test('rankings use the same six steps, two months besides, and keep measurements of the running day', () => {
   assert.deepEqual(
     ranges.map((range) => rangeDays[range]),
     [...periodSteps],
+  )
+  assert.deepEqual(
+    rankingRanges.filter((range) => !(ranges as readonly string[]).includes(range)),
+    ['2m'],
   )
   const now = Date.parse('2026-12-18T10:30:00Z')
   const period = periodOf('3m', now)
   assert.deepEqual(period, { from: periodWindow(90, now).current.from, to: '2026-12-18' })
   assert.deepEqual(previousOf(period), periodWindow(90, now).previous)
+  assert.deepEqual(periodOf('2m', now), { from: '2026-10-19', to: '2026-12-18' })
 })

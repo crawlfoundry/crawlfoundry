@@ -4,6 +4,7 @@ import { Whole } from './target-field.tsx'
 import { usePage } from './context.ts'
 import { serpLabel } from './rankings-serp-types.ts'
 import {
+  authorityGap,
   brandSplit,
   chances,
   historySeries,
@@ -12,7 +13,7 @@ import {
   trafficAtRisk,
   zoneOf,
   zoneTotals,
-} from './domain-view-data.ts'
+} from '@crawlfoundry/contracts/domain-view'
 import { BarList, Scatter, Stack, TimeChart, Swatch } from './domain-view-charts.tsx'
 import {
   AllLink,
@@ -342,11 +343,10 @@ function Reach({ shared }: { shared: Shared }) {
 function AuthorityGap({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const { open } = useWindow()
-  const rows = chances(shared.ranked).filter((r) => r.gap !== null)
-  if (!rows.length)
-    return <Missing shared={shared} block="rankings" title={t('dvAuthorityGap')} span={4} />
-  const avg = Math.round(rows.reduce((s, r) => s + r.gap!, 0) / rows.length)
-  const top = [...rows].sort((a, b) => b.gap! - a.gap!).slice(0, 6)
+  const known = authorityGap(shared.ranked)
+  if (!known) return <Missing shared={shared} block="rankings" title={t('dvAuthorityGap')} span={4} />
+  const { average: avg, rows } = known
+  const top = rows.slice(0, 6)
   return (
     <Card
       title={t('dvAuthorityGap')}

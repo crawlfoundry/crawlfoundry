@@ -1,26 +1,26 @@
 import { useMemo, useRef, useState } from 'react'
 import { Button, PageHeader, PageTools, Segments, Select, type HeaderTabs } from '@crawlfoundry/ui'
 import type { PackageId } from '@crawlfoundry/contracts/access'
-import type { ActionPackage, DataSource, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import { Lane } from '@crawlfoundry/contracts/agents'
+import type { ActionPackage, DataWorkPackage } from '@crawlfoundry/contracts/evidence'
+import {
+  deadline,
+  taskLane,
+  taskSource,
+  type AnyTask,
+  type FreeTask,
+  type TaskSource,
+} from '@crawlfoundry/contracts/task-work'
 import { usePackages } from './use-packages.ts'
 import { managesSite } from './automation-api.ts'
 import { jobCount, usePage, type Search } from './context.ts'
 import { useDeadlines } from './evidence.tsx'
 import { ResultPanel } from './feature-state.tsx'
-import {
-  dataLane,
-  deadline,
-  lanes,
-  liveRank,
-  nextTask,
-  visibleWork,
-  withAgentWork,
-  workPlan,
-  type Lane,
-} from './action-data.ts'
+import { liveRank, nextTask, undeferred, visibleWork, withAgentWork, workPlan } from './action-data.ts'
 import { useAgents, useTaskBoard } from './action-api.ts'
 import { LiveDialog, LiveEmpty } from './action-live.tsx'
 import { Impact } from './action-impact.tsx'
+import { ChangeReports } from './change-reports.tsx'
 import { Runs, useOpenRun } from './action-runs.tsx'
 import { AgentsView } from './agents-view.tsx'
 import { AgentSetup } from './agents-setup.tsx'
@@ -33,6 +33,7 @@ import { StartNow } from './task-dialogs.tsx'
 import { RepositoryReturn } from './repository-connect.tsx'
 import { TaskPage } from './task-page.tsx'
 
+const lanes = Lane.options
 const columns = {
   review: ['acReview', 'acEmptyReview'],
   planned: ['acPlanned', 'acEmptyPlanned'],
@@ -56,6 +57,7 @@ export function useActionTabs(review?: number): HeaderTabs<Tab> {
     items: [
       { id: 'plan', label: t('acPlan'), ...(review ? { count: String(review) } : {}) },
       { id: 'wirkung', label: t('acImpact') },
+      { id: 'meldungen', label: t('cwTab') },
       { id: 'laeufe', label: t('acRuns') },
       { id: 'agenten', label: t('acAgents') },
     ],
@@ -63,7 +65,8 @@ export function useActionTabs(review?: number): HeaderTabs<Tab> {
 }
 
 type Groups = ReturnType<typeof workPlan>
-type Source = 'audit' | 'search' | DataSource
+// Tasks from stored data and tasks somebody wrote down keep no crawl to follow.
+type Other = DataWorkPackage | FreeTask
 const sources = [
   'audit',
   'search',
@@ -72,11 +75,15 @@ const sources = [
   'gap',
   'link',
   'spam',
-] as const satisfies Source[]
-const filterLabel = { audit: 'acSourceAudit', search: 'acSearch', ...sourceLabel } as const
-function itemSource(item: Groups[Lane][number]): Source {
-  return item.task?.kind === 'search' ? 'search' : 'audit'
-}
+  'free',
+] as const satisfies TaskSource[]
+const filterLabel = {
+  audit: 'acSourceAudit',
+  search: 'acSearch',
+  ...sourceLabel,
+  free: 'acSourceFree',
+} as const
+const itemSource = (item: Groups[Lane][number]) => (item.task ? taskSource(item.task) : 'audit')
 
 function Board({
   groups,
@@ -89,20 +96,20 @@ function Board({
   review,
 }: {
   groups: Groups
-  data: DataWorkPackage[]
-  filter: Source | 'all'
+  data: Other[]
+  filter: TaskSource | 'all'
   selected: Lane
   pick: (lane: Lane) => void
   board: React.RefObject<HTMLDivElement | null>
   changes: Map<string, Publication> | undefined
-  review: (task: ActionPackage | DataWorkPackage) => void
+  review: (task: AnyTask) => void
 }) {
   const { t } = usePage()
   const openRun = useOpenRun()
   const shown = (lane: Lane) =>
     groups[lane].filter((item) => filter === 'all' || itemSource(item) === filter)
   const stored = (lane: Lane) =>
-    data.filter((task) => dataLane(task) === lane && (filter === 'all' || task.source === filter))
+    data.filter((task) => taskLane(task) === lane && (filter === 'all' || taskSource(task) === filter))
   const count = (lane: Lane) => shown(lane).length + stored(lane).length
   const cards = (lane: Lane) => {
     const all = [
@@ -119,12 +126,14 @@ function Board({
           <RunCard run={run} open={() => openRun(run)} />
         ),
       })),
-      ...stored(lane).map((task) => ({
-        key: task.packageId,
-        card: (
-          <DataTaskCard task={task} change={changes?.get(task.packageId)} review={() => review(task)} />
-        ),
-      })),
+      ...stored(lane).map((task) => {
+        const live = { change: changes?.get(task.packageId), review: () => review(task) }
+        return {
+          key: task.packageId,
+          card:
+            'kind' in task ? <DataTaskCard task={task} {...live} /> : <TaskCard task={task} {...live} />,
+        }
+      }),
     ]
     if (lane !== 'live') return all
     return all.sort((a, b) => liveRank(changes?.get(a.key)) - liveRank(changes?.get(b.key)))
@@ -175,15 +184,19 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
   const { data: dashboard, t, locale, site, search, openSite, go } = usePage()
   const active = search.action ?? 'plan'
   const deadlines = useMemo(() => items.map(deadline), [items])
-  const agentWork = useTaskBoard().data
+  const work = useTaskBoard().data
+  const agentWork = work?.work
   const tasks = withAgentWork(visibleWork(items, useDeadlines(deadlines)), agentWork)
   const groups = workPlan(
     tasks,
     site.operations.filter((run) => run.workspaceId === site.workspaceId),
   )
-  const data = withAgentWork(useDataWork().data ?? [], agentWork)
+  const data = undeferred<Other>([
+    ...withAgentWork(useDataWork().data ?? [], agentWork),
+    ...(work?.free ?? []),
+  ])
   const count = (lane: Lane) =>
-    groups[lane].length + data.filter((task) => dataLane(task) === lane).length
+    groups[lane].length + data.filter((task) => taskLane(task) === lane).length
   const changes = usePublications().data ?? undefined
   const approvals = [...groups.live.flatMap(({ task }) => task ?? []), ...data].filter(
     (task) => task.agentWork?.lane === 'live' && changes?.get(task.packageId)?.canApprove,
@@ -191,18 +204,18 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
   // Only what needs a decision counts. A failed or unchanged result does not.
   const decisions = [
     ...groups.review.filter(({ task, run }) => task && cardState(t, locale, task, run).tone === 'warn'),
-    ...data.filter((task) => dataLane(task) === 'review' && cardState(t, locale, task).tone === 'warn'),
+    ...data.filter((task) => taskLane(task) === 'review' && cardState(t, locale, task).tone === 'warn'),
   ].length
   const review = decisions + approvals.length
   // Kept here, because an approved card changes its place while the dialog is open.
-  const [reviewed, show] = useState<ActionPackage | DataWorkPackage>()
-  const [source, choose] = useState<Source | 'all'>('all')
+  const [reviewed, show] = useState<AnyTask>()
+  const [source, choose] = useState<TaskSource | 'all'>('all')
   const present = sources.filter(
     (name) =>
-      data.some((task) => task.source === name) ||
+      data.some((task) => taskSource(task) === name) ||
       lanes.some((lane) => groups[lane].some((item) => itemSource(item) === name)),
   )
-  const filter = present.includes(source as Source) ? source : 'all'
+  const filter = present.some((name) => name === source) ? source : 'all'
   const [picked, pick] = useState<Lane>()
   const board = useRef<HTMLDivElement>(null)
   const selected = picked ?? lanes.find((lane) => count(lane) > 0) ?? 'review'
@@ -300,6 +313,8 @@ function WorkspaceActions({ items }: { items: ActionPackage[] }) {
         )
       ) : active === 'wirkung' ? (
         <Impact tasks={tasks} />
+      ) : active === 'meldungen' ? (
+        <ChangeReports tasks={[...tasks, ...data]} />
       ) : active === 'laeufe' ? (
         <Runs tasks={tasks} />
       ) : (

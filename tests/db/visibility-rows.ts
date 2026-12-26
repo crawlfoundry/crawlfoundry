@@ -5,7 +5,7 @@ import type { VisibilityProvider } from '@crawlfoundry/contracts/visibility'
 import { countAnswers, storeDocument } from '@crawlfoundry/core'
 import type { setup } from '../setup.ts'
 
-type Test = Awaited<ReturnType<typeof setup>>
+type Test = Pick<Awaited<ReturnType<typeof setup>>, 'app' | 'admin' | 'fixture'>
 type Text = { response: string; mentionRank?: number; citations?: string[]; sources?: string[] }
 type State = 'delivered' | 'failed' | 'unresolved'
 
@@ -63,7 +63,7 @@ export function visibilityRows(t: Test) {
       await t.admin.query(
         `INSERT INTO data.document(workspace_id,id,kind,title,body,created_at,updated_at,fingerprint)
          VALUES ($1,$2,'answer',$3,$4,$5,$5,repeat('c',64))`,
-        [site, id, provider, body, time],
+        [site, id, model, body, time],
       )
       return id
     },

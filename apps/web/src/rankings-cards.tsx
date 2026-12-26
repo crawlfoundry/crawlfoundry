@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { Button, TimeChart } from '@crawlfoundry/ui'
-import type {
-  CompetitorTimeline,
-  RankingMovers,
-  RankingRow,
-  RankingSummary,
+import {
+  byMove,
+  type CompetitorTimeline,
+  type RankingMovers,
+  type RankingRow,
+  type RankingSummary,
 } from '@crawlfoundry/contracts/rankings'
 import { usePage } from './context.ts'
 import type { Rankings } from './rankings-data.ts'
@@ -90,12 +91,13 @@ export function MoversCard({
   const { t, locale } = usePage()
   const counts = movers ? (r.baseline === 'previous' ? movers.sinceLast : movers.sinceStart) : undefined
   const lists = movers?.lists[r.baseline]
-  const weight = (row: RankingRow) =>
-    row.status === 'new' || row.status === 'lost' ? 30 : Math.abs(row.change ?? 0)
+  // The first ones of every kind, so that many losses never hide what improved.
   const rows = moverKinds
-    .flatMap(([kind]) => lists?.[kind] ?? [])
-    .toSorted((a, b) => weight(b) - weight(a) || (b.volume ?? 0) - (a.volume ?? 0))
+    .flatMap(([kind]) => lists?.[kind].map((row, place) => ({ row, place })) ?? [])
+    .toSorted((a, b) => a.place - b.place)
     .slice(0, limit)
+    .map(({ row }) => row)
+    .toSorted(byMove((row) => ({ ...row, places: [row.position, row.baseline?.position] })))
   const tick = dayLabel(locale)
   return (
     <section className="panel rk-card rk-movers">
@@ -169,9 +171,11 @@ export function CompetitorCard({
   const lines = hosts.map((h, i) => {
     const at = new Map(h.points.map((p) => [p.day, pick(p)]))
     const values = days.map((day) => ({ date: day, value: at.get(day) ?? null }))
-    const known = values.filter((v) => v.value !== null)
-    const last = known.at(-1)?.value ?? null
-    const start = known[0]?.value ?? null
+    const known = h.points.filter((p) => pick(p) !== null)
+    const [first, end] = [known[0], known.at(-1)]
+    const last = end ? pick(end) : null
+    // With more keywords in the sample the two ends would not compare the same thing.
+    const start = first && first.sample === end?.sample ? pick(first) : null
     return {
       ...h,
       tone: h.own ? 'own' : 'other-' + i,

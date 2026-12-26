@@ -29,8 +29,11 @@ The tools under "Werkzeuge" check any domain, brand or question without creating
 ## Access
 
 - Members with access to every website see all checks of the organization, others see their own. A question asked inside a website follows the access to that website. Customers and agents see none.
-- Editing is needed to buy, managing to delete for good. An own running check may be stopped by its buyer.
+- Editing is needed to buy, managing to delete. A link check goes into the trash for 30 days, checks of AI answers, brand and prompts are deleted for good. An own running check may be stopped by its buyer.
 - Adopting copies the link lists into a website of the same organization. Nothing is bought again.
+- A program sees the checks of its websites and those of the organization with its customer (`data.domain_check.customer_id`). Whoever starts a check may name the customer, the price offer keeps it and only a customer with a website this person sees is accepted. Adopting sets the customer once for a check without one, `market_opening.sql` did it for everything adopted before. A check without a customer stays invisible to every program.
+- A program prices a check with `backlinks.preview_domain_check` for the customer of its website (`packages/core/src/purchases/checks.ts`). The order follows the budget of the connection and the agreement with the supplier for its way, both are checked again right before the supplier is asked. A person who approves buys with their own access.
+- An agreement for programs names a website (`supplier_contract_use`). Bought rows of a check without one therefore reach a program only after it was adopted. Until then the answer says `not_shared`.
 
 ## Taking a check over
 

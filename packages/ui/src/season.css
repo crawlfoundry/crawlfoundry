@@ -1,0 +1,101 @@
+/* Seasons over twelve months: heat, schedule and columns (season-parts.tsx). */
+.year-heat,
+.year-plan,
+.year-head {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+}
+.year-heat {
+  gap: 3px;
+  & > i {
+    height: 30px;
+    border-radius: 5px;
+    background: color-mix(
+      in srgb,
+      var(--viz-source-search-clicks) calc(var(--v) * 1%),
+      var(--viz-source-search-clicks-soft)
+    );
+  }
+}
+.year-plan {
+  position: relative;
+  isolation: isolate;
+  align-items: center;
+  height: 100%;
+  min-height: 57px;
+  background: repeating-linear-gradient(to right, var(--line) 0 1px, transparent 1px calc(100% / 12));
+  & > i {
+    grid-row: 1;
+    display: block;
+    height: 28px;
+    margin-inline: 1px 3px;
+    padding-inline: 8px;
+    overflow: hidden;
+    border-radius: 6px;
+    color: var(--fg);
+    font-size: 12.5px;
+    font-style: normal;
+    font-weight: 500;
+    line-height: 28px;
+    white-space: nowrap;
+  }
+  & > .prepare {
+    color: var(--viz-warn-text);
+    background: var(--viz-warn-soft);
+  }
+  & > .season {
+    background: color-mix(in srgb, var(--viz-source-search-clicks) 42%, var(--surface));
+  }
+  & > .steady {
+    color: var(--sub);
+    background: var(--viz-source-search-clicks-soft);
+  }
+  /* Behind the bars, so it never crosses their words. */
+  & > s {
+    position: absolute;
+    z-index: -1;
+    inset-block: 0;
+    width: 2px;
+    background: var(--primary);
+  }
+}
+.year-head {
+  color: var(--sub);
+  font-size: 12px;
+  font-weight: 520;
+  text-align: center;
+  & > span {
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  & > .now {
+    color: var(--fg);
+    font-weight: 650;
+  }
+}
+.year-bars {
+  display: grid;
+  grid-template-columns: repeat(12, minmax(0, 1fr));
+  gap: 6px;
+  & > span {
+    display: grid;
+    grid-template-rows: 100px auto;
+    gap: 6px;
+    align-items: end;
+    text-align: center;
+  }
+  & i {
+    display: block;
+    border-radius: 4px;
+    background: color-mix(in srgb, var(--viz-source-search-clicks) 42%, var(--surface));
+  }
+  & .marked i {
+    background: var(--viz-source-search-clicks);
+  }
+  & small {
+    overflow: hidden;
+    color: var(--sub);
+    font-size: 12px;
+    white-space: nowrap;
+  }
+}

@@ -18,13 +18,13 @@ import {
   type ScheduleId,
   type ScheduleRhythm,
   type ScheduleScope,
+  thresholdMetrics,
   type UpdateScheduleInput,
 } from '@crawlfoundry/contracts/automation'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import {
   automation,
   bind,
-  settings,
   sharedReports,
   modules,
   StorageError,
@@ -38,7 +38,7 @@ import {
 import { Fault, resolveScope, workspaceCommand, workspaceQuery } from './access.ts'
 import { measurable } from './automation-alerts.ts'
 import { checkLinkSchedule, type MarketLookup } from './automation-links.ts'
-import { computeNextRunAt, monthWindowMs, scheduleEndsAt } from './automation-schedule.ts'
+import { checkEven, computeNextRunAt, monthWindowMs, scheduleEndsAt } from './automation-schedule.ts'
 import { agreeVisibility, type VisibilityLookup } from './automation-visibility.ts'
 import { automationViews, organizationScopes } from './automation-views.ts'
 import { moduleCommand } from './modules.ts'
@@ -81,18 +81,21 @@ function checkEnd(rhythm: ScheduleRhythm, nowMs: number, before?: ScheduleRhythm
   if (end <= nowMs) throw new Fault('invalid_request')
 }
 
-const moduleForTool = {
+export const moduleForTool = {
   tracking: 'keywords',
+  metrics: 'keywords',
   competitors: 'competition',
   links: 'backlinks',
   visibility: 'visibility',
   reports: 'reports',
   audit: null,
   index: 'googleSearch',
+  watch: null,
   market: null,
+  local: 'keywords',
 } as const
 
-async function runWorkspaceCommand<T>(
+export async function runWorkspaceCommand<T>(
   tool: AutomationToolKind,
   db: Database,
   actor: Principal,
@@ -114,8 +117,7 @@ async function runWorkspaceCommand<T>(
 // Repeated AI questions belong to the manage level from the first save to the last. The edit level
 // may still rename and pause the paid schedules of other tools (SQL repeats this).
 async function checkManager(tx: Tx, scope: Scope, tool: AutomationToolKind) {
-  if (tool === 'visibility' && !(await settings.preferences(tx, scope)).canManage)
-    throw new Fault('forbidden')
+  if (tool === 'visibility' && !(await automation.manages(tx, scope))) throw new Fault('forbidden')
 }
 
 async function validateRecipients(tx: Tx, scope: Scope, rules: NotificationRuleInput[] | undefined) {
@@ -137,10 +139,7 @@ async function checkReportSchedule(
 ) {
   if (scheduleScope.kind !== 'reports') return
   if (!('reportId' in scheduleScope) || !scheduleScope.reportId) throw new Fault('invalid_request')
-  if (rhythm.frequency !== 'weekly' && rhythm.frequency !== 'monthly') throw new Fault('invalid_request')
-  if (rhythm.frequency === 'weekly' && (rhythm.weekdays?.length ?? 1) !== 1)
-    throw new Fault('invalid_request')
-  if (rhythm.frequency === 'monthly' && (rhythm.monthDay ?? 1) > 28) throw new Fault('invalid_request')
+  checkEven(rhythm)
   const reportId = DocumentId.parse(scheduleScope.reportId)
   if (!(await sharedReports.schedule(tx, scope, reportId))) throw new Fault('not_found')
   const taken = (await automation.listSchedules(tx, scope, monthStart, monthEnd)).some(
@@ -163,19 +162,51 @@ function checkLimits(
   const run = input.capPerRunCents === undefined ? current?.capPerRunCents : input.capPerRunCents
   const month = input.capPerMonthCents === undefined ? current?.capPerMonthCents : input.capPerMonthCents
   if (run == null || month == null) {
-    if (tool !== 'audit' && tool !== 'reports' && tool !== 'index') throw new Fault('invalid_request')
-  } else if (run > month) throw new Fault('invalid_request')
+    if (tool !== 'audit' && tool !== 'reports' && tool !== 'index' && tool !== 'watch')
+      throw new Fault('invalid_request')
+  } else if (run > month || (input.capTotalCents ?? run) < run) throw new Fault('invalid_request')
 }
 
-function scheduleTiming(input: UpdateScheduleInput, now: number, existing?: AutomationSchedule) {
+// notBefore: the date that is planned already.
+function scheduleTiming(
+  input: UpdateScheduleInput,
+  now: number,
+  existing?: AutomationSchedule,
+  notBefore = 0,
+) {
   const rhythm = input.rhythm ?? existing?.rhythm
   if (!rhythm) throw new Fault('invalid_request')
   checkEnd(rhythm, now, existing?.rhythm)
   // An ended schedule becomes active again only for dates inside the saved range.
   const state = input.state ?? (existing?.state === 'paused' ? 'paused' : 'active')
   const nextRunAt =
-    state === 'active' ? computeNextRunAt(rhythm, now, true) : (existing?.nextRunAt ?? null)
+    state === 'active'
+      ? computeNextRunAt(rhythm, Math.max(now, notBefore), true)
+      : (existing?.nextRunAt ?? null)
   return { rhythm, state, nextRunAt, ...monthWindowMs(now, rhythm.timezone) }
+}
+
+export type PriceLookups = {
+  getRates?: RateLookup | undefined
+  getMarket?: MarketLookup | undefined
+  getVisibility?: VisibilityLookup | undefined
+}
+
+function checkAlerts(tool: AutomationToolKind, rules: UpdateScheduleInput['rules'] = []) {
+  if (measurable(tool, rules)) return
+  // schedules_save prepends the default failure alert for a watch.
+  const offset = tool === 'watch' && rules[0]?.event === 'failed' ? 1 : 0
+  const index = rules.findIndex((rule) => !measurable(tool, [rule])) - offset
+  const allowed = thresholdMetrics[tool]
+  throw new Fault('invalid_request', {
+    fields: [
+      {
+        path: `alerts.${index}.on`,
+        issue: 'invalid_value',
+        ...(allowed && { allowed: [...allowed] }),
+      },
+    ],
+  })
 }
 
 async function prepareSchedule(
@@ -183,16 +214,15 @@ async function prepareSchedule(
   scope: Scope,
   input: UpdateScheduleInput,
   tool: AutomationToolKind,
-  getRates: RateLookup | undefined,
-  getMarket: MarketLookup | undefined,
-  getVisibility: VisibilityLookup | undefined,
+  { getRates, getMarket, getVisibility }: PriceLookups,
   existing?: AutomationSchedule,
+  notBefore?: number,
 ) {
   const target = input.scope ?? existing?.scope
   if (target?.kind !== tool) throw new Fault('invalid_request')
-  const timing = scheduleTiming(input, Date.now(), existing)
+  const timing = scheduleTiming(input, Date.now(), existing, notBefore)
   checkLimits(input, tool, existing)
-  if (!measurable(tool, input.rules)) throw new Fault('invalid_request')
+  checkAlerts(tool, input.rules)
   await validateRecipients(tx, scope, input.rules)
   await checkReportSchedule(
     tx,
@@ -215,7 +245,8 @@ async function prepareSchedule(
     if (!input.scope && existing) {
       const { rhythm, capPerRunCents: run, capPerMonthCents: month } = existing
       // Another end date or limit needs a new approval.
-      if (!isDeepStrictEqual(limits, { rhythm, run, month })) throw new Fault('invalid_request')
+      if (!isDeepStrictEqual(limits, { rhythm, run, month }) || input.capTotalCents !== undefined)
+        throw new Fault('invalid_request')
       return { ...timing, estimate: existing.estimatedRunCents, config: undefined, account: null }
     }
     const { config, estimate, account } = await agreeVisibility(
@@ -223,7 +254,7 @@ async function prepareSchedule(
       scope,
       target,
       timing.rhythm,
-      limits,
+      { ...limits, total: input.capTotalCents },
       existing?.id ?? null,
       timing.startMs,
       timing.endMs,
@@ -237,7 +268,7 @@ async function prepareSchedule(
     if (others.some((other) => other.id !== existing?.id && other.toolKind === 'index'))
       throw new Fault('conflict')
   }
-  const rates = tool === 'tracking' ? getRates?.(scope) : undefined
+  const rates = tool === 'tracking' || tool === 'metrics' ? getRates?.(scope) : undefined
   const stored = existing?.estimatedRunCents ?? 0
   const priced =
     !existing || input.scope || rates || tool === 'links'
@@ -245,48 +276,122 @@ async function prepareSchedule(
       : stored
   const estimate = tool === 'links' ? priced || stored : priced
   // Without a price nobody could agree to a limit, and the schedule would never run.
-  if (tool === 'links' && !estimate && !existing) throw new Fault('unavailable')
+  if (tool === 'links' && !estimate && !existing) throw new Fault('not_configured')
   return { ...timing, estimate, config: undefined, account: null }
+}
+
+// Saving itself, inside a transaction that holds the module. Prices, limits and recipients are checked
+// again. renew: a member agreed to these limits now.
+export function scheduleChanges(lookups: PriceLookups) {
+  async function create(tx: Tx, scope: Scope, input: CreateScheduleInput) {
+    await checkManager(tx, scope, input.toolKind)
+    const { nextRunAt, estimate, startMs, endMs, config, account } = await prepareSchedule(
+      tx,
+      scope,
+      input,
+      input.toolKind,
+      lookups,
+    )
+    const schedule = await automation.createSchedule(
+      tx,
+      scope,
+      config ? { ...input, scope: config } : input,
+      nextRunAt,
+      estimate,
+      defaultRulesForCreator(input.rules, scope.actor),
+      startMs,
+      endMs,
+    )
+    // The schedule of the website replaces its single plans in the same moment.
+    if (config) {
+      await visibilityApp.saveAccount(tx, scope, schedule.id, account)
+      await visibilityRuns.retirePlans(tx, scope)
+    }
+    return schedule
+  }
+
+  async function update(
+    tx: Tx,
+    scope: Scope,
+    existing: AutomationSchedule,
+    input: UpdateScheduleInput,
+    { renew = false, notBefore }: { renew?: boolean; notBefore?: number | undefined } = {},
+  ) {
+    const { state, nextRunAt, estimate, startMs, endMs, config, account } = await prepareSchedule(
+      tx,
+      scope,
+      input,
+      existing.toolKind,
+      lookups,
+      existing,
+      notBefore,
+    )
+    const saved = config ? { ...input, scope: config } : input
+    const updated = await automation.updateSchedule(
+      tx,
+      scope,
+      existing.id,
+      existing.state === 'ended' ? { ...saved, state } : saved,
+      nextRunAt,
+      estimate,
+      startMs,
+      endMs,
+      renew,
+    )
+    if (!updated) throw new Fault('not_found')
+    if (config) await visibilityApp.saveAccount(tx, scope, existing.id, account)
+    return updated
+  }
+  // The same checks without saving. A preview promises nothing that would be refused later.
+  const check = (
+    tx: Tx,
+    scope: Scope,
+    input: UpdateScheduleInput,
+    tool: AutomationToolKind,
+    existing?: AutomationSchedule,
+  ) => prepareSchedule(tx, scope, input, tool, lookups, existing)
+  return { create, update, check }
+}
+
+// Takes the row before it is read, so nobody overwrites a change they have not seen.
+export async function takeSchedule(tx: Tx, scope: Scope, id: ScheduleId, version?: number) {
+  const state = await automation.lockSchedule(tx, scope, id, version)
+  if (state === 'conflict') throw new Fault(state, { reason: 'changed_since' })
+  if (state !== 'ok') throw new Fault(state)
+}
+
+// change: the rules as they are now to the rules as they should be.
+export async function changeRules(
+  tx: Tx,
+  scope: Scope,
+  id: ScheduleId,
+  change: (rules: NotificationRule[]) => NotificationRuleInput[],
+) {
+  await takeSchedule(tx, scope, id)
+  const { startMs, endMs } = monthWindowMs(Date.now())
+  const schedule = await automation.getSchedule(tx, scope, id, startMs, endMs)
+  if (!schedule) throw new Fault('not_found')
+  await checkManager(tx, scope, schedule.toolKind)
+  const rules = change(schedule.rules)
+  await validateRecipients(tx, scope, rules)
+  if (!measurable(schedule.toolKind, rules)) throw new Fault('invalid_request')
+  const saved = await automation.saveRules(tx, scope, id, rules)
+  if (!saved) throw new Fault('not_found')
+  return saved
 }
 
 function scheduleCommands(
   db: Database,
-  getRates: RateLookup | undefined,
-  getMarket: MarketLookup | undefined,
-  getVisibility: VisibilityLookup | undefined,
+  lookups: PriceLookups,
   getSchedule: ReturnType<typeof automationViews>['getSchedule'],
 ) {
+  const { getRates, getMarket } = lookups
+  const changes = scheduleChanges(lookups)
+
   async function createSchedule(actor: Principal, workspaceId: WorkspaceId, input: CreateScheduleInput) {
-    return runWorkspaceCommand(input.toolKind, db, actor, workspaceId, async (tx, scope) => {
-      await checkManager(tx, scope, input.toolKind)
-      const { nextRunAt, estimate, startMs, endMs, config, account } = await prepareSchedule(
-        tx,
-        scope,
-        input,
-        input.toolKind,
-        getRates,
-        getMarket,
-        getVisibility,
-      )
-      const rules = defaultRulesForCreator(input.rules, scope.actor)
-      const saved = config ? { ...input, scope: config } : input
-      const schedule = await automation.createSchedule(
-        tx,
-        scope,
-        saved,
-        nextRunAt,
-        estimate,
-        rules,
-        startMs,
-        endMs,
-      )
-      // The schedule of the website replaces its single plans in the same moment.
-      if (config) {
-        await visibilityApp.saveAccount(tx, scope, schedule.id, account)
-        await visibilityRuns.retirePlans(tx, scope)
-      }
-      return schedule
-    })
+    return runWorkspaceCommand(input.toolKind, db, actor, workspaceId, (tx, scope) =>
+      changes.create(tx, scope, input),
+    )
   }
 
   // Discover the immutable tool first. Read the current schedule again under
@@ -297,9 +402,11 @@ function scheduleCommands(
     scheduleId: ScheduleId,
     exec: (tx: Tx, scope: Scope, schedule: AutomationSchedule, queue: Database['queue']) => Promise<T>,
     payer?: (tx: Tx, scope: Scope) => Promise<void>,
+    version?: number,
   ) {
     const { toolKind } = await getSchedule(actor, workspaceId, scheduleId)
     const run = async (tx: Tx, scope: Scope, queue: Database['queue']) => {
+      if (version !== undefined) await takeSchedule(tx, scope, scheduleId, version)
       const { startMs, endMs } = monthWindowMs(Date.now())
       const existing = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
       if (!existing || existing.toolKind !== toolKind) throw new Fault('not_found')
@@ -319,34 +426,16 @@ function scheduleCommands(
     actor: Principal,
     workspaceId: WorkspaceId,
     scheduleId: ScheduleId,
-    input: UpdateScheduleInput,
+    { version, ...input }: UpdateScheduleInput,
   ) {
-    return scheduleCommand(actor, workspaceId, scheduleId, async (tx, scope, existing) => {
-      const { state, nextRunAt, estimate, startMs, endMs, config, account } = await prepareSchedule(
-        tx,
-        scope,
-        input,
-        existing.toolKind,
-        getRates,
-        getMarket,
-        getVisibility,
-        existing,
-      )
-      const saved = config ? { ...input, scope: config } : input
-      const updated = await automation.updateSchedule(
-        tx,
-        scope,
-        scheduleId,
-        existing.state === 'ended' ? { ...saved, state } : saved,
-        nextRunAt,
-        estimate,
-        startMs,
-        endMs,
-      )
-      if (!updated) throw new Fault('not_found')
-      if (config) await visibilityApp.saveAccount(tx, scope, scheduleId, account)
-      return updated
-    })
+    return scheduleCommand(
+      actor,
+      workspaceId,
+      scheduleId,
+      (tx, scope, existing) => changes.update(tx, scope, existing, input),
+      undefined,
+      version,
+    )
   }
 
   async function pauseSchedule(
@@ -382,7 +471,7 @@ function scheduleCommands(
       const n = Date.now()
       const { startMs, endMs } = monthWindowMs(n, existing.rhythm.timezone)
       // An ended schedule needs a new end date or none, set by saving it.
-      if (existing.state === 'ended') throw new Fault('conflict')
+      if (existing.state === 'ended') throw new Fault('conflict', { reason: 'ended' })
       const nextRunAt = computeNextRunAt(existing.rhythm, n, true)
       const updated = await automation.setScheduleState(
         tx,
@@ -424,7 +513,12 @@ function scheduleCommands(
         const n = Date.now()
         const claim = await runSlot(tx, queue, existing, n, n, scope, getRates, getMarket, second)
         if (claim.decision === 'deferred') throw new Fault('unavailable')
-        if (!('runId' in claim)) throw new Fault('conflict')
+        if (!('runId' in claim)) {
+          const still = existing.state === 'ended' ? 'ended' : 'paused'
+          throw new Fault('conflict', {
+            reason: claim.decision === 'paused' ? still : 'already_running',
+          })
+        }
         // The order and its receipt must succeed together. Never substitute an
         // estimate or risk reporting a failed command after a committed order.
         await automation.recordRequester(tx, claim.runId)
@@ -515,8 +609,8 @@ export function automationService(
   getMarket?: MarketLookup,
   getVisibility?: VisibilityLookup,
 ) {
-  const views = automationViews(db, getRates, visibilityPrices, getMarket, getVisibility)
-  const commands = scheduleCommands(db, getRates, getMarket, getVisibility, views.getSchedule)
+  const views = automationViews(db, visibilityPrices)
+  const commands = scheduleCommands(db, { getRates, getMarket, getVisibility }, views.getSchedule)
 
   async function listRules(
     actor: Principal,
@@ -533,17 +627,9 @@ export function automationService(
     scheduleId: ScheduleId,
     rules: NotificationRuleInput[],
   ): Promise<NotificationRule[]> {
-    return workspaceCommand(db, actor, workspaceId, async (tx, scope) => {
-      await validateRecipients(tx, scope, rules)
-      const { startMs, endMs } = monthWindowMs(Date.now())
-      const schedule = await automation.getSchedule(tx, scope, scheduleId, startMs, endMs)
-      if (!schedule) throw new Fault('not_found')
-      await checkManager(tx, scope, schedule.toolKind)
-      if (!measurable(schedule.toolKind, rules)) throw new Fault('invalid_request')
-      const saved = await automation.saveRules(tx, scope, scheduleId, rules)
-      if (!saved) throw new Fault('not_found')
-      return saved
-    })
+    return workspaceCommand(db, actor, workspaceId, (tx, scope) =>
+      changeRules(tx, scope, scheduleId, () => rules),
+    )
   }
 
   async function listNotifications(

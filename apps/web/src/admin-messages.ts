@@ -113,4 +113,5 @@ export const adminMessages = {
   adModulesText: ['Auswahl für alle Organisationen', 'Selection for all organizations'],
   adModulesOf: ['{count} von {all}', '{count} of {all}'],
   adLatestEvent: ['{event}, {at}', '{event}, {at}'],
+  adEventBy: ['{event}, von {name}', '{event}, by {name}'],
 } as const

@@ -253,7 +253,12 @@ function taskView(state: TaskState) {
       knowledge: body.knowledge,
       verify: body.verify,
       approval: body.approval,
-      instructionsOfPeople: body.userInstructions.map((u) => u.text),
+      instructionsOfPeople: body.userInstructions
+        .filter(({ by }) => by.startsWith('user:'))
+        .map(({ text }) => text),
+      notesOfPrograms: body.userInstructions
+        .filter(({ by }) => !by.startsWith('user:'))
+        .map(({ text }) => text),
     }),
     ...state.progress,
     steps: state.steps
