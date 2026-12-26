@@ -1,7 +1,7 @@
 import { z } from 'zod'
 import { AiServiceId } from '../monitoring.ts'
 import { GoalChange, GoalQuery, maxGoalChanges } from '../visitor-goals.ts'
-import { Day, intervalInput } from './common.ts'
+import { Day, GivenDay, intervalInput } from './common.ts'
 import { readPeriod } from './search-api.ts'
 
 // Goals of a website for programs: how visits lead to them and what counts as one.
@@ -12,8 +12,8 @@ const text = z.string()
 
 const part = {
   ...readPeriod,
-  from: Day.optional().describe('First day of a part of the period, together with to.'),
-  to: Day.optional().describe('Last day of this part.'),
+  from: GivenDay.optional().describe('First day of a part of the period, together with to.'),
+  to: GivenDay.optional().describe('Last day of this part.'),
   channel: GoalQuery.shape.channel.describe('A name from channels.'),
 }
 // A course in days or weeks of the whole period, with interval.

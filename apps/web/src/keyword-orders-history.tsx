@@ -4,6 +4,8 @@ import type {
   OrderState,
   RankDepth,
 } from '@crawlfoundry/contracts/keyword-orders'
+import { suppliedLasts, supplierNames, type SupplierOrder } from '@crawlfoundry/contracts/data-suppliers'
+import type { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { useState, type ReactNode } from 'react'
 import { Badge, Button, Dialog, Icon, Pager, Table, type Tone } from '@crawlfoundry/ui'
 import { displayDate, usePage } from './context.ts'
@@ -26,7 +28,7 @@ export const orderStates = {
   unresolved: ['koUnresolved', 'amber'],
   cancelled: ['koCancelled', 'neutral'],
 } as const satisfies Record<OrderState, [Label, Tone]>
-export function activeOrder(order: KeywordOrder) {
+export function activeOrder(order: Pick<KeywordOrder, 'state'>) {
   return ['queued', 'running', 'waiting', 'acceptance_unknown'].includes(order.state)
 }
 export function OrderLabel({ kind, depth }: { kind: Measurement; depth: RankDepth | null }) {
@@ -38,7 +40,7 @@ export function OrderLabel({ kind, depth }: { kind: Measurement; depth: RankDept
     </>
   )
 }
-export function State({ order }: { order: KeywordOrder }) {
+export function State({ order }: { order: Pick<KeywordOrder, 'state'> }) {
   const { t } = usePage()
   const [name, tone] = orderStates[order.state]
   return <Badge tone={tone}>{t(name)}</Badge>
@@ -140,22 +142,30 @@ const historyPage = 10
 // chosen row shows its amounts and request ID below the table.
 export function HistoryDialog({
   orders,
+  supplied = [],
   close,
   check,
   busy,
 }: {
   orders: KeywordOrder[]
+  // Purchases from the second supplier, each with its own receipt.
+  supplied?: SupplierOrder[]
   close: () => void
   check: () => void
   busy: boolean
 }) {
   const { t, site, locale } = usePage()
   const [paging, setPaging] = useState({ page: 1, size: historyPage })
-  const [chosen, choose] = useState<string | undefined>(orders[0]?.id)
-  const pages = Math.max(1, Math.ceil(orders.length / paging.size))
+  const all = [
+    ...orders.map((order) => ({ order, at: order.createdAt })),
+    ...supplied.map((order) => ({ order, at: order.acceptedAt })),
+  ].sort((a, b) => b.at - a.at)
+  const [chosen, choose] = useState<string | undefined>(all[0]?.order.id)
+  const pages = Math.max(1, Math.ceil(all.length / paging.size))
   const page = Math.min(paging.page, pages)
-  const shown = orders.slice((page - 1) * paging.size, page * paging.size)
+  const shown = all.slice((page - 1) * paging.size, page * paging.size)
   const order = orders.find((o) => o.id === chosen)
+  const supply = supplied.find((o) => o.id === chosen)
   return (
     <Dialog
       title={t('koHistoryTitle', { domain: site.domain })}
@@ -173,8 +183,8 @@ export function HistoryDialog({
         />
       }
     >
-      <div className="ko-history ko-log">
-        {orders.length === 0 ? (
+      <div className={'ko-history ko-log' + (supplied.length ? ' two' : '')}>
+        {all.length === 0 ? (
           <p className="sub">{t('koNoHistory')}</p>
         ) : (
           <>
@@ -189,7 +199,7 @@ export function HistoryDialog({
                 </tr>
               </thead>
               <tbody>
-                {shown.map((o) => (
+                {shown.map(({ order: o, at }) => (
                   <tr key={o.id} className={o.id === chosen ? 'on' : undefined}>
                     <th scope="row">
                       <Button
@@ -198,16 +208,22 @@ export function HistoryDialog({
                         aria-pressed={o.id === chosen}
                         onClick={() => choose(o.id)}
                       >
-                        <Icon name={kindIcons[o.kind]} />
-                        <OrderLabel kind={o.kind} depth={o.depth} />
+                        <Icon name={'kind' in o ? kindIcons[o.kind] : 'chart'} />
+                        {'kind' in o ? (
+                          <OrderLabel kind={o.kind} depth={o.depth} />
+                        ) : (
+                          t(o.gaps ? 'kdoGapsDone' : 'koMetrics')
+                        )}
                       </Button>
                     </th>
-                    <td>{displayDate(o.createdAt, locale)}</td>
+                    <td>{displayDate(at, locale)}</td>
                     <td>
-                      {t('koExtent', {
-                        count: o.requested,
-                        fresh: Math.max(0, o.requested - o.cached),
-                      })}
+                      {'kind' in o
+                        ? t('koExtent', {
+                            count: o.requested,
+                            fresh: Math.max(0, o.requested - o.cached),
+                          })
+                        : t('koExtent', { count: o.keywords, fresh: o.asked })}
                     </td>
                     <td>
                       <State order={o} />
@@ -223,17 +239,18 @@ export function HistoryDialog({
                 ))}
               </tbody>
             </Table>
-            {orders.length > historyPage && (
+            {all.length > historyPage && (
               <Pager
                 page={page}
                 pageSize={paging.size}
-                total={orders.length}
+                total={all.length}
                 sizes={[historyPage]}
                 change={(next) => setPaging({ page: next.page, size: next.pageSize })}
                 text={detailPagerText(t, locale)}
               />
             )}
             {order && <OrderFacts order={order} check={check} />}
+            {supply && <SupplyFacts order={supply} check={check} />}
           </>
         )}
       </div>
@@ -245,7 +262,6 @@ export function HistoryDialog({
 // provider price, rate and the budget held and used.
 function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }) {
   const { t, locale, client } = usePage()
-  const [copied, copy] = useState(false)
   const open = t(activeOrder(order) ? 'koOpenAmount' : 'odNoAmount')
   const facts: [string, ReactNode][] = [
     [t('koChannel'), t(channels[order.channel]) + (order.simulated ? ' · ' + t('koSimulated') : '')],
@@ -267,6 +283,71 @@ function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }
   if (order.finishedAt !== null) facts.push([t('koDone'), displayDate(order.finishedAt, locale)])
   if (order.nextCheckAt !== null) facts.push([t('koNextShort'), displayDate(order.nextCheckAt, locale)])
   return (
+    <Facts
+      id={order.id}
+      facts={facts}
+      canCancel={order.canCancel === true}
+      cancel={() => client.cancelKeywordOrder(order.id)}
+      check={check}
+    />
+  )
+}
+
+// What the second supplier delivered and what it cost, billed to the own account there.
+function SupplyFacts({ order, check }: { order: SupplierOrder; check: () => void }) {
+  const { t, locale, client } = usePage()
+  const running = activeOrder(order)
+  const facts: [string, ReactNode][] = [
+    [t('kdoPaid'), t('kdoAccount', { supplier: supplierNames[order.supplier] })],
+    [
+      t('kdoWithValues'),
+      running ? t('koOpenAmount') : t('kdoOf', { delivered: order.delivered, asked: order.asked }),
+    ],
+    [t('koPrice'), euro(order.maximumCents, locale)],
+    [
+      t('koBilled'),
+      order.chargedCents === null
+        ? t(running ? 'koOpenAmount' : 'odNoAmount')
+        : order.chargedCents === 0
+          ? t('koNothingCharged')
+          : euro(order.chargedCents, locale),
+    ],
+  ]
+  if (order.state === 'completed' && order.asked > order.delivered)
+    facts.push([
+      t('kdoNoData'),
+      t('kdoNoDataText', { count: order.asked - order.delivered, days: suppliedLasts.unknown }),
+    ])
+  if (order.reason) facts.push([t('kdoReason'), t(`kdoWhy_${order.reason}`)])
+  if (!running && order.heldCents > 0) facts.push([t('kdoHeld'), euro(order.heldCents, locale)])
+  if (order.finishedAt !== null) facts.push([t('koDone'), displayDate(order.finishedAt, locale)])
+  return (
+    <Facts
+      id={order.id}
+      facts={facts}
+      canCancel={order.canCancel}
+      cancel={() => client.cancelKeywordData(order.id)}
+      check={check}
+    />
+  )
+}
+
+function Facts({
+  id,
+  facts,
+  canCancel,
+  cancel,
+  check,
+}: {
+  id: string
+  facts: [string, ReactNode][]
+  canCancel: boolean
+  cancel: () => Promise<Cancellation>
+  check: () => void
+}) {
+  const { t } = usePage()
+  const [copied, copy] = useState(false)
+  return (
     <section className="ko-facts" aria-label={t('koDetails')}>
       <dl>
         {facts.map(([label, value]) => (
@@ -278,7 +359,7 @@ function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }
         <div className="ko-id">
           <dt>{t('koOrderId')}</dt>
           <dd>
-            <code>{order.id}</code>
+            <code>{id}</code>
             <Button
               variant="ghost"
               icon={copied ? 'done' : 'copy'}
@@ -286,7 +367,7 @@ function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }
               aria-label={t(copied ? 'koCopied' : 'koCopy')}
               title={t(copied ? 'koCopied' : 'koCopy')}
               onClick={() => {
-                navigator.clipboard?.writeText(order.id).then(
+                navigator.clipboard?.writeText(id).then(
                   () => copy(true),
                   () => copy(false),
                 )
@@ -295,12 +376,7 @@ function OrderFacts({ order, check }: { order: KeywordOrder; check: () => void }
           </dd>
         </div>
       </dl>
-      <CancelOrder
-        key={order.id}
-        allowed={order.canCancel === true}
-        cancel={() => client.cancelKeywordOrder(order.id)}
-        done={check}
-      />
+      <CancelOrder key={id} allowed={canCancel} cancel={cancel} done={check} />
     </section>
   )
 }

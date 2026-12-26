@@ -4,8 +4,13 @@ import {
   type Comparison,
   type Interval,
   type Period,
+  type PeriodLimit,
   type PeriodName,
 } from '@crawlfoundry/contracts/agent/common'
+import { windowLimit } from '@crawlfoundry/contracts/analytics'
+import type { FieldIssue } from '@crawlfoundry/contracts/errors'
+import { reportDays } from '@crawlfoundry/contracts/periods'
+import { maxPeriodDays, rankingSince } from '@crawlfoundry/contracts/rankings'
 import { Fault } from '@crawlfoundry/core'
 import { wrong } from './execute.ts'
 import type { Call, Channel, Reach } from './registry.ts'
@@ -85,15 +90,28 @@ type PeriodInput = {
   compare?: Comparison | undefined
   interval?: Interval | undefined
 }
+// What the services behind the views read at once.
+export const reach = {
+  usual: { days: reportDays },
+  // Single days of places.
+  ranks: { days: maxPeriodDays, since: rankingSince },
+  // Answers, clicks, visits and saved figures of a domain.
+  window: { days: windowLimit },
+  // Few rows over any time.
+  open: {},
+} as const satisfies Record<string, PeriodLimit>
+const refused = (field: FieldIssue) => new Fault('invalid_request', { fields: [field] })
 export function periodOf(
   { through }: Pick<Call<Reach>, 'through'>,
   input: PeriodInput,
   usual: PeriodName,
+  limit: PeriodLimit = reach.usual,
 ): { period: Period; compare: Period | null; interval?: Interval } {
-  const chosen = choosePeriod(input, usual, through)
-  if ('wrong' in chosen)
-    throw new Fault('invalid_request', {
-      fields: chosen.wrong.map((path) => ({ path, issue: 'invalid_value' })),
-    })
+  const chosen = choosePeriod(input, usual, through, limit)
+  if ('wrong' in chosen) throw refused(chosen.wrong)
   return { ...chosen, ...(input.interval && { interval: input.interval }) }
+}
+// The two ends of a list, where either may be left out.
+export function ordered(from: string | undefined, to: string | undefined) {
+  if (from && to && from > to) throw refused({ path: 'from', issue: 'after_to', maximum: to })
 }

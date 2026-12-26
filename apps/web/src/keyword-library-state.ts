@@ -12,6 +12,7 @@ import {
   type RangeField,
   type SavedViewState,
 } from '@crawlfoundry/contracts/keywords'
+import { suppliedLasts } from '@crawlfoundry/contracts/data-suppliers'
 import type { Search } from './context.ts'
 import { listOf } from './keyword-discovery-view.ts'
 import { manyAddress, readMany } from './rankings-data.ts'
@@ -143,6 +144,7 @@ export function readState(search: Search, text: string, fit: number): LibrarySta
     ...(priorities.length > 0 && { priorities }),
     ...(topics.length > 0 && { topics }),
     ...(search.kbData && { focus: 'missing' as const }),
+    ...(search.kbSupplier && { supplier: search.kbSupplier }),
     ...(search.kbPosition === 'none' && { positionBand: 'unranked' as const }),
     ...readBounds(place === undefined ? { ...search, kbLocal: undefined } : search),
     ...(search.kwMarket && { market: search.kwMarket }),
@@ -161,7 +163,10 @@ export const withoutFigures = (data: Library | undefined) => (data ? data.total 
 // Rows whose national figures can be bought. A keyword with a place of its own has none, and
 // one of them would refuse the order for all others.
 export const lacksNational = (rows: readonly KeywordRow[]) =>
-  rows.filter((row) => !row.metrics && !row.location)
+  rows.filter((row) => !row.metrics && !row.location && !askedLately(row.suppliers?.silentAt))
+// The second supplier had nothing for it and is not asked again yet, neither is the first one.
+export const askedLately = (at: number | null | undefined) =>
+  at != null && Date.now() - at < suppliedLasts.unknown * 86400000
 
 // The selection of a filter without paging and sorting, for bulk changes,
 // the matrix and the board.
@@ -185,6 +190,7 @@ export const filterKeys = [
   'kbDifficulty',
   'kbLocal',
   'kbLocalState',
+  'kbSupplier',
   'kbPosition',
   'kbCpc',
   'kbPotential',
@@ -250,6 +256,7 @@ export function toView(state: LibraryState, text: string): SavedViewState {
     ...(f.priorities && { priorities: f.priorities }),
     ...(f.topics && { topics: f.topics }),
     ...(f.focus && { focus: f.focus }),
+    ...(f.supplier && { supplier: f.supplier }),
     ...(f.positionBand && { positionBand: f.positionBand }),
     ...boundsOf(f),
     ...(f.market && { market: f.market }),
@@ -300,6 +307,7 @@ export function fromView(name: string, v: SavedViewState): Search {
     ...ranges,
     ...(v.positionBand === 'unranked' && { kbPosition: 'none' }),
     kbLocalState: v.localState,
+    kbSupplier: v.supplier,
     kbMode: mode === 'table' ? undefined : mode,
     kbSize: v.size,
     kbCols: writeColumns(columns),

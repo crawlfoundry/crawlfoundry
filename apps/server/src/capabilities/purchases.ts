@@ -3,6 +3,7 @@ import { Id } from '@crawlfoundry/contracts/agent/common'
 import {
   ApprovalText,
   ConfirmPurchase,
+  endingNotes,
   Purchase,
   purchaseSample as sample,
   PurchasePreview,
@@ -43,20 +44,32 @@ export async function previewedWithin(
   return { data: { ...preview, fitted } }
 }
 const target = ({ actor, site }: Call) => ({ actor, site: site.id })
+const scheduleKind: PurchaseKind = 'automation.schedule'
 // An accepted purchase goes on in its runs. A schedule starts them later, again and again.
 async function followed({ db, reader, site }: Call, bought: Purchase): Promise<Answer<Purchase>> {
   const cents = bought.chargedCents ?? 0
   if (bought.state !== 'accepted' || bought.scheduleId) return { data: bought, cents }
+  // Nothing links it to a schedule any more and none of its runs ever started.
+  if (bought.kind === scheduleKind && !bought.runs.length) {
+    const ended = { state: 'incomplete', reason: 'replaced', note: endingNotes.replaced } as const
+    return { data: { ...bought, ...ended }, cents }
+  }
   const { open, ended } = await runService(db).openOf(reader, site.id, bought.runs)
-  // What never answered may still arrive. The rest is there and is not worth waiting for.
-  const lost = ended.find((run) => run.state === 'unresolved')
-  if (open || !ended.length || (bought.chargedCents === null && !lost))
+  // What never answered can still arrive while its money is held. The rest is there and is not
+  // worth waiting for.
+  const lost = ended.filter((run) => run.state === 'unresolved')
+  const waiting = lost.find((run) => run.next.action === 'wait')
+  if (open || !ended.length || (bought.chargedCents === null && !waiting))
     return { data: { ...bought, afterSeconds: open?.next.afterSeconds ?? 15 }, cents }
-  const short = lost ?? ended.find((run) => run.state !== 'completed')
+  const short = waiting ?? lost[0] ?? ended.find((run) => run.state !== 'completed')
   if (!short) return { data: { ...bought, state: 'delivered', afterSeconds: null }, cents }
   const reason = short.reason ?? short.state
-  const afterSeconds = lost?.next.afterSeconds ?? null
-  return { data: { ...bought, state: 'incomplete', reason, afterSeconds }, cents }
+  const afterSeconds = waiting?.next.afterSeconds ?? null
+  const note =
+    waiting || !lost.length
+      ? undefined
+      : endingNotes[bought.payer === 'supplier' ? 'maybe_billed' : 'not_charged']
+  return { data: { ...bought, state: 'incomplete', reason, afterSeconds, note }, cents }
 }
 
 const confirm = capability({
@@ -64,8 +77,8 @@ const confirm = capability({
   right: 'buy',
   title: { de: 'Kauf bestätigen', en: 'Confirm a purchase' },
   text: {
-    de: 'Kauft genau das, was eine Vorschau gezeigt hat, zum gezeigten Höchstbetrag. Im Budget der Verbindung wird sofort bestellt, sonst wird ein Mensch gefragt und die Antwort enthält den Link dazu. Dieselbe Vorschau noch einmal zu bestätigen kauft nichts Zweites und nennt den Stand: accepted heißt unterwegs, afterSeconds sagt, wann sich die nächste Frage lohnt. delivered heißt, alles ist gespeichert und lässt sich jetzt lesen. incomplete heißt, ein Teil kam nicht an, runs_get nennt den Grund. Mit afterSeconds kann er noch kommen.',
-    en: 'Buys exactly what a …_preview showed, for at most the amount it showed. Within the budget of this connection it orders at once. Otherwise a person is asked: state is waiting_approval and approval.url is the page to hand to them. Confirming the same preview again never buys twice and tells how far it is. accepted: still on its way, ask again after afterSeconds. delivered: everything is stored, read it now with the tools of its area. incomplete: a part did not arrive, runs_get with an ID from runs says why. With afterSeconds it may still come. This spends real money.',
+    de: 'Kauft genau das, was eine Vorschau gezeigt hat, zum gezeigten Höchstbetrag. Im Budget der Verbindung wird sofort bestellt, sonst wird ein Mensch gefragt und die Antwort enthält den Link dazu. Dieselbe Vorschau noch einmal zu bestätigen kauft nichts Zweites und nennt den Stand: accepted heißt unterwegs, afterSeconds sagt, wann sich die nächste Frage lohnt. delivered heißt, alles ist gespeichert und lässt sich jetzt lesen. incomplete heißt, ein Teil kam nicht an, runs_get nennt den Grund. Mit afterSeconds kann er noch kommen, ohne endet das Warten. note sagt dann, was mit den Kosten ist und ob eine neue Vorschau hilft.',
+    en: 'Buys exactly what a …_preview showed, for at most the amount it showed. Within the budget of this connection it orders at once. Otherwise a person is asked: state is waiting_approval and approval.url is the page to hand to them. Confirming the same preview again never buys twice and tells how far it is. accepted: still on its way, ask again after afterSeconds. delivered: everything is stored, read it now with the tools of its area. incomplete: a part did not arrive, runs_get with an ID from runs says why. With afterSeconds it may still come, without it do not wait. note then says what it costs and whether a new preview helps. This spends real money.',
   },
   input: ConfirmPurchase,
   output: Purchase,
@@ -108,7 +121,6 @@ const withdraw = capability({
   input: ConfirmPurchase,
   output: Purchase,
   rest: { method: 'DELETE', path: '/purchases/{previewId}/approval' },
-  additive: true,
   example: { previewId: sample },
   run: async (call, { previewId }) => ({
     data: await call.purchases.withdraw(target(call), previewId, call.within),

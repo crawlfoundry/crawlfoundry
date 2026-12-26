@@ -75,8 +75,35 @@
   font-size: 0.8rem;
 }
 @media (max-width: 560px) {
-  .dv-card-head:has(.segment) {
+  .dv-card-head:has(.segment, .kl-priced) {
     flex-wrap: wrap;
+  }
+  /* The choice of the supplier has a row of its own, the names of the lines stand beside the title. */
+  .dv-hero .dv-card-tools:has(> :is(.segment, .kl-priced)) {
+    display: contents;
+  }
+  .dv-hero .dv-card-tools > .dv-legend {
+    margin-inline-start: auto;
+  }
+  .dv-hero .dv-card-tools > .segment {
+    order: 1;
+    flex: 1 0 100%;
+  }
+  .dv-hero .dv-card-tools > .segment > * {
+    flex: 1;
+  }
+  .dv-hero .dv-card-tools:not(:has(> .segment)) > .kl-priced {
+    flex: 1 0 100%;
+    justify-content: space-between;
+    min-width: 0;
+    min-height: 40px;
+  }
+  .dv-hero .dv-card-head:has(.segment, .kl-priced) {
+    row-gap: 0;
+  }
+  .dv-hero .dv-card-head:has(.segment, .kl-priced) h2 {
+    flex: 1 0 auto;
+    line-height: 40px;
   }
 }
 .dv-card-body {
@@ -226,6 +253,12 @@
   align-items: baseline;
   gap: 8px;
   flex-wrap: wrap;
+}
+/* What the other supplier says. Every tile keeps the line, so all charts below stay level. */
+.dv-kpi-second {
+  min-height: 1.2rem;
+  color: var(--sub);
+  font-size: 0.78rem;
 }
 .dv-spark {
   display: block;
@@ -389,6 +422,9 @@ circle.dv-dot {
 }
 .dv-meter-track {
   fill: var(--viz-neutral-soft);
+}
+.dv-meter.two {
+  height: 15px;
 }
 .dv-stack {
   display: block;

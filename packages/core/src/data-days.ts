@@ -36,6 +36,10 @@ export function lastMeasured(db: Database, actor: Principal, id: WorkspaceId, ki
 export function lastAnswered(db: Database, actor: Principal, id: WorkspaceId) {
   return moduleQuery('visibility', db, actor, id, Day, visibilitySummary.lastDay)
 }
+// The day it is there.
+export function answerDay(db: Database, actor: Principal, id: WorkspaceId) {
+  return moduleQuery('visibility', db, actor, id, Day, visibilitySummary.today)
+}
 // The month up to the last day with places, the usual period of the rankings.
 export async function rankedMonth(tx: Tx, s: Scope) {
   const at = await agentContext.lastMeasured(tx, s, 'positions')

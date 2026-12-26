@@ -254,8 +254,8 @@ export async function routeObjects(
           a,
           org,
           customerA,
-          // Result pages belong to no research.
-          kind === 'serps' ? null : runId,
+          // Result pages and the second supplier belong to no research.
+          kind === 'serps' || kind.startsWith('supplier_') ? null : runId,
           state,
           who.subject,
           state === 'queued' ? randomUUID() : null,
@@ -285,6 +285,8 @@ export async function routeObjects(
       return purchase('queued')
     })()
     const discoveryQuoteId = await purchase('quoted')
+    const domainQuoteId = await purchase('quoted', owner, 'supplier_domain')
+    const linkQuoteId = await purchase('quoted', owner, 'supplier_links')
     const editorDiscoveryOrderId = await purchase('queued', people.editor)
     const evaluations = await evaluationObjects(t, { post, purchase }, at)
     const results = await resultObjects(t, { post, purchase, row }, at, owner)
@@ -933,6 +935,8 @@ export async function routeObjects(
       runNumber: '1',
       discoveryOrderId,
       discoveryQuote: { id: discoveryQuoteId, maximumCents: 3, priceVersion: 1 },
+      domainQuote: { id: domainQuoteId, maximumCents: 3, priceVersion: 1 },
+      linkQuote: { id: linkQuoteId, maximumCents: 3, priceVersion: 1 },
       ...evaluations,
       ...results,
       candidateKey: 'hecke',

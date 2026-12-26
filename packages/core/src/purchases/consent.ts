@@ -16,9 +16,17 @@ export async function consentMissing(db: Database, actor: Principal) {
     .catch(logged('consent.unread'))
   return missing === true
 }
+// The same for the second supplier, whose consent is one of its own (supplier_consent.sql).
+export const secondUnconfirmed = () =>
+  new Fault('not_shared', {
+    reason: 'consent_missing',
+    fields: [{ path: 'supplier', issue: 'custom' }],
+  })
 // not_shared has several causes. The one that a person can remove at once is named.
 export async function withCause(db: Database, actor: Principal, error: unknown) {
   if (!(error instanceof Fault) || error.code !== 'not_shared') return error
+  // Whoever refused knew already which supplier it is about.
+  if (error.details.reason === 'consent_missing') return error
   return (await consentMissing(db, actor))
     ? new Fault('not_shared', { reason: 'consent_missing' })
     : error

@@ -96,6 +96,8 @@ BEGIN
 END $$;
 
 -- What jobs.run_entries and jobs.purchase_entries leave out, in the same columns. All kinds share one detail.
+-- A grid is complete when every point has its results, even if a place has fewer hits than asked for.
+-- While a receipt of a discovery can still arrive, its whole maximum stays reserved.
 CREATE FUNCTION jobs.work_entries(w uuid) RETURNS TABLE(operation_id uuid,kind text,status text,created_at bigint,mine boolean,
  origin text,terms text,detail jsonb,grant_id uuid,grant_client text,grant_kind text)
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
@@ -105,12 +107,12 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
    app.preferences(w)->>'canManage'='true' AS manages,app.agent_costs(a.organization_id,app.config('actor')) AS costs
   FROM app.workspace a WHERE a.id=w AND a.organization_id=app.config('org')::uuid AND session_user='cf_app' AND app.permits(w,false)
  )
- SELECT r.id,'area',CASE WHEN r.state='ready' THEN 'completed' WHEN r.state='failed' AND r.stopped='cancelled' THEN 'cancelled' ELSE r.state END,
+ SELECT r.id,'area',CASE WHEN r.state='ready' OR (r.state='partial' AND r.missing=0 AND r.position_index>=c.units_per_run) THEN 'completed' WHEN r.state='failed' AND r.stopped='cancelled' THEN 'cancelled' ELSE r.state END,
   r.accepted_at,c.actor=s.actor,'schedule',NULL,
   jsonb_build_object('subject',coalesce(c.config#>>'{business,name}',c.config->>'location',c.config#>>'{place,name}'),
    'scheduleId',c.id,'finishedAt',r.settled_at,'done',greatest(0,r.position_index-r.missing),'total',c.units_per_run,
    'maximumCents',r.maximum_cents,'chargedCents',CASE WHEN r.state<>'running' THEN coalesce(o.charged,r.cost_cents) END,
-   'heldCents',CASE WHEN r.state IN ('running','unresolved') THEN r.maximum_cents ELSE 0 END,
+   'heldCents',CASE WHEN r.state='running' THEN r.maximum_cents ELSE 0 END,
    'reason',r.stopped,'nextCheckAt',CASE WHEN r.state='running' THEN r.next_check END,
    'cancellable',r.state='running' AND r.stopped IS NULL AND r.sent_index<c.units_per_run,
    'stopping',r.state='running' AND r.stopped='cancelled'),
@@ -121,7 +123,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT t.id,'discovery',t.state,coalesce(t.accepted_at,t.created_at),t.actor=s.actor,'manual',NULL,
   jsonb_build_object('subject',d.seeds->>0,'number',d.number,'step',t.kind,'finishedAt',t.finished_at,
    'maximumCents',CASE WHEN t.kind='collect' THEN 0 ELSE t.maximum_cents END,'chargedCents',CASE WHEN t.kind='collect' THEN 0 ELSE t.charged_cents END,
-   'heldCents',CASE WHEN t.kind='collect' THEN 0 WHEN t.state IN ('queued','running') THEN t.maximum_cents ELSE t.held_cents END,
+   'heldCents',CASE WHEN t.kind='collect' THEN 0 WHEN t.state IN ('queued','running') OR t.held_cents>0 THEN t.maximum_cents ELSE t.held_cents END,
    'reason',t.issue,'cancellable',t.state IN ('queued','running')),
   NULL,NULL,NULL
  FROM scope s JOIN data.discovery_task t ON s.keywords AND t.workspace_id=s.id AND t.organization_id=s.team AND t.state NOT IN ('quoted','expired')

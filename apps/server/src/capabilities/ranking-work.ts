@@ -47,7 +47,7 @@ import type { Database } from '@crawlfoundry/database'
 import { programInput } from '../transport.ts'
 import { wrong } from './execute.ts'
 import { asFile, fromTrash, toTrash } from './items.ts'
-import { place, spanOf } from './measuring.ts'
+import { place, rankSpan } from './measuring.ts'
 import { diagnosis } from './ranking-diagnosis.ts'
 import { link, named, query, tableQuery, time } from './ranking-query.ts'
 import { filterOf, sortOf, stateOf, viewRow } from './ranking-views.ts'
@@ -507,7 +507,7 @@ const exported = capability({
   rest: { method: 'GET', path: '/rankings/export' },
   example: { dataset: 'keywords' },
   async run(call, { dataset, format, by = 'page', filter, measured, baseline, ...asked }) {
-    const { period } = spanOf(call, asked, '1m')
+    const { period } = rankSpan(call, asked, '1m')
     const table = tableQuery(period, { filter, measured, baseline })
     const chosen = {
       keywords: table,
@@ -529,8 +529,8 @@ export const rankingWork = {
         name: 'rankings_track',
         title: track.title,
         text: {
-          de: 'Startet oder beendet die Beobachtung von Keywords und setzt Zielseite, Tags, Listen, Thema und Priorität: add viele anlegen und beobachten, change eines, bulk viele, stop eines beenden, import frühere Positionen aus einem anderen Werkzeug eintragen. Misst nie selbst. Jede Antwort nennt die beobachteten Keywords und was der nächste Lauf jedes bezahlten Zeitplans kostet.',
-          en: 'Starts or stops watching keywords and sets target page, tags, lists, topic and priority. add: watch new or saved phrases. change: one. bulk: many. stop: one. import: earlier positions from another tool. It never measures by itself. Running paid schedules measure whatever is watched, so every answer names the watched keywords and what the next run of each schedule costs before and after, against its confirmed limit. Changing what such a schedule reads needs the right to buy in rankings. A change beyond the limit is refused as a whole.',
+          de: 'Startet oder beendet die Beobachtung von Keywords und setzt Zielseite, Tags, Listen, Thema und Priorität: add viele anlegen und beobachten, change eines, bulk viele, stop eines beenden, import frühere Positionen aus einem anderen Werkzeug eintragen. Misst nie selbst. Außer bei import nennt jede Antwort die beobachteten Keywords und was der nächste Lauf jedes bezahlten Zeitplans kostet.',
+          en: 'Starts or stops watching keywords and sets target page, tags, lists, topic and priority. add: watch new or saved phrases. change: one. bulk: many. stop: one. import: earlier positions from another tool. It never measures by itself. Running paid schedules measure whatever is watched, so every answer except the one of import names the watched keywords and what the next run of each schedule costs before and after, against its confirmed limit. Changing what such a schedule reads needs the right to buy in rankings. A change beyond the limit is refused as a whole.',
         },
       },
       { action: { add: track, change, bulk: changeMany, stop, import: reading } },

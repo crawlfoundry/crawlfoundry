@@ -32,7 +32,7 @@ import {
 import { wrong } from './execute.ts'
 import { chosen } from './keyword-filter.ts'
 import { reasons, span, usualInterval } from './keyword-insights.ts'
-import { nextPage, periodOf } from './paging.ts'
+import { nextPage, periodOf, reach } from './paging.ts'
 import { capability, type Call } from './registry.ts'
 
 // Stored result pages of saved keywords. Nothing here asks a search engine.
@@ -160,7 +160,7 @@ export const history = capability({
   async run(call, { keywordId, phrase, market, language, device, location, ...input }) {
     const { db, actor, site } = call
     const subject = await subjectOf(call, { keywordId, phrase, market, language, device, location })
-    const chosenPeriod = periodOf(call, input, '6m')
+    const chosenPeriod = periodOf(call, input, '6m', reach.open)
     const interval = chosenPeriod.interval ?? usualInterval(chosenPeriod.period)
     const found = await serpHistory(db, actor, site.id, {
       ...{ ...subject, ...chosenPeriod.period, interval },

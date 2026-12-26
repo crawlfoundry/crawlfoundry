@@ -1,3 +1,4 @@
+import './data-sources.css'
 import { useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { hc } from 'hono/client'
@@ -8,6 +9,7 @@ import {
   ProviderSettings,
   ProviderSettingsInput,
   ProviderTest,
+  standardEurPer1000Units,
   type ProviderKind,
   type ProviderSetting,
 } from '@crawlfoundry/contracts/provider-settings'
@@ -20,6 +22,7 @@ import type { Label, Locale, Translate } from './messages.ts'
 const providers = hc<ProvidersApi>('/').api.v1.operator.providers
 export const providerKinds: ProviderKind[] = [
   'dataforseo',
+  'seranking',
   'openai',
   'gemini',
   'anthropic',
@@ -31,6 +34,7 @@ export const providerKinds: ProviderKind[] = [
 ]
 export const providerNames = {
   dataforseo: 'prvDataforseo',
+  seranking: 'prvSeranking',
   autocomplete: 'prvAutocomplete',
   openai: 'prvOpenai',
   gemini: 'prvGemini',
@@ -89,7 +93,10 @@ function initial(kind: ProviderKind, item?: ProviderSetting): Draft {
   return {
     secret: '',
     login: text(kind === 'bing' ? s.clientId : s.login),
-    rate: text(s.eurPerUsd, '0.92'),
+    rate:
+      kind === 'seranking'
+        ? text(s.eurPer1000Units, standardEurPer1000Units)
+        : text(s.eurPerUsd, '0.92'),
     keywords: s.keywords !== false,
     domains: domainRows !== null,
     domainRows: String(domainRows ?? 1000),
@@ -122,18 +129,24 @@ function payload(kind: ProviderKind, version: number, d: Draft) {
               dailyLimitCents: cents(d.day),
               monthlyLimitCents: cents(d.month),
             }
-          : kind === 'autocomplete'
-            ? d.mode === 'direct'
-              ? { mode: 'direct' }
-              : { mode: 'gateway', address: d.address.trim() }
-            : {
-                models: d.models
-                  .split(',')
-                  .map((model) => model.trim())
-                  .filter(Boolean),
-                eurPerUsd: d.rate.trim().replace(',', '.'),
+          : kind === 'seranking'
+            ? {
+                eurPer1000Units: d.rate.trim().replace(',', '.'),
+                dailyLimitCents: cents(d.day),
                 monthlyLimitCents: cents(d.month),
               }
+            : kind === 'autocomplete'
+              ? d.mode === 'direct'
+                ? { mode: 'direct' }
+                : { mode: 'gateway', address: d.address.trim() }
+              : {
+                  models: d.models
+                    .split(',')
+                    .map((model) => model.trim())
+                    .filter(Boolean),
+                  eurPerUsd: d.rate.trim().replace(',', '.'),
+                  monthlyLimitCents: cents(d.month),
+                }
   return ProviderSettingsInput.safeParse({ kind, version, settings, ...secret })
 }
 
@@ -192,13 +205,17 @@ type Window = { kind: ProviderKind; t: Translate; locale: Locale; close: () => v
 export function ProviderWindow({ session, ...props }: Window & { session: string }) {
   const { kind } = props
   const { settings, headers, stored, reload } = useProviderSettings(session)
-  if (!settings.data || (kind === 'dataforseo' && settings.data.directMarket === false)) return null
+  if (
+    !settings.data ||
+    ((kind === 'dataforseo' || kind === 'seranking') && settings.data.directMarket === false)
+  )
+    return null
   return (
     <ProviderDialog
       {...props}
       item={settings.data.items.find((item) => item.kind === kind)}
       market={kind === 'dataforseo' ? settings.data.market : undefined}
-      programs={kind === 'dataforseo' ? settings.data.programs : undefined}
+      programs={allowedPrograms(kind, settings.data)}
       headers={headers}
       stored={stored}
       reload={reload}
@@ -206,14 +223,25 @@ export function ProviderWindow({ session, ...props }: Window & { session: string
   )
 }
 
+// Whether connected programs may use this account. Undefined: nobody decides that here. An account
+// that is not connected yet starts without it.
+const allowedPrograms = (kind: ProviderKind, { programs, secondPrograms }: ProviderSettings) =>
+  kind === 'dataforseo'
+    ? programs
+    : kind === 'seranking' && programs !== undefined
+      ? (secondPrograms ?? false)
+      : undefined
+
 // Shown beside the account it counts for. The sentence is what the agreement keeps.
 function ProgramsBox({
+  kind,
   shown,
   first,
   locale,
   allowed,
   change,
 }: {
+  kind: ProviderKind
   shown: boolean
   // Whoever came for this box starts at it.
   first: boolean
@@ -226,11 +254,76 @@ function ProgramsBox({
     if (first) box.current?.querySelector('input')?.focus()
   }, [first])
   if (!shown) return null
-  const { allow, confirm } = consentWording(locale)
+  const { allow, confirm } = consentWording(locale, kind === 'seranking' ? kind : undefined)
   return (
     <div ref={box} className="prv-programs">
       <Check label={allow} note={confirm} checked={allowed} change={change} />
     </div>
+  )
+}
+
+// What a window asks for depends on its provider.
+function traits(kind: ProviderKind) {
+  // A key and nothing else: no models, prices or limits.
+  const free = kind === 'crux' || kind === 'bing'
+  const second = kind === 'seranking'
+  const secrets: Partial<Record<ProviderKind, Label>> = {
+    dataforseo: 'prvPassword',
+    autocomplete: 'prvToken',
+    bing: 'prvClientSecret',
+  }
+  return {
+    ...{ free, second, secret: secrets[kind] ?? ('prvApiKey' as const) },
+    ai: kind !== 'dataforseo' && kind !== 'autocomplete' && !free && !second,
+    // Bing has no free test, and saving the second supplier already tests it.
+    testable: kind !== 'bing' && !second,
+  }
+}
+
+// Folded with sensible values, so that connecting only needs the key.
+function PriceAndLimits({
+  t,
+  locale,
+  draft,
+  edit,
+}: Pick<Window, 't' | 'locale'> & { draft: Draft; edit: (change: Partial<Draft>) => void }) {
+  const shown = (value: string) => (locale === 'de' ? value.trim().replace('.', ',') : value.trim())
+  return (
+    <details className="prv-more">
+      <summary>
+        <span>{t('prvPriceLimit')}</span>
+        <span className="sub">
+          {t('prvPriceLimitNow', { price: shown(draft.rate), limit: shown(draft.month) })}
+        </span>
+      </summary>
+      <div className="settings-fields">
+        <Field
+          label={t('prvUnitPrice')}
+          type="text"
+          autoComplete="off"
+          maxLength={12}
+          value={shown(draft.rate)}
+          change={(rate) => edit({ rate })}
+        />
+        <Field
+          label={t('prvDayLimit')}
+          type="text"
+          autoComplete="off"
+          maxLength={10}
+          value={shown(draft.day)}
+          change={(day) => edit({ day })}
+        />
+        <Field
+          label={t('prvMonthLimit')}
+          type="text"
+          autoComplete="off"
+          maxLength={10}
+          value={shown(draft.month)}
+          change={(month) => edit({ month })}
+        />
+        <p className="hint">{t('prvLimitHint')}</p>
+      </div>
+    </details>
   )
 }
 
@@ -249,7 +342,6 @@ function ProviderDialog({
 }: Window & {
   item: ProviderSetting | undefined
   market: ProviderSettings['market']
-  // Whether connected programs may use this account. Undefined: nobody decides that here.
   programs: boolean | undefined
   headers: Record<string, string>
   stored: (settings: ProviderSettings) => void
@@ -302,11 +394,26 @@ function ProviderDialog({
   const allow = (version: number) =>
     read(
       providers.programs.$post(
-        { json: { version, allowed, language: locale, confirmed: true } },
+        {
+          json: {
+            ...(second && { supplier: 'seranking' as const }),
+            ...{ version, allowed, language: locale, confirmed: true },
+          },
+        },
         { headers },
       ),
       ProviderResult,
     )
+  // Saving this account asks for its state once, which is free. The answer is on the stored entry.
+  async function tried(settings: ProviderSettings): Promise<ProviderResult> {
+    stored(settings)
+    const { version } = settings.items.find((entry) => entry.kind === kind)!
+    const checked = await read(
+      providers.test.$post({ json: { kind, version } }, { headers }),
+      ProviderTest,
+    ).catch(() => undefined)
+    return { ok: true, settings: checked?.settings ?? settings }
+  }
   // A withdrawal goes first and waits for nothing. A consent names the account it is for, so a
   // new or changed one is stored before it.
   async function save(): Promise<ProviderResult> {
@@ -317,8 +424,9 @@ function ProviderDialog({
     }
     if (dirty) {
       if (!parsed.success) return { ok: false, issue: 'invalid' }
-      const saved = await post(parsed.data)
-      if (!saved.ok || !allowed || saved.settings.programs !== false) return saved
+      const posted = await post(parsed.data)
+      const saved = second && posted.ok ? await tried(posted.settings) : posted
+      if (!saved.ok || !allowed || allowedPrograms(kind, saved.settings) !== false) return saved
       stored(saved.settings)
       setDirty(false)
       return allow(saved.settings.items.find((entry) => entry.kind === kind)!.version)
@@ -337,19 +445,24 @@ function ProviderDialog({
       .catch((error: unknown) => setFeedback(t(errorLabel(error))))
       .finally(() => setBusy(false))
   }
-  const secretLabel =
-    kind === 'dataforseo'
-      ? t('prvPassword')
-      : kind === 'autocomplete'
-        ? t('prvToken')
-        : t(kind === 'bing' ? 'prvClientSecret' : 'prvApiKey')
+  const { secret: secretLabel, free, second, ai, testable } = traits(kind)
   const needsSecret = kind !== 'autocomplete' || draft.mode === 'gateway'
-  // A key and nothing else: no models, prices or limits.
-  const free = kind === 'crux' || kind === 'bing'
-  const ai = kind !== 'dataforseo' && kind !== 'autocomplete' && !free
+  const programsBox = (
+    <ProgramsBox
+      kind={kind}
+      shown={programs !== undefined}
+      first={at === 'programs'}
+      locale={locale}
+      allowed={allowed}
+      change={(next) => {
+        setAllowed(next)
+        setFeedback(undefined)
+      }}
+    />
+  )
   return (
     <Dialog
-      title={t(providerNames[kind])}
+      title={t(second && !item ? 'prvSerankingNew' : providerNames[kind])}
       closeLabel={t('close')}
       close={() => {
         if (!busy) close()
@@ -360,12 +473,14 @@ function ProviderDialog({
         onSubmit={(event) => {
           event.preventDefault()
           if (dirty ? parsed.success : answered)
-            run(save, ({ market: service = 'ready' }) =>
-              kind === 'autocomplete'
-                ? 'prvSavedRestart'
-                : kind === 'dataforseo' && service !== 'ready'
-                  ? 'adMarketSaved'
-                  : 'prvSaved',
+            run(save, ({ items, market: service = 'ready' }) =>
+              second && dirty
+                ? `prvOutcome_${items.find((entry) => entry.kind === kind)?.testOutcome ?? 'unavailable'}`
+                : kind === 'autocomplete'
+                  ? 'prvSavedRestart'
+                  : kind === 'dataforseo' && service !== 'ready'
+                    ? 'adMarketSaved'
+                    : 'prvSaved',
             )
         }}
       >
@@ -410,7 +525,7 @@ function ProviderDialog({
           )}
           {needsSecret && (
             <Field
-              label={secretLabel}
+              label={t(secretLabel)}
               type="password"
               name="provider-secret"
               autoComplete="new-password"
@@ -418,7 +533,11 @@ function ProviderDialog({
               maxLength={4096}
               {...(item?.secretSet ? { placeholder: t('prvKeepSecret') } : {})}
               value={draft.secret}
-              change={(secret) => edit({ secret })}
+              change={(secret) => {
+                edit({ secret })
+                // A key says nothing about its account, so another one may be another contract.
+                if (second && programs) setAllowed(!secret)
+              }}
             />
           )}
           {kind === 'dataforseo' && (
@@ -473,7 +592,14 @@ function ProviderDialog({
             />
           )}
           {ai && <p className="hint">{t('prvModelsHint')}</p>}
-          {kind !== 'autocomplete' && !free && (
+          {second && (
+            <>
+              <PriceAndLimits t={t} locale={locale} draft={draft} edit={edit} />
+              {programsBox}
+              <p className="hint">{t('prvSerankingHint')}</p>
+            </>
+          )}
+          {kind !== 'autocomplete' && !free && !second && (
             <>
               <Field
                 label={t('prvRate')}
@@ -503,16 +629,7 @@ function ProviderDialog({
                 change={(month) => edit({ month })}
               />
               <p className="hint">{t('prvLimitHint')}</p>
-              <ProgramsBox
-                shown={programs !== undefined}
-                first={at === 'programs'}
-                locale={locale}
-                allowed={allowed}
-                change={(next) => {
-                  setAllowed(next)
-                  setFeedback(undefined)
-                }}
-              />
+              {programsBox}
               <p className="hint">{t('prvSelfPaid')}</p>
             </>
           )}
@@ -524,16 +641,18 @@ function ProviderDialog({
             >
               {t('save')}
             </Button>
-            {kind !== 'bing' && (
+            {testable && (
               <Button icon="check" disabled={busy || !item || dirty} onClick={test}>
                 {t('prvTestRun')}
               </Button>
             )}
-            <Button icon="trash" disabled={busy || !item} onClick={() => setConfirm(true)}>
-              {t('prvRemove')}
-            </Button>
+            {(!second || item) && (
+              <Button icon="trash" disabled={busy || !item} onClick={() => setConfirm(true)}>
+                {t('prvRemove')}
+              </Button>
+            )}
           </div>
-          {item && kind !== 'bing' && <p className="hint">{t('prvTestFree')}</p>}
+          {item && testable && <p className="hint">{t('prvTestFree')}</p>}
           <div ref={outcome} className="stack compact">
             <p role="status">{feedback}</p>
             <MarketNotice

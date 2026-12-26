@@ -192,9 +192,7 @@ export function RecoverPurchase({ quote, purchase, clear, ...props }: Recovery) 
     !!purchase.direct === !!quote.pricing
   const checking = busy || receipt.isFetching
   const retryable = order === null && !expired && available
-  const finished = order
-    ? !active && order.state !== 'unresolved'
-    : order === null && receipt.dataUpdatedAt >= quote.expiresAt
+  const finished = order ? !active : order === null && receipt.dataUpdatedAt >= quote.expiresAt
   return (
     <div className="stack compact">
       {order ? (

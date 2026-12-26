@@ -128,7 +128,7 @@ LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT ARRAY(SELECT j.id FROM jobs.keyword_order j JOIN app.workspace a ON a.id=j.workspace_id AND a.customer_id=j.customer_id
    WHERE cardinality(keys)<=1000 AND w=app.module_site('keywords',true) AND app.preferences(w)->>'canBuy'='true'
      AND j.workspace_id=w AND j.organization_id=app.config('org')::uuid AND j.scope_key=scope AND scope=app.config('keyword_scope')
-     AND (j.plan#>>'{quote,kind}'='metrics')=metrics AND j.accepted_at IS NOT NULL AND (j.settled_at IS NULL OR j.state='unresolved')
+     AND (j.plan#>>'{quote,kind}'='metrics')=metrics AND j.accepted_at IS NOT NULL AND j.settled_at IS NULL
      AND NOT jobs.recheck_released(j) AND EXISTS(SELECT FROM unnest(keys) k WHERE jobs.keyword_blocks(j,k))
    ORDER BY j.accepted_at DESC,j.id LIMIT 50) $$;
 REVOKE ALL ON FUNCTION jobs.keyword_pending_orders(uuid,text,boolean,text[]) FROM PUBLIC,cf_app,cf_worker;

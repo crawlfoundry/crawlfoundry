@@ -154,7 +154,8 @@ export async function withheld(tx: Tx, s: Scope, id: string | null) {
   return z.int().parse(rows[0]?.value)
 }
 
-// The newest measurement of each keyword and device of this grid since then.
+// The newest measurement of each keyword and device of this grid since then. One with a point
+// that never got its results replaces no new one.
 export async function recent(tx: Tx, s: Scope, config: AreaGridConfig, since: number) {
   const { center, radiusM, grid, depth, market, language, location, business } = config
   // Two kinds of grids have nine points. Only the first one tells them apart.
@@ -171,6 +172,9 @@ export async function recent(tx: Tx, s: Scope, config: AreaGridConfig, since: nu
       AND d.body @> ${JSON.stringify(same)}::jsonb
       AND jsonb_array_length(d.body->'points')=${gridPointCount(grid)}
       AND d.body#>'{points,0}' @> ${JSON.stringify(first)}::jsonb
+      AND NOT EXISTS(SELECT FROM jsonb_array_elements(d.body->'points') p
+        WHERE jsonb_typeof(p->'urls') IS DISTINCT FROM 'array'
+          AND jsonb_typeof(p->'result') IS DISTINCT FROM 'object')
     GROUP BY 1,2`)
   return z
     .array(z.object({ phrase: z.string(), device: z.string(), at: z.coerce.number().int() }))

@@ -40,9 +40,10 @@ export const siteCrawls = () =>
           Math.ceil((pageLimit * (cost?.centsPer1000 ?? 0)) / 1000),
         )
         const needed = { cents: maximumCents, jobs: 1, pages: pageLimit }
+        const buys = cost && !running.length
         return {
           payer: 'wallet' as const,
-          items: cost
+          items: buys
             ? [
                 {
                   item: cost.rendered ? 'rendered_pages' : 'crawled_pages',
@@ -66,7 +67,7 @@ export const siteCrawls = () =>
             : [],
           reused: { count: 0, times: [] },
           running,
-          maximumCents,
+          maximumCents: buys ? maximumCents : 0,
           supplierUsd: null,
           availableCents: (await purchaseCover(tx, s, maximumCents)).availableCents,
           blocked: limits.some(({ unit, remaining }) => remaining < needed[unit])
@@ -77,15 +78,14 @@ export const siteCrawls = () =>
           expiresAt: Date.now() + validFor,
           quotes: [],
           needs: [],
-          order:
-            cost && !running.length
-              ? {
-                  ...choice,
-                  priceVersion: cost.priceVersion,
-                  maximumCents,
-                  lighthouseUrls: cost.lighthouseUrls,
-                }
-              : null,
+          order: buys
+            ? {
+                ...choice,
+                priceVersion: cost.priceVersion,
+                maximumCents,
+                lighthouseUrls: cost.lighthouseUrls,
+              }
+            : null,
         }
       }),
     async accept({ db, actor, site }, order, key) {

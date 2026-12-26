@@ -33,7 +33,9 @@ const parts: PurchasedPart[] = [
     area: 'keywords',
     read: async ({ db, site }, actor) => ({
       rows: await purchasedData.purchasedKeywords(db, actor, site.id),
-      withheld: (await agentContext.withheldKeywordData(db, actor, site.id)).length > 0,
+      withheld:
+        (await agentContext.withheldKeywordData(db, actor, site.id)).length > 0 ||
+        (await agentContext.withheldSecond(db, actor, site.id, null)).length > 0,
     }),
   },
   {

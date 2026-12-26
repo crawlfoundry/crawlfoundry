@@ -5,6 +5,7 @@ import type {
   DataSource,
   MissingReason,
   Period,
+  PeriodLimit,
   PeriodName,
 } from '@crawlfoundry/contracts/agent/common'
 import type { AreaOverview, Figure } from '@crawlfoundry/contracts/agent/sites'
@@ -30,6 +31,7 @@ import { workSummary } from '@crawlfoundry/core/task-work'
 import { StorageError } from '@crawlfoundry/database'
 import { choiceOf } from './measured-parts.ts'
 import { marketParts } from './overview-market.ts'
+import { reach } from './paging.ts'
 import { query } from './ranking-query.ts'
 import type { Actor, Call } from './registry.ts'
 
@@ -59,6 +61,10 @@ export type OverviewPart = {
   // The last day with data, for an area whose figures follow the period. A period that is only
   // named ends there. Without it the figures are the state now.
   through?: (call: Call, actor: Actor) => Promise<string | null>
+  // The day it is where the area counts its days, UTC if left out.
+  today?: (call: Call, actor: Actor) => Promise<string>
+  // How long its period may be, any length if left out.
+  limit?: PeriodLimit
   // actor carries the right to read this area.
   read: (call: Call, actor: Actor, span: Span, asked: Asked) => Promise<Summary>
 }
@@ -126,6 +132,7 @@ const actions: OverviewPart = {
   source: 'calculated',
   link: addresses.sitePaths.actions,
   through: ({ today }) => Promise.resolve(today),
+  limit: reach.usual,
   async read({ db, site }, actor, span) {
     const work = await workSummary(db, actor, site.id, span)
     return {
@@ -285,6 +292,7 @@ const rankings: OverviewPart = {
   source: 'calculated',
   link: addresses.sitePaths.rankings,
   through: measured('positions'),
+  limit: reach.ranks,
   async read({ db, site }, actor, { period }) {
     const found = await rankingService(db).summary(actor, site.id, query(period, undefined))
     const withheld = await agentContext.withheldKeywordData(db, actor, site.id)
@@ -367,6 +375,8 @@ const aiVisibility: OverviewPart = {
   source: 'calculated',
   link: addresses.sitePaths.aiTracking,
   through: ({ db, site }, actor) => dataDays.lastAnswered(db, actor, site.id),
+  today: ({ db, site }, actor) => dataDays.answerDay(db, actor, site.id),
+  limit: reach.window,
   async read({ db, site }, actor, { period }) {
     const found = await readVisibilitySummary(db, actor, site.id, { period })
     const { total, change, questions, points } = found

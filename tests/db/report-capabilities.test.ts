@@ -697,7 +697,7 @@ await test('branding of one website leaves the default of the organization alone
   assert.equal((await server.rest(api, 'GET', path)).status, 200)
   // A template never had a version before its first.
   const early = await server.rest(api, 'PATCH', path, { version: 0, name: 'Quartal' })
-  assert.deepEqual(early.body.fields, [{ path: 'version', issue: 'too_small' }])
+  assert.deepEqual(early.body.fields, [{ path: 'version', issue: 'too_small', minimum: 1 }])
   const foreign = `/api/v1/organizations/${t.fixture.foreignOrg}/report-templates/${templateId}`
   assert.equal((await server.rest(api, 'GET', foreign)).status, 404)
   // Only the connection that wrote it deletes it (tests/db/angriff-vorlagen.test.ts).

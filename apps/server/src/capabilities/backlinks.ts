@@ -64,6 +64,7 @@ import { exported, fileOf, lastList, own, type FileWay } from './market.ts'
 import { lostTasks } from './link-tasks.ts'
 import { backlinkPreview, teamCheckPreview } from './market-purchases.ts'
 import { area, capability, tool, type Call } from './registry.ts'
+import { secondLinks } from './second-source.ts'
 
 // ---------------------------------------------------------------- files
 const files = {
@@ -131,8 +132,8 @@ export const backlinks = area(
           name: 'backlinks_get',
           title: { de: 'Backlinks ansehen', en: 'Look at the backlinks' },
           text: {
-            de: 'Linkprofil einer beliebigen Domain: Übersicht mit Bewertung und nächstem Schritt, Verlauf, Zusammensetzung, gespeicherte Listen, Importe und Prüfungen. Kostenlos.',
-            en: 'Link profile of any domain: summary with a score and what helps next, history and composition. Also the saved lists, imports, link checks and the checks of other domains. Start with summary for "how good are our links". Free, from saved data. backlinks_list lists domains and links.',
+            de: 'Linkprofil einer beliebigen Domain: Übersicht mit Bewertung und nächstem Schritt, Verlauf, Zusammensetzung, gespeicherte Listen, Importe und Prüfungen. second_source: Links eines zweiten Anbieters. Kostenlos.',
+            en: 'Link profile of any domain: summary with a score and what helps next, history and composition. Also the saved lists, imports, link checks and the checks of other domains. second_source: links of a second supplier. Start with summary for "how good are our links". Free, from saved data. backlinks_list lists domains and links.',
           },
         },
         {
@@ -145,6 +146,7 @@ export const backlinks = area(
             verifications,
             domain_checks: checkList.site,
             domain_check: checkEntry.site,
+            second_source: secondLinks,
           },
         },
       ),

@@ -1,4 +1,4 @@
-import { sql } from 'drizzle-orm'
+import { sql, type SQL } from 'drizzle-orm'
 import { fromDrizzle } from 'pg-boss'
 import { z } from 'zod'
 import { type Database, type Tx } from './connection.ts'
@@ -9,7 +9,8 @@ import type { ProviderReceipt } from '@crawlfoundry/contracts/provider-settings'
 
 export const TaskRow = z.object({
   id: z.uuid(),
-  // Null for market data that belongs to no research (serp_lookups.sql, market_orders.sql).
+  // Null for market data that belongs to no research (serp_lookups.sql, market_orders.sql). A purchase
+  // of the second supplier names its research in the plan (supplier_ideas.sql).
   run_id: z.uuid().nullable(),
   kind: z.enum([
     'collect',
@@ -23,6 +24,11 @@ export const TaskRow = z.object({
     'search_trends',
     'business_profiles',
     'business_reviews',
+    // Purchases of the second supplier, one kind for each kind of data (data_suppliers.sql).
+    'supplier_metrics',
+    'supplier_ideas',
+    'supplier_domain',
+    'supplier_links',
   ]),
   state: z.enum([
     'quoted',
@@ -63,7 +69,11 @@ export async function affordable(tx: Tx, s: Scope, maximumCents: number) {
   )
   return result.rows[0]?.ok === true
 }
-const taskColumns = sql`id,run_id,kind,state,plan,progress,maximum_cents,charged_cents,held_cents,held_until,found,
+const runOf = sql`CASE WHEN kind='supplier_ideas' THEN (plan->>'run')::uuid ELSE run_id END`
+// The purchases of one research, whichever supplier delivers them.
+export const ofRun = (run: SQL) =>
+  sql`(run_id=${run} OR (kind='supplier_ideas' AND plan->>'run'=${run}::text))`
+const taskColumns = sql`id,${runOf} AS run_id,kind,state,plan,progress,maximum_cents,charged_cents,held_cents,held_until,found,
   created_at,expires_at,accepted_at,finished_at,issue,
   coalesce(state IN ('queued','running') AND kind<>'collect'
     AND (actor=app.config('actor') OR app.cancel_manager(organization_id)),false) AS can_cancel`
@@ -88,7 +98,7 @@ export async function insertTask(
 }
 export async function tasks(tx: Tx, site: string, run: string) {
   const result = await tx.execute(sql`SELECT ${taskColumns} FROM data.discovery_task
-    WHERE workspace_id=${site} AND run_id=${run} ORDER BY created_at DESC LIMIT 100`)
+    WHERE workspace_id=${site} AND ${ofRun(sql`${run}::uuid`)} ORDER BY created_at DESC LIMIT 100`)
   return z.array(TaskRow).parse(result.rows)
 }
 export async function task(tx: Tx, site: string, id: string) {
@@ -137,13 +147,14 @@ export async function released(tx: Tx, kinds: readonly TaskRow['kind'][]) {
 }
 export async function busy(tx: Tx, site: string, run: string) {
   const result = await tx.execute(sql`SELECT EXISTS(SELECT FROM data.discovery_task
-    WHERE workspace_id=${site} AND run_id=${run} AND state IN ('queued','running')) AS busy`)
+    WHERE workspace_id=${site} AND ${ofRun(sql`${run}::uuid`)} AND state IN ('queued','running')) AS busy`)
   return result.rows[0]?.busy === true
 }
 // The runs among ids with queued or running work.
 export async function busyRuns(tx: Tx, site: string, runs: readonly string[]) {
-  const result = await tx.execute(sql`SELECT DISTINCT run_id FROM data.discovery_task
-    WHERE workspace_id=${site} AND run_id=ANY(${sql.param([...runs])}::uuid[]) AND state IN ('queued','running')`)
+  const result = await tx.execute(sql`SELECT DISTINCT ${runOf} AS run_id FROM data.discovery_task
+    WHERE workspace_id=${site} AND (run_id=ANY(${sql.param([...runs])}::uuid[])
+      OR (kind='supplier_ideas' AND plan->>'run'=ANY(${sql.param([...runs])}::text[]))) AND state IN ('queued','running')`)
   return z
     .array(z.object({ run_id: z.string() }))
     .parse(result.rows)
@@ -405,8 +416,10 @@ const OpenOrder = TaskRow.pick({ id: true, kind: true, plan: true }).extend({
 })
 export type OpenOrder = z.infer<typeof OpenOrder>
 export async function openOrders(tx: Tx, site: string) {
-  const result = await tx.execute(sql`SELECT t.id,t.kind,t.plan,t.run_id AS run,r.market,r.language
-    FROM data.discovery_task t JOIN data.discovery_run r ON r.workspace_id=t.workspace_id AND r.id=t.run_id
+  const result =
+    await tx.execute(sql`SELECT t.id,CASE t.kind WHEN 'supplier_ideas' THEN 'related' ELSE t.kind END AS kind,t.plan,r.id AS run,r.market,r.language
+    FROM (SELECT *,${runOf} AS run FROM data.discovery_task) t
+    JOIN data.discovery_run r ON r.workspace_id=t.workspace_id AND r.id=t.run
     WHERE t.workspace_id=${site} AND t.kind<>'collect' AND t.state IN ('queued','running','unresolved')
     ORDER BY t.accepted_at DESC,t.id LIMIT 100`)
   return z.array(OpenOrder).parse(result.rows)

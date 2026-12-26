@@ -1,4 +1,4 @@
-import { WorkspaceId, PackageId } from '@crawlfoundry/contracts/access'
+import { WorkspaceId } from '@crawlfoundry/contracts/access'
 import { AuditInput } from '@crawlfoundry/contracts/audit'
 import { comparableClicks } from '@crawlfoundry/contracts/content-signals'
 import {
@@ -36,21 +36,8 @@ import { Fault, workspaceQuery, workspaceCommand } from './access.ts'
 import { findingWords } from './finding-words.ts'
 import { suggestionWords, taskSuggestions } from './suggestion-words.ts'
 import { partOf } from './person-or-grant.ts'
+import { selected } from './selected-work.ts'
 
-export function selected(result: Awaited<ReturnType<typeof evidence.create>>) {
-  switch (result) {
-    case 'not_found':
-      throw new Fault('not_found')
-    case 'conflict':
-      throw new Fault('conflict')
-    case 'detail_expired':
-      throw new Fault('detail_expired')
-    case 'limit_reached':
-      throw new Fault('limit_reached')
-    default:
-      return PackageId.parse(result)
-  }
-}
 export function getAuditDetails(db: Database, actor: Principal, target: AuditInput) {
   const { workspaceId, auditId } = AuditInput.parse(target)
   return workspaceQuery(db, actor, workspaceId, AuditDetails, async (tx, s) => {

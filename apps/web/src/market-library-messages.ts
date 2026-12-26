@@ -128,8 +128,8 @@ export const marketLibraryMessages = {
   mlLastOrder: ['Letzter Auftrag', 'Latest order'],
   mlChecking: ['Beleg wird geprüft', 'Checking receipt'],
   mlUnresolved: [
-    'Der Beleg fehlt noch. Wende dich mit der Auftrags-ID an den Support.',
-    'The receipt is still missing. Contact support with the request ID.',
+    'Die Daten kamen nicht an und der Beleg fehlt noch. Du kannst dieselben Daten neu kaufen. Ein später Beleg wird dem ursprünglichen Auftrag zugeordnet.',
+    'The data never arrived and the receipt is still missing. You can buy the same data again. A late receipt is matched to the original order.',
   ],
   mlResult: ['Ergebnis öffnen', 'Open result'],
   mlReuse: [

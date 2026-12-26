@@ -4,6 +4,8 @@ import { signupMessages } from './signup-messages.ts'
 import { automationMessages } from './automation-messages.ts'
 import { operatorMessages } from './operator-messages.ts'
 import { providerMessages } from './provider-messages.ts'
+import { dataSourceMessages } from './data-sources-messages.ts'
+import { keywordDataMessages } from './keyword-data-messages.ts'
 import { organizationMessages } from './organization-messages.ts'
 import { activityMessages } from './activity-messages.ts'
 import { siteSettingsMessages } from './site-settings-messages.ts'
@@ -36,6 +38,8 @@ export const organizationCatalog = {
   ...automationMessages,
   ...operatorMessages,
   ...providerMessages,
+  ...dataSourceMessages,
+  ...keywordDataMessages,
   ...organizationMessages,
   ...activityMessages,
   ...siteSettingsMessages,

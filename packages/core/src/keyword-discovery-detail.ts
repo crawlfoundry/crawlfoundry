@@ -59,8 +59,8 @@ export function receiptOf(run: store.RunRow, t: store.TaskRow): DiscoveryReceipt
   return DiscoveryReceipt.parse({
     id: t.id,
     run: run.number,
-    kind: t.kind,
-    area: t.plan.meter === 'dataforseo' ? 'keyword_data' : 'ai_answers',
+    kind: t.kind === 'supplier_ideas' ? 'related' : t.kind,
+    area: t.plan.meter === 'ai' ? 'ai_answers' : 'keyword_data',
     state: t.state,
     createdAt: t.created_at,
     acceptedAt: t.accepted_at,

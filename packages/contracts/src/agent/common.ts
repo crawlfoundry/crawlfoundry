@@ -1,5 +1,7 @@
 import { z } from 'zod'
 import { Phrase, time } from '../keyword-filters.ts'
+import type { FieldIssue } from '../errors.ts'
+import { DataSupplier } from '../data-suppliers.ts'
 import { calendarDay, shiftDay, windowDays } from '../period-data.ts'
 
 // The shared parts of every capability for agents and API keys
@@ -43,7 +45,14 @@ export const Instant = z.iso.datetime()
 // The same in a question or an entry of a program. Times are kept as milliseconds since 1970, days
 // of measurements and decisions start with StoredDay, and no column holds a larger number.
 export { Day as StoredDay } from '../analytics.ts'
-export const GivenDay = Day.refine((day) => day > '1970-01-01')
+const calendar = { first: '1990-01-01', last: '2099-12-31' }
+export const GivenDay = Day.check(({ value, issues }) => {
+  const date = { origin: 'date', input: value } as const
+  if (value < calendar.first)
+    issues.push({ code: 'too_small', minimum: Date.parse(calendar.first), ...date })
+  if (value > calendar.last)
+    issues.push({ code: 'too_big', maximum: Date.parse(calendar.last), ...date })
+})
 export const GivenInstant = Instant.refine((at) => Date.parse(at) > 0)
 // When a keyword was measured.
 export const MeasuredInstant = Instant.refine((at) => time.safeParse(Date.parse(at)).success)
@@ -101,8 +110,8 @@ export const Interval = z.enum(['day', 'week', 'month'])
 export type Interval = z.infer<typeof Interval>
 export const periodInput = {
   period: PeriodName.optional().describe('Ends on the last day with data. Not with from and to.'),
-  from: Day.optional().describe('First day, with to.'),
-  to: Day.optional().describe('Last day, with from.'),
+  from: GivenDay.optional().describe('First day, with to.'),
+  to: GivenDay.optional().describe('Last day, with from. A later one ends today.'),
 }
 // Money, activity and changes are known up to this moment.
 export const livePeriodInput = {
@@ -135,23 +144,38 @@ export function namedPeriod(name: PeriodName, to: string): Period {
   if (name === '7d') return { from: shiftDay(to, -6), to }
   return { from: shiftDay(monthsBefore(to, Number.parseInt(name)), 1), to }
 }
-// Answers the names of the fields that contradict each other instead of a period.
+// How many days a view reads at once, both ends included, and the first day it knows.
+export type PeriodLimit = { days?: number; since?: string }
+// A leap day makes sixteen months or the year before a day longer.
+const within = ({ from, to }: Period, days = Infinity): Period =>
+  windowDays({ from, to }) > days ? { from: shiftDay(to, 1 - days), to } : { from, to }
+// through is the last day of a named period. Exact days end there at the latest, nobody measured
+// tomorrow. What cannot be read answers the field, the reason and the bound instead of a period.
 export function choosePeriod(
   input: PeriodChoice,
   usual: PeriodName,
   through: string,
-): { period: Period; compare: Period | null } | { wrong: string[] } {
+  { days, since = calendar.first }: PeriodLimit = {},
+): { period: Period; compare: Period | null } | { wrong: FieldIssue } {
   const { from, to, compare = 'none' } = input
-  if (input.period && (from || to)) return { wrong: ['period'] }
-  if (!from !== !to) return { wrong: [from ? 'to' : 'from'] }
-  const period = from && to ? { from, to } : namedPeriod(input.period ?? usual, through)
-  if (period.from > period.to) return { wrong: ['from'] }
+  if (input.period && (from || to)) return { wrong: { path: 'period', issue: 'invalid_value' } }
+  if (!from !== !to) return { wrong: { path: from ? 'to' : 'from', issue: 'required' } }
+  let period = within(namedPeriod(input.period ?? usual, through), days)
+  if (from && to) {
+    period = { from, to: to > through ? through : to }
+    const wrong = (issue: string, bound: Partial<FieldIssue>) => ({
+      wrong: { path: 'from', issue, ...bound },
+    })
+    if (from > to) return wrong('after_to', { maximum: to })
+    if (from > through) return wrong('in_the_future', { maximum: through })
+    if (from < since) return wrong('too_long_ago', { minimum: since })
+    if (days && windowDays(period) > days) return wrong('too_long', { maximum: days, unit: 'days' })
+  }
   if (compare === 'none') return { period, compare: null }
-  if (compare === 'year')
-    return {
-      period,
-      compare: { from: monthsBefore(period.from, 12), to: monthsBefore(period.to, 12) },
-    }
+  if (compare === 'year') {
+    const before = { from: monthsBefore(period.from, 12), to: monthsBefore(period.to, 12) }
+    return { period, compare: within(before, days) }
+  }
   const end = shiftDay(period.from, -1)
   return { period, compare: { from: shiftDay(end, 1 - windowDays(period)), to: end } }
 }
@@ -218,6 +242,9 @@ export const frame = {
   // When the newest value in data was measured or changed.
   asOf: Instant.nullable(),
   source: DataSource.nullable(),
+  // Who delivered the bought figures in data. Only there while a second supplier is connected. A
+  // value of the other one says so itself.
+  origin: DataSupplier.optional(),
   // How many of the entries carry the main value.
   coverage: z
     .strictObject({

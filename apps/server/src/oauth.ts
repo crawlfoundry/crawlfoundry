@@ -97,9 +97,8 @@ function noStore(c: { header: (name: string, value: string) => void }) {
 // Without our own proxy everybody may share one address, so only the common limit counts there.
 export type Senders = { visitor: (c: Context) => string; named: boolean; key: Buffer }
 const seconds = 600
-function gate({ visitor, named, key }: Senders) {
-  const everybody = 2000
-  const one = limiter(named ? 60 : everybody, seconds * 1000)
+function gate({ visitor, named, key }: Senders, each = 60, everybody = 2000) {
+  const one = limiter(named ? each : everybody, seconds * 1000)
   const all = limiter(everybody, seconds * 1000)
   return (c: Context) => {
     if (one.count(visitorKey(key, visitor(c))) && all.count('')) return undefined
@@ -117,6 +116,8 @@ function gate({ visitor, named, key }: Senders) {
 export function oauthEndpoints({ db }: Services, origin: string, senders: Senders) {
   const registering = gate(senders)
   const authorizing = gate(senders)
+  // Programs on one server share an address and renew often.
+  const exchanging = gate(senders, 600, 20_000)
   return new Hono()
     .get('/.well-known/oauth-protected-resource/mcp', (c) =>
       c.json(checked(ProtectedResourceMetadata, oauth.protectedResourceMetadata(origin)), 200),
@@ -188,6 +189,8 @@ export function oauthEndpoints({ db }: Services, origin: string, senders: Sender
     })
     .post('/oauth/token', async (c) => {
       noStore(c)
+      const refused = exchanging(c)
+      if (refused) return refused
       const params = await parseTokenBody(c.req.raw)
       if (!params) {
         return c.json(
@@ -228,6 +231,8 @@ export function oauthEndpoints({ db }: Services, origin: string, senders: Sender
       return c.body(null, 405)
     })
     .post('/oauth/revoke', async (c) => {
+      const refused = exchanging(c)
+      if (refused) return refused
       noStore(c)
       const params = await parseTokenBody(c.req.raw)
       if (!params) {

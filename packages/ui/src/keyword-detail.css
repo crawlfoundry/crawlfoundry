@@ -86,6 +86,66 @@
 .tone-bar:focus-visible .tone-bar-tip {
   display: block;
 }
+/* Two bars a month, the second one in the colour of the other supplier. */
+.tone-bar-track:has(.second) {
+  gap: 3px;
+}
+.tone-bar-track i.second {
+  background: color-mix(in srgb, var(--viz-domain-5) 38%, transparent);
+}
+.tone-bar:hover .tone-bar-track i.second,
+.tone-bar:focus-visible .tone-bar-track i.second {
+  background: color-mix(in srgb, var(--viz-domain-5) 65%, transparent);
+}
+.tone-bar.on .tone-bar-track i.second {
+  background: var(--viz-domain-5);
+}
+.tone-bar-tip:has(dl) {
+  max-width: none;
+  text-align: start;
+}
+.kp-chart .tone-bars-two .tone-bars {
+  height: 152px;
+  min-height: 152px;
+  padding-bottom: 4px;
+}
+/* The number above a marked month is wider than its bars on a phone. */
+.tone-bars-two .tone-bar {
+  grid-template-columns: minmax(0, 1fr);
+}
+.tone-bars-two .tone-bar-value {
+  justify-self: center;
+}
+.tone-bars-legend {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 24px;
+  margin: 0;
+  padding: 0 18px 10px;
+  color: var(--sub);
+  font-size: 0.86rem;
+}
+.tone-bars-legend span::before {
+  content: '';
+  display: inline-block;
+  width: 9px;
+  height: 9px;
+  margin-inline-end: 7px;
+  border-radius: 50%;
+  background: var(--viz-info);
+}
+.tone-bars-legend .second::before {
+  background: var(--viz-domain-5);
+}
+/* The dashed line of the other supplier in a small chart. */
+.kp-card-chart .monitor-chart .other-1 {
+  stroke: var(--viz-domain-5);
+  stroke-dasharray: 4 3;
+}
+.kp-foot .kp-range {
+  white-space: nowrap;
+}
 .tone-bar-label {
   align-self: end;
   color: var(--sub);
@@ -597,6 +657,20 @@
   font-size: 0.86rem;
   font-variant-numeric: tabular-nums;
   white-space: nowrap;
+}
+.kp .page-actions:has(.kl-price) {
+  gap: 6px;
+}
+.kl-price.pending {
+  visibility: hidden;
+}
+@media (max-width: 520px) {
+  .kp .page-head .kl-priced {
+    gap: 0;
+  }
+  .kp .page-head .kl-priced .btn.ghost {
+    padding-inline: 0 8px;
+  }
 }
 .kp-card .kl-priced {
   flex-wrap: wrap;

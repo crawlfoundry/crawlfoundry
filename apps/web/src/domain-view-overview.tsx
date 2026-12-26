@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { Button, Segments, type Column } from '@crawlfoundry/ui'
+import { Button, Segments, SourcedValue, spokenTip, type Column } from '@crawlfoundry/ui'
 import { usePage } from './context.ts'
 import type { Label } from './messages.ts'
 import { formatDay } from './analytics-labels.ts'
@@ -10,9 +10,7 @@ import {
   depthOf,
   historySeries,
   intentSplit,
-  kpis,
   trendPlaceholder,
-  withTrends,
   linkHistoryRows,
   linkSummary,
   entityRow,
@@ -56,6 +54,19 @@ import {
   useMonthNote,
 } from './domain-view-parts.tsx'
 import { useDayText, type Shared } from './domain-view-model.ts'
+import {
+  BandValue,
+  CompareSlot,
+  Filled,
+  firstColor,
+  secondColor,
+  useKeywordSource,
+  usePageSource,
+  useSecondBands,
+  useShownKpis,
+} from './domain-view-supplied.tsx'
+import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
+import { firstDay } from './supplied-title.tsx'
 import { useWindow } from './domain-view-open.ts'
 import { Whole } from './target-field.tsx'
 import { OpenList, Outside } from './keyword-window.tsx'
@@ -77,17 +88,29 @@ const kpiStyle = {
 const coarseNote = (k: Kpi) => (k.grain === 'month' ? 'dvMonthlyNote' : 'dvCoarseNote')
 export function OverviewTab({ shared }: { shared: Shared }) {
   const { t, locale } = usePage()
-  const list = withTrends(kpis(shared.docs, shared.span, shared.from), shared.trends)
+  const { fmt, supplied } = shared
+  const format = (key: Kpi['key'], v: number | null | undefined) =>
+    key === 'value' ? fmt.money(v) : fmt.big(v)
+  const list = useShownKpis(shared, (key) => t(kpiStyle[key].label), format)
   const [metric, setMetric] = useState<Kpi['key']>('traffic')
   const chosen = list.find((k) => k.key === metric) ?? list[0]!
-  const placeholder = trendPlaceholder(chosen, shared.modules)
-  const { fmt } = shared
+  const placeholder = trendPlaceholder(chosen, chosen.foreign ? [] : shared.modules)
+  const both = supplied?.shown === 'both'
   const monthText = useDayText()
   const dayText =
     chosen.grain === 'day' ? (day: string, long?: boolean) => formatDay(day, locale, !!long) : monthText
-  const format = (key: Kpi['key'], v: number | null | undefined) =>
-    key === 'value' ? fmt.money(v) : fmt.big(v)
-  const hasFigures = shared.states.figures.state !== 'missing' || shared.ranked.length > 0
+  // The line of the other supplier, only drawn where it has values.
+  const course = (k: (typeof list)[number]) => {
+    const values = both && k.course ? k.series.map((p) => k.course!(p.day)) : []
+    return values.some((v) => v !== null) ? values : undefined
+  }
+  const beside = course(chosen)
+  const names = beside && {
+    first: supplierNames[chosen.foreign ? 'seranking' : 'dataforseo'],
+    second: supplierNames[chosen.foreign ? 'dataforseo' : 'seranking'],
+  }
+  const hasFigures =
+    shared.states.figures.state !== 'missing' || shared.ranked.length > 0 || !!supplied?.has
   const hasLinks = shared.states.links.state !== 'missing'
   const whole = !!shared.target
   return (
@@ -104,19 +127,33 @@ export function OverviewTab({ shared }: { shared: Shared }) {
               title={t('dvPerformance')}
               span={12}
               className="dv-hero"
-              tools={<Renew shared={shared} block="figures" />}
+              tools={
+                <>
+                  {names && (
+                    <Legend
+                      items={[
+                        { label: names.first, color: firstColor },
+                        { label: names.second, color: secondColor, dashed: true },
+                      ]}
+                    />
+                  )}
+                  <Renew shared={shared} block="figures" />
+                  <CompareSlot shared={shared} />
+                </>
+              }
             >
               <div className="dv-kpis" role="group" aria-label={t('dvPerformance')}>
                 {list.map((k) => {
                   const style = kpiStyle[k.key]
                   const tone = k.key === 'authority' ? authorityTone(k.value) : 'neutral'
-                  return (
+                  const info = t(style.info) + (k.coarse ? ' · ' + t(coarseNote(k)) : '')
+                  const tile = (
                     <Button
                       key={k.key}
                       variant="ghost"
                       className={'dv-kpi' + (k.key === chosen.key ? ' on' : '')}
                       aria-pressed={k.key === chosen.key}
-                      title={t(style.info) + (k.coarse ? ' · ' + t(coarseNote(k)) : '')}
+                      {...(k.tip ? { 'aria-description': spokenTip(k.tip) } : { title: info })}
                       onClick={() => setMetric(k.key)}
                     >
                       <span className="dv-kpi-label">
@@ -124,7 +161,9 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                         {t(style.label)}
                       </span>
                       <span className="dv-kpi-value">
-                        <Num big tone={tone} text={format(k.key, k.value)} />
+                        <span className={k.only ? 'src-v marked' : undefined}>
+                          <Num big tone={tone} text={format(k.key, k.value)} />
+                        </span>
                         <Delta
                           value={k.delta}
                           text={
@@ -134,8 +173,24 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                           }
                         />
                       </span>
-                      <Spark values={k.series.map((p) => p.value)} color={style.color} />
+                      {supplied?.both && (
+                        <span className="dv-kpi-second">
+                          {k.second && <span className="src-v marked">{k.second.text}</span>}
+                        </span>
+                      )}
+                      <Spark
+                        values={k.series.map((p) => p.value)}
+                        color={both ? firstColor : style.color}
+                        second={course(k)}
+                      />
                     </Button>
+                  )
+                  return k.tip ? (
+                    <SourcedValue key={k.key} tile="button" tip={k.second?.tip ?? k.tip}>
+                      {tile}
+                    </SourcedValue>
+                  ) : (
+                    tile
                   )
                 })}
               </div>
@@ -148,10 +203,22 @@ export function OverviewTab({ shared }: { shared: Shared }) {
                   label={t(kpiStyle[chosen.key].label)}
                   days={chosen.series.map((p) => p.day)}
                   plots={[
+                    // The last one lies on top.
+                    ...(names
+                      ? [
+                          {
+                            key: 'second',
+                            label: names.second,
+                            color: secondColor,
+                            values: beside,
+                            dashed: true,
+                          },
+                        ]
+                      : []),
                     {
                       key: chosen.key,
-                      label: t(kpiStyle[chosen.key].label),
-                      color: kpiStyle[chosen.key].color,
+                      label: names?.first ?? t(kpiStyle[chosen.key].label),
+                      color: names ? firstColor : kpiStyle[chosen.key].color,
                       values: chosen.series.map((p) => p.value),
                       area: true,
                     },
@@ -169,22 +236,41 @@ export function OverviewTab({ shared }: { shared: Shared }) {
         </Row>
       </Whole>
       <Row>
-        <Distribution shared={shared} span={4} />
+        <Filled shared={shared} part="keywords">
+          <Distribution shared={shared} span={4} />
+        </Filled>
         <Whole on={whole}>
-          {shared.own ? <Measured shared={shared} /> : <BandsOverTime shared={shared} span={4} />}
+          {shared.own ? (
+            <Measured shared={shared} />
+          ) : (
+            <Filled shared={shared}>
+              <BandsOverTime shared={shared} span={4} />
+            </Filled>
+          )}
         </Whole>
-        <Intents shared={shared} />
+        {/* Search intent always comes from the first supplier. */}
+        <Filled shared={shared}>
+          <Intents shared={shared} />
+        </Filled>
       </Row>
       <Row>
-        <TopKeywords shared={shared} />
+        <Filled shared={shared} part="keywords">
+          <TopKeywords shared={shared} />
+        </Filled>
         <Whole on={whole}>
-          <RivalsCard shared={shared} span={5} />
+          <Filled shared={shared} part="competitors">
+            <RivalsCard shared={shared} span={5} />
+          </Filled>
         </Whole>
       </Row>
       <Row>
-        <TopPages shared={shared} span={7} />
+        <Filled shared={shared} part="keywords">
+          <TopPages shared={shared} span={7} />
+        </Filled>
         <Whole on={whole}>
-          <Authority shared={shared} />
+          <Filled shared={shared}>
+            <Authority shared={shared} />
+          </Filled>
         </Whole>
       </Row>
     </>
@@ -230,6 +316,7 @@ export function Distribution({ shared, span }: { shared: Shared; span: 4 | 6 }) 
   const { t } = usePage()
   const [measure, setMeasure] = useState<BandMeasure>('keywords')
   const { open } = useWindow()
+  const second = useSecondBands(shared, measure === 'keywords')
   const values = bands(shared.docs, shared.ranked, measure)
   if (!values)
     return <Missing shared={shared} block="rankings" title={t('dvDistribution')} span={span} />
@@ -279,7 +366,12 @@ export function Distribution({ shared, span }: { shared: Shared; span: 4 | 6 }) 
           ),
           value: v,
           text: shared.fmt.big(v),
-          sub: shared.fmt.pct((v / (total || 1)) * 100),
+          sub: second ? (
+            <BandValue index={i} text={shared.fmt.big(v)} second={second} shared={shared} />
+          ) : (
+            shared.fmt.pct((v / (total || 1)) * 100)
+          ),
+          second: second?.values[i],
           color: bandColors[i],
           open:
             v && shared.ranked.length
@@ -309,7 +401,12 @@ export function Measured({
   const clicks = withinDays(site.indicators?.search?.current?.days ?? [], shared.span)
   const estimate = new Map(historySeries(shared.docs, 24).map((p) => [p.day.slice(0, 7), p.traffic]))
   const days = [...new Set([...visitors.map((d) => d.date), ...clicks.map((d) => d.date)])].sort()
-  if (days.length < 2) return alone ? null : <BandsOverTime shared={shared} span={4} />
+  if (days.length < 2)
+    return alone ? null : (
+      <Filled shared={shared}>
+        <BandsOverTime shared={shared} span={4} />
+      </Filled>
+    )
   const byDay = <T extends { date: string }>(rows: T[], pick: (r: T) => number) =>
     new Map(rows.map((r) => [r.date, pick(r)]))
   const v = byDay(visitors, (r) => r.visitors ?? 0)
@@ -345,7 +442,7 @@ export function Measured({
       ? [
           {
             key: 'e',
-            label: t('dvEstimate'),
+            label: t('dvEstimate') + (firstDay(shared.supplied) ? ' · ' + supplierNames.dataforseo : ''),
             color: 'var(--viz-neutral)',
             dashed: true,
             values: days.map(perDay),
@@ -470,6 +567,7 @@ function TopKeywords({ shared }: { shared: Shared }) {
   const { t } = usePage()
   const fit = useFit(12)
   const { open } = useWindow()
+  const source = useKeywordSource(shared)
   if (!shared.ranked.length)
     return <Missing shared={shared} block="rankings" title={t('dvTopKeywords')} span={7} />
   const rows = [...shared.ranked].sort((a, b) => (b.traffic ?? 0) - (a.traffic ?? 0)).slice(0, fit.rows)
@@ -491,7 +589,7 @@ function TopKeywords({ shared }: { shared: Shared }) {
           shared={shared}
           rows={rows}
           caption={t('dvTopKeywords')}
-          columns={keywordColumns(shared, t).filter((c) => c.id !== 'url')}
+          columns={keywordColumns(shared, t, { source }).filter((c) => c.id !== 'url')}
         />
       </Fit>
     </Card>
@@ -521,6 +619,7 @@ export function TopPages({
   const { t, site } = usePage()
   const fit = useFit(12)
   const { open } = useWindow()
+  const source = usePageSource(shared)
   const all = pageList(shared.docs, shared.ranked)
   const pages = all.slice(0, fit.rows)
   const audit =
@@ -556,7 +655,7 @@ export function TopPages({
       title: t('dvKeywords'),
       numeric: true,
       sort: pageSorts.keywords,
-      display: (p) => shared.fmt.int(p.keywords),
+      display: (p) => source(p, 'keywords', shared.fmt.int(p.keywords)),
     },
     ...(full
       ? [
@@ -575,7 +674,17 @@ export function TopPages({
       numeric: true,
       mobile: true,
       sort: pageSorts.traffic,
-      display: (p) => <CellBar share={(p.traffic ?? 0) / max} text={shared.fmt.big(p.traffic)} />,
+      display: (p) =>
+        source(
+          p,
+          'traffic',
+          // The bar would lie across the second line.
+          source.ranges ? (
+            shared.fmt.big(p.traffic)
+          ) : (
+            <CellBar share={(p.traffic ?? 0) / max} text={shared.fmt.big(p.traffic)} />
+          ),
+        ),
     },
     ...(full
       ? [

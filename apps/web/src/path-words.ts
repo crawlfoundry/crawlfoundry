@@ -213,6 +213,7 @@ export const queryNames = words({
   kbPlace: 'town',
   kbLocal: 'local',
   kbLocalState: 'localstate',
+  kbSupplier: 'supplier',
   blDomain: 'of',
   blTable: 'table',
   blSort: 'column',

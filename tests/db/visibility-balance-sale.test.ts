@@ -251,7 +251,7 @@ await test('a self-hosted installation reserves nothing for a balance', async (s
 
   await suite.test('a schedule has no price and is not created', async () => {
     assert.deepEqual((await ai.schedulePage(owner, a)).offers, [])
-    await assert.rejects(schedule(ai.scheduleTerms), { code: 'unavailable' })
+    await assert.rejects(schedule(ai.scheduleTerms), { code: 'not_configured' })
   })
 
   await suite.test('a schedule that exists anyway fails and names the reason', async () => {

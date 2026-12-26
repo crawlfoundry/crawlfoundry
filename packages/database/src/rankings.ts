@@ -33,6 +33,7 @@ import {
   baselineName,
   ownSql,
 } from './ranking-selection.ts'
+import { withSecondVolume } from './supplied-metrics.ts'
 
 export {
   isoDay,
@@ -362,6 +363,13 @@ export function facetWhere(q: RowsInput, skip?: Facet) {
 
 // The current point of every matching keyword with its baseline, status,
 // change and flags, filtered by every column filter except the facet columns.
+// A stored point does not say which supplier its volume came from. A program reads none of them
+// while the website holds figures of the second supplier that may not leave the app.
+export async function volumesHeld(tx: Tx, s: Scope) {
+  const { rows } = await tx.execute(sql`SELECT data.second_volumes_held(${s.site}) AS held`)
+  return rows[0]?.held === true
+}
+
 // Volume joins only for a volume sort or filter. 'measured' takes the one stored with the point,
 // which the worker may read as well.
 export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean | 'measured' }) {
@@ -380,6 +388,7 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean | 'measu
   const byVolume =
     q.withVolume === true || q.sort === 'volume' || q.sort === 'traffic' || q.volume !== undefined
   const byCpc = q.sort === 'cpc'
+  const stored = sql`CASE WHEN NOT (SELECT data.second_volumes_held(${s.site})) THEN c.volume::bigint END`
   // An unconfirmed loss keeps the old position but is no change until it is decided.
   const undecided = sql`coalesce(d.state IN ('checking','open'),false)`
   const metrics = byVolume || byCpc ? sql`, metrics AS MATERIALIZED (${marketSql(s, null)})` : sql``
@@ -398,7 +407,7 @@ export function rowsSql(s: Scope, q: RowsInput & { withVolume?: boolean | 'measu
         CASE WHEN ${undecided} THEN 'unconfirmed' WHEN m.keyword_id IS NOT NULL THEN 'measuring' WHEN c.keyword_id IS NOT NULL THEN 'measured' ELSE 'never' END
           AS measurement,
         CASE WHEN c.pos IS NOT NULL AND b.bpos IS NOT NULL AND NOT ${undecided} THEN b.bpos-c.pos END AS change,
-        ${byVolume ? sql`v.volume` : q.withVolume ? sql`c.volume::bigint` : sql`NULL::bigint`} AS volume,
+        ${byVolume ? sql`v.volume` : q.withVolume ? stored : sql`NULL::bigint`} AS volume,
         ${byCpc ? sql`v.cpc_minor` : sql`NULL::integer`} AS cpc_minor
       FROM kw LEFT JOIN cur c ON c.keyword_id=kw.id
       JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=kw.id
@@ -581,7 +590,7 @@ function marketSql(s: Scope, ids: string[] | null) {
     JOIN data.keyword k ON k.workspace_id=r.workspace_id AND k.id=r.keyword_id AND k.location<>''
     WHERE r.workspace_id=${s.site} AND r.kind='metrics' AND r.source<>'provider'
       ${ids ? sql`AND r.keyword_id=ANY(${only})` : sql``})`
-  return sql`SELECT coalesce(m.keyword_id,d.keyword_id) AS keyword_id,
+  const first = sql`SELECT coalesce(m.keyword_id,d.keyword_id) AS keyword_id,
     CASE WHEN d.volume IS NULL OR (m.volume IS NOT NULL AND m.observed_at>=d.measured_at)
       THEN m.volume ELSE d.volume END AS volume,
     CASE WHEN use_metric THEN m.minor ELSE d.cpc_minor END AS cpc_minor,
@@ -607,6 +616,7 @@ function marketSql(s: Scope, ids: string[] | null) {
   ) d USING(keyword_id)
   CROSS JOIN LATERAL (SELECT d.cpc_minor IS NULL OR d.cpc_currency IS NULL
     OR (m.minor IS NOT NULL AND m.observed_at>=d.measured_at) AS use_metric) choice`
+  return withSecondVolume(s, only, first)
 }
 export async function marketMetrics(tx: Tx, s: Scope, ids: string[]) {
   const volumes = new Map<string, number>()

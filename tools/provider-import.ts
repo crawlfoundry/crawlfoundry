@@ -31,6 +31,7 @@ const aiNames: Record<string, AiProviderKind> = {
 const known = new Set([...Object.keys(aiNames), 'DATAFORSEO_LOGIN', 'DATAFORSEO_PASSWORD'])
 const labels: Record<ProviderImportOutcome['kind'], string> = {
   dataforseo: 'DataForSEO',
+  seranking: 'SE Ranking',
   autocomplete: 'Autocomplete',
   openai: 'OpenAI',
   gemini: 'Google Gemini',

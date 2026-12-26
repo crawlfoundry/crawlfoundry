@@ -4,6 +4,7 @@ import type { Label } from './messages.ts'
 // chat (display/purchase.ts) use the same ones. A new item belongs here and in the catalog.
 export const soldItems = [
   'keyword_metrics',
+  'second_source',
   'ranking_measurement',
   'complete_results',
   'second_measurement',

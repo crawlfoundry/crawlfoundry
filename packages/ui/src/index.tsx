@@ -4,6 +4,7 @@ export { Button, Icon, type SymbolName, type Tone } from './primitives.tsx'
 export { DataTable, Table, type Column } from './data-table.tsx'
 export { Dialog } from './dialog.tsx'
 export { Layers } from './layers.tsx'
+export { SourcedValue, spokenTip, TipLines, type TipRow, type ValueTip } from './supplier-tooltip.tsx'
 export { ActionMenu, type MenuAction } from './action-menu.tsx'
 export { MoveChart, PickBar, PickList, PickTiles, RoundBar, type Pick } from './index-parts.tsx'
 

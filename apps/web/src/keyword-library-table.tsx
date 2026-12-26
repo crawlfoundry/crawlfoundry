@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Button, Check, Icon, Meter, Select, Table, ToneStack } from '@crawlfoundry/ui'
 import {
   Intent as IntentSchema,
@@ -24,6 +24,8 @@ import { intentTone } from './keyword-library-filters.tsx'
 import { DoubtNote } from './rank-doubt.tsx'
 import { StageBar } from './keyword-library-rail.tsx'
 import { useStages } from './keyword-library-stages.ts'
+import { otherScale } from './supplier-reading.ts'
+import { SourcedFigure, SuppliersProvider } from './supplier-value.tsx'
 import { LocalValue, shortTown, type ShownTown } from './local-volume-cells.tsx'
 import type { Translate } from './messages.ts'
 
@@ -106,9 +108,16 @@ export function Delta({ value }: { value: number | null }) {
     </span>
   )
 }
-export function DifficultyBar({ value }: { value: number | null | undefined }) {
+// other: measured on another scale, so the colours of the leading one would mislead.
+export function DifficultyBar({
+  value,
+  other = false,
+}: {
+  value: number | null | undefined
+  other?: boolean
+}) {
   if (value == null) return dash
-  const tone = value >= 50 ? 'hard' : value >= 25 ? 'mid' : 'easy'
+  const tone = other ? 'other' : value >= 50 ? 'hard' : value >= 25 ? 'mid' : 'easy'
   return (
     <span className={'kt-kd ' + tone}>
       <Meter value={value} />
@@ -165,6 +174,7 @@ export function KeywordTable({
   tags,
   order,
   desc,
+  picked,
   checked,
   tick,
   lit,
@@ -184,6 +194,8 @@ export function KeywordTable({
   tags: KeywordTag[]
   order: Filter['order']
   desc: boolean
+  // The one supplier whose figures are shown.
+  picked?: Filter['supplier']
   checked: (row: KeywordRow) => boolean
   tick: (rows: KeywordRow[], on: boolean) => void
   // Rows behind the hovered point of the matrix.
@@ -202,6 +214,13 @@ export function KeywordTable({
   const color = new Map(tags.map((g) => [g.name, g.color]))
   const stages = useStages()
   const all = rows.length > 0 && rows.every(checked)
+  // Only while both suppliers measured keywords here.
+  const suppliers = library?.suppliers && { leading: library.suppliers.leading, picked }
+  const apart = order === 'difficulty' ? rows.findIndex((row) => otherScale(row.metrics, suppliers)) : -1
+  // While another order loads the rows of the last one stay, without a line between the scales.
+  const divided = rows
+    .slice(Math.max(0, apart))
+    .every((row) => row.metrics?.value.difficulty == null || otherScale(row.metrics, suppliers))
   const month = (iso: string) =>
     new Date(iso).toLocaleDateString(locale, { month: 'short', year: '2-digit', timeZone: 'UTC' })
   const date = (ms: number) => new Date(ms).toLocaleDateString(locale, { timeZone: 'UTC' })
@@ -232,7 +251,11 @@ export function KeywordTable({
         dash
       )
     },
-    volume: (row) => numberCell(row.metrics?.value.volume),
+    volume: (row) => (
+      <SourcedFigure row={row} field="volume">
+        {numberCell(row.metrics?.value.volume)}
+      </SourcedFigure>
+    ),
     change: (row) => <Delta value={monthChange(trendOf(row))} />,
     trend: (row) => {
       const points = trendOf(row).slice(-12)
@@ -257,12 +280,38 @@ export function KeywordTable({
         />
       )
     },
-    difficulty: (row) => <DifficultyBar value={row.metrics?.value.difficulty} />,
-    cpc: (row) => (cpcOf(row) ? currency(cpcOf(row), locale) : dash),
-    competition: (row) => numberCell(row.metrics?.value.competition),
+    difficulty: (row) => (
+      <SourcedFigure row={row} field="difficulty">
+        <DifficultyBar
+          value={row.metrics?.value.difficulty}
+          other={otherScale(row.metrics, suppliers)}
+        />
+      </SourcedFigure>
+    ),
+    cpc: (row) => {
+      const price = cpcOf(row) ? currency(cpcOf(row), locale) : dash
+      return town ? (
+        price
+      ) : (
+        <SourcedFigure row={row} field="cpc">
+          {price}
+        </SourcedFigure>
+      )
+    },
+    competition: (row) => (
+      <SourcedFigure row={row} field="competition">
+        {numberCell(row.metrics?.value.competition)}
+      </SourcedFigure>
+    ),
     potential: (row) => {
       const clicks = estimateClicks(row.metrics?.value.volume, 1)
-      return clicks === null ? dash : n(clicks)
+      return clicks === null ? (
+        dash
+      ) : (
+        <SourcedFigure row={row} field="volume" derived>
+          {n(clicks)}
+        </SourcedFigure>
+      )
     },
     position: (row) => {
       const organic = row.position?.organic ?? null
@@ -420,7 +469,15 @@ export function KeywordTable({
         )
       }
       case 'difficulty':
-        return s?.difficulty == null ? dash : '⌀ ' + n(Math.round(s.difficulty))
+        return s?.difficulty == null ? (
+          dash
+        ) : lib.suppliers?.otherScale ? (
+          <span title={t('dvsScaleSum', { count: lib.suppliers.otherScale })}>
+            {'⌀ ' + n(Math.round(s.difficulty))}
+          </span>
+        ) : (
+          '⌀ ' + n(Math.round(s.difficulty))
+        )
       case 'position':
         return (
           <span title={t('klTopTen')}>
@@ -494,110 +551,118 @@ export function KeywordTable({
     )
   }
   return (
-    <div className="kt">
-      <Table caption={t('keywordLibrary')}>
-        <thead>
-          <tr>
-            <th className="kt-check">
-              {editable && (
-                <Check
-                  hiddenLabel
-                  label={t('klSelectPage')}
-                  checked={all}
-                  change={() => tick(rows, !all)}
-                />
-              )}
-            </th>
-            <th
-              className="kt-phrase"
-              aria-sort={order === 'phrase' ? (desc ? 'descending' : 'ascending') : undefined}
-            >
-              <Button
-                variant="ghost"
-                className={'kt-sort' + (order === 'phrase' ? ' active' : '')}
-                aria-label={t('klSortBy', { column: t('keyword') })}
-                onClick={() => sort('phrase', order === 'phrase' ? !desc : false)}
-              >
-                {t('keyword')}
-                <Icon name={order === 'phrase' ? (desc ? 'down' : 'up') : 'sort'} />
-              </Button>
-            </th>
-            {shown.map((c) => (
-              <th key={c} className={classOf(c)}>
-                {head(c)}
-              </th>
-            ))}
-          </tr>
-          {library && rows.length > 0 && (
-            <tr className="kt-sum">
+    <SuppliersProvider value={suppliers}>
+      <div className={'kt' + (suppliers ? ' two' : '')}>
+        <Table caption={t('keywordLibrary')}>
+          <thead>
+            <tr>
               <th className="kt-check">
-                {editable && library.total > rows.length && (
-                  <Check
-                    hiddenLabel
-                    label={t('klSelectEverything', { count: n(library.total) })}
-                    checked={everything}
-                    change={() => chooseEverything(!everything)}
-                  />
-                )}
-              </th>
-              <th className="kt-phrase" scope="row">
-                {t('klAllCount', { count: n(library.total) })}
-              </th>
-              {shown.map((c) => (
-                <td key={c} className={classOf(c)}>
-                  {sum(c)}
-                </td>
-              ))}
-            </tr>
-          )}
-        </thead>
-        <tbody>
-          {rows.map((row) => (
-            <tr
-              key={row.id}
-              className={
-                [checked(row) && 'chosen', lit && lit(row) && 'lit'].filter(Boolean).join(' ') ||
-                undefined
-              }
-            >
-              <td className="kt-check">
                 {editable && (
                   <Check
                     hiddenLabel
-                    label={t('klSelectRow', {
-                      phrase: row.phrase,
-                      market: row.market,
-                      device: row.device,
-                    })}
-                    checked={checked(row)}
-                    change={() => tick([row], !checked(row))}
+                    label={t('klSelectPage')}
+                    checked={all}
+                    change={() => tick(rows, !all)}
                   />
                 )}
-              </td>
-              <th className="kt-phrase" scope="row">
+              </th>
+              <th
+                className="kt-phrase"
+                aria-sort={order === 'phrase' ? (desc ? 'descending' : 'ascending') : undefined}
+              >
                 <Button
                   variant="ghost"
-                  onClick={() => open(row)}
-                  title={t('klOpenDetail', { phrase: row.phrase })}
+                  className={'kt-sort' + (order === 'phrase' ? ' active' : '')}
+                  aria-label={t('klSortBy', { column: t('keyword') })}
+                  onClick={() => sort('phrase', order === 'phrase' ? !desc : false)}
                 >
-                  {row.phrase}
+                  {t('keyword')}
+                  <Icon name={order === 'phrase' ? (desc ? 'down' : 'up') : 'sort'} />
                 </Button>
-                {nationalAtPlace(row, row.metrics?.source) && (
-                  <div className="sub">
-                    {t('klNationalFigures')} · {row.location}
-                  </div>
-                )}
               </th>
               {shown.map((c) => (
-                <td key={c} className={classOf(c)}>
-                  {cells[c](row)}
-                </td>
+                <th key={c} className={classOf(c)}>
+                  {head(c)}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </Table>
-      {rows.length === 0 && empty}
-    </div>
+            {library && rows.length > 0 && (
+              <tr className="kt-sum">
+                <th className="kt-check">
+                  {editable && library.total > rows.length && (
+                    <Check
+                      hiddenLabel
+                      label={t('klSelectEverything', { count: n(library.total) })}
+                      checked={everything}
+                      change={() => chooseEverything(!everything)}
+                    />
+                  )}
+                </th>
+                <th className="kt-phrase" scope="row">
+                  {t('klAllCount', { count: n(library.total) })}
+                </th>
+                {shown.map((c) => (
+                  <td key={c} className={classOf(c)}>
+                    {sum(c)}
+                  </td>
+                ))}
+              </tr>
+            )}
+          </thead>
+          <tbody>
+            {rows.map((row, at) => (
+              <Fragment key={row.id}>
+                {divided && at === apart && (
+                  <tr className="kt-apart">
+                    <td colSpan={shown.length + 2}>{t('dvsScaleRow')}</td>
+                  </tr>
+                )}
+                <tr
+                  className={
+                    [checked(row) && 'chosen', lit && lit(row) && 'lit'].filter(Boolean).join(' ') ||
+                    undefined
+                  }
+                >
+                  <td className="kt-check">
+                    {editable && (
+                      <Check
+                        hiddenLabel
+                        label={t('klSelectRow', {
+                          phrase: row.phrase,
+                          market: row.market,
+                          device: row.device,
+                        })}
+                        checked={checked(row)}
+                        change={() => tick([row], !checked(row))}
+                      />
+                    )}
+                  </td>
+                  <th className="kt-phrase" scope="row">
+                    <Button
+                      variant="ghost"
+                      onClick={() => open(row)}
+                      title={t('klOpenDetail', { phrase: row.phrase })}
+                    >
+                      {row.phrase}
+                    </Button>
+                    {nationalAtPlace(row, row.metrics?.source) && (
+                      <div className="sub">
+                        {t('klNationalFigures')} · {row.location}
+                      </div>
+                    )}
+                  </th>
+                  {shown.map((c) => (
+                    <td key={c} className={classOf(c)}>
+                      {cells[c](row)}
+                    </td>
+                  ))}
+                </tr>
+              </Fragment>
+            ))}
+          </tbody>
+        </Table>
+        {rows.length === 0 && empty}
+      </div>
+    </SuppliersProvider>
   )
 }

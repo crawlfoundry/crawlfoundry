@@ -83,5 +83,5 @@ await test('the agent opens only OpenRouter and reads the price channel without 
   // The market service also reads the suggestion source, but no key of an AI model.
   opened.length = 0
   await providerHub(db, { providerKey }).refresh()
-  assert.deepEqual(opened, ['dataforseo', 'autocomplete'])
+  assert.deepEqual(opened, ['dataforseo', 'seranking', 'autocomplete'])
 })

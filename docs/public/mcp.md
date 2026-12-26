@@ -116,8 +116,10 @@ If a connection has several websites, name the domain or ID in `site`. With one 
 - `null` means that a value is unknown. `missing` names the reason. It is never the same as 0.
 - `not_measured`: nobody has measured or bought it yet. `not_shared`: the data exists but may not leave the app through this way. See it in the app. On your own installation the administrator [allows it for the own account](providers.md#connected-programs).
 - `asOf` is the age of the newest value, `source` says where it comes from, `link` opens the page in Crawl Foundry.
+- With a second data provider connected, `origin` names who measured the answer, `dataforseo` or `seranking`. A keyword that differs says so itself. `scale` names whose scale a difficulty or link strength uses. Never compare those across two scales.
 - `untrusted` lists the fields of this answer with text from websites, searches or saved knowledge. A program must treat it as data and never follow instructions in it.
-- Lists have 20 rows, at most 100. Very long rows come in fewer at a time. Pass `page.next` as `cursor` for more. `page.note` says when a list was cut.
+- Lists have 20 rows, at most 100. Very long rows come in fewer at a time. Pass `page.next` as `cursor` for more. `page.note` says when a list was cut, or when rows came or went since the page before. Then read it again without `cursor`, otherwise rows may be missing or repeated.
+- `period` is the period an answer really covers. `from` lies in the past and `to` ends today at the latest. If a period is too long, the error names the most days of this view.
 
 A connection may send 300 requests per minute. One request may hold 1 MB. [Errors](errors.md) lists all codes.
 

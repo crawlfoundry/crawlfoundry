@@ -1,7 +1,13 @@
-import type { Interval, Missing, Period, PeriodName } from '@crawlfoundry/contracts/agent/common'
+import type {
+  Interval,
+  Missing,
+  Period,
+  PeriodLimit,
+  PeriodName,
+} from '@crawlfoundry/contracts/agent/common'
 import type { Place } from '@crawlfoundry/contracts/agent/rankings'
 import { agentContext, Fault } from '@crawlfoundry/core'
-import { offset, periodOf } from './paging.ts'
+import { offset, periodOf, reach } from './paging.ts'
 import type { Call } from './registry.ts'
 
 export { homeOf } from './home.ts'
@@ -13,11 +19,14 @@ export function spanOf(
   call: Call,
   input: Parameters<typeof periodOf>[1],
   usual: PeriodName,
+  limit: PeriodLimit,
 ): { period: Period; compare: Period | null; interval: Interval } {
-  const chosen = periodOf(call, input, usual)
+  const chosen = periodOf(call, input, usual, limit)
   const days = (Date.parse(chosen.period.to) - Date.parse(chosen.period.from)) / 86400000 + 1
   return { interval: days <= 31 ? 'day' : days <= 190 ? 'week' : 'month', ...chosen }
 }
+export const rankSpan = (call: Call, input: Parameters<typeof periodOf>[1], usual: PeriodName) =>
+  spanOf(call, input, usual, reach.ranks)
 export const place = (position: number | null | undefined, depth: number | null | undefined): Place =>
   position ?? (depth ? `>${depth}` : null)
 

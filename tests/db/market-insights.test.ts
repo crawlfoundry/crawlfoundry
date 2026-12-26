@@ -100,12 +100,13 @@ await test('domain views answer from complete lists and name what is missing', a
     })
     assert.deepEqual([matches.matched, matches.saved], [1, 1])
     const saved = await t.admin.query<{ phrase: string; tracked: boolean }>(
-      'SELECT phrase,tracked FROM data.keyword WHERE workspace_id=$1 ORDER BY phrase',
+      'SELECT phrase,tracked FROM data.keyword WHERE workspace_id=$1 ORDER BY lower(phrase)',
       [a],
     )
+    // The first spelling stays.
     assert.deepEqual(saved.rows, [
       { phrase: 'hecke', tracked: true },
-      { phrase: 'rosen', tracked: false },
+      { phrase: 'Rosen', tracked: false },
     ])
     const save = { domain, selection: { kind: 'phrases' as const, phrases: ['rasen'] } }
     await assert.rejects(domains.saveKeywords(reader, a, save), { code: 'forbidden' })

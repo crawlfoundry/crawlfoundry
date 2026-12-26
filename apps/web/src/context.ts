@@ -16,6 +16,7 @@ import {
   LocalVolumeState,
 } from '@crawlfoundry/contracts/keywords'
 import { PlaceCode } from '@crawlfoundry/contracts/market-places'
+import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import { CandidateSort } from '@crawlfoundry/contracts/keyword-discovery'
 import { Topic } from '@crawlfoundry/contracts/visibility'
 import { TrendsInput } from '@crawlfoundry/contracts/agent/search-trends'
@@ -559,6 +560,8 @@ export const searchSchema = z.object({
     .optional()
     .catch(undefined),
   kbLocalState: LocalVolumeState.optional().catch(undefined),
+  // Whose figures the keyword table shows. Absent: the leading supplier, gaps filled by the other.
+  kbSupplier: DataSupplier.optional().catch(undefined),
   // A check of any domain by its number inside the paying organization (path).
   check: z.coerce.number().int().min(1).max(2147483647).optional().catch(undefined),
   tool: z.enum(['keywords', 'prompts', 'links', 'check', 'checker']).optional().catch(undefined),

@@ -170,7 +170,7 @@ export function ReportOrder({
         {expected ? (
           <RecoverPurchase
             quote={expected}
-            purchase={active || order?.state === 'unresolved' ? undefined : purchase}
+            purchase={active ? undefined : purchase}
             selection={selection}
             report={request}
             busy={pending || offers.isFetching}
@@ -184,8 +184,7 @@ export function ReportOrder({
             }}
           />
         ) : purchase ? (
-          !active &&
-          order?.state !== 'unresolved' && (
+          !active && (
             <MarketPurchase
               key={JSON.stringify([purchase, order?.id, site.accessRevision, generation])}
               freeOption={false}

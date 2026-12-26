@@ -70,7 +70,7 @@ import {
   thin,
   unlessClosed,
 } from './market.ts'
-import { periodOf, slice } from './paging.ts'
+import { periodOf, reach, slice } from './paging.ts'
 import { capability, type Call } from './registry.ts'
 
 // Lists and series of one domain, and the lists this website fetched itself.
@@ -206,7 +206,7 @@ export const course = capability({
   untrusted: ['points.url'],
   example: { domain, phrase: sample.phrase, period: '12m' },
   async run(call, { phrase, ...asked }) {
-    const span = periodOf(call, asked, '12m')
+    const span = periodOf(call, asked, '12m', reach.window)
     const found = await domainInsightService(call.db).keywordCourse(call.actor, call.site.id, {
       ...scope(call, asked),
       period: span.period,
@@ -367,7 +367,7 @@ export const trends = capability({
   rest: { method: 'GET', path: '/domains/{domain}/trends' },
   example: { domain, metrics: ['traffic', 'links'], period: '12m', interval: 'month' },
   async run(call, { metrics = ['traffic', 'keywords'] as const, interval: wanted, ...asked }) {
-    const span = periodOf(call, asked, '12m')
+    const span = periodOf(call, asked, '12m', reach.open)
     const interval = intervalFor(span.period, wanted)
     const place = scope(call, asked)
     const market =

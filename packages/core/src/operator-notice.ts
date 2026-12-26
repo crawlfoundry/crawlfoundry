@@ -1,3 +1,4 @@
+import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
 import type { MarketFailure } from '@crawlfoundry/contracts/backlinks'
 import { MailAddress } from '@crawlfoundry/contracts/mail'
 import { familyOf, type OperatorReason } from '@crawlfoundry/contracts/reasons'
@@ -202,7 +203,7 @@ export async function noticeLostVolume(db: Database, orderId: string) {
 // so the operator hears of it 60, 30, 14, 7 and 1 day before. One mail per step.
 export function agreementMail(a: purchaseChannels.AgreementWarning) {
   const day = new Date(a.endsAt).toISOString().slice(0, 10)
-  const name = { dataforseo: 'DataForSEO', openrouter: 'OpenRouter' }[a.supplier]
+  const name = { ...supplierNames, openrouter: 'OpenRouter' }[a.supplier]
   const text = [
     'Crawl Foundry · Betreiberhinweis / Operator notice',
     '',

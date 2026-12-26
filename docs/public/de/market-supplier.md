@@ -1,6 +1,6 @@
 # SEO-Daten einkaufen
 
-Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks kommen von DataForSEO. Im Eigenbetrieb verwendest du dort dein eigenes Konto. Die meisten Betreiber [tragen es nur unter **Admin-Bereich** → **Anbieter** ein](providers.md). Diese Seite erklärt Angebote und Belege, das Konto in einer Datei und den Anschluss eines eigenen Gateways.
+Rankings, Suchergebnisse, Keyword-Kennzahlen, Domainanalysen und Backlinks kommen von DataForSEO. Im Eigenbetrieb verwendest du dort dein eigenes Konto. Die meisten Betreiber [tragen es nur unter **Admin-Bereich** → **Anbieter** ein](providers.md). [Keyword-Kennzahlen kann auch SE Ranking liefern](providers.md#zwei-anbieter-für-seo-daten). Diese Seite erklärt Angebote und Belege, das Konto in einer Datei und den Anschluss eines eigenen Gateways.
 
 Kläre vorher, ob du die Ergebnisse für den Kunden speichern darfst. Vergleiche die [Preise deines Kontos](https://docs.dataforseo.com/v3/appendix/user_data/) mit dem ersten Angebot.
 
@@ -22,13 +22,13 @@ Neue Ranking-Aufträge und Zeitpläne bezahlen je Keyword außerdem eine weitere
 
 Öffne **Alle Aufträge** und sieh dir den ursprünglichen Auftrag an. Crawl Foundry sendet eine bezahlte Anfrage nie doppelt.
 
-| Stand                          | Kosten                                                                                                                     |
-| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| Vor dem Versand gestoppt       | Keine                                                                                                                      |
-| Beleg gefunden, Daten verloren | Der Betrag bleibt und die Lieferung gilt als fehlgeschlagen.                                                               |
-| Kein Beleg                     | Unbekannt. Das Budget bleibt reserviert. Nach 24 Stunden ist der Einkauf gesperrt, bis er [geprüft](invoice-check.md) ist. |
+| Stand                          | Kosten                                                                                                                                                     |
+| ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Vor dem Versand gestoppt       | Keine                                                                                                                                                      |
+| Beleg gefunden, Daten verloren | Der Betrag bleibt und die Lieferung gilt als fehlgeschlagen.                                                                                               |
+| Kein Beleg                     | Unbekannt. Das Budget bleibt höchstens 24 Stunden reserviert. Danach zählt der Höchstbetrag als ausgegeben, bis der Beleg [geprüft](invoice-check.md) ist. |
 
-Der Dienst sucht bis zu 30 Tage nach verspäteten Belegen. Kläre den ursprünglichen Auftrag, bevor du Ersatz kaufst oder das Konto wechselst. Trage das Konto nach einer Wiederherstellung neu ein.
+Der Dienst sucht bis zu 30 Tage nach verspäteten Belegen. Solange das Budget reserviert ist, lassen sich dieselben Daten nicht noch einmal kaufen. Danach geht es mit einem neuen Angebot. Der Anbieter kann den ursprünglichen Auftrag trotzdem noch berechnen, du zahlst dann womöglich doppelt. Kläre den ursprünglichen Auftrag, bevor du das Konto wechselst. Trage das Konto nach einer Wiederherstellung neu ein.
 
 ## Konto in einer Datei
 

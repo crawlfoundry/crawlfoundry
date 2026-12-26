@@ -53,9 +53,14 @@ export function ExportKeywords({
   const { client, feed, generation, site, t, locale } = usePage()
   const place = data.local?.place
   const town = place ? placeName(place, locale) : undefined
+  const leading = data.suppliers?.leading
   const area = useMemo(
-    () => keywordArea({ t, locale, domain: site.domain, town }),
-    [t, locale, site.domain, town],
+    () =>
+      keywordArea({
+        ...{ t, locale, domain: site.domain, town },
+        suppliers: leading && { leading, picked: filter.supplier },
+      }),
+    [t, locale, site.domain, town, leading, filter.supplier],
   )
   // Reads every page of one unchanged result. A change in between must not
   // drop or repeat a keyword, so it ends the export with a conflict.

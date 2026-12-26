@@ -1,5 +1,8 @@
 import { z } from 'zod'
 import { Day } from './analytics.ts'
+import { LinkPart } from './data-suppliers.ts'
+import { MarketDomain } from './market-domain.ts'
+import { label } from './keyword-filters.ts'
 import { Description, PublicPage } from './keywords.ts'
 import { belongsTo } from './market-snapshots.ts'
 import { WebsiteDomain } from './settings.ts'
@@ -132,3 +135,68 @@ export function anyLinkReportScope(report: AnyLinkReport, domain: string, day: s
     ? linkGapScope(report, domain, day)
     : linkReportScope(report, domain, day)
 }
+
+// One offset across the four lists. Each list has its own next cursor.
+export const LinkDataQuery = z.strictObject({
+  domain: MarketDomain,
+  limit: z.coerce.number().int().min(1).max(500).default(50),
+  cursor: z
+    .string()
+    .regex(/^[1-9]\d{0,3}$/)
+    .optional(),
+})
+// InLink Rank stays on the second supplier's scale.
+const inlinkRank = count.max(100)
+export const SuppliedSummary = z.strictObject({
+  backlinks: count,
+  refdomains: count,
+  // The strength of the start page and that of the whole domain.
+  inlink_rank: inlinkRank.nullable(),
+  domain_inlink_rank: inlinkRank.nullable(),
+})
+export const SuppliedLink = z.strictObject({
+  from: PublicPage,
+  to: PublicPage,
+  anchor: anchor.shape.anchor,
+  // Null: the supplier did not deliver this value in a readable form.
+  inlink_rank: inlinkRank.nullable(),
+  title: label(200).nullable(),
+  nofollow: z.boolean().nullable(),
+  // When the link was first found and when its page was last crawled. The list names no lost links.
+  firstSeen: Day.nullable(),
+  lastVisited: Day.nullable(),
+  // The first supplier has the same source and target on this website.
+  alsoFirst: z.literal(true).optional(),
+})
+export const SuppliedDomain = z.strictObject({
+  refdomain: WebsiteDomain,
+  backlinks: count,
+  // When the oldest link of this domain that still exists was found.
+  firstSeen: Day.nullable(),
+})
+export const SuppliedAnchor = z.strictObject({ anchor: anchor.shape.anchor, backlinks: count })
+export const SuppliedHistory = z.strictObject({ date: Day, new: count, lost: count })
+const observedAt = z.int().positive()
+const suppliedPage = <T extends z.ZodType>(row: T) =>
+  z
+    .strictObject({
+      observedAt,
+      total: count,
+      // Rows of the answer that were left out, unreadable or repeated.
+      skipped: count,
+      rows: z.array(row).max(500),
+      nextCursor: z.string().nullable(),
+    })
+    .nullable()
+// Latest observation per part. Missing names the parts without a readable observation.
+export const LinkData = z.strictObject({
+  domain: MarketDomain,
+  supplier: z.literal('seranking'),
+  summary: SuppliedSummary.extend({ observedAt }).nullable(),
+  links: suppliedPage(SuppliedLink),
+  domains: suppliedPage(SuppliedDomain),
+  anchors: suppliedPage(SuppliedAnchor),
+  history: suppliedPage(SuppliedHistory),
+  missing: z.array(LinkPart).max(5),
+})
+export type LinkData = z.infer<typeof LinkData>

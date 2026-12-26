@@ -10,6 +10,7 @@ import {
   ProviderKind,
   ProviderSettingsInput,
   RemoveProviderSettings,
+  SeRankingSettings,
   TestProviderSettings,
   consentWording,
   type ProviderResult,
@@ -36,6 +37,7 @@ export type { AppAccount }
 import { apiRoot } from './providers/dataforseo-products.ts'
 import { MarketSupplier, supplierScope } from './providers/market-supplier.ts'
 import { checkAccount } from './providers/check-account.ts'
+import { seRankingBalance, seRankingHttp } from './providers/seranking.ts'
 import { chromeHistory } from './providers/chrome-ux.ts'
 import { keywordRates } from './providers/dataforseo-config.ts'
 import { ProviderResponse, providerHttp, type Transport } from './providers/provider-http.ts'
@@ -117,6 +119,10 @@ export type DataForSeoProfile = {
   validUntil: number
   version: number
 }
+export type SeRankingProfile = Pick<
+  DataForSeoProfile,
+  'grantId' | 'priceVersion' | 'validUntil' | 'version'
+> & { settings: SeRankingSettings; apiKey: string }
 export type AiProfile = {
   settings: AiSettings
   apiKey: string
@@ -126,6 +132,7 @@ export type AiProfile = {
 }
 export type InstallationProfile = {
   dataforseo?: DataForSeoProfile
+  seranking?: SeRankingProfile
   autocomplete?: AutocompleteConfig
   ai: Partial<Record<AiProviderKind, AiProfile>>
   // Free services: the Chrome UX Report and Bing Webmaster Tools.
@@ -189,6 +196,16 @@ export function openProfile(
             ? { direct: 'google-web' }
             : { address: settings.address, token: secret },
         )
+      } else if (row.kind === 'seranking') {
+        if (secret && row.priceVersion && row.validUntil)
+          profile.seranking = {
+            settings: SeRankingSettings.parse(row.settings),
+            apiKey: secret,
+            grantId: row.grantId,
+            priceVersion: row.priceVersion,
+            validUntil: row.validUntil,
+            version: row.version,
+          }
       } else if (row.kind === 'crux') {
         if (secret) profile.chrome = { key: secret }
       } else if (row.kind === 'bing') {
@@ -288,8 +305,9 @@ const accountReply = z.object({ status_code: z.int(), tasks_error: z.int().optio
 export async function probeProvider(
   kind: ProviderKind,
   profile: InstallationProfile,
-  send: Transport = providerHttp(),
+  given?: Transport,
 ): Promise<ProviderTestOutcome> {
+  const send = given ?? providerHttp()
   try {
     if (kind === 'dataforseo') {
       const account = profile.dataforseo
@@ -303,6 +321,11 @@ export async function probeProvider(
       })
       const reply = accountReply.parse(JSON.parse(raw))
       return reply.status_code === 20000 ? 'ok' : reply.status_code === 40100 ? 'auth' : 'unavailable'
+    }
+    if (kind === 'seranking') {
+      if (!profile.seranking) return 'invalid'
+      const { active } = await seRankingBalance(given ?? seRankingHttp(), profile.seranking.apiKey)
+      return active ? 'ok' : 'unavailable'
     }
     if (kind === 'autocomplete') {
       const config = profile.autocomplete
@@ -722,7 +745,8 @@ export async function importProviderSettings(
   const stored = await importProviders(migrateUrl, epoch, (current, mode) => {
     if (mode !== expectedMode) throw new Fault('forbidden')
     return entries.flatMap((entry) => {
-      if (mode !== 'selfhost' && entry.kind === 'dataforseo') throw new Fault('forbidden')
+      if (mode !== 'selfhost' && (entry.kind === 'dataforseo' || entry.kind === 'seranking'))
+        throw new Fault('forbidden')
       const version = current.get(entry.kind) ?? 0
       if (version > 0 && !replace) {
         skipped.push({ kind: entry.kind, issue: 'exists' })
@@ -753,17 +777,21 @@ export function providerSettingsService(
   const key = installationKeys(connectionKey)
   const direct = (db.serviceMode ?? 'selfhost') === 'selfhost'
   function permit(raw: unknown) {
-    if (!direct && raw && typeof raw === 'object' && 'kind' in raw && raw.kind === 'dataforseo')
-      throw new Fault('forbidden')
+    const kind = raw && typeof raw === 'object' && 'kind' in raw ? raw.kind : null
+    if (!direct && (kind === 'dataforseo' || kind === 'seranking')) throw new Fault('forbidden')
   }
   async function visible(
     actor: Principal,
-    { items, programs }: Awaited<ReturnType<typeof store.settings>>,
+    { items, programs, second }: Awaited<ReturnType<typeof store.settings>>,
   ): Promise<ProviderSettings> {
     const fallback = hub.fallback()
     if (direct) {
       const market = await db.read(actor, (tx) => marketServiceState(db, tx))
-      return { items, fallback, ...(market && { market }), ...(programs !== null && { programs }) }
+      return {
+        ...{ items, fallback, ...(market && { market }) },
+        ...(programs !== null && { programs }),
+        ...(second !== null && { secondPrograms: second }),
+      }
     }
     return {
       directMarket: false,
@@ -794,10 +822,11 @@ export function providerSettingsService(
   // Only the own account of a self-hosted installation. SQL checks both again.
   async function allowPrograms(actor: Principal, raw: unknown): Promise<ProviderResult> {
     if (!direct) throw new Fault('forbidden')
-    const { version, allowed, language } = ProgramConsentInput.parse(raw)
-    const { allow, confirm } = consentWording(language)
+    const { version, allowed, language, supplier = 'dataforseo' } = ProgramConsentInput.parse(raw)
+    const { allow, confirm } = consentWording(language, supplier)
     const words = `${allow}. ${confirm}`
-    const { issue, settings } = await store.allowPrograms(db, operator(actor), allowed, version, words)
+    const who = operator(actor)
+    const { issue, settings } = await store.allowPrograms(db, who, supplier, allowed, version, words)
     if (issue !== 'ok') return { ok: false, issue }
     return { ok: true, settings: await visible(actor, settings) }
   }

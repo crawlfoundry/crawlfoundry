@@ -23,7 +23,7 @@ import { appUrl, organizationPath, sitePaths, workspacePath } from '../addresses
 import { eurOfUsd } from '../amount.ts'
 import { digest } from '../digest.ts'
 import { Fault } from '../fault.ts'
-import { withCause } from './consent.ts'
+import { secondUnconfirmed, withCause } from './consent.ts'
 import { joined, tried } from './joined.ts'
 import { purchaseSources } from './sources.ts'
 import {
@@ -41,11 +41,9 @@ const refusals = {
   limit_reached: 'limit_reached',
   not_shared: 'not_shared',
 } as const
-function given<T extends object>(
-  result: T | { error: keyof typeof refusals },
-  conflict?: ConflictReason,
-): T {
+function given<T extends object>(result: T | records.Refused, conflict?: ConflictReason): T {
   if (!('error' in result)) return result
+  if (result.supplier === 'seranking') throw secondUnconfirmed()
   // The price is a few minutes old, or access changed since. A new preview helps.
   const reason = result.error === 'expired' ? 'preview_expired' : conflict
   throw new Fault(refusals[result.error], { ...(reason && { reason }) })
@@ -88,6 +86,7 @@ function shown(source: PurchaseSource, offer: Offered<unknown>): Shown {
     expectedCents: offer.expectedCents ?? Math.max(0, offer.maximumCents - heldBack(offer.items)),
     supplierUsd: offer.supplierUsd,
     ...(offer.newKeywords && { newKeywords: offer.newKeywords }),
+    ...(offer.unsuited && { unsuited: offer.unsuited }),
     // An own account has a daily limit, but no balance to show.
     availableCents: offer.payer === 'supplier' ? null : offer.availableCents,
     schedule: offer.plan
@@ -191,7 +190,7 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
       reason,
       missingCents: missing,
       budget: left(saved.budget),
-      expiresAt: saved.id && saved.expiresAt ? instant(saved.expiresAt) : null,
+      expiresAt: saved.expiresAt ? instant(saved.expiresAt) : null,
       link:
         state === 'insufficient_funds'
           ? appUrl(origin, await organizationPath(db, call.actor, call.site, '/funds'))
@@ -227,9 +226,19 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
   ) {
     const place = await db.read(actor, (tx) => records.place(tx, z.uuid().parse(id)))
     if (!place || place.workspaceId !== site) throw new Fault('not_found')
-    return enter(place.area)
+    return { actor: enter(place.area), place }
   }
   type Entered = Parameters<typeof open>
+  // The same wish at this moment. Null: it can no longer be priced, for example without its keywords.
+  async function today(call: PurchaseCall, { kind, input }: records.StoredPlace) {
+    const source = sourceOf(kind)
+    try {
+      return await tried(call, (inside) => offered(source, inside, source.input.parse(input)))
+    } catch (error) {
+      if (error instanceof Fault) return null
+      throw error
+    }
+  }
 
   return {
     // For the capability …preview of an area.
@@ -281,9 +290,9 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
     },
     // The one way to buy for a program. Inside its budget it orders, outside it asks a person.
     async confirm(...[call, id, enter]: Entered): Promise<Purchase> {
-      const actor = await open(call, id, enter)
+      const { actor, place } = await open(call, id, enter)
       const { site } = call
-      const view = await db.write(actor, async (tx, queue) => {
+      const buying = db.write(actor, async (tx, queue) => {
         await resolveScope(tx, site, 'start')
         const taken = given(await records.take(tx, site, id), 'already_bought')
         if (!('take' in taken)) return taken
@@ -295,10 +304,25 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
         await resolveScope(tx, site, 'start')
         return records.done(tx, site)
       })
+      const view = await buying.catch(async (error: unknown) => {
+        if (!(error instanceof Fault) || error.code !== 'limit_reached') throw error
+        const offer = await today({ db, actor, site }, place)
+        // Somebody spent the balance since the preview. No limit is in the way.
+        throw offer?.blocked === 'balance'
+          ? new Fault('limit_reached', { reason: 'insufficient_funds' })
+          : error
+      })
+      // A person cannot allow any more what was bought since the question.
+      if (view.state === 'waiting_approval') {
+        const offer = await today({ db, actor, site }, place)
+        const known = offer && (offer.reused.count > 0 || offer.running.length > 0)
+        if (known && offer.order === null && !offer.plan && !offer.blocked)
+          throw new Fault('conflict', { reason: 'already_bought' })
+      }
       return result(actor, view)
     },
     async ask(...[call, id, enter, words]: [...Entered, string]): Promise<Purchase> {
-      const actor = await open(call, id, enter)
+      const { actor } = await open(call, id, enter)
       const text = ApprovalText.parse(words)
       const view = given(
         await workspaceCommand(db, actor, call.site, (tx) => records.ask(tx, call.site, id, text)),
@@ -306,7 +330,7 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
       return result(actor, view)
     },
     async withdraw(...[call, id, enter]: Entered): Promise<Purchase> {
-      const actor = await open(call, id, enter)
+      const { actor } = await open(call, id, enter)
       const view = given(
         await workspaceCommand(db, actor, call.site, (tx) => records.withdraw(tx, call.site, id)),
       )
@@ -332,7 +356,10 @@ export function purchaseService(db: Database, deps: PurchaseDeps, origin: string
       )
       return ApprovalPrice.parse({
         offerId: saved.id,
-        preview: await preview({ actor, site }, offer, source, { budget: null }),
+        preview: await preview({ actor, site }, offer, source, {
+          budget: null,
+          expiresAt: saved.expiresAt,
+        }),
       })
     },
     async approve(

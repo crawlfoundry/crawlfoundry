@@ -1,7 +1,12 @@
 import { useState } from 'react'
 import { Button, Dialog, Notice } from '@crawlfoundry/ui'
 import type { KeywordSelection } from '@crawlfoundry/contracts/keywords'
-import type { BatchOrders, BatchQuote, BatchQuoteRequest } from '@crawlfoundry/contracts/keyword-orders'
+import type {
+  BatchOrders,
+  BatchQuote,
+  BatchQuoteRequest,
+  ConfirmBatch,
+} from '@crawlfoundry/contracts/keyword-orders'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
 import { errorLabel, RequestError } from './api.ts'
 import { usePage } from './context.ts'
@@ -16,6 +21,41 @@ import { remainingQuotes } from './rankings-price.ts'
 import { OwnLimit } from './team-spending-request.tsx'
 
 type Offer = { batch: BatchQuote; key: string }
+
+// The totals of an offer have to be those of its orders.
+export function checkedBatch(
+  batch: BatchQuote,
+  site: { workspaceId: string; organizationId: string },
+  simulated: boolean,
+) {
+  if (
+    batch.workspaceId !== site.workspaceId ||
+    batch.quotes.some((q) => q.organizationId !== site.organizationId)
+  )
+    throw new RequestError('forbidden')
+  const totals = remainingQuotes(batch.quotes)
+  const usd = batch.externalUsd === null ? null : sumUsd([batch.externalUsd])
+  if (
+    batch.maximumCents !== totals.maximumCents ||
+    batch.keywords !== totals.keywords ||
+    usd !== (totals.operatorCost?.usd ?? null) ||
+    batch.quotes.some((q) => q.kind !== 'metrics' || q.simulated !== simulated)
+  )
+    throw new RequestError('conflict')
+  return batch
+}
+export const confirmedBatch = (batch: BatchQuote): ConfirmBatch => ({
+  orders: batch.quotes.map(({ id, priceVersion, maximumCents, externalUsd }) => ({
+    id,
+    priceVersion,
+    maximumCents,
+    externalUsd,
+    confirmed: true,
+  })),
+  maximumCents: batch.maximumCents,
+  externalUsd: batch.externalUsd,
+  confirmed: true,
+})
 
 // Figures for more than 100 keywords: several orders with one price and one
 // confirmation. The server splits the selection, leaves out what is stored or on
@@ -42,46 +82,14 @@ export function BatchOrder({
     record(undefined)
     const request: BatchQuoteRequest = { kind: 'metrics', depth: null, fresh: false, selection }
     command.run(
-      async () => checked(await client.keywordQuoteBatch(request)),
+      async () => checkedBatch(await client.keywordQuoteBatch(request), site, simulated),
       (batch) => prepare({ batch, key: crypto.randomUUID() }),
     )
-  }
-  function checked(batch: BatchQuote) {
-    if (
-      batch.workspaceId !== site.workspaceId ||
-      batch.quotes.some((q) => q.organizationId !== site.organizationId)
-    )
-      throw new RequestError('forbidden')
-    const totals = remainingQuotes(batch.quotes)
-    const usd = batch.externalUsd === null ? null : sumUsd([batch.externalUsd])
-    if (
-      batch.maximumCents !== totals.maximumCents ||
-      batch.keywords !== totals.keywords ||
-      usd !== (totals.operatorCost?.usd ?? null) ||
-      batch.quotes.some((q) => q.kind !== 'metrics' || q.simulated !== simulated)
-    )
-      throw new RequestError('conflict')
-    return batch
   }
   // Repeating the confirmation keeps the key, so no order is ever bought twice.
   function buy({ batch, key }: Offer) {
     command.run(
-      () =>
-        client.confirmKeywordBatch(
-          {
-            orders: batch.quotes.map(({ id, priceVersion, maximumCents, externalUsd }) => ({
-              id,
-              priceVersion,
-              maximumCents,
-              externalUsd,
-              confirmed: true,
-            })),
-            maximumCents: batch.maximumCents,
-            externalUsd: batch.externalUsd,
-            confirmed: true,
-          },
-          key,
-        ),
+      () => client.confirmKeywordBatch(confirmedBatch(batch), key),
       (value) => {
         status.check()
         if (value.state === 'partial') return record(value)
@@ -152,7 +160,7 @@ export function BatchOrder({
 }
 
 // What the preview shows: price, payer and what stands in the way.
-function useBatch(batch: BatchQuote) {
+export function useBatch(batch: BatchQuote) {
   const { t, locale, linked, site } = usePage()
   const { quotes, pending, unsuited, left } = batch
   const [first] = quotes
@@ -267,7 +275,7 @@ function BatchReview({
             needed={reason === 'balance' || reason === 'limit' ? (offer.needed ?? undefined) : undefined}
             available={offer.available}
           >
-            <Notice tone="amber" title={t(reasons[reason])} />
+            <Notice tone="amber" title={t(refusals[reason])} />
           </OwnLimit>
         )}
         {uncertain && <Notice tone="amber" title={t('koUncertain')} />}
@@ -294,7 +302,7 @@ function BatchReview({
     return own ? t('koConfirmExternal') : t('koCharge', { price })
   }
 }
-const reasons = {
+export const refusals = {
   balance: 'koNoBalance',
   limit: 'koNoBudget',
   capacity: 'koNoCapacity',

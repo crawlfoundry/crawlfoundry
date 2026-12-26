@@ -29,6 +29,26 @@ export const keywordPurchases = (x: RouteObjects): Record<string, RouteRequest> 
       confirmed: true,
     },
   },
+  'POST site/keywords/quotes/data': {
+    body: {
+      ...{ source: 'leading', fillGaps: true, fresh: true },
+      selection: { kind: 'ids', ids: [x.keywordId] },
+    },
+  },
+  'POST site/keywords/orders/data': {
+    headers: { 'Idempotency-Key': randomUUID() },
+    body: {
+      first: {
+        orders: [{ ...x.keywordQuote, confirmed: true }],
+        maximumCents: x.keywordQuote.maximumCents,
+        externalUsd: x.keywordQuote.externalUsd,
+        confirmed: true,
+      },
+      second: null,
+      maximumCents: x.keywordQuote.maximumCents,
+      confirmed: true,
+    },
+  },
   'POST site/keywords/orders': {
     headers: { 'Idempotency-Key': randomUUID() },
     body: { ...x.keywordQuote, confirmed: true },

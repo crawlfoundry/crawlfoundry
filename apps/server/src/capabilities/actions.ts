@@ -56,7 +56,7 @@ import { contents, files } from './actions-files.ts'
 import { changing, working } from './actions-work.ts'
 import { agentTools } from './agents.ts'
 import { asFile } from './items.ts'
-import { nextPage, offset, periodOf, searching, slice } from './paging.ts'
+import { nextPage, offset, ordered, periodOf, searching, slice } from './paging.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 import {
   afterLive,
@@ -651,6 +651,7 @@ const runs = capability({
   untrusted: ['items.connection', 'items.failure'],
   example: { state: 'claimed' },
   async run(call, { state, agent, taskId, from, to }) {
+    ordered(from, to)
     const { db, actor, site, page } = call
     const found = await findAgentRuns(db, actor, site.id, {
       ...(state && { states: [state] }),

@@ -821,7 +821,10 @@ export const CheckResult = z.strictObject({
     .nullable(),
 })
 export const CheckFile = z.strictObject({ check, format: ExportFormat.optional() })
-export const CheckStopped = z.strictObject({ check: count, stopped: z.literal(true) })
+export const CheckStopped = z.strictObject({
+  check: count,
+  stopped: z.boolean().describe('false: it had ended before.'),
+})
 
 // ------------------------------------------------------------ buying
 

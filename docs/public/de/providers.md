@@ -11,6 +11,7 @@ Rankings, Marktdaten und KI-Antworten kommen von externen Anbietern. Der Betreib
 | Anbieter                                     | Wofür                                                                                             |
 | -------------------------------------------- | ------------------------------------------------------------------------------------------------- |
 | DataForSEO                                   | Keyword-Daten, Suchergebnisse, Rankings, Domainanalyse, Backlinks, Google AI Overview und AI Mode |
+| SE Ranking                                   | Zweite Quelle für Keyword-Kennzahlen, Keyword-Ideen, Domaindaten und Backlinks                    |
 | Autovervollständigung                        | Keyword-Vorschläge                                                                                |
 | OpenAI, Google Gemini, Anthropic, Perplexity | KI-Sichtbarkeit                                                                                   |
 | OpenRouter                                   | KI-Sichtbarkeit und Agenten                                                                       |
@@ -27,6 +28,7 @@ Programme, die über [MCP](mcp.md) oder die [REST-API](rest-api.md) verbunden si
 - Mit Haken lesen Programme auch, was dieses Konto früher gekauft hat. Die Rechte jeder Verbindung gelten weiter.
 - Ohne Haken lesen Programme nichts davon und kaufen nichts, auch nicht aus einer Vorschau, die sie schon haben. Ihre Zeitpläne pausieren beim nächsten Lauf, und nur eine Person kann sie fortsetzen. Schon gesendete Aufträge werden wie gewohnt geliefert und abgerechnet.
 - Er gehört zu diesem Konto. Ein neuer Login, das Entfernen des Anbieters oder das Wiederherstellen einer Sicherung entfernt ihn, ein neues Passwort nicht.
+- Ist zusätzlich SE Ranking verbunden, hat es in seinem Fenster einen eigenen Haken. Ein Haken öffnet nie die Daten des anderen Anbieters. SE Ranking hat keinen Login, deshalb entfernt ein neuer Schlüssel den Haken, und was der frühere Schlüssel gekauft hat, bleibt in der App.
 - Berichte, geteilte Links und Exporte von Personen bleiben, wie sie sind.
 
 Solange die Installation SEO-Daten über [Connect](connect.md) kauft, gibt es diesen Haken nicht. Dann entscheidet die Vereinbarung von Crawl Foundry.
@@ -39,6 +41,25 @@ Diese beiden Zugänge kosten nichts und haben deshalb kein Limit in Euro. Ohne s
 - **Bing Webmaster Tools:** Lege dort einen OAuth-Client an und trage Client-ID und Client-Schlüssel ein. [So geht es](bing.md#für-betreiber).
 
 [IndexNow](index-now.md) braucht keinen Zugang vom Betreiber. Der Nachweis ist eine Datei auf der jeweiligen Website.
+
+## Zwei Anbieter für SEO-Daten
+
+Neben DataForSEO kannst du SE Ranking verbinden. Mit nur einem der beiden bleibt alles, wie es ist.
+
+1. Öffne **Admin-Bereich** → **Anbieter**, wähle bei SE Ranking **Einrichten** und trage den API-Schlüssel ein. Unter **Preis und Limit** stehen der Preis für 1.000 Punkte aus deinem Vertrag und deine Limits je Tag und Monat.
+2. Speichere. Crawl Foundry prüft den Zugang danach kostenlos.
+3. Die Tabelle beider Anbieter zeigt jetzt je Datenart, wer zuerst liefert. Der zuerst verbundene führt, bis du wählst. Ein Klick ändert das. Er kostet nichts und gilt ab dem nächsten Abruf.
+
+Wer zuerst liefert, wird zuerst gefragt. Bei Keyword-Kennzahlen wird der andere einmal nach dem gefragt, wozu der erste keinen Wert hat. Keyword-Ideen, Domaindaten und Backlinks kommen je Kauf von einem Anbieter. Du siehst einen Preis mit einem Höchstbetrag und bezahlst nur, was ankommt. Jeder Anbieter hat einen eigenen Beleg.
+
+- Zeige auf einen Wert oder erreiche ihn mit der Tabulatortaste, um Anbieter und Datum zu sehen. Haben beide einen Wert, steht in der Tabelle die Spanne darunter. Werte werden nie gemittelt.
+- Beide bewerten die Schwierigkeit auf ihrer eigenen Skala. Ein Wert des anderen Anbieters trägt den Zusatz **andere Skala**, steht beim Sortieren hinter den übrigen und zählt nicht zum Durchschnitt.
+- Der Filter **Anbieter** zeigt nur die Werte von einem der beiden. Sortierung, Summen und Export folgen ihm.
+- Die Seite eines Keywords, die Domain-Übersicht und die Backlinks vergleichen beide. Fehlt eine Seite, wähle **Zum Vergleich weitere Werte holen**. Die Vorschau nennt, was schon da ist und nichts kostet, den Höchstbetrag und den Rest deines Tageslimits. Danach wechselst du an derselben Stelle zwischen DataForSEO, SE Ranking und beiden.
+- Domaindaten von SE Ranking gibt es für ganze Domains und Länder, nicht für einen Ordner, eine Seite, einen Ort oder Mobilgeräte. Eine Liste der verlinkten Seiten und gewonnene oder verlorene Domains liefert es nicht, dafür bleiben die Werte von DataForSEO stehen. Die Autorität ist eine eigene Skala und wird nie gemittelt.
+- Bei Backlinks wählst du, wie viele Zeilen jede Liste haben darf. Der Höchstbetrag richtet sich danach.
+- SE Ranking nennt beim Klickpreis keine Währung, deshalb bleibt das Feld leer.
+- Verbundene Programme lesen Werte von SE Ranking und kaufen seine Keyword-Kennzahlen und Keyword-Ideen nur mit dem [Haken in seinem Fenster](#verbundene-programme). Domaindaten und Backlinks von SE Ranking werden nur in der App gekauft.
 
 ## Limits
 

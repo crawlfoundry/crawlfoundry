@@ -27,6 +27,13 @@ import { useMarketExport } from './market-export.tsx'
 import { ExportBacklinks } from './backlinks-export.tsx'
 import { fileCheck, type AnyBacklink } from './export-backlinks.ts'
 import { NoRows, standText, TargetTools, type TargetLinks } from './backlinks-target.tsx'
+import {
+  foreignList,
+  LinksSlot,
+  SecondList,
+  useRowSource,
+  type SecondLinks,
+} from './backlinks-second.tsx'
 import { CutAddress } from './cut-address.tsx'
 import { targetSearch } from './target-search.ts'
 import { pagerText } from './overview-pager.ts'
@@ -151,6 +158,7 @@ export function BacklinkList({
   table,
   withheld,
   links,
+  second,
   header,
   openDomain,
   openLink,
@@ -161,6 +169,8 @@ export function BacklinkList({
   withheld: boolean
   // The lists fetched for the chosen part of the domain.
   links: TargetLinks
+  // The same lists of the second supplier, once there are two.
+  second?: SecondLinks | undefined
   // The page head around the export button of this list.
   header: (output?: ReactNode) => ReactNode
   openDomain: (domain: string) => void
@@ -218,6 +228,8 @@ export function BacklinkList({
     api.table({ ...request, page, size }, signal),
   )
   const data = query.data
+  const sourceOf = useRowSource(second, table, data?.date)
+  const foreign = foreignList(second, table)
   // A list fetched for a part names no lost link.
   const shownFilters = data?.fetched ? filters.filter((id) => id !== 'lost') : filters
   const shownFilter = shownFilters.includes(filter) ? filter : 'all'
@@ -236,7 +248,7 @@ export function BacklinkList({
           />
         </span>
         <span className="table-quick" role="group" aria-label={t('b2Filters')}>
-          {shownFilters.map((id) => (
+          {(foreign ? [] : shownFilters).map((id) => (
             <Button
               key={id}
               variant="ghost"
@@ -251,12 +263,20 @@ export function BacklinkList({
           ))}
         </span>
         <span className="table-filter-end sub bl2-stand">
-          {data && standText(data, part, t, locale)}
+          {data && !foreign && standText(data, part, t, locale)}
         </span>
         {data && <TargetTools data={data} target={target} links={links} />}
       </div>
+      <LinksSlot second={second} table={table} />
     </div>
   )
+  if (foreign)
+    return (
+      <>
+        {header()}
+        <SecondList key={table} {...foreign} {...{ text, toolbar }} />
+      </>
+    )
   if (query.isError)
     return (
       <>
@@ -332,15 +352,20 @@ export function BacklinkList({
             ),
           ]
         : []),
-      col<BacklinkDomainRow>('authority', t('b2Authority'), (row) => (
-        <Authority value={row.authority} />
-      )),
+      col<BacklinkDomainRow>('authority', t('b2Authority'), (row) =>
+        sourceOf(row, 'authority', row.authority, <Authority value={row.authority} />),
+      ),
       col<BacklinkDomainRow>(
         'links',
         t('b2Links'),
         (row) => (
           <span className="bl2-authority">
-            <b className="bl2-num">{row.links === null ? '–' : number(row.links, locale)}</b>
+            {sourceOf(
+              row,
+              'links',
+              row.links,
+              <b className="bl2-num">{row.links === null ? '–' : number(row.links, locale)}</b>,
+            )}
             {row.nofollow !== null && (
               <span className="sub">
                 {t('b2NofollowCount', { count: number(row.nofollow, locale) })}
@@ -388,14 +413,21 @@ export function BacklinkList({
       col<BacklinkLinkRow>('to', t('b2ToPage'), (row) =>
         row.toCut ? <CutAddress /> : <code className="bl2-path">{pathOf(row.to)}</code>,
       ),
-      col<BacklinkLinkRow>('authority', t('b2Authority'), (row) => (
-        <Authority
-          value={row.authority}
-          sub={
-            row.domainAuthority === null ? undefined : t('b2DomainValue', { value: row.domainAuthority })
-          }
-        />
-      )),
+      col<BacklinkLinkRow>('authority', t('b2Authority'), (row) =>
+        sourceOf(
+          row,
+          'authority',
+          row.authority,
+          <Authority
+            value={row.authority}
+            sub={
+              row.domainAuthority === null
+                ? undefined
+                : t('b2DomainValue', { value: row.domainAuthority })
+            }
+          />,
+        ),
+      ),
       col<BacklinkLinkRow>('attribute', t('b2KindPlace'), (row) => <Attribute row={row} />),
       col<BacklinkLinkRow>('first', t('b2FirstLast'), (row) => (
         <span className="bl2-authority">
@@ -422,7 +454,12 @@ export function BacklinkList({
       col<BacklinkAnchorRow>('kind', t('b2AnchorKind'), (row) => (
         <span>{t(('b2Kind' + row.kind[0]!.toUpperCase() + row.kind.slice(1)) as 'b2KindBrand')}</span>
       )),
-      col<BacklinkAnchorRow>('links', t('b2Links'), (row) => number(row.links, locale), true),
+      col<BacklinkAnchorRow>(
+        'links',
+        t('b2Links'),
+        (row) => sourceOf(row, 'links', row.links, number(row.links, locale)),
+        true,
+      ),
       col<BacklinkAnchorRow>(
         'domains',
         t('b2Domains'),

@@ -8,6 +8,7 @@ import {
   type Filter,
   type KeywordId,
   type KeywordRow,
+  type KeywordSelection,
   type Library,
   type ModifyKeywords,
   type Priority,
@@ -17,6 +18,7 @@ import { useCommand } from './feature-state.tsx'
 import { useSiteOptions } from './site-options.ts'
 import type { OrderAccess } from './keyword-orders.tsx'
 import { BatchOrder } from './keyword-orders-batch.tsx'
+import { DataOrder } from './keyword-data-order.tsx'
 import { PricedOrder } from './keyword-library-price.tsx'
 import { useStages } from './keyword-library-stages.ts'
 import { ExportKeywords } from './keyword-library-export.tsx'
@@ -197,6 +199,13 @@ export function SelectionActions({
         ]
       : []),
   ]
+  const selection: KeywordSelection = all
+    ? {
+        kind: 'filter',
+        filter: { ...filter, focus: 'buyable' },
+        ...(except.length ? { except } : {}),
+      }
+    : { kind: 'ids', ids: toEnrich.map((row) => row.id) }
   const canSelectAll = !all && total > rows.length && total <= bulkLimit
   function selectionLabel() {
     if (!all) return t('klSelectedCount', { count: n(count) })
@@ -221,18 +230,19 @@ export function SelectionActions({
                 {t('klSelectAll', { count: n(total) })}
               </Button>
             )}
-            {site.canStart && several && (
-              <BatchOrder
+            {site.canStart && several && !orders.figures && (
+              <BatchOrder status={orders} selection={selection} disabled={command.pending} done={done} />
+            )}
+            {several && orders.figures && (
+              <DataOrder
                 status={orders}
-                selection={
-                  all
-                    ? {
-                        kind: 'filter',
-                        filter: { ...filter, focus: 'buyable' },
-                        ...(except.length ? { except } : {}),
-                      }
-                    : { kind: 'ids', ids: toEnrich.map((row) => row.id) }
-                }
+                request={{
+                  selection,
+                  source: orders.data?.enabled ? 'leading' : 'seranking',
+                  fillGaps: orders.data?.enabled === true,
+                  fresh: false,
+                }}
+                label={t('koRequest')}
                 disabled={command.pending}
                 done={done}
               />

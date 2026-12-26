@@ -38,6 +38,14 @@ import {
 } from '@crawlfoundry/contracts/keywords'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import {
+  comparedMetrics,
+  knownMetrics,
+  secondMetrics,
+  secondName,
+  supplied,
+  suppliedSeries,
+} from './supplied-metrics.ts'
 import * as town from './keyword-local.ts'
 import { doubted, doubts } from './keyword-doubt.ts'
 import { stages } from './keyword-catalog.ts'
@@ -46,6 +54,7 @@ import { stages } from './keyword-catalog.ts'
 export const newest = sql`observed_at DESC,(source='provider') DESC`
 const readingProjection = sql`jsonb_build_object('kind',kind,'observedAt',observed_at,'source',source,
  'costCents',CASE WHEN source='provider' THEN NULL ELSE 0 END,'value',value)`
+const metricsProjection = sql`${readingProjection}||${secondName}`
 const positionExtras = sql`CASE WHEN value ? 'features' THEN jsonb_build_object('features',value->'features') ELSE '{}'::jsonb END`
 const positionProjection = sql`jsonb_build_object('observedAt',observed_at,'source',source,'organic',position,'absolute',absolute,'url',landing,'depth',depth)
  || ${positionExtras}`
@@ -91,41 +100,6 @@ function dailyPositions(source: SQL, limit: 2 | 12) {
   return sql`SELECT DISTINCT ON (observed_at / 86400000) observed_at,source,depth,obs
     FROM (${source}) combined ORDER BY observed_at / 86400000 DESC,${newest} LIMIT ${limit}`
 }
-// The displayed source and time belong to the same primary reading. Smart lists
-// need a separate timestamp for the volume, which may come from a fallback.
-function fillMetrics(primary: SQL, fallback: SQL) {
-  return sql`SELECT coalesce(p.keyword_id,f.keyword_id) AS keyword_id,'metrics'::text AS kind,
-   coalesce(p.observed_at,f.observed_at) AS observed_at,coalesce(p.source,f.source) AS source,
-   coalesce(p.volume_at,CASE WHEN f.value->>'volume' IS NOT NULL THEN f.observed_at END) AS volume_at,
-   CASE WHEN f.keyword_id IS NULL THEN p.value WHEN p.keyword_id IS NULL THEN f.value
-     ELSE f.value || jsonb_strip_nulls(p.value - 'trend') || jsonb_build_object('trend',
-       CASE WHEN jsonb_array_length(p.value->'trend')>0 THEN p.value->'trend' ELSE f.value->'trend' END)
-   END AS value
-  FROM (${primary}) p FULL JOIN (${fallback}) f ON f.keyword_id=p.keyword_id`
-}
-// Fill gaps from research of the same website, market and language, then from
-// the customer's domain profile. A known value (including zero) always wins.
-// Both sources are national, so a keyword with a place gets neither.
-export function knownMetrics(s: Scope, ids: SQL) {
-  const own = sql`SELECT keyword_id,observed_at,source,value,
-     CASE WHEN value->>'volume' IS NOT NULL THEN observed_at END AS volume_at
-   FROM data.keyword_metrics(${s.site},${ids})`
-  const research = sql`SELECT k.id AS keyword_id,d.measured_at AS observed_at,'file'::text AS source,jsonb_build_object(
-     'volume',d.volume,'difficulty',d.difficulty,'competition',d.competition,
-     'cpc',CASE WHEN d.cpc_minor IS NULL THEN NULL ELSE jsonb_build_object('minor',d.cpc_minor,'currency',d.cpc_currency) END,
-     'intent',d.intent,'trend',d.trend) AS value
-   FROM data.keyword k JOIN data.discovery_metric d ON d.workspace_id=k.workspace_id AND d.market=k.market
-     AND d.language=k.language AND d.key=data.rank_fold(k.normalized)
-   WHERE k.workspace_id=${s.site} AND k.location='' AND (${ids} IS NULL OR k.id=ANY(${ids}))
-     AND (d.volume IS NOT NULL OR d.difficulty IS NOT NULL OR d.competition IS NOT NULL
-       OR d.cpc_minor IS NOT NULL OR d.intent IS NOT NULL OR jsonb_array_length(d.trend)>0)`
-  const domain = sql`SELECT keyword_id::uuid AS keyword_id,observed_at,'provider'::text AS source,
-     jsonb_build_object('volume',value->'volume','difficulty',value->'difficulty','competition',value->'competition',
-       'cpc',value->'cpc','intent',value->'intent','trend',coalesce(value->'trend','[]'::jsonb))
-     || CASE WHEN jsonb_typeof(value->'serpTypes')='array' THEN jsonb_build_object('serpTypes',value->'serpTypes') ELSE '{}'::jsonb END AS value
-   FROM data.domain_keyword_stats(${s.site},${ids})`
-  return fillMetrics(fillMetrics(own, research), domain)
-}
 // Whole workspace: metrics and the two newest positions of every keyword are
 // resolved once per statement (cf_metrics, cf_positions) instead of per row,
 // so tables, sums, lists and the matrix scale to many keywords.
@@ -134,7 +108,10 @@ function wholeSet(q: { addresses?: string[] | undefined; id?: KeywordId | undefi
 }
 export function recentCtes(
   s: Scope,
-  q: Pick<Filter, 'since' | 'daily' | 'rankDepth'> & { addresses?: string[]; id?: KeywordId },
+  q: Pick<Filter, 'since' | 'daily' | 'rankDepth' | 'supplier'> & {
+    addresses?: string[]
+    id?: KeywordId
+  },
 ): SQL[] {
   if (!wholeSet(q)) return []
   const { since, rankDepth } = q
@@ -158,7 +135,7 @@ export function recentCtes(
   const order = sql`series.observed_at DESC,(series.source='provider') DESC`
   return [
     sql`cf_metrics AS MATERIALIZED (
- ${knownMetrics(s, sql`NULL::uuid[]`)})`,
+ ${knownMetrics(s, sql`NULL::uuid[]`, q.supplier)})`,
     sql`cf_positions AS (
  SELECT DISTINCT ON (keyword_id) keyword_id,point AS latest,extras,lead(point) OVER observations AS prior,
    lead(extras) OVER observations AS prior_extras,lead(position) OVER observations AS previous_position,
@@ -193,13 +170,17 @@ export function recent(
     daily,
     rankDepth,
     place,
-  }: Pick<Filter, 'since' | 'daily' | 'rankDepth' | 'place'> & { addresses?: string[]; id?: KeywordId },
+    supplier,
+  }: Pick<Filter, 'since' | 'daily' | 'rankDepth' | 'place' | 'supplier'> & {
+    addresses?: string[]
+    id?: KeywordId
+  },
 ) {
   if (wholeSet({ addresses, id }))
     return sql`LEFT JOIN cf_metrics m ON m.keyword_id=k.id LEFT JOIN cf_positions p ON p.keyword_id=k.id${town.localJoin(s, { place })}`
-  const known = knownMetrics(s, sql`${sql.param(id ? [id] : null)}::uuid[]`)
+  const known = knownMetrics(s, sql`${sql.param(id ? [id] : null)}::uuid[]`, supplier)
   const metrics = sql`LEFT JOIN (
-    SELECT keyword_id,${readingProjection} AS metrics FROM (${known}) available
+    SELECT keyword_id,${metricsProjection} AS metrics FROM (${known}) available
   ) m ON m.keyword_id=k.id`
   // Select the two measurements before inspecting their URLs. A missing
   // result in the latest run must not fall back to a better, older position.
@@ -240,7 +221,9 @@ function parseRow(row: unknown) {
 export const latestOrganic = sql`(p.latest).organic`
 export const priorOrganic = sql`p.previous_position`
 export const volume = sql`(m.value->>'volume')::bigint`
-export const difficulty = sql`(m.value->>'difficulty')::int`
+const anyDifficulty = sql`(m.value->>'difficulty')::int`
+// Two suppliers measure it on different scales. Only the leading one counts in sums and filters.
+export const difficulty = sql`CASE WHEN NOT m.other_scale THEN ${anyDifficulty} END`
 export const intentCol = sql`m.value->>'intent'`
 const cpcCol = sql`(m.value#>>'{cpc,minor}')::bigint`
 export const volumeAt = sql`m.volume_at`
@@ -429,7 +412,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
   const order = {
     phrase: sql`k.normalized`,
     volume,
-    difficulty,
+    difficulty: anyDifficulty,
     position: latestOrganic,
     priority: priorityScore,
     changed: sql`k.updated_at`,
@@ -447,7 +430,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
    CASE WHEN count(*)=0 THEN jsonb_array_length(jobs.keyword_history(${s.site},NULL))>0
      OR jobs.has_rank_campaign(${s.site}) ELSE false END AS "hasOrders",
    count(p.cf_volume)::int AS "withMetrics",
-   count(p.latest)::int AS "withSerp",
+   count(p.latest)::int AS "withSerp",count(*) FILTER(WHERE p.cf_other)::int AS "otherScale",
    ${dates}
    count(*) FILTER(WHERE ${focuses.top10})::int AS "topTen",
    count(*) FILTER(WHERE ${latestOrganic} IS NOT NULL AND EXISTS(SELECT FROM data.rank_doubt d
@@ -490,8 +473,9 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       SELECT keyword_id,observed_at,source,depth,${compactProjection} AS obs
       FROM data.keyword_positions(${s.site},${ids})
     ), page_metrics AS MATERIALIZED (
-      SELECT keyword_id,observed_at,source,value->'volume' AS volume
+      SELECT keyword_id,observed_at,source,value->'volume' AS volume,NULL::text AS supplier
       FROM data.keyword_metrics(${s.site},${ids},true)
+      UNION ALL SELECT keyword_id,observed_at,'provider',value->'volume',supplier FROM (${secondMetrics(s, ids, { history: true })}) second
     )`
     : sql``
   const positions = q.daily
@@ -514,18 +498,24 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
   const history = q.daily
     ? sql`,ARRAY(SELECT DISTINCT depth FROM page_points WHERE keyword_id=k.id ORDER BY depth) AS "rankDepths",
       ARRAY(SELECT jsonb_build_object('observedAt',observed_at,'volume',volume)
-        FROM page_metrics WHERE keyword_id=k.id ORDER BY ${newest} LIMIT 24) AS "rankVolumes"`
+        FROM page_metrics WHERE keyword_id=k.id AND supplier IS NOT DISTINCT FROM m.supplier ORDER BY ${newest} LIMIT 24) AS "rankVolumes"`
     : sql`,CASE WHEN p.latest IS NULL THEN '[]'::jsonb
       WHEN p.prior IS NULL THEN jsonb_build_array(${latest})
       ELSE (SELECT jsonb_agg(obs ORDER BY ${newest})
       FROM (SELECT observed_at,source,obs FROM (${positionSeries(s, sql`k.id`, q.since, q.rankDepth, 12)}) combined ORDER BY ${newest} LIMIT 12) latest) END AS history`
   // Keep the shared selection narrow. Only the visible IDs need full keywords,
   // metric documents and serialized positions, all in this same snapshot.
-  const ordering = sql`sort_key ${q.desc ? sql`DESC` : sql`ASC`} NULLS LAST,id`
+  // Values of the other scale follow those of the leading one in both directions.
+  const scale =
+    q.order === 'difficulty'
+      ? sql`CASE WHEN sort_key IS NULL THEN 2 WHEN cf_other THEN 1 ELSE 0 END,`
+      : sql``
+  const ordering = sql`${scale}sort_key ${q.desc ? sql`DESC` : sql`ASC`} NULLS LAST,id`
   const statement =
     await tx.execute(sql`WITH ${sql.join([...recentCtes(s, q), sql`sel AS MATERIALIZED (`], sql`,`)}
     SELECT k.id,k.tracked,k.status,${order} AS sort_key,
       ${volume} AS cf_volume,${difficulty} AS cf_difficulty,${intentCol} AS cf_intent,m.value->'trend' AS trend,
+      coalesce(m.other_scale,false) AS cf_other,
       p.latest,p.prior,p.previous_position,p.comparable,p.extras,p.prior_extras${town.localColumns(q)}
     FROM data.keyword k ${joins} WHERE ${filter}), visible AS (
       SELECT page.*,row_number() OVER (ORDER BY ${ordering}) AS cf_rank FROM (
@@ -538,7 +528,7 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       GROUP BY 1 ORDER BY 1 DESC LIMIT 12) d) AS demand,
     (SELECT coalesce(jsonb_agg(r ORDER BY r.cf_rank),'[]') FROM (
       SELECT ${keywordProjection},
-      CASE WHEN m.value IS NOT NULL THEN (SELECT ${readingProjection} FROM (SELECT m.*) reading) END AS metrics,
+      CASE WHEN m.value IS NOT NULL THEN (SELECT ${metricsProjection} FROM (SELECT m.*) reading) END AS metrics,
       ${latest} AS position,to_jsonb(p.prior)||p.prior_extras AS previous${history}${tracking}${town.localRow(q)},p.cf_rank
       FROM visible p JOIN data.keyword k ON k.workspace_id=${s.site} AND k.id=p.id
       LEFT JOIN cf_metrics m ON m.keyword_id=p.id${town.localJoin(s, q)}) r) AS items`)
@@ -549,13 +539,14 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       items: z.array(z.record(z.string(), z.unknown())),
     })
     .parse(statement.rows[0])
-  const { hasOrders, positionPeriod, local, ...data } = z
+  const { hasOrders, positionPeriod, local, otherScale, ...data } = z
     .strictObject({
       hasOrders: z.boolean(),
       total: z.int(),
       tracked: z.int(),
       withMetrics: z.int(),
       withSerp: z.int(),
+      otherScale: z.int(),
       positionPeriod: Library.shape.positionPeriod.nullable(),
       topTen: z.int(),
       unconfirmed: z.int(),
@@ -568,11 +559,17 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
       local: town.LocalSummary.nullable(),
     })
     .parse(result.meta)
+  const items = result.items.map((row) => {
+    const rest: Record<string, unknown> = { ...row }
+    delete rest.cf_rank
+    return parseRow(rest)
+  })
   const held = await doubts(
     tx,
     s,
-    result.items.map((row) => String(row.id)),
+    items.map(({ id }) => id),
   )
+  const both = await supplied(tx, s, items)
   // Twelve newest months that keywords of the selection report.
   const demand = z
     .array(z.strictObject({ month: z.string(), volume: z.coerce.number(), counted: z.int() }))
@@ -584,12 +581,12 @@ export async function library(tx: Tx, s: Scope, q: Filter) {
     ...(positionPeriod ? { positionPeriod } : {}),
     ...(hasOrders ? { hasOrders: true } : {}),
     ...(local ? { local } : {}),
+    ...(both ? { suppliers: { leading: both.leading, otherScale } } : {}),
     demand,
     page: q.page,
-    items: result.items.map((row) => {
-      const rest: Record<string, unknown> = { ...row }
-      delete rest.cf_rank
-      return doubted(parseRow(rest), held)
+    items: items.map((row) => {
+      const suppliers = both?.rows.get(row.id)
+      return doubted(suppliers ? { ...row, suppliers } : row, held)
     }),
     costCents: 0 as const,
   }
@@ -626,8 +623,16 @@ export async function detail(tx: Tx, s: Scope, id: KeywordId) {
     sql`SELECT obs FROM (${positionSeries(s, id, undefined, undefined, historyLimit + 1)}) combined ORDER BY ${newest} LIMIT ${historyLimit + 1}`,
   )
   const historyMore = positions.rows.length > historyLimit
-  const metrics = await tx.execute(
-    sql`SELECT ${readingProjection} AS obs FROM data.keyword_metrics(${s.site},ARRAY[${id}]::uuid[],true) ORDER BY ${newest} LIMIT 24`,
+  const ids = sql`ARRAY[${id}]::uuid[]`
+  const own = await tx.execute(
+    sql`SELECT ${readingProjection} AS obs FROM data.keyword_metrics(${s.site},${ids},true) ORDER BY ${newest} LIMIT 24`,
+  )
+  const { history, suppliers } = await suppliedSeries(
+    tx,
+    s,
+    id,
+    entry.metrics,
+    own.rows.map((v) => Reading.options[0].parse(v.obs)),
   )
   const last = await tx.execute(
     sql`SELECT ${readingProjection} AS obs FROM data.keyword_reading WHERE workspace_id=${s.site} AND keyword_id=${id} AND kind='serp' ORDER BY ${newest} LIMIT 1`,
@@ -638,7 +643,8 @@ export async function detail(tx: Tx, s: Scope, id: KeywordId) {
     entry,
     history: positions.rows.slice(0, historyLimit).map((v) => Position.parse(v.obs)),
     ...(historyMore ? { historyMore: true as const } : {}),
-    metricsHistory: metrics.rows.map((v) => Reading.options[0].parse(v.obs)),
+    metricsHistory: history,
+    ...(suppliers ? { suppliers } : {}),
     results: last.rows.length ? Reading.options[1].parse(last.rows[0]?.obs) : null,
     costCents: 0 as const,
   }
@@ -682,7 +688,7 @@ export async function snapshots(tx: Tx, s: Scope, q: ComparisonQuery) {
  FROM sample k LEFT JOIN (
    SELECT keyword_id,value->'volume' AS volume, jsonb_build_object('intent',value->'intent','cpc',value->'cpc',
      'difficulty',value->'difficulty','observedAt',observed_at) AS stats
-   FROM data.keyword_metrics(${s.site},ARRAY(SELECT id FROM sample))
+   FROM (${comparedMetrics(s, sql`ARRAY(SELECT id FROM sample)`)}) figures
  ) m ON m.keyword_id=k.id ORDER BY k.normalized,k.id`)
   const count = await tx.execute(sql`SELECT count(*)::int AS n FROM data.keyword k WHERE ${where}`)
   const rows = z
@@ -819,24 +825,24 @@ export async function spread(tx: Tx, s: Scope, q: KeywordSpreadQuery) {
   const { rows } = await tx.execute(sql`WITH ${sql.join(
     [
       ...recentCtes(s, q.filter),
-      sql`b AS (SELECT (${ranges[q.field]})::numeric AS v
+      sql`b AS (SELECT (${ranges[q.field]})::numeric AS v,coalesce(m.other_scale,false) AS other
         FROM data.keyword k ${recent(s, q.filter)} WHERE ${filter})`,
     ],
     sql`,`,
   )}
     SELECT CASE WHEN v IS NOT NULL THEN greatest(1,width_bucket(v,${sql.param([...steps])}::numeric[])) END AS step,
-      count(*)::int AS count FROM b GROUP BY 1`)
-  const found = new Map(
-    z
-      .array(z.object({ step: z.int().nullable(), count: z.int() }))
-      .parse(rows)
-      .map((row) => [row.step, row.count]),
-  )
+      count(*)::int AS count,count(*) FILTER(WHERE other)::int AS other FROM b GROUP BY 1`)
+  const groups = z
+    .array(z.object({ step: z.int().nullable(), count: z.int(), other: z.int() }))
+    .parse(rows)
+  const found = new Map(groups.map((row) => [row.step, row.count]))
+  const otherScale = q.field === 'difficulty' ? groups.reduce((sum, { other }) => sum + other, 0) : 0
   return {
     workspaceId: s.site,
     field: q.field,
     counts: steps.map((_, i) => found.get(i + 1) ?? 0),
     missing: found.get(null) ?? 0,
+    ...(otherScale ? { otherScale } : {}),
   }
 }
 export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
@@ -943,61 +949,5 @@ export async function scatter(tx: Tx, s: Scope, q: KeywordScatterQuery) {
     quadrants: z
       .strictObject({ quick: z.int(), big: z.int(), niche: z.int(), hold: z.int() })
       .parse(result.quadrants),
-  }
-}
-
-// Page-1 movement per URL against the measurement before, and how often each
-// host ranks across the workspace in the 30 UTC days up to that measurement.
-export async function serpMoves(tx: Tx, s: Scope, id: KeywordId) {
-  const pointOrder = sql`day DESC,observed_at DESC,profile DESC`
-  const points = await tx.execute(sql`SELECT day,profile,observed_at FROM data.rank_point
-    WHERE workspace_id=${s.site} AND keyword_id=${id} ORDER BY ${pointOrder} LIMIT 1`)
-  const latest = z
-    .object({ day: z.int(), profile: z.string(), observed_at: z.coerce.number() })
-    .optional()
-    .parse(points.rows[0])
-  if (!latest) return { measuredAt: null, previousAt: null, urls: [], hosts: [] }
-  const before = await tx.execute(sql`SELECT day,observed_at FROM data.rank_point
-    WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day<${latest.day}
-    ORDER BY day DESC LIMIT 1`)
-  const prior = z
-    .object({ day: z.int(), observed_at: z.coerce.number() })
-    .optional()
-    .parse(before.rows[0])
-  const urls = prior
-    ? await tx.execute(sql`SELECT url,min(organic)::int AS previous FROM data.rank_hit
-        WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day=${prior.day}
-          AND organic IS NOT NULL AND NOT cut GROUP BY url LIMIT 100`)
-    : { rows: [] }
-  const hosts = await tx.execute(sql`WITH page AS (
-      SELECT DISTINCT host FROM data.rank_hit
-      WHERE workspace_id=${s.site} AND keyword_id=${id} AND profile=${latest.profile} AND day=${latest.day}
-        AND organic IS NOT NULL AND organic<=10
-    ), newest AS (
-      SELECT DISTINCT ON (keyword_id) keyword_id,day,profile FROM data.rank_point
-      WHERE workspace_id=${s.site} AND day BETWEEN ${latest.day - 29} AND ${latest.day}
-        AND observed_at<=${latest.observed_at}
-      ORDER BY keyword_id,${pointOrder}
-    )
-    SELECT h.host,count(DISTINCT h.keyword_id)::int AS keywords,
-      count(DISTINCT h.keyword_id) FILTER (WHERE h.organic<=10)::int AS "topTen",
-      round(avg(h.organic),1)::float8 AS average
-    FROM page JOIN data.rank_hit h ON h.workspace_id=${s.site} AND h.host=page.host AND h.organic IS NOT NULL
-    JOIN newest n ON n.keyword_id=h.keyword_id AND n.day=h.day AND n.profile=h.profile
-    GROUP BY h.host LIMIT 100`)
-  return {
-    measuredAt: latest.observed_at,
-    previousAt: prior?.observed_at ?? null,
-    urls: z.array(z.object({ url: z.string(), previous: z.int().nullable() })).parse(urls.rows),
-    hosts: z
-      .array(
-        z.object({
-          host: z.string(),
-          keywords: z.int(),
-          topTen: z.int(),
-          average: z.number().nullable(),
-        }),
-      )
-      .parse(hosts.rows),
   }
 }

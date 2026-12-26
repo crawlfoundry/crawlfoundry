@@ -7,7 +7,6 @@ import {
   effectiveBrand,
   type ReportOutline,
   type ReportSettings,
-  ReportSnapshotQuery,
   TemplateId,
   type ReportTemplate,
   type ReportView,
@@ -15,7 +14,7 @@ import {
 import { addresses, dataDays, reportDelivery, reports, sharedReports } from '@crawlfoundry/core'
 import { programInput } from '../transport.ts'
 import { wrong } from './execute.ts'
-import { periodOf } from './paging.ts'
+import { periodOf, reach } from './paging.ts'
 import { unlessClosed } from './market.ts'
 import type { Call } from './registry.ts'
 
@@ -140,15 +139,10 @@ export async function lastReported({ db, as, site }: Call) {
 }
 type Span = Parameters<typeof periodOf>[1]
 // The last full month, unless the caller names a period.
-export function spanOf(call: Call, { period, from, to }: Span) {
-  const span =
-    period || from || to
-      ? periodOf(call, { period, from, to }, '1m').period
-      : sharedReports.lastPeriod('monthly', Date.now())
-  if (span.to > call.today) throw wrong('to', 'in_the_future')
-  if (!ReportSnapshotQuery.shape.period.safeParse(span).success) throw wrong('from', 'too_long_ago')
-  return span
-}
+export const spanOf = (call: Call, { period, from, to }: Span) =>
+  period || from || to
+    ? periodOf(call, { period, from, to }, '1m', reach.window).period
+    : sharedReports.lastPeriod('monthly', Date.now())
 
 type Choices = { [K in keyof ReportSettings]?: ReportSettings[K] | undefined }
 // Only what the caller named. Everything else comes from the template or the usual choice.

@@ -31,8 +31,9 @@ import {
 } from '@crawlfoundry/core'
 import type { z } from 'zod'
 import { asked } from './keyword-filter.ts'
-import { offset, periodOf } from './paging.ts'
-import { capability, type Call } from './registry.ts'
+import { offset, periodOf, reach } from './paging.ts'
+import { capability, connecting, type Call } from './registry.ts'
+import { secondHeld } from './second-source.ts'
 
 // What the saved keywords say together: where to start, what competes with itself, and how
 // groups and single keywords developed. Everything is calculated from stored data.
@@ -41,15 +42,18 @@ const link = addresses.sitePaths.keywords
 // Why figures (metrics) or places (serp) are null: they exist but stay in the app, or for the
 // reason of the service. names: the fields of the answer that carry them.
 export async function reasons(
-  { db, actor, site }: Pick<Call, 'db' | 'actor' | 'site'>,
+  { db, actor, site, leading }: Pick<Call, 'db' | 'actor' | 'site' | 'leading'>,
   gaps: readonly Gap[],
   names: { metrics?: string[]; serp?: string[] },
 ): Promise<Missing[]> {
-  const withheld = await agentContext.withheldKeywordData(db, actor, site.id)
+  const withheld = await agentContext.withheldKeywordData(db, actor, site.id, false)
+  const open = gaps.some(({ fields }) => fields.includes('volume'))
+  const second = names.metrics && (await secondHeld({ db, actor, site, leading }, open))
   return (['metrics', 'serp'] as const).flatMap((kind): Missing[] => {
     const fields = names[kind]
     if (!fields) return []
     if (withheld.includes(kind)) return [{ fields, reason: 'not_shared' }]
+    if (kind === 'metrics' && second) return [{ fields, reason: 'not_shared', next: connecting.second }]
     const gap = gaps.find((entry) => entry.fields.includes('volume') === (kind === 'metrics'))
     return gap ? [{ fields, reason: gap.reason }] : []
   })
@@ -70,6 +74,7 @@ export const chances = capability({
   },
   input: ChancesInput,
   output: Chances,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/insights/chances' },
   untrusted: ['items.phrase', 'items.url', 'items.topic', 'items.targetPage'],
   example: { reasons: ['near_top', 'wrong_page'] },
@@ -196,6 +201,7 @@ export const groups = capability({
   },
   input: GroupsInput,
   output: Groups,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/insights/groups' },
   untrusted: ['items.name', 'items.best'],
   example: { by: 'topic' },
@@ -212,6 +218,7 @@ export const targetPages = capability({
   },
   input: TargetPagesInput,
   output: Groups,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/target-pages' },
   untrusted: ['items.name', 'items.best'],
   example: {},
@@ -244,7 +251,7 @@ export const history = capability({
   example: { keywordId: sample.measured, period: '6m' },
   async run(call, { keywordId, ...input }) {
     const { db, actor, site } = call
-    const chosenPeriod = periodOf(call, input, '6m')
+    const chosenPeriod = periodOf(call, input, '6m', reach.open)
     const { from, to } = chosenPeriod.period
     const asked = chosenPeriod.interval ?? usualInterval(chosenPeriod.period)
     // Every day of several years would fill the memory of a model.

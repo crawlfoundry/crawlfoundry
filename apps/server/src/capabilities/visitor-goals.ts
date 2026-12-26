@@ -23,7 +23,7 @@ import {
 import { goalEvents, saveGoals, visitorGoalReport } from '@crawlfoundry/core'
 import { wrong } from './execute.ts'
 import { round } from './measured-parts.ts'
-import { slice } from './paging.ts'
+import { periodOf, reach, slice } from './paging.ts'
 import { capability, type Call } from './registry.ts'
 import { paths } from './audit-parts.ts'
 
@@ -59,9 +59,8 @@ function frame(found: GoalAnswer, ...fields: string[]) {
 async function load(call: Call, input: z.infer<typeof VisitorGoalsInput>) {
   const { period, from, to, interval, ...rest } = input
   if (interval === 'month') throw wrong('interval', 'day_or_week')
-  if (!from !== !to) throw wrong(from ? 'to' : 'from', 'from_and_to')
-  if (from && to && from > to) throw wrong('from', 'after_to')
-  const query = { ...rest, interval, span: span(period), ...(from && to && { from, to }) }
+  const part = (from || to) && periodOf(call, { from, to }, '1m', reach.open).period
+  const query = { ...rest, interval, span: span(period), ...part }
   const found = await visitorGoalReport(call.db, call.actor, call.site.id, query)
   // A misspelled name would answer for all channels.
   if (found.report && input.channel && found.report.channel === null)

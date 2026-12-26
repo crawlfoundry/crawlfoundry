@@ -27,6 +27,7 @@ import {
   rangeFields,
   tagLimit,
 } from '../keyword-filters.ts'
+import { DataSupplier } from '../data-suppliers.ts'
 import { ExportFormat } from '../exports.ts'
 import { ChanceReason, GroupBy, KeywordOverview, OverlapKind } from '../keyword-insights.ts'
 import { Opportunity } from '../keyword-discovery.ts'
@@ -116,6 +117,13 @@ const selection = {
   search: KeywordFilter.shape.search.describe('Part of the keyword, instead of search in filter.'),
   filter,
 }
+// Only while a second supplier is connected. metricsOrigin: volume, difficulty, competition, cpc and
+// intent come from somebody else than origin of the frame says. scale: whose difficulty it is. The
+// values of two suppliers cannot be compared.
+const measuredBy = {
+  metricsOrigin: z.enum([...DataSupplier.options, 'entered']).optional(),
+  scale: DataSupplier.optional(),
+}
 export const KeywordItem = z.strictObject({
   id: Id,
   phrase: text,
@@ -138,6 +146,7 @@ export const KeywordItem = z.strictObject({
   cpc: Price,
   intent: Intent.nullable(),
   measuredAt: Instant.nullable(),
+  ...measuredBy,
   // Organic position. Null with a depth: not among the first depth results.
   position: number,
   // The measurement before, of the day previousAt.
@@ -367,6 +376,7 @@ export const KeywordDetails = z.strictObject({
       difficulty: number,
       competition: number,
       cpc: Price,
+      ...measuredBy,
     }),
   ),
   positions: z.array(

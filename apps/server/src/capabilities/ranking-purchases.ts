@@ -4,7 +4,7 @@ import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import { MeasurePreview, sample } from '@crawlfoundry/contracts/agent/rankings'
 import { Fault, missedKeywords, tableKeywords, watchedOf } from '@crawlfoundry/core'
 import { wrong } from './execute.ts'
-import { spanOf } from './measuring.ts'
+import { rankSpan } from './measuring.ts'
 import { fewer, previewed, previewedWithin } from './purchases.ts'
 import { tableQuery } from './ranking-query.ts'
 import { capability, tool, type Call } from './registry.ts'
@@ -24,7 +24,7 @@ async function chosen(call: Call, { keywordIds, runId, first, sort, filter, meas
     return { ids: wanted, depth: null }
   }
   const { by, desc } = sorted(sort ?? 'position')
-  const query = tableQuery(spanOf(call, {}, '1m').period, {
+  const query = tableQuery(rankSpan(call, {}, '1m').period, {
     filter: { ...filter, tracked: true },
     measured,
   })

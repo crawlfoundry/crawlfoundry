@@ -37,6 +37,7 @@ import { LoadProblem } from './evidence.tsx'
 import { useFailureLabel } from './failure-reasons.ts'
 import type { Shared } from './domain-view-model.ts'
 import { useCardTitle, useWhole } from './target-field.tsx'
+import { CardTitle } from './supplied-title.tsx'
 import { AimState } from './target-fetch.tsx'
 import { emptyTarget } from '@crawlfoundry/contracts/domain-view-target'
 import { Swatch, Ghost } from './domain-view-charts.tsx'
@@ -73,7 +74,9 @@ export function Card({
   return (
     <section className={'panel dv-card c' + span + ' ' + className}>
       <header className="dv-card-head">
-        <h2>{useCardTitle(title)}</h2>
+        <h2>
+          <CardTitle title={useCardTitle(title)} />
+        </h2>
         {info && <Info text={info} />}
         {tools && <div className="dv-card-tools">{tools}</div>}
       </header>
@@ -323,6 +326,7 @@ export function Renew({ shared, block }: { shared: Shared; block: Block }) {
   const whole = useWhole()
   const aim = whole ? undefined : shared.aim(block)
   if (aim) return <AimState aim={aim} buy={shared.buyTarget} />
+  if (shared.foreign && block !== 'links') return null
   if (status.state === 'running')
     return (
       <span className="dv-state-text dv-renew" title={t('dvRunningInfo')}>
@@ -486,12 +490,13 @@ export function FullList<T>({
   const { query, set } = useListQuery(list)
   const [draft, setDraft] = useState(query.filter ?? '')
   const open = !dialog || search.doList === list
-  const remote = useServerPage(shared, server, query, fallback, open)
-  const local = server ? undefined : localPage(rows, query, sorts, text, fallback)
+  const stored = shared.foreign && server && !isLinkKind(server.kind) ? undefined : server
+  const remote = useServerPage(shared, stored, query, fallback, open)
+  const local = stored ? undefined : localPage(rows, query, sorts, text, fallback)
   const page = remote ?? local ?? { rows: [], total: 0, page: 1, column: '', descending: true }
   // Columns the profile cannot sort by keep their head without a sort.
   const sortable = (c: Column<T>): Column<T> => {
-    if (!server || server.sorts[c.id]) return c
+    if (!stored || stored.sorts[c.id]) return c
     const rest = { ...c }
     delete rest.sort
     return rest

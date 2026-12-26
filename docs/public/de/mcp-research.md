@@ -44,6 +44,8 @@ Startet ein Programm innerhalb von zehn Minuten zweimal mit denselben Begriffen,
 
 Die Vorschau zeigt den Höchstbetrag, was schon gespeichert oder unterwegs ist und ob das Budget der Verbindung reicht. Sie kauft nichts. `purchases_confirm` bestellt mit der `previewId` innerhalb von fünf Minuten. Ohne Budget wird zuerst ein Mensch gefragt. Die Ergebnisse stehen in `research_get`.
 
+Liefert SE Ranking die Keyword-Ideen zuerst, kauft `related` dort: eine Position `second_source` in Euro und eine Bestätigung. Dürfen Programme es nicht nutzen, lehnt die Vorschau mit `not_shared` ab und nennt die fehlende Zusage. Niemand springt dafür ein. `origin` nennt in den Antworten einer Recherche, wer zuerst liefert.
+
 Gespeicherte Keywords eines Wettbewerbers aus der Domain-Übersicht kosten nichts. Die Vorschau übernimmt sie sofort in die Recherche.
 
 Das Suchinteresse einer Phrase über mehrere Jahre und ihre [Saison](mcp-evaluations.md#saison) brauchen keine Recherche.

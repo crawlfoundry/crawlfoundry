@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceId } from './access.ts'
+import { SecondDomainOverview } from './data-suppliers.ts'
 import { Day } from './analytics.ts'
 import { Market } from './keywords.ts'
 import { CandidateKey, DiscoveryRunId, runLimits } from './keyword-discovery.ts'
@@ -177,6 +178,8 @@ export const DomainProfileLatest = z.strictObject({
   workspaceId: WorkspaceId,
   domain: WebsiteDomain,
   figures: z.array(ProfileFigure).max(2000),
+  // Latest independent overview, only when the second supplier measured the domain.
+  second: SecondDomainOverview.optional(),
 })
 export type DomainProfileLatest = z.infer<typeof DomainProfileLatest>
 

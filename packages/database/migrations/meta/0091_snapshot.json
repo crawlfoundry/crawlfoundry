@@ -10059,7 +10059,7 @@
             }
           ],
           "isUnique": true,
-          "where": "\"jobs\".\"market_order\".\"state\" in ('queued','checking') or (\"jobs\".\"market_order\".\"state\"='unresolved' and not coalesce(\"jobs\".\"market_order\".\"plan\"->'report' ? 'target',false))",
+          "where": "\"jobs\".\"market_order\".\"state\" in ('queued','checking')",
           "concurrently": false,
           "method": "btree",
           "with": {}

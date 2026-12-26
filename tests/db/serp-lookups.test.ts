@@ -290,9 +290,9 @@ await test('a lost answer costs at most what was confirmed and is not bought twi
   const wallet = await t.wallet()
   assert.ok(wallet && wallet.balance >= 1000 - offer.maximumCents)
   assert.ok(wallet.reserved <= offer.maximumCents)
-  // What arrived can be read now, the lost part may still come.
+  // What arrived can be read now. The order is settled, so nothing more is worth waiting for.
   const told = await t.confirm(program, offer.previewId)
-  assert.deepEqual([told.state, told.afterSeconds], ['incomplete', 3600])
+  assert.deepEqual([told.state, told.afterSeconds], ['incomplete', null])
   const { runs } = told
   const run = read<{ state: string }>(
     await t.server.call(program, 'runs_get', { view: 'one', runId: runs[0] }),

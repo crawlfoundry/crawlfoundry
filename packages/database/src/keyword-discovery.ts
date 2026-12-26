@@ -3,7 +3,10 @@ import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
+import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import { KeywordLocal } from '@crawlfoundry/contracts/keywords'
+import { ofRun } from './discovery-tasks.ts'
+import { researched } from './supplier-ideas.ts'
 import { candidateState, localRow } from './keyword-local.ts'
 
 export * from './discovery-sources.ts'
@@ -74,16 +77,14 @@ export async function createRun(
   return Run.parse(result.rows[0])
 }
 
+const runMarket = { market: sql`r.market`, language: sql`r.language` }
 const runColumns = sql`r.id,r.number,r.name,r.pinned,r.note,r.seeds,r.market,r.language,r.groups,r.sources,r.created_at,r.updated_at,r.enriched_at,
   (SELECT count(*) FROM data.discovery_candidate c WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS candidates,
   (SELECT count(*) FROM data.discovery_candidate c WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND c.hidden) AS hidden,
-  (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (SELECT 1 FROM data.discovery_metric m
-    WHERE m.workspace_id=c.workspace_id AND m.market=r.market AND m.language=r.language AND m.key=c.key LIMIT 1) m
+  (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (${researched(sql`c.workspace_id`, runMarket, sql`c.key`)}) m
     WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS measured,
-  (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (SELECT 1 FROM data.discovery_metric m
-    WHERE m.workspace_id=c.workspace_id AND m.market=r.market AND m.language=r.language AND m.key=c.key
-      AND m.volume IS NOT NULL LIMIT 1) m
-    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden) AS with_volume`
+  (SELECT count(*) FROM data.discovery_candidate c CROSS JOIN LATERAL (${researched(sql`c.workspace_id`, runMarket, sql`c.key`)}) m
+    WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden AND m.volume IS NOT NULL) AS with_volume`
 export async function runByNumber(tx: Tx, site: string, number: number) {
   const result = await tx.execute(
     sql`SELECT ${runColumns} FROM data.discovery_run r WHERE r.workspace_id=${site} AND r.number=${number}`,
@@ -111,9 +112,10 @@ export async function listRuns(tx: Tx, site: string, page = 1, pageSize = 100, t
   const result = await tx.execute(
     sql`SELECT ${runColumns},
       (SELECT coalesce(sum(t.charged_cents),0) FROM data.discovery_task t
-        WHERE t.workspace_id=r.workspace_id AND t.run_id=r.id AND t.kind<>'collect') AS spent_cents,
-      ARRAY(SELECT DISTINCT t.kind FROM data.discovery_task t WHERE t.workspace_id=r.workspace_id
-        AND t.run_id=r.id AND t.kind<>'collect' AND t.accepted_at IS NOT NULL ORDER BY t.kind) AS purchases,
+        WHERE t.workspace_id=r.workspace_id AND ${ofRun(sql`r.id`)} AND t.kind<>'collect') AS spent_cents,
+      ARRAY(SELECT DISTINCT CASE t.kind WHEN 'supplier_ideas' THEN 'related' ELSE t.kind END AS kind FROM data.discovery_task t
+        WHERE t.workspace_id=r.workspace_id AND ${ofRun(sql`r.id`)} AND t.kind<>'collect' AND t.accepted_at IS NOT NULL
+        ORDER BY kind) AS purchases,
       (SELECT coalesce(jsonb_agg(jsonb_build_object('source',x.s,'found',x.n) ORDER BY x.n DESC,x.s),'[]'::jsonb)
         FROM (SELECT s,count(*) AS n FROM data.discovery_item c,unnest(c.sources) s
           WHERE c.workspace_id=r.workspace_id AND c.run_id=r.id AND NOT c.hidden GROUP BY s) x) AS found
@@ -207,13 +209,12 @@ export async function upsertCandidates(
   return added
 }
 
-const metricColumns = sql`m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,m.measured_at`
+const metricColumns = sql`m.volume,m.difficulty,m.competition,m.cpc_minor,m.cpc_currency,m.intent,m.trend,m.measured_at,m.supplier`
 // A lookup by the full key for every candidate. A fresh run has no planner
 // statistics yet, and a plain join then scans all metrics of the market per
 // candidate. LIMIT 1 keeps the lookup from being flattened into that join.
-const metricJoin = (run: RunRow) => sql`LEFT JOIN LATERAL (SELECT ${metricColumns}
-  FROM data.discovery_metric m WHERE m.workspace_id=c.workspace_id AND m.market=${run.market}
-  AND m.language=${run.language} AND m.key=c.key LIMIT 1) m ON true`
+const metricJoin = (run: RunRow) =>
+  sql`LEFT JOIN LATERAL (${researched(sql`c.workspace_id`, run, sql`c.key`)}) m ON true`
 // The town of a query. The stored key is the form of a saved keyword, not the folded one.
 const localJoin = (run: RunRow, { place }: CandidateFilter) =>
   place === undefined
@@ -260,6 +261,7 @@ const CandidateRow = z.object({
   intent: z.string().nullable(),
   trend: z.array(z.object({ month: z.string(), volume: z.number() })).nullable(),
   measured_at: z.coerce.number().nullable(),
+  supplier: DataSupplier.nullish(),
   opportunity: z.coerce.number().int().nullable(),
   local: KeywordLocal.optional(),
 })
@@ -724,6 +726,8 @@ export async function measuredSince(
 ) {
   if (!keys.length) return new Set<string>()
   const result = await tx.execute(sql`SELECT key FROM data.discovery_metric WHERE workspace_id=${site}
+    AND market=${market} AND language=${language} AND measured_at>=${since} AND key=ANY(${sql.param([...keys])}::text[])
+    UNION SELECT key FROM data.supplier_idea WHERE workspace_id=${site} AND volume IS NOT NULL
     AND market=${market} AND language=${language} AND measured_at>=${since} AND key=ANY(${sql.param([...keys])}::text[])`)
   return new Set(
     z
@@ -736,8 +740,8 @@ export async function measuredSince(
 export async function volumes(tx: Tx, site: string, run: RunRow, keys: readonly string[]) {
   if (!keys.length) return new Map<string, number | null>()
   const result =
-    await tx.execute(sql`SELECT key,volume FROM data.discovery_metric WHERE workspace_id=${site}
-    AND market=${run.market} AND language=${run.language} AND key=ANY(${sql.param([...keys])}::text[])`)
+    await tx.execute(sql`SELECT w.key,m.volume FROM unnest(${sql.param([...keys])}::text[]) w(key)
+    CROSS JOIN LATERAL (${researched(sql`${site}::uuid`, run, sql`w.key`)}) m`)
   const rows = z
     .array(z.object({ key: z.string(), volume: z.coerce.number().nullable() }))
     .parse(result.rows)

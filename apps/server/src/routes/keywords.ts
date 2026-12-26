@@ -16,6 +16,13 @@ import {
   type RateCard,
 } from '@crawlfoundry/contracts/keyword-orders'
 import { UrlInput } from '@crawlfoundry/contracts/reader'
+import {
+  ConfirmKeywordData,
+  KeywordDataOrders,
+  KeywordDataQuote,
+  KeywordDataQuoteRequest,
+  SupplierOrders,
+} from '@crawlfoundry/contracts/data-suppliers'
 import { Cancellation } from '@crawlfoundry/contracts/cancellation'
 import { WorkspaceId, type Problem } from '@crawlfoundry/contracts/access'
 import {
@@ -75,6 +82,7 @@ import {
   cancelOrder,
   Fault,
   keywordBatches,
+  keywordDataService,
   keywordOrderService,
   type KeywordPolicy,
   comparison,
@@ -104,7 +112,7 @@ import {
   withoutSupplier,
 } from '@crawlfoundry/core'
 import type { Services } from '../services.ts'
-import { input, respond, type FailureStatus } from '../transport.ts'
+import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts'
 
 export function keywordRoutes(
   { db: base, actor }: Services,
@@ -114,7 +122,9 @@ export function keywordRoutes(
 ) {
   const orders = keywordOrderService(base, rates)
   const batches = keywordBatches(orders)
+  const data = keywordDataService(orders.db, orders, batches)
   const { db } = orders
+  const person = sessionOnly(actor)
   return (
     new Hono()
       .basePath('/api/v1/workspaces/:workspaceId/keywords')
@@ -224,6 +234,58 @@ export function keywordRoutes(
             ),
             202,
           ),
+      )
+      // Search volumes from the leading supplier and once from the other one for what is missing. One
+      // price and one consent, but an order and a receipt for each supplier. Programs buy from the
+      // second supplier once its operator allows it.
+      .post(
+        '/quotes/data',
+        validator('json', (raw) => input(KeywordDataQuoteRequest, raw)),
+        async (c) => {
+          const user = await person(c.req.raw)
+          const site = input(WorkspaceId, c.req.param('workspaceId'))
+          const quote = await data.quote(user, site, c.req.valid('json'))
+          const first = quote.first && (await withoutSupplier(db, user, quote.first, balanceBatch))
+          return respond(c, KeywordDataQuote, { ...quote, first }, 200)
+        },
+      )
+      .get('/orders/data', async (c) =>
+        respond(
+          c,
+          SupplierOrders,
+          await data.list(await person(c.req.raw), input(WorkspaceId, c.req.param('workspaceId'))),
+          200,
+        ),
+      )
+      .post(
+        '/orders/data',
+        validator('json', (raw) => input(ConfirmKeywordData, raw)),
+        async (c) =>
+          respond(
+            c,
+            KeywordDataOrders,
+            await data.confirm(
+              await person(c.req.raw),
+              input(WorkspaceId, c.req.param('workspaceId')),
+              input(z.uuid(), c.req.header('Idempotency-Key')),
+              c.req.valid('json'),
+            ),
+            202,
+          ),
+      )
+      .post('/orders/data/:orderId/cancel', async (c) =>
+        respond(
+          c,
+          Cancellation,
+          await cancelOrder(
+            db,
+            await person(c.req.raw),
+            input(WorkspaceId, c.req.param('workspaceId')),
+            'discovery',
+            input(z.uuid(), c.req.param('orderId')),
+          ),
+          200,
+        ),
       )
       .get('/content/:auditId/:urlId', async (c) =>
         respond(

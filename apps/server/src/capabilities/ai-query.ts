@@ -12,6 +12,7 @@ import type { DocumentId } from '@crawlfoundry/contracts/documents'
 import { addresses, Fault, withheldAnswers } from '@crawlfoundry/core'
 import { wrong } from './execute.ts'
 import { homeOf, spanOf } from './measuring.ts'
+import { reach } from './paging.ts'
 import type { Call } from './registry.ts'
 
 // What every answer about AI visibility repeats.
@@ -44,7 +45,7 @@ type Asked = Parameters<typeof spanOf>[1] & {
 // The words of the tools as the query of the views in the app.
 export async function selection(call: Call, input: Asked) {
   const { origin, brand } = input
-  const span = spanOf(call, input, '3m')
+  const span = spanOf(call, input, '3m', reach.window)
   if (!brand && (input.market ?? input.language)) throw wrong('brand', 'required')
   const home = brand ? await homeOf(call) : undefined
   const { market = home?.market, language = home?.language } = input

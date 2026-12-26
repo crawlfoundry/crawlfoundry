@@ -1,0 +1,199 @@
+/* Who measured a value. A dotted line marks a value of the supplier that does not lead. */
+.src-v {
+  cursor: default;
+}
+.src-v.marked {
+  border-radius: 3px;
+  cursor: help;
+  text-decoration: underline dotted 1.5px var(--sub);
+  text-underline-offset: 3px;
+}
+.src-v.marked:hover {
+  text-decoration-color: var(--fg);
+}
+.src-v.marked:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: 3px;
+}
+/* A meter beside its number: only the number carries the line. */
+.src-v.marked:has(.tone-meter) {
+  text-decoration: none;
+}
+.src-v.marked .tone-meter ~ b,
+.src-v.marked .tone-meter ~ strong {
+  text-decoration: underline dotted 1.5px var(--sub);
+  text-underline-offset: 3px;
+}
+/* A tile fills its place in the grid as before. */
+.src-tile {
+  display: grid;
+  min-width: 0;
+}
+.src-tile:focus-visible {
+  outline: 2px solid var(--teal);
+  outline-offset: -2px;
+}
+.src-v.quiet {
+  color: var(--sub);
+}
+.monitor-tooltip.src-tip {
+  position: fixed;
+  inset: 0 auto auto 0;
+  display: block;
+  margin: 0;
+  width: max-content;
+  max-width: min(340px, calc(100vw - 16px));
+  color: var(--fg);
+  font-weight: 420;
+  line-height: 1.4;
+  text-align: start;
+  white-space: normal;
+}
+.src-tip dl {
+  display: grid;
+  grid-template-columns: auto auto auto;
+  gap: 3px 14px;
+  margin: 4px 0 0;
+}
+.src-tip dl > div {
+  display: contents;
+}
+.src-tip :is(dt, dd) {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.src-tip dt {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+}
+.src-tip dt i {
+  flex: none;
+  width: 9px;
+  height: 9px;
+  border-radius: 3px;
+  background: var(--look);
+}
+.src-tip dt i.first {
+  background: var(--viz-info);
+}
+.src-tip dt i.second {
+  background: var(--viz-domain-5);
+}
+.src-tip dd {
+  font-weight: 600;
+  text-align: end;
+}
+.src-tip dd.sub {
+  font-weight: 420;
+}
+.src-tip dd.sub:empty {
+  display: none;
+}
+.src-tip > .sub {
+  display: block;
+  margin-top: 4px;
+}
+/* Two current values in one place: the leading one, below it both ends or the other scale. */
+.src-two {
+  display: inline-grid;
+  justify-items: end;
+  line-height: 1.25;
+}
+.src-two small {
+  color: var(--sub);
+  font-size: 11.5px;
+  font-weight: 420;
+  white-space: nowrap;
+}
+.kt-kd.other {
+  color: var(--sub);
+}
+.kt-kd.other .tone-meter i {
+  background: currentColor;
+}
+.kt-kd.other b {
+  color: var(--fg);
+  font-weight: 460;
+}
+/* From here the values are measured on the scale of the other supplier. */
+/* The second line needs a little more width, so the cells move closer. */
+.kt.two :is(th, td):is(:first-child, :last-child, *) {
+  padding-inline: 8px;
+}
+.kt.two :is(th, td).kt-check:first-child {
+  padding-inline-end: 0;
+}
+.kt.two .kt-apart td:first-child {
+  height: 38px;
+  padding-block: 0;
+  background: var(--inset);
+  color: var(--sub);
+  font-size: 13px;
+}
+.ko-log.two table {
+  width: max-content;
+  min-width: 100%;
+  table-layout: auto;
+}
+/* A short word in a price list stays whole. */
+.kd-buy .rk-add-facts dd {
+  overflow-wrap: normal;
+}
+/* Further values first, later the choice between both suppliers: one place that keeps its height. */
+.src-slot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+  min-height: 3.2rem;
+  padding: 8px var(--pad) 0;
+}
+/* On a phone the words wrap before the price is cut off. */
+.src-slot .kl-priced {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.src-slot .kl-priced .btn {
+  min-width: 0;
+  white-space: normal;
+}
+.bl2-tools .src-slot {
+  padding-inline: 0;
+}
+/* The choice of the supplier uses the line above the chart that is kept free for notices. */
+.bl2-fill-slot.two {
+  flex-flow: row wrap;
+  align-items: center;
+  justify-content: space-between;
+}
+.bl2-fill-slot .src-slot {
+  margin-inline-start: auto;
+  min-height: 0;
+  padding: 0;
+}
+/* Without a course of its own a tile cannot be chosen. Its value stays as clear as the others. */
+.src-tile > .btn.ghost.bl2-cell:disabled {
+  opacity: 1;
+}
+/* A list without check boxes: the name comes first and gets the room. */
+.bl2-supplied.bl2-table :is(th, td):first-child {
+  width: 34%;
+}
+.bl2-supplied .bl2-cell-link {
+  display: grid;
+  color: var(--primary);
+  font-weight: 540;
+  text-decoration: none;
+}
+.bl2-supplied .bl2-cell-link:hover {
+  text-decoration: underline;
+}
+.bl2-cell-second {
+  min-height: 1.3em;
+  color: var(--sub);
+  font-size: 0.82rem;
+}

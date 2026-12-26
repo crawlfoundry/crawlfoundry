@@ -44,7 +44,7 @@ import {
   short,
   unlessClosed,
 } from './market.ts'
-import { periodOf } from './paging.ts'
+import { periodOf, reach } from './paging.ts'
 import { capability, type Call } from './registry.ts'
 
 // Views of one domain and of several side by side (docs/domain-profile.md).
@@ -355,7 +355,7 @@ export const overview = capability({
   untrusted: ['keywords.phrase', 'pages.url'],
   example: { domain, period: '3m' },
   async run(call, asked) {
-    const span = periodOf(call, asked, '3m')
+    const span = periodOf(call, asked, '3m', reach.window)
     const wanted = scope(call, asked)
     const found = await domainInsightService(call.db).overview(call.actor, call.site.id, {
       ...wanted,
@@ -659,7 +659,7 @@ export const market = capability({
   },
 })
 export const historyQuery = (call: Call, { interval, ...asked }: z.output<typeof HistoryInput>) => {
-  const { period } = periodOf(call, asked, interval === 'day' ? '1m' : '12m')
+  const { period } = periodOf(call, asked, interval === 'day' ? '1m' : '12m', reach.window)
   if (interval === 'day') intervalFor(period, 'day')
   return { ...scope(call, asked), period, interval: interval ?? 'month' }
 }

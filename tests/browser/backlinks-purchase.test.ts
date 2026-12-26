@@ -4,6 +4,7 @@ import { test } from 'node:test'
 import { withComponent } from './component-page.ts'
 import { BacklinkPrices } from '@crawlfoundry/contracts/backlinks'
 import { QuoteMarket } from '@crawlfoundry/contracts/market-library'
+import { SuppliedData, type DataSources } from '@crawlfoundry/contracts/data-suppliers'
 import { ConfirmMarket, MarketOrder, MarketQuote } from '@crawlfoundry/contracts/market-orders'
 
 const workspaceId = randomUUID()
@@ -36,6 +37,11 @@ function preview(cents = [1, 2, 3], direct = true) {
       { id: 'links', parts: [part('links', 2)], rows: 100, maximumCents: cents[2], detail: [] },
     ],
   })
+}
+// Only one supplier is connected, so nothing here offers a second one.
+const sources: DataSources = {
+  second: false,
+  kinds: SuppliedData.options.map((kind) => ({ kind, leading: 'dataforseo', own: null })),
 }
 function invoice(cents: number) {
   const externalUsd = String(cents / 100)
@@ -101,6 +107,7 @@ await test('backlink purchases bind every order to the displayed scope and spend
           errors.push('missing preview or workspace headers')
         return route.fulfill({ json: advertised })
       }
+      if (path.endsWith('/data-sources')) return route.fulfill({ json: sources })
       if (path.endsWith('/domain-profile/opened'))
         return route.fulfill({
           json: {

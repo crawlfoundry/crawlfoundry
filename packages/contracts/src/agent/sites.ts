@@ -11,6 +11,7 @@ import {
   Period,
   searchTerm,
 } from './common.ts'
+import { DataSupplier } from '../data-suppliers.ts'
 import { Part } from './market.ts'
 import { Device } from '../devices.ts'
 import { BudgetLeft } from './purchases.ts'
@@ -273,6 +274,8 @@ export const PurchasedData = z.strictObject({
   // When the first current value becomes outdated, or when the last one did.
   freshUntil: Instant.nullable(),
   state: PurchasedState,
+  // Only on values of the second supplier.
+  origin: DataSupplier.optional(),
 })
 export type PurchasedData = z.infer<typeof PurchasedData>
 export const PurchasesInput = z.strictObject({

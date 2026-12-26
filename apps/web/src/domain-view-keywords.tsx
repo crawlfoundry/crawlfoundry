@@ -24,7 +24,9 @@ import {
   type ListId,
   type ServerList,
 } from './domain-view-parts.tsx'
+import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
 import type { Shared } from './domain-view-model.ts'
+import type { useKeywordSource } from './domain-view-supplied.tsx'
 import { useWindow } from './domain-view-open.ts'
 import { AdoptionBar } from './keyword-window.tsx'
 import { regionParams } from './keyword-region.ts'
@@ -54,9 +56,19 @@ export const zoneStyle = {
 export function keywordColumns(
   shared: Shared,
   t: ReturnType<typeof usePage>['t'],
-  options: { serp?: boolean; gain?: boolean; full?: boolean } = {},
+  options: {
+    serp?: boolean
+    gain?: boolean
+    full?: boolean
+    // Names the supplier of a figure, once there are two.
+    source?: ReturnType<typeof useKeywordSource>
+  } = {},
 ): Column<Ranked & { gain?: number; gap?: number | null }>[] {
   const { fmt } = shared
+  const source = options.source ?? ((_: Ranked, __: string, value: ReactNode) => value)
+  // The second supplier delivers neither, so its list borrows them and says from whom.
+  const lent = (title: 'dvIntent' | 'dvSerp') =>
+    t(title) + (shared.foreign && shared.supplied?.held ? ' · ' + supplierNames.dataforseo : '')
   const money = (r: Ranked) =>
     r.cpcMinor == null || !r.currency
       ? '–'
@@ -105,7 +117,7 @@ export function keywordColumns(
       title: t('dvVolume'),
       numeric: true,
       sort: (r) => r.volume ?? -1,
-      display: (r) => fmt.big(r.volume),
+      display: (r) => source(r, 'volume', fmt.big(r.volume)),
     },
     ...(options.gain
       ? [
@@ -125,7 +137,7 @@ export function keywordColumns(
             title: t('dvTraffic'),
             numeric: true,
             sort: (r: Ranked) => r.traffic ?? -1,
-            display: (r: Ranked) => fmt.big(r.traffic),
+            display: (r: Ranked) => source(r, 'traffic', fmt.big(r.traffic)),
           },
         ]),
     {
@@ -133,13 +145,16 @@ export function keywordColumns(
       title: t('dvKd'),
       numeric: true,
       sort: (r) => r.difficulty ?? -1,
-      display: (r) => (
-        <Num
-          text={r.difficulty == null ? '–' : String(r.difficulty)}
-          tone={difficultyTone(r.difficulty)}
-          title={t('dvKdInfo')}
-        />
-      ),
+      display: (r) =>
+        source(
+          r,
+          'difficulty',
+          <Num
+            text={r.difficulty == null ? '–' : String(r.difficulty)}
+            tone={difficultyTone(r.difficulty)}
+            title={options.source ? undefined : t('dvKdInfo')}
+          />,
+        ),
     },
     ...(options.gain
       ? [
@@ -165,7 +180,7 @@ export function keywordColumns(
       ? [
           {
             id: 'intent',
-            title: t('dvIntent'),
+            title: lent('dvIntent'),
             sort: (r: Ranked) => r.intent ?? '',
             display: (r: Ranked) =>
               r.intent ? (
@@ -199,7 +214,7 @@ export function keywordColumns(
       ? [
           {
             id: 'serp',
-            title: t('dvSerp'),
+            title: lent('dvSerp'),
             sort: (r: Ranked) => r.serpTypes.length,
             display: (r: Ranked) => (
               <span className="dv-serp" title={r.serpTypes.map((s) => serpLabel(s, t)).join(', ')}>

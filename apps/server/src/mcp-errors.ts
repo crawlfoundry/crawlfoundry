@@ -28,6 +28,8 @@ const reasonAdvice: Partial<Record<ConflictReason, string>> = {
   preview_outdated: `The price or what it covers changed since this preview. Nothing was charged. ${again}`,
   already_bought:
     'The same was bought since this preview or is on its way. Nothing was charged. runs_get shows what is running, a new preview what is still missing.',
+  insufficient_funds:
+    'The balance no longer covers this purchase. Nothing was charged. Tell the user to top it up. A new preview names what is missing and the link for it.',
   paused:
     'This schedule is paused. Nothing started and nothing was charged. Resume it first with schedules_save, action set_state.',
   ended: 'This schedule ended. It needs a new end date first, see schedules_preview.',
@@ -38,10 +40,11 @@ const reasonAdvice: Partial<Record<ConflictReason, string>> = {
 }
 
 // Why the watched keywords stay as they are, and what a person can do about it.
-function watchingAdvice({ by, schedule, room }: WatchingIssue) {
+// The name of the schedule is text of a person, so it only stands in its field, never in this sentence.
+function watchingAdvice({ by, room }: WatchingIssue) {
   if (by === 'campaign')
     return ' An approved ranking campaign still measures this keyword. Try again when its measurements are finished.'
-  const name = `The paid schedule ${JSON.stringify(schedule)}`
+  const name = 'The paid schedule named in watching'
   return room === undefined
     ? ` ${name} measures these keywords at every run, so this needs the right to buy in rankings and a tool of rankings. A person can grant it to this connection or change the watched keywords in the app.`
     : ` ${name} has a confirmed limit per run. ${room} more keywords fit, nothing was changed. A person can raise the limit of the schedule in the app.`
@@ -66,7 +69,7 @@ export function toolFailure(error: unknown, tool: string, elsewhere?: string) {
       ? connecting.person
       : undefined) ??
     (problem.reason === 'consent_missing'
-      ? `Repeating the call does not help. ${connecting.consent}`
+      ? `Repeating the call does not help. ${problem.fields ? connecting.second : connecting.consent}`
       : code === 'not_configured' && problem.fields?.some(({ path }) => path === 'crawler')
         ? 'Repeating the call does not help. The operator of this installation has to start the crawler, see the admin area under System. Tell the user.'
         : code === 'not_configured' && problem.fields
@@ -75,13 +78,19 @@ export function toolFailure(error: unknown, tool: string, elsewhere?: string) {
             ? `Repeating the call does not help. The operator of this installation has to set up the source of this data in the admin area under Providers. Tell the user.` +
               (elsewhere ? ' ' + elsewhere : '')
             : code === 'not_found' && problem.fields
-              ? 'sites_list names the websites this connection reaches. For others a person has to add them to the connection.'
+              ? problem.fields.some(({ path }) => path === 'site')
+                ? 'sites_list names the websites this connection reaches. For others a person has to add them to the connection.'
+                : 'Nothing here has this ID. It was deleted or is of something else. Read the list it came from again.'
               : advice[rule.retry](problem.retryAfter))
   const fields = problem.fields
-    ?.map(({ path, issue, allowed, matches }) => {
+    ?.map(({ path, issue, allowed, matches, minimum, maximum, unit }) => {
       const ids = matches?.map(({ id, name }) => `${id} is ${name}`).join(', ')
       const choice = allowed ? `, allowed: ${allowed.join(', ')}` : ''
-      return `${path || 'input'} (${issue}${choice}${ids ? `, use one of these IDs: ${ids}` : ''})`
+      const room = [
+        ...(minimum === undefined ? [] : ['at least ' + String(minimum)]),
+        ...(maximum === undefined ? [] : ['at most ' + String(maximum)]),
+      ].map((end) => `, ${end}${unit ? ' ' + unit : ''}`)
+      return `${path || 'input'} (${issue}${choice}${room.join('')}${ids ? `, use one of these IDs: ${ids}` : ''})`
     })
     .join(', ')
   return {

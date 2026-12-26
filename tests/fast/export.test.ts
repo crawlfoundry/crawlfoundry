@@ -326,6 +326,40 @@ await test('files keep every column and check exactly the exported keywords', ()
     ['position', 'change', 'unconfirmed_loss_at'].map((key) => held?.[head?.indexOf(key) ?? -1]),
     [2, null, new Date(lossAt).toISOString()],
   )
+  // With values of both suppliers every row names whose value it is, when it was measured and
+  // what the other one says. Nothing is averaged.
+  const both = keywordArea({
+    ...{ t: translator('de'), locale: 'de', domain: 'garten.example' },
+    suppliers: { leading: 'dataforseo' },
+  })
+  const later = observedAt + 86400000
+  const figures = metrics(4400, 35)
+  const [named, first, alone] = csvTable(both.columns, [
+    keyword('hochbeet', {
+      metrics: metrics(5400, 48),
+      suppliers: {
+        silentAt: null,
+        other: { ...figures, supplier: 'seranking', observedAt: later },
+      },
+    }),
+    keyword('laube', { metrics: { ...figures, supplier: 'seranking' } }),
+  ])
+  const added = ['metrics_supplier', 'metrics_at', 'compare_supplier', 'compare_volume']
+  const cell = (row: typeof first, key: string) => row?.[named?.indexOf(key) ?? -1]
+  assert.deepEqual(
+    [...added, 'compare_difficulty', 'compare_at', 'volume'].map((key) => cell(first, key)),
+    [
+      ...['DataForSEO', new Date(observedAt).toISOString(), 'SE Ranking', 4400],
+      ...[35, new Date(later).toISOString(), 5400],
+    ],
+  )
+  assert.deepEqual(
+    added.map((key) => cell(alone, key)),
+    ['SE Ranking', new Date(observedAt).toISOString(), null, null],
+  )
+  assert.equal(new Set(both.columns.map((c) => c.label)).size, both.columns.length)
+  // One supplier: the file keeps exactly its columns.
+  assert.equal(head?.includes('metrics_supplier'), false)
   const people = clipboardTable(area.columns, rows, 'de')
   assert.ok(people.includes('Vergleich') && people.includes('Mobil') && people.includes('1,25'))
   assert.ok(people.includes(localDay(new Date(observedAt).toISOString()).split('-').reverse().join('.')))

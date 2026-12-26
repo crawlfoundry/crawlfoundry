@@ -240,9 +240,10 @@ BEGIN
  IF split_part(offer->>'kind','.',1) IS DISTINCT FROM app.config('credential')::jsonb->>'area' THEN RAISE insufficient_privilege; END IF;
  IF jobs.agent_shares(g,w,offer->'quotes',offer->'needs') IS NOT TRUE THEN RETURN '{"error":"not_shared"}'; END IF;
  IF coalesce(offer->'order','null')='null'::jsonb THEN RETURN jsonb_build_object('budget',app.mandate_left(m,at_ms)); END IF;
+ PERFORM pg_advisory_xact_lock(hashtextextended('agent-offers:'||g.id,0));
  DELETE FROM jobs.agent_offer x WHERE x.grant_id=g.id AND x.state='offered' AND x.created_at<at_ms-86400000;
  -- One preview may hold thousands of keywords. The oldest ones make room.
- DELETE FROM jobs.agent_offer x WHERE x.id IN (SELECT y.id FROM jobs.agent_offer y WHERE y.grant_id=g.id AND y.state='offered' ORDER BY y.created_at DESC,y.id OFFSET 99);
+ DELETE FROM jobs.agent_offer x WHERE x.state='offered' AND x.id IN (SELECT y.id FROM jobs.agent_offer y WHERE y.grant_id=g.id AND y.state='offered' ORDER BY y.created_at DESC,y.id OFFSET 99);
  INSERT INTO jobs.agent_offer(grant_id,workspace_id,organization_id,customer_id,epoch,stamp,kind,fingerprint,input,terms,shown,
    payer,maximum_cents,supplier_usd,fresh,plan,created_at,expires_at)
  VALUES(g.id,w,g.organization_id,g.customer_id,g.epoch,app.config('stamp'),offer->>'kind',offer->>'fingerprint',offer->'input',
@@ -255,7 +256,7 @@ END $$;
 -- The area of a stored preview, before the connection is opened in it.
 CREATE FUNCTION jobs.agent_offer_place(offer_id uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT jsonb_build_object('area',o.area,'workspaceId',o.workspace_id,'kind',o.kind) FROM jobs.agent_offer o
+ SELECT jsonb_build_object('area',o.area,'workspaceId',o.workspace_id,'kind',o.kind,'input',o.input) FROM jobs.agent_offer o
  JOIN app.identity() i ON i.binding='grant:'||o.grant_id::text WHERE session_user='cf_app' AND o.id=offer_id $$;
 -- Locks what a confirmation touches, in the order of every purchase: the payer
 -- (billing.lock_buyer), the website, the connection, the preview and its budget.

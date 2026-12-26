@@ -450,7 +450,13 @@ for (const limit of ['balance', 'daily limit', 'risk limit'] as const)
       await leave(1)
       await plan(poor)
       assert.deepEqual(await runs(poor), [
-        { status: 'blocked_budget', reason: 'denied', cents: 0, recheck: null, orders: 0 },
+        {
+          status: 'blocked_budget',
+          reason: limit === 'balance' ? 'insufficient_balance' : 'denied',
+          cents: 0,
+          recheck: null,
+          orders: 0,
+        },
       ])
       assert.equal(await reserved(), plain)
     },

@@ -26,11 +26,13 @@ export function pacificDay(now: number) {
     ['year', 'month', 'day'].map((name) => parts.find((p) => p.type === name)?.value).join('-'),
   )
 }
+// Days of a period, both ends included. Longer ones have views of their own.
+export const windowLimit = 541
+// No period ends later. A day has no such end of its own: an entry may be valid until 2200.
+export const calendarEnd = '2100-01-01'
 export const Window = z
-  .strictObject({ from: Day, to: Day })
-  .refine(
-    (value) => value.from <= value.to && Date.parse(value.to) - Date.parse(value.from) <= 540 * 86400000,
-  )
+  .strictObject({ from: Day, to: Day.refine((day) => day < calendarEnd) })
+  .refine(({ from, to }) => from <= to && Date.parse(to) - Date.parse(from) < windowLimit * 86400000)
 export type Window = z.infer<typeof Window>
 const count = z.int().min(0).max(1_000_000_000_000)
 export const SearchValue = z

@@ -44,6 +44,8 @@ A research started twice within ten minutes with the same phrases is the same re
 
 The preview shows the maximum, what is already stored or on its way, and whether the budget of the connection covers it. It buys nothing. `purchases_confirm` with the `previewId` orders within five minutes. Without a budget a person is asked first. Results appear in `research_get`.
 
+If SE Ranking comes first for keyword ideas, `related` buys there: one item `second_source` in euros and one confirmation. If programs may not use it, the preview is refused with `not_shared` and names the consent that is missing. Nobody else takes its place. `origin` in the answers of a research names who comes first.
+
 Stored keywords of a rival from the domain overview cost nothing. The preview adds them to the research at once.
 
 The search interest of any phrase over several years and its [season](mcp-evaluations.md#season) need no research.

@@ -61,6 +61,7 @@ function toMetrics(row: store.CandidateRow): CandidateMetrics | null {
     intent: (row.intent ?? null) as CandidateMetrics['intent'],
     trend: row.trend ?? [],
     measuredAt: row.measured_at,
+    ...(row.supplier && { supplier: row.supplier }),
   }
 }
 export type Enriched = Candidate & { opportunity: number | null }
@@ -88,8 +89,9 @@ export function toCandidate(row: store.CandidateRow): Enriched {
 
 // Purchased discovery metrics as an imported reading of the saved keyword.
 // The charge belongs to the discovery order, so the reading itself is free.
+// Figures of the second supplier stay under its name. A saved keyword reads them from there.
 export function purchasedReading(row: store.CandidateRow) {
-  if (!row.measured_at) return null
+  if (!row.measured_at || row.supplier) return null
   const value = Statistics.safeParse({
     volume: row.volume,
     difficulty: row.difficulty,

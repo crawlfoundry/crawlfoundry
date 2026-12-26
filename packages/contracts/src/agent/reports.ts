@@ -22,7 +22,7 @@ import {
   SendReport,
   TemplateName,
 } from '../shared-reports.ts'
-import { Day, Id, Instant, largestNumber, periodInput, searchTerm } from './common.ts'
+import { Day, GivenDay, Id, Instant, largestNumber, periodInput, searchTerm } from './common.ts'
 
 // Rows the examples below name. tests/capabilities/reports.ts creates them.
 export const sample = {
@@ -94,8 +94,8 @@ export const ReportsInput = z.strictObject({
   search: searchTerm(200).optional().describe('Words of the title.'),
   theme: theme.optional(),
   scheduled: z.boolean().optional().describe('Only reports that repeat, or only the others.'),
-  from: Day.optional().describe('Reports whose period reaches this day or later.'),
-  to: Day.optional().describe('Reports whose period starts on this day or before.'),
+  from: GivenDay.optional().describe('Reports whose period reaches this day or later.'),
+  to: GivenDay.optional().describe('Reports whose period starts on this day or before.'),
 })
 const row = {
   id: Id,

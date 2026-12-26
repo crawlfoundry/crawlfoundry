@@ -15,7 +15,8 @@ export const lineLabels = {
 
 export type PurchaseLine = {
   label: string
-  quantity: number
+  // Left out where the label names every item itself.
+  quantity?: number | undefined
   // Exact price per unit from the server in the shown currency. Left out when it is unknown.
   unit?: string | undefined
   // The finished amount of the line, formatted. Never multiplied in the browser.
@@ -37,10 +38,12 @@ export type PurchasePreviewProps = {
   // add up to the total. With the own provider access they are in USD and add up to
   // supplier.maximumUsd, while the total shows the reservation in EUR.
   lines: PurchaseLine[]
-  reused?: { label: string } | undefined
+  reused?: { label: string } | { label: string }[] | undefined
   payer: string
   // Cents left in the balance or, with the own provider access, in the daily limit.
   available?: number | null | undefined
+  // The cents left are those of the money limits, without a maximum in dollars.
+  daily?: boolean | undefined
   // Only with the own provider access, not with a balance at Crawl Foundry.
   supplier?: { maximumUsd: string; budget?: input<typeof Budget> | undefined } | undefined
   // Null: the server names no end, so none is shown.
@@ -56,12 +59,15 @@ export type PurchasePreviewProps = {
 // checks and buttons stay in the dialog, the binding amounts on the server.
 export function PurchasePreview(props: PurchasePreviewProps) {
   const { t, locale } = useSessionPage()
-  const { lines, reused, supplier, available, expiresAt, currency } = props
+  const { lines, supplier, available, expiresAt, currency } = props
+  const reused = [props.reused ?? []].flat()
   const expired = useExpired(expiresAt ?? 0)
   const label = ({ label, quantity: count, unit, upTo }: PurchaseLine) =>
-    unit === undefined
-      ? t(upTo ? 'ppLineCountUpTo' : 'ppLineCount', { label, count })
-      : t(upTo ? 'ppLineUpTo' : 'ppLine', { label, count, price: shortPrice(unit, locale, currency) })
+    count === undefined
+      ? label
+      : unit === undefined
+        ? t(upTo ? 'ppLineCountUpTo' : 'ppLineCount', { label, count })
+        : t(upTo ? 'ppLineUpTo' : 'ppLine', { label, count, price: shortPrice(unit, locale, currency) })
   // A price of a few minutes needs the time only, a longer one its day as well.
   const today = new Date(expiresAt ?? 0).toDateString() === new Date().toDateString()
   const time = new Intl.DateTimeFormat(locale, {
@@ -83,7 +89,7 @@ export function PurchasePreview(props: PurchasePreviewProps) {
           <small className="sub">{props.totalLabel}</small>
         </span>
       </div>
-      {(lines.length > 0 || reused) && (
+      {(lines.length > 0 || reused.length > 0) && (
         <dl className="rk-add-facts">
           {lines.map((line, index) => (
             <div key={index}>
@@ -94,12 +100,12 @@ export function PurchasePreview(props: PurchasePreviewProps) {
               <dd className="rk-num">{line.upTo ? t('ppUpTo', { price: line.amount }) : line.amount}</dd>
             </div>
           ))}
-          {reused && (
-            <div>
-              <dt>{reused.label}</dt>
+          {reused.map(({ label }) => (
+            <div key={label}>
+              <dt>{label}</dt>
               <dd>{t('ppFree')}</dd>
             </div>
-          )}
+          ))}
         </dl>
       )}
       {props.children}
@@ -128,7 +134,7 @@ export function PurchasePreview(props: PurchasePreviewProps) {
         )}
         {available !== null && available !== undefined && (
           <div>
-            <dt>{t(supplier ? 'koDailyRemaining' : 'koAvailable')}</dt>
+            <dt>{t(supplier || props.daily ? 'koDailyRemaining' : 'koAvailable')}</dt>
             <dd className="rk-num">{euro(available, locale)}</dd>
           </div>
         )}

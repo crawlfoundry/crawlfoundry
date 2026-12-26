@@ -8,9 +8,11 @@ import {
   SavedKeywords as Saved,
   SaveTarget,
 } from '../domain-insights.ts'
+import { DomainValues } from '../data-suppliers.ts'
 import { ModuleReason, ModuleState, type TrendFigure } from '../domain-profile.ts'
 import { Intent, Phrase } from '../keyword-filters.ts'
 import { MarketDomain } from '../market-domain.ts'
+import { Preferences } from '../settings.ts'
 import { SerpType } from '../rankings.ts'
 import { Day, describedBy, Id, Instant, Interval, periodInput, sortBy } from './common.ts'
 import {
@@ -73,6 +75,58 @@ const Moves = DomainRankings.shape.movements
 const Intents = z.array(z.strictObject({ intent: Intent, keywords: count, share }))
 
 export const DomainOnly = z.strictObject(scope)
+// What the second supplier of SEO data brought about a domain in one country. Its estimates follow
+// its own way of counting and never add up with those of the other views.
+export const SecondDomainInput = z.strictObject({ ...domainInput, market: Preferences.shape.market })
+const estimates = z.strictObject({ keywords: count, traffic: count })
+export const SecondDomain = z.strictObject({
+  domain: text,
+  market: text,
+  totals: z
+    .strictObject({ measuredAt: Instant, organic: estimates, paid: estimates.nullable() })
+    .nullable(),
+  // total: all that are saved, rows: the first ones. skipped: rows the supplier sent that were left
+  // out, unreadable or repeated.
+  keywords: z
+    .strictObject({
+      ...{ measuredAt: Instant, total: count, skipped: count },
+      rows: z.array(
+        z.strictObject({
+          keyword: text,
+          position: count,
+          previousPosition: count.nullable(),
+          // The supplier knew no earlier position. Null: it did not say.
+          newlyRanked: z.boolean().nullable(),
+          url: text.nullable(),
+          volume: count.nullable(),
+          // 0 to 100 on the scale of this supplier.
+          difficulty: count.nullable(),
+          // Estimated visits a month.
+          traffic: count.nullable(),
+          cpc: DomainValues.keywords.element.shape.cpc,
+        }),
+      ),
+    })
+    .nullable(),
+  rivals: z
+    .strictObject({
+      ...{ measuredAt: Instant, total: count, skipped: count },
+      rows: z.array(z.strictObject({ domain: text, commonKeywords: count, traffic: count.nullable() })),
+    })
+    .nullable(),
+  history: z
+    .strictObject({
+      ...{ measuredAt: Instant, skipped: count },
+      months: z.array(
+        z.strictObject({
+          ...{ month: Day, keywords: count.nullable(), traffic: count.nullable() },
+          // Why a month has no figures.
+          missing: z.literal('unavailable').nullable(),
+        }),
+      ),
+    })
+    .nullable(),
+})
 export const DomainPeriod = z.strictObject({ ...scope, ...periodInput })
 
 // ---------------------------------------------------------------- which domains

@@ -14,6 +14,7 @@ import type { Market } from '@crawlfoundry/contracts/keywords'
 import type { LinkReport } from '@crawlfoundry/contracts/link-report'
 import { LinkReportDocument } from '@crawlfoundry/contracts/market-reports'
 import { windowEnding } from '@crawlfoundry/contracts/monitoring'
+import { intervals } from '@crawlfoundry/contracts/periods'
 import type { backlinks } from '@crawlfoundry/database'
 
 // The backlink situation of a domain from its saved, dated link observations
@@ -366,30 +367,12 @@ function changesIn(saved: Saved<'linkChanges'> | undefined, from: string, to: st
   return { newDomains, lostDomains, newLinks, lostLinks }
 }
 
-function days(from: string, to: string) {
-  const list: string[] = []
-  for (let day = from; day <= to; day = shift(day, 1)) list.push(day)
-  return list
-}
-const monthEnd = (month: string) => {
-  const [year, number] = month.split('-').map(Number) as [number, number]
-  return new Date(Date.UTC(year, number, 0)).toISOString().slice(0, 10)
-}
-function months(from: string, to: string) {
-  const list: string[] = []
-  let [year, month] = from.split('-').map(Number) as [number, number]
-  for (;;) {
-    const end = monthEnd(year + '-' + String(month).padStart(2, '0'))
-    if (end > to) break
-    if (end >= from) list.push(end)
-    month += 1
-    if (month > 12) {
-      month = 1
-      year += 1
-    }
-  }
-  return list
-}
+const days = (from: string, to: string) => intervals({ from, to }, 'day').map((day) => day.from)
+// The last days of the months that end inside.
+const months = (from: string, to: string) =>
+  intervals({ from, to }, 'month')
+    .map((month) => month.to)
+    .filter((day) => shift(day, 1).endsWith('-01'))
 
 const emptyPoint = (date: string): BacklinkPoint => ({
   date,

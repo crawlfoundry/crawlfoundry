@@ -6,7 +6,7 @@ import type { Tx } from './connection.ts'
 
 const hash = z.string().regex(/^[0-9a-f]{64}$/)
 const channel = z.enum(['selfhost', 'cloud', 'connect'])
-const supplier = z.enum(['dataforseo', 'openrouter'])
+const supplier = z.enum(['dataforseo', 'seranking', 'openrouter'])
 export { purchaseProducts, SupplierAgreement }
 
 // Only the digest of the signed document enters the database, never the file.

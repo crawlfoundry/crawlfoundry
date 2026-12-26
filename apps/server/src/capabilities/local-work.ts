@@ -51,7 +51,7 @@ import { addGrid, allGrids, changeGrid, removeGrid, restoreGrid } from './local-
 import { linkOf, noBusiness, numbers, oneOf } from './local-query.ts'
 import { profiles } from './local-profiles.ts'
 import { homeOf, spanOf } from './measuring.ts'
-import { slice } from './paging.ts'
+import { reach, slice } from './paging.ts'
 import { capability, connecting, tool, type Call } from './registry.ts'
 
 const link = linkOf('maps')
@@ -131,7 +131,6 @@ const business = capability({
 const addBusiness = capability({
   id: 'local.business_add',
   right: 'write',
-  additive: true,
   idempotent: true,
   title: { de: 'Unternehmen speichern', en: 'Save a business' },
   text: {
@@ -322,6 +321,7 @@ export const landOf = async (call: Call, market: string | undefined) => {
 const places = capability({
   id: 'local.places',
   right: 'read',
+  outward: true,
   title: { de: 'Ort finden', en: 'Find a town' },
   text: {
     de: 'Findet den genauen Namen eines Orts, wie ihn Rankings, Google Maps und lokale Suchvolumen brauchen. Fehlt die Ortsliste des Landes, lädt eine Verbindung mit dem Recht run sie kostenlos.',
@@ -465,7 +465,7 @@ const exported = capability({
   async run(call, { dataset, format, measurementId: id, baseId, subject, band, ...asked }) {
     const { businessId, surface, search, location, device, interval, ...days } = asked
     if (!id && dataset !== 'history') throw wrong('measurementId', 'required')
-    const span = spanOf(call, { ...days, interval }, '3m')
+    const span = spanOf(call, { ...days, interval }, '3m', reach.open)
     const zone = band && { band }
     const whose = subject && { subject }
     const filter = {

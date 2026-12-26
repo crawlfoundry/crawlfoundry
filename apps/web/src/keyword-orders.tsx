@@ -8,7 +8,9 @@ import type {
   QuoteRequest,
   RankDepth,
 } from '@crawlfoundry/contracts/keyword-orders'
+import type { SupplierOrder } from '@crawlfoundry/contracts/data-suppliers'
 import { usePage } from './context.ts'
+import { useDataSources } from './data-sources.tsx'
 import { errorLabel, RequestError } from './api.ts'
 import { useSiteQuery } from './feature-state.tsx'
 import { useCommand } from './evidence.tsx'
@@ -19,6 +21,7 @@ import { Bounds, matches, Options, quoteCounts, Selection } from './keyword-orde
 import { AutomationModal } from './automation-modal.tsx'
 import { scheduleIssue } from './ranking-schedule.ts'
 
+const noOrders: SupplierOrder[] = []
 export function useKeywordOrders(real: boolean) {
   const { client, site } = usePage()
   const query = useSiteQuery(
@@ -38,13 +41,29 @@ export function useKeywordOrders(real: boolean) {
     },
     real,
   )
+  // Orders of the second supplier, only while its account is connected.
+  const sources = useDataSources(site.workspaceId, real && site.canStart)
+  const second = sources.sources?.second === true
+  const supplies = useSiteQuery(
+    ['keyword-data-orders'],
+    client.keywordDataOrders,
+    real && second,
+    ({ items }) => items.some(({ state }) => state === 'queued' || state === 'running'),
+  )
   const { refetch } = query
+  const { refetch: reload } = supplies
   const check = useCallback(() => {
     refetch({ cancelRefetch: false }).catch(() => undefined)
-  }, [refetch])
+    if (second) reload({ cancelRefetch: false }).catch(() => undefined)
+  }, [refetch, reload, second])
   const data = real && !query.isError ? query.data : undefined
   const allowed = !!data && data.enabled && data.canOrder && site.canStart
-  return { data, allowed, check, busy: query.isFetching }
+  // Figures can be fetched from the second supplier even while the first one is not set up.
+  const figures = second && !!data?.canOrder && site.canStart
+  return {
+    ...{ data, allowed, check, busy: query.isFetching, figures },
+    supplied: second ? (supplies.data?.items ?? noOrders) : noOrders,
+  }
 }
 export type OrderAccess = ReturnType<typeof useKeywordOrders>
 export function useOrderUpdates(active: boolean, check: () => void) {
@@ -87,7 +106,13 @@ export function KeywordOrderHistory({ status }: { status: OrderAccess }) {
         {latest && <State order={latest} />}
       </Button>
       {open && (
-        <HistoryDialog orders={data.orders} busy={busy} close={() => show(false)} check={check} />
+        <HistoryDialog
+          orders={data.orders}
+          supplied={status.supplied}
+          busy={busy}
+          close={() => show(false)}
+          check={check}
+        />
       )}
     </>
   )
@@ -115,6 +140,29 @@ export function KeywordOrderButton({ status, ...props }: Trigger & { status: Ord
       orders={data.orders}
       simulated={data.simulated}
       check={check}
+      validUntil={data.rateValidUntil}
+    />
+  )
+}
+// The window without its button, opened on search results.
+export function OrderWindow({
+  status: { data, check },
+  rows,
+  close,
+}: {
+  status: OrderAccess
+  rows: KeywordRow[]
+  close: () => void
+}) {
+  if (!data) return null
+  return (
+    <OrderDialog
+      {...{ rows, check, close }}
+      tracking={false}
+      disabled={false}
+      results
+      orders={data.orders}
+      simulated={data.simulated}
       validUntil={data.rateValidUntil}
     />
   )
@@ -155,12 +203,13 @@ function OrderDialog({
   check,
   close,
   validUntil,
-}: OrderProps & { close: () => void }) {
+  results = false,
+}: OrderProps & { close: () => void; results?: boolean }) {
   const { client, t, site, locale, path } = usePage()
   const { run, busy, error, dismiss, retryable } = useCommand()
   const mixed = new Set(rows.map((row) => row.market + '/' + row.language)).size > 1
   const tracked = rows.every((row) => row.tracked)
-  const initial: Measurement = tracking && tracked ? 'tracking' : mixed ? 'serp' : 'metrics'
+  const initial: Measurement = tracking && tracked ? 'tracking' : mixed || results ? 'serp' : 'metrics'
   const [options, choose] = useState<{ kind: Measurement; depth: RankDepth; fresh: boolean }>({
     kind: initial,
     depth: 10,

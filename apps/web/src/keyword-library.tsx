@@ -136,8 +136,17 @@ function useModeTabs(): HeaderTabs<'table' | 'board' | 'matrix'> {
   }
 }
 
+// The choice of a supplier means nothing without values of both.
+const searchFor = (base: Library, search: ReturnType<typeof usePage>['search']) =>
+  base.suppliers ? search : { ...search, kbSupplier: undefined }
+// The price beside the button needs the room of the icons.
+const withRoom = (modes: ReturnType<typeof useModeTabs>, priced: boolean) =>
+  priced ? { ...modes, items: modes.items.map(({ id, label }) => ({ id, label })) } : modes
+
 function Contents({ base }: { base: Library }) {
-  const { t, locale, site, search, path, go, openSite, filterText, setFilterText, client } = usePage()
+  const page = usePage()
+  const { t, locale, site, path, go, openSite, filterText, setFilterText, client } = page
+  const search = searchFor(base, page.search)
   const n = (value: number) => value.toLocaleString(locale)
   const fit = usePageFit({
     enabled: search.kbSize === undefined && (search.kbMode ?? 'table') === 'table',
@@ -301,6 +310,7 @@ function Contents({ base }: { base: Library }) {
       tags={tags}
       order={filter.order}
       desc={filter.desc}
+      picked={filter.supplier}
       checked={(row) =>
         chosen.all ? !chosen.except.includes(row.id) : chosen.rows.some((r) => r.id === row.id)
       }
@@ -432,7 +442,7 @@ function Contents({ base }: { base: Library }) {
     )
   }
   const activeList = lists.find((l) => l.name === filter.list)
-  const tabs = useModeTabs()
+  const tabs = withRoom(useModeTabs(), orders.figures)
   function renderHeader() {
     // One primary action at a time: buying figures wins while the page lacks them.
     // The chosen town comes first, its missing values are what the table is open for.

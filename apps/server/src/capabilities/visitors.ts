@@ -492,6 +492,7 @@ const properties = capability({
   id: 'visitors.properties',
   ...read,
   paged: true,
+  outward: true,
   title: { de: 'Mögliche Properties', en: 'Available properties' },
   text: {
     de: 'Google-Analytics-Properties der angemeldeten Konten für diese Website. Fragt Google.',
@@ -514,6 +515,7 @@ const properties = capability({
 const live = capability({
   id: 'visitors.live',
   ...read,
+  outward: true,
   title: { de: 'Besucher jetzt', en: 'Visitors right now' },
   text: {
     de: 'Wer gerade auf der Website ist, der heutige Tag und die letzten 30 Minuten. Fragt die Quelle.',

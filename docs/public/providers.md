@@ -11,6 +11,7 @@ Rankings, market data and AI answers come from external providers. The operator 
 | Provider                                     | Used for                                                                                           |
 | -------------------------------------------- | -------------------------------------------------------------------------------------------------- |
 | DataForSEO                                   | Keyword data, search results, rankings, domain analysis, backlinks, Google AI Overview and AI Mode |
+| SE Ranking                                   | Second source for keyword metrics, keyword ideas, domain data and backlinks                        |
 | Autocomplete                                 | Keyword suggestions                                                                                |
 | OpenAI, Google Gemini, Anthropic, Perplexity | AI visibility                                                                                      |
 | OpenRouter                                   | AI visibility and agents                                                                           |
@@ -27,6 +28,7 @@ Programs connected through [MCP](mcp.md) or the [REST API](rest-api.md) can only
 - Ticked, programs also read what this account bought earlier. The rights of each connection still apply.
 - Cleared, programs read none of it and buy nothing, not even from a preview they already have. Their schedules pause at the next run, and only a person can resume them. Orders already sent are delivered and charged as usual.
 - It belongs to this account. A new login, removing the provider or restoring a backup clears it. A new password does not.
+- If SE Ranking is connected as well, it has a box of its own in its window. One box never opens the data of the other provider. SE Ranking has no login, so a new key clears its box, and what the earlier key bought stays in the app.
 - Reports, shared links and exports by people stay as they are.
 
 While the installation buys SEO data through [Connect](connect.md), there is no such box. The agreement of Crawl Foundry decides then.
@@ -39,6 +41,25 @@ These two accesses cost nothing and therefore have no limit in euros. Without th
 - **Bing Webmaster Tools:** Create an OAuth client there and enter client ID and client secret. [This is how](bing.md#for-operators).
 
 [IndexNow](index-now.md) needs no access from the operator. The proof is a file on the website itself.
+
+## Two suppliers of SEO data
+
+You can connect SE Ranking beside DataForSEO. With only one of them everything stays as it is.
+
+1. Open **Admin area** → **Providers**, select **Set up** next to SE Ranking and enter the API key. Under **Price and limit** enter what 1,000 credits cost in your contract and your limits per day and month.
+2. Save. Crawl Foundry then checks the access for free.
+3. The table of both suppliers now shows who delivers first for each kind of data. The first one connected leads until you choose. You change it with one click. It costs nothing and applies from the next request.
+
+The supplier that delivers first is asked first. For keyword metrics the other one is asked once for what the first one has no value for. Keyword ideas, domain data and backlinks come from one supplier per purchase. You see one price with one maximum and pay only for what arrives. Each supplier has its own receipt.
+
+- Hover over a value or reach it with the Tab key to see its supplier and date. If both have a value, the table shows the range below. Values are never averaged.
+- Both rate difficulty on their own scale. A value of the other supplier says **other scale**, is sorted behind the others and does not count towards the average.
+- The filter **Supplier** shows only the values of one of them. Sorting, totals and exports follow it.
+- The page of a keyword, the domain overview and the backlinks compare both. If one side is missing, choose **Get further values to compare**. The preview names what is already there and costs nothing, the maximum and what is left of today's limit. Afterwards you switch between DataForSEO, SE Ranking and both at the same place.
+- Domain data of SE Ranking exist for whole domains and countries, not for a folder, a page, a town or mobile devices. It delivers no list of the pages that are linked to and no gained or lost domains, so these stay with DataForSEO. Authority is a scale of its own and is never averaged.
+- For backlinks you choose how many rows each list may have. The maximum follows that choice.
+- SE Ranking names no currency for the cost per click, so the field stays empty.
+- Connected programs read values of SE Ranking and buy its keyword metrics and keyword ideas only with the [box in its window](#connected-programs). Its domain data and backlinks are bought in the app only.
 
 ## Limits
 

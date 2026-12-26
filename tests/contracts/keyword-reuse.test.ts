@@ -224,7 +224,7 @@ await test('a partially populated metric stays visible but cannot satisfy a comp
   assert.equal((await offer([{ ...term, version: 2 }])).maximumCents, 0)
 })
 
-await test('only an unconfirmed unit stays fenced after expiry of a partially received search batch', async () => {
+await test('after expiry of a partially received search batch only the lost unit is bought again', async () => {
   await using t = await orderFixture()
   const { add, offer, order, rates, db } = t
   const terms = await add(['Winter', 'Sommer'])
@@ -253,12 +253,15 @@ await test('only an unconfirmed unit stays fenced after expiry of a partially re
   const reusable = await offer(targets, request)
   assert.equal(reusable.items[0]?.unit, null)
   assert.ok(reusable.items[0]?.measuredAt)
-  assert.equal(reusable.items[1]?.pending, true)
+  assert.equal(reusable.items[1]?.pending, undefined)
+  assert.equal(reusable.items[1]?.unit, missing.id)
   const fresh = await offer(targets, { ...request, fresh: true })
   assert.equal(fresh.items[0]?.unit, delivered.id)
-  assert.equal(fresh.items[1]?.pending, true)
+  assert.equal(fresh.items[1]?.unit, missing.id)
   assert.equal((await order(fresh)).status, 202)
+  // Now it is on its way again, so nobody orders it a second time.
   assert.equal((await offer([missing], request)).maximumCents, 0)
+  assert.equal((await order(reusable)).status, 409)
 })
 
 await test('confirmed metrics may finish before an independent queued ranking on the same keyword', async () => {

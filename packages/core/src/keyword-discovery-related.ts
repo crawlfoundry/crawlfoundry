@@ -13,7 +13,7 @@ import { fold } from './keyword-discovery-text.ts'
 // request, ideas take a group.
 type Request = Extract<z.output<typeof QuoteDiscovery>, { kind: 'related' }>
 type Mode = Request['modes'][number]
-type Expansion = Extract<
+export type Expansion = Extract<
   DiscoveryRequest,
   { product: 'relatedKeywords' | 'keywordSuggestions' | 'keywordIdeas' }
 >
@@ -43,10 +43,10 @@ const Bought = z.object({
 // Keywords this run already expanded or is expanding right now, per kind of
 // request with the rows asked for. Only steps with stored rows count, so the
 // next order after a partial delivery buys exactly the missing requests.
-function bought(orders: readonly EarlierOrder[], since: number) {
+function bought(orders: readonly EarlierOrder[], since: number, kind: EarlierOrder['kind']) {
   const known = new Map<string, number>()
   for (const order of orders) {
-    if (order.kind !== 'related' || (order.accepted_at ?? 0) < since) continue
+    if (order.kind !== kind || (order.accepted_at ?? 0) < since) continue
     const { data } = Bought.safeParse(order)
     if (!data) continue
     const whole = ['completed', 'queued', 'running'].includes(order.state)
@@ -70,25 +70,28 @@ export function relatedPurchase(
   // Candidates the run can still store.
   room: number,
   since: number,
+  // Each supplier has its own answers. The second one takes a single keyword per request.
+  second = false,
 ): {
   requests: Expansion[]
   subjects: string[]
   reused: number
   omitted: DiscoveryPreview['omitted']
 } {
-  const known = bought(orders, since)
+  const known = bought(orders, since, second ? 'supplier_ideas' : 'related')
   const missing = (mode: Mode, keyword: string) =>
     (known.get(products[mode] + ' ' + fold(keyword)) ?? 0) < (request.limit ?? 1)
   const unique = [...new Map(wanted.map((keyword) => [fold(keyword), keyword])).values()]
   const open = unique.filter((keyword) => request.modes.some((mode) => missing(mode, keyword)))
 
+  const group = second ? 1 : ideasGroup
   const build = (keywords: readonly string[], limit: number) =>
     request.modes.flatMap((mode): Expansion[] => {
       const left = keywords.filter((keyword) => missing(mode, keyword))
       if (mode !== 'ideas') return left.map((keyword) => ({ product: products[mode], keyword, limit }))
-      return Array.from({ length: Math.ceil(left.length / ideasGroup) }, (_, i) => ({
+      return Array.from({ length: Math.ceil(left.length / group) }, (_, i) => ({
         product: products[mode],
-        keywords: left.slice(i * ideasGroup, (i + 1) * ideasGroup),
+        keywords: left.slice(i * group, (i + 1) * group),
         limit,
       }))
     })

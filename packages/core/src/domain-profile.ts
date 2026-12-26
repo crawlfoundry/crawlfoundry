@@ -87,6 +87,8 @@ const wholeOf = {
   targetLinks: 'links',
 } as const
 
+export { supplierDomainService } from './supplier-domains.ts'
+
 // The enriching domain profile of the customer (docs/domain-profile.md). Every
 // website of the customer reads the same profile. Search figures need keyword
 // research on the website, link figures backlinks.
@@ -115,6 +117,9 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
         async (tx, s) => ({
           workspaceId: s.site,
           domain: query.domain,
+          ...(query.group === 'keywords' && actor.kind === 'session'
+            ? await domainProfile.supplied.overview(tx, s, query.domain)
+            : {}),
           figures: (await domainProfile.latest(tx, s, query.domain)).flatMap((row) => {
             const module = ProfileModule.safeParse(row.module).data
             if (!module || groupOf(module) !== query.group) return []
@@ -392,7 +397,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
           )
           // Pending orders cannot be bought again, even if a stalled order
           // already has a failure reason on its card.
-          const pending = order && ['queued', 'checking', 'unresolved'].includes(order.state)
+          const pending = order && blocks(order)
           const quote = pending ? undefined : preview(module, rival ?? undefined)
           const ended = decided.state === 'failed' || decided.state === 'cancelled'
           const mine = order?.own ? order : undefined
@@ -553,7 +558,7 @@ export function domainProfileService(db: Database, supplier?: SupplierSource) {
                   fetchable(query.target) &&
                   !complete.has(wholeOf[module]) &&
                   // An open or unclear order cannot be bought again.
-                  !(order && blocks(order, now)),
+                  !(order && blocks(order)),
                 withheld:
                   !copy && closed.some((row) => row.module === module && row.market_key === market),
               }
@@ -679,11 +684,8 @@ export async function readTrends(tx: Tx, s: Scope, query: TrendQuery) {
   }
 }
 
-// As jobs.market_blocks: an unclear order of a part blocks while its receipt can be found.
-const blocks = (order: domainProfile.Order, now: number) =>
-  order.state === 'queued' ||
-  order.state === 'checking' ||
-  (order.state === 'unresolved' && (order.sent_at ?? order.accepted_at) > now - 30 * 86400000)
+// As jobs.market_blocks: an order that ended without an answer can be bought again.
+const blocks = ({ state }: domainProfile.Order) => state === 'queued' || state === 'checking'
 const orderState = (order: domainProfile.Order) => ({
   state: order.state,
   failure: order.failure,

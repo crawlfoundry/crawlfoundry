@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { WorkspaceId } from '@crawlfoundry/contracts/access'
+import { DomainData, DomainDataQuery, DomainPart } from '@crawlfoundry/contracts/data-suppliers'
 import type { Window } from '@crawlfoundry/contracts/analytics'
 import { profileBodies, readFigures } from '@crawlfoundry/contracts/competitor-figures'
 import {
@@ -65,6 +66,7 @@ import {
   rankedRows,
   readDocs,
   serpCounts,
+  suppliedMonths,
   trafficAtRisk,
   volumeBounds,
   volumeLabels,
@@ -82,6 +84,7 @@ import { DomainSnapshot } from '@crawlfoundry/contracts/market-snapshots'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import { periodWindow } from '@crawlfoundry/contracts/monitoring'
 import {
+  agentContext,
   domainProfile,
   marketAccess,
   type Database,
@@ -89,6 +92,7 @@ import {
   type Scope,
   type Tx,
 } from '@crawlfoundry/database'
+import { Fault } from './access.ts'
 import { readComparison, readTrends } from './domain-profile.ts'
 import { adoptKeywords } from './keyword-adoption.ts'
 import { listPair } from './list-pairs.ts'
@@ -266,7 +270,48 @@ export function domainInsightService(db: Database, { file = false } = {}) {
     moduleQuery('keywords', db, actor, WorkspaceId.parse(id), schema, (tx, s) =>
       load(tx, { ...s, file: file && actor.kind }),
     )
+  function suppliedData(actor: Principal, id: WorkspaceId, raw: unknown) {
+    const query = DomainDataQuery.parse(raw)
+    return read(actor, id, DomainData, async (tx, s) => {
+      const rows = await domainProfile.supplied.readings(tx, s, query)
+      const history = rows.get('history')
+      const months = z.array(
+        z.object({
+          month: z.iso.date(),
+          traffic: z.int().nonnegative(),
+          keywords: z.int().nonnegative(),
+        }),
+      )
+      return DomainData.parse({
+        ...query,
+        supplier: 'seranking',
+        overview: rows.get('overview') ?? null,
+        competitors: rows.get('competitors') ?? null,
+        keywords: rows.get('keywords') ?? null,
+        history: history ? { ...history, value: suppliedMonths(months.parse(history.value)) } : null,
+        missing: Object.fromEntries(
+          DomainPart.options.filter((part) => !rows.has(part)).map((part) => [part, 'unavailable']),
+        ),
+      })
+    })
+  }
   return {
+    // For programs. withheld: parts that exist but stay in the app.
+    async suppliedShared(actor: Principal, id: WorkspaceId, raw: unknown) {
+      if (file) throw new Fault('forbidden')
+      const query = DomainDataQuery.parse(raw)
+      const data = await suppliedData(actor, id, query)
+      const withheld = await read(actor, id, z.array(DomainPart), (tx, s) =>
+        agentContext
+          .withheldParts(tx, s, 'domainSnapshot', query)
+          .then((parts) => z.array(DomainPart).parse(parts)),
+      )
+      return { data, withheld }
+    },
+    supplied(actor: Principal, id: WorkspaceId, raw: unknown) {
+      if (actor.kind !== 'session' || file) throw new Fault('forbidden')
+      return suppliedData(actor, id, raw)
+    },
     // The own domain and every domain this website has lists of, the newest first.
     list(actor: Principal, id: WorkspaceId, input: DomainListQuery) {
       const query = DomainListQuery.parse(input)

@@ -48,7 +48,7 @@ import {
 } from '@crawlfoundry/contracts/rankings'
 import { addresses, agentContext, dataDays } from '@crawlfoundry/core'
 import { rankingService } from '@crawlfoundry/core/rankings'
-import { fitting, homeOf, omit, place, rankGaps, spanOf } from './measuring.ts'
+import { fitting, homeOf, omit, place, rankGaps, rankSpan } from './measuring.ts'
 import { offset, pages, slice } from './paging.ts'
 import { rankingPurchases } from './ranking-purchases.ts'
 import { against, inPages, link, named, newest, query, tableQuery, time } from './ranking-query.ts'
@@ -67,6 +67,10 @@ function figures(state: RankState): RankFigures {
     ...{ averageOf: ranked, top3, top10, top20, top100, notFound: state.notFound + state.beyond },
     estimatedClicks: state.estimatedClicks,
   }
+}
+// The figures that stay in the app because they count with a volume of the second supplier.
+async function heldVolumes({ db, actor, site }: Call, fields: string[]) {
+  return (await rankingService(db).volumesHeld(actor, site.id)) ? { volume: fields } : {}
 }
 // One sentence with the direction and the numbers behind it.
 function verdict({ current, previous, comparison, sinceStart, keywords }: RankingSummary) {
@@ -138,7 +142,7 @@ const summary = capability({
   rest: { method: 'GET', path: '/rankings/summary' },
   example: { period: '3m' },
   async run(call, { filter, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const found = await rankingService(call.db).summary(
       call.actor,
       call.site.id,
@@ -151,6 +155,7 @@ const summary = capability({
       any: current.measured > 0 || !keywords,
       fields: ['current', 'nearTop10', 'demand'],
       volume: ['current.estimatedClicks', 'demand'],
+      ...(await heldVolumes(call, ['current.estimatedClicks', 'current.visibilityByVolume', 'demand'])),
     })
     return {
       data: {
@@ -188,12 +193,15 @@ const timeline = capability({
   rest: { method: 'GET', path: '/rankings/timeline' },
   example: { period: '3m', interval: 'week' },
   async run(call, { filter, ...period }) {
-    const { interval, ...span } = spanOf(call, period, '1m')
+    const { interval, ...span } = rankSpan(call, period, '1m')
     const { points } = await rankingService(call.db).timeline(call.actor, call.site.id, {
       ...query(span.period, filter),
       ...{ interval, measured: true },
     })
-    const missing = await rankGaps(call, { any: points.length > 0, fields: ['points'] })
+    const missing = await rankGaps(call, {
+      ...{ any: points.length > 0, fields: ['points'] },
+      ...(await heldVolumes(call, ['points.estimatedClicks'])),
+    })
     return {
       data: {
         interval,
@@ -230,7 +238,7 @@ const movers = capability({
   untrusted: ['up', 'down', 'new', 'lost'],
   example: { period: '3m', baseline: 'start', top: 5 },
   async run(call, { filter, baseline: asked, top = 5, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const found = await rankingService(call.db).movers(
       call.actor,
       call.site.id,
@@ -253,7 +261,13 @@ const movers = capability({
       period: { period: span.period },
       asOf: newest(kinds.flatMap((kind) => (rows[kind] ?? []).map((row) => row.measuredAt))),
       source: 'calculated',
-      missing: await rankGaps(call, { any, fields: kinds.slice() }),
+      missing: await rankGaps(call, {
+        ...{ any, fields: kinds.slice() },
+        ...(await heldVolumes(
+          call,
+          kinds.map((kind) => kind + '.volume'),
+        )),
+      }),
       link,
     }
   },
@@ -275,7 +289,7 @@ const table = capability({
   untrusted: ['items.phrase', 'items.url', 'items.location'],
   example: { measured: { positionMax: 100 }, sort: '-volume' },
   async run(call, { sort = 'position', filter, measured, baseline, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const { by, desc } = sorted(sort)
     const asked = {
       ...tableQuery(span.period, { filter, measured, baseline }),
@@ -340,7 +354,7 @@ const keyword = capability({
   untrusted: ['phrase', 'url', 'lists', 'location', 'targetPage', 'topic'],
   example: { keywordId: sample.keyword },
   async run(call, { keywordId, baseline, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const id = await named(call, keywordId)
     const row = await rankingService(call.db).keyword(call.actor, call.site.id, id, {
       period: span.period,
@@ -381,7 +395,7 @@ const history = capability({
   untrusted: ['points.url', 'competitors.host', 'urls.url', 'keyword', 'urlChanges'],
   example: { keywordId: sample.keyword, period: '3m' },
   async run(call, { keywordId, ...period }) {
-    const { interval, ...span } = spanOf(call, period, '3m')
+    const { interval, ...span } = rankSpan(call, period, '3m')
     const id = await named(call, keywordId)
     const found = await rankingService(call.db).history(call.actor, call.site.id, id, {
       period: span.period,
@@ -495,7 +509,7 @@ const heatmap = capability({
   untrusted: ['items.phrase', 'items.urlChanges.url', 'items.location'],
   example: { period: '3m', columns: 12 },
   async run(call, { columns = 12, filter, measured, baseline, ...period }) {
-    const span = spanOf(call, period, '3m')
+    const span = rankSpan(call, period, '3m')
     const asked = {
       ...tableQuery(span.period, { filter, measured, baseline }),
       columns,
@@ -541,7 +555,7 @@ const scatter = capability({
   untrusted: ['items.phrases'],
   example: { period: '3m' },
   async run(call, { filter, measured, baseline, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const { plotted, withoutVolume, aggregated, points } = await rankingService(call.db).scatter(
       call.actor,
       call.site.id,
@@ -589,7 +603,7 @@ const groups = capability({
   async run(call, request) {
     const { by = 'page', level = 1, conflicted, sort = '-traffic', ...rest } = request
     const { filter, measured, baseline, ...period } = rest
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const { by: order, desc } = sorted(sort)
     const asked = {
       ...tableQuery(span.period, { filter, measured, baseline }),
@@ -639,7 +653,7 @@ const cannibalization = capability({
   untrusted: ['items.phrase', 'items.urls.url', 'items.switches'],
   example: { period: '3m' },
   async run(call, { filter, measured, baseline, ...period }) {
-    const span = spanOf(call, period, '3m')
+    const span = rankSpan(call, period, '3m')
     const asked = tableQuery(span.period, { filter, measured, baseline })
     let sums = { measured: 0, keywords: 0, pages: 0, switches: 0 }
     const { items, ...rest } = await inPages(call.page, async (page, pageSize) => {
@@ -680,7 +694,7 @@ const competitors = capability({
   untrusted: ['items.host', 'items.label'],
   example: { period: '3m' },
   async run(call, { filter, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const most = Math.min(100, Math.max(25, offset(call.page) + call.page.limit))
     const found = await rankingService(call.db).competitors(call.actor, call.site.id, {
       ...query(span.period, filter),
@@ -718,7 +732,7 @@ const rivalCourse = capability({
   untrusted: ['websites.host'],
   example: { period: '3m', others: 3 },
   async run(call, { filter, others = 3, ...period }) {
-    const { interval, ...span } = spanOf(call, period, '1m')
+    const { interval, ...span } = rankSpan(call, period, '1m')
     const found = await rankingService(call.db).competitorTimeline(call.actor, call.site.id, {
       ...query(span.period, filter),
       ...{ interval, limit: others },
@@ -763,7 +777,7 @@ const overlap = capability({
   untrusted: ['items.host'],
   example: { period: '3m', orderBy: 'ahead' },
   async run(call, { filter, measured, baseline, orderBy: sort = 'shared', ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const asked = {
       ...tableQuery(span.period, { filter, measured, baseline }),
       ...{ sort, desc: sort !== 'host' },
@@ -800,7 +814,7 @@ const matrix = capability({
   untrusted: ['items.phrase', 'hosts'],
   example: { period: '3m', gap: 'behind' },
   async run(call, { filter, measured, baseline, relation, gap, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const asked = {
       ...tableQuery(span.period, { filter, measured, baseline }),
       ...(relation && { relation }),
@@ -850,7 +864,7 @@ const resultTypes = capability({
   untrusted: ['types.hosts.host'],
   example: { period: '3m' },
   async run(call, { filter, measured, baseline, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const found = await rankingService(call.db).serp(
       call.actor,
       call.site.id,
@@ -888,7 +902,7 @@ const typedKeywords = capability({
   untrusted: ['items.phrase', 'items.owners.hosts'],
   example: { period: '3m', type: 'featured_snippet' },
   async run(call, { filter, measured, baseline, type, changed, ...period }) {
-    const span = spanOf(call, period, '1m')
+    const span = rankSpan(call, period, '1m')
     const asked = {
       ...tableQuery(span.period, { filter, measured, baseline }),
       ...(type && { type }),

@@ -138,6 +138,9 @@ import {
   providerSettingsService,
 } from '@crawlfoundry/core/provider-settings'
 import { hostedProvider, providerRoutes } from './routes/providers.ts'
+import { dataSourceRoutes } from './routes/data-sources.ts'
+import { supplierDomainRoutes } from './routes/supplier-domains.ts'
+import { supplierLinkRoutes } from './routes/supplier-links.ts'
 import { connectCloudService, sellsConnect } from '@crawlfoundry/core/connect-cloud'
 import { connectService } from '@crawlfoundry/core/connect-installation'
 import { connectCloudRoutes, connectInstallationRoutes } from './routes/connect.ts'
@@ -657,6 +660,9 @@ export async function createApp(options: ServerOptions) {
   app.route('/', operatorUserRoutes(services, origin))
   app.route('/', supportRoutes(services, origin, supportRecipient(options.supportAddress), release))
   app.route('/', providerRoutes(services, providerSettingsService(db, sourceKey, hub), hosted))
+  app.route('/', dataSourceRoutes(services))
+  app.route('/', supplierDomainRoutes(services))
+  app.route('/', supplierLinkRoutes(services))
   // Refuses everyone where nothing is sold.
   app.route('/', connectCloudRoutes(services, connectCloudService(db)))
   app.route('/', connectInstallationRoutes(services, installation))

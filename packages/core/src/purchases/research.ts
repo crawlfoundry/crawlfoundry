@@ -14,6 +14,7 @@ import {
   keywordDiscovery as store,
   type Database,
   type Principal,
+  type Scope,
   type Tx,
 } from '@crawlfoundry/database'
 import { decimal, units } from '../amount.ts'
@@ -22,6 +23,7 @@ import { candidateFilter } from '../keyword-discovery-enrich.ts'
 import { currentRun, findRun } from '../keyword-discovery-runs.ts'
 import { keywordDiscoveryService } from '../keyword-discovery.ts'
 import { moduleQuery } from '../modules.ts'
+import { suppliesIdeas } from '../supplier-ideas.ts'
 import { usualPayer } from './payer.ts'
 import { purchaseSource, shortPrice, type Offered, type PurchaseDeps } from './source.ts'
 
@@ -57,6 +59,17 @@ export function shares(maximumCents: number, amounts: bigint[]) {
 function items(quote: DiscoveryQuote): Line[] {
   const { kind, lines, maximumCents, purchased } = quote
   const name = names[kind]
+  // Its account bills in euros, every row at the same price.
+  if (quote.supplier === 'seranking')
+    return [
+      {
+        item: 'second_source',
+        quantity: purchased,
+        unitPrice: shortPrice(lines[0]?.unitPrice ?? '0'),
+        fee: null,
+        cents: maximumCents,
+      },
+    ]
   // Paid from the balance there is one price, never what the data costs us.
   if (!lines.length)
     return [
@@ -126,14 +139,16 @@ function pending(open: store.OpenOrder[], run: store.RunRow, wish: Wish, own: st
   return { orders, keys: new Set<string>(), all: wish.kind !== 'related' && orders.length > 0 }
 }
 // When the free part was measured, as far as the research knows.
-async function measuredAt(tx: Tx, site: string, run: store.RunRow, wish: Wish) {
+async function measuredAt(tx: Tx, s: Scope, run: store.RunRow, wish: Wish) {
+  const { site } = s
   const since = Date.now() - currentMs
+  const ideas = (await suppliesIdeas(tx, s)) ? 'supplier_ideas' : 'related'
   const times =
     wish.kind === 'metrics'
       ? (await store.candidatesByKey(tx, site, run, wish.keys ?? [])).map((row) => row.measured_at)
       : wish.kind === 'related'
         ? (await store.tasks(tx, site, run.id))
-            .filter(({ kind }) => kind === 'related')
+            .filter(({ kind }) => kind === ideas)
             .map((task) => task.finished_at)
         : []
   return times.filter((at): at is number => at !== null && at >= since)
@@ -162,7 +177,7 @@ export const researchData = ({ research }: PurchaseDeps) =>
           const run = await findRun(tx, s, number)
           return {
             open: pending(await store.openOrders(tx, s.site), run, wish, marketDomain(s.domain)),
-            times: await measuredAt(tx, s.site, run, wish),
+            times: await measuredAt(tx, s, run, wish),
             balance: db.serviceMode === 'cloud' ? await store.balance(tx, s) : null,
           }
         },

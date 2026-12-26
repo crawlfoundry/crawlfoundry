@@ -63,7 +63,8 @@ import {
 import { Fault, digest } from './access.ts'
 import { companyFacts } from './agent-company.ts'
 import { uuidFrom } from './agent-tools.ts'
-import { openSearchWork, selected } from './evidence.ts'
+import { openSearchWork } from './evidence.ts'
+import { selected } from './selected-work.ts'
 import { findingWords, type FindingReaders } from './finding-words.ts'
 import { localeOf } from './market-access.ts'
 import {

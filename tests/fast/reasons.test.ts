@@ -11,6 +11,7 @@ import { MailFailure } from '@crawlfoundry/contracts/mail'
 import { PlaceFailure } from '@crawlfoundry/contracts/market-places'
 import { LocalVolumeFailure } from '@crawlfoundry/contracts/local-volume'
 import { LinkCheckReason } from '@crawlfoundry/contracts/link-checks'
+import { SupplierFailure } from '@crawlfoundry/contracts/data-suppliers'
 import { ReportSendFailure } from '@crawlfoundry/contracts/shared-reports'
 import { PingIssue } from '@crawlfoundry/contracts/index-ping'
 import { FetchFailure } from '@crawlfoundry/contracts/fetch'
@@ -51,6 +52,7 @@ const enums = {
   linkCheck: LinkCheckReason,
   reportSend: ReportSendFailure,
   indexPing: PingIssue,
+  supplier: SupplierFailure,
 } satisfies Record<ReasonArea, { options: readonly string[] }>
 
 function capture() {

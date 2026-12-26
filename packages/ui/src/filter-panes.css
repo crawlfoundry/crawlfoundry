@@ -251,6 +251,47 @@ dialog:has(.filter-panes) {
 .filter-pane .table-choice-count {
   margin-inline-start: auto;
 }
+/* One option of a few, each with what it means. */
+.table-filter-cards {
+  display: grid;
+  gap: 10px;
+}
+.table-choice-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 13px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--control);
+  cursor: pointer;
+}
+.table-choice-card:hover {
+  border-color: var(--strong);
+}
+.table-choice-card:has(:checked) {
+  border-color: var(--teal);
+  background: var(--teal-bg);
+}
+.table-choice-card input {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  min-height: 0;
+  margin: 3px 0 0;
+  accent-color: var(--teal);
+  box-shadow: none;
+}
+.table-choice-card > span {
+  display: grid;
+  gap: 3px;
+}
+.table-choice-card strong {
+  font-weight: 560;
+}
+.table-choice-card small {
+  color: var(--sub);
+  font-size: 13px;
+}
 .filter-panes > .actions {
   position: sticky;
   bottom: 0;

@@ -8,6 +8,7 @@ import { linkInsightService } from '@crawlfoundry/core/link-insights'
 import { withheldMarket } from '@crawlfoundry/core/market-access'
 import { newest, short } from './market.ts'
 import type { OverviewPart } from './overview.ts'
+import { reach } from './paging.ts'
 import type { Actor, Call } from './registry.ts'
 
 // The domain, its competitors and its links in sites_overview. Nothing is fetched for it.
@@ -28,6 +29,7 @@ const domains: OverviewPart = {
   source: 'purchased',
   link: addresses.sitePaths.domain,
   through: ({ db, site }, actor) => dataDays.lastSaved(db, actor, site.id, marketDomain(site.domain)),
+  limit: reach.window,
   async read(call, actor, { period }) {
     const { db, site } = call
     const { figures, parts } = await domainInsightService(db).overview(actor, site.id, {

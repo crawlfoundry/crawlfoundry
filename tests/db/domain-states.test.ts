@@ -152,52 +152,55 @@ await test('domain overview states, lists and surfaces', async (suite) => {
     await assert.rejects(order(t, a, 'garten.example', 'pages', 'failed', 'unfunded-ish'))
   })
 
-  await suite.test('a fresh copy or unresolved order stays out of the retry price', async () => {
-    const domain = 'frisch.example'
-    const priced = domainProfileService(t.app, {
-      organizationId: t.fixture.org,
-      workspaceId: a,
-      customerId: t.fixture.customerA,
-      grantId: randomUUID(),
-      origin: 'https://supplier.example',
-      bearer: randomUUID(),
-      keepCopy: true,
-      simulated: true,
-      priceVersion: 1,
-      validUntil: Date.now() + 3600000,
-      dailyBudgetCents: 500,
-      marketLinks: { maximumCents: 9, rows: 100 },
-    })
-    const status = () => priced.status(owner, a, { domain, group: 'backlinks', market })
-    const id = await save(
-      t,
-      a,
-      'linkReport',
-      1,
-      anchors(domain, [{ anchor: 'rosen', links: 3, domains: 2 }]),
-    )
-    await order(t, a, domain, 'anchors', 'complete', null, id)
-    const before = await status()
-    assert.ok(before.dueCents && before.reuse.savedCents)
-    await order(t, a, domain, 'anchors', 'failed', 'busy')
-    const after = await status()
-    const copy = after.modules.find((m) => m.module === 'anchors')
-    assert.equal(copy?.state, 'failed')
-    assert.equal(copy.fresh, true)
-    assert.equal(copy.price, null)
-    assert.equal(copy.retryCents, null)
-    assert.equal(after.dueCents, before.dueCents)
-    assert.deepEqual(after.reuse, before.reuse)
+  await suite.test(
+    'a fresh copy stays out of the retry price and an order without an answer can be bought again',
+    async () => {
+      const domain = 'frisch.example'
+      const priced = domainProfileService(t.app, {
+        organizationId: t.fixture.org,
+        workspaceId: a,
+        customerId: t.fixture.customerA,
+        grantId: randomUUID(),
+        origin: 'https://supplier.example',
+        bearer: randomUUID(),
+        keepCopy: true,
+        simulated: true,
+        priceVersion: 1,
+        validUntil: Date.now() + 3600000,
+        dailyBudgetCents: 500,
+        marketLinks: { maximumCents: 9, rows: 100 },
+      })
+      const status = () => priced.status(owner, a, { domain, group: 'backlinks', market })
+      const id = await save(
+        t,
+        a,
+        'linkReport',
+        1,
+        anchors(domain, [{ anchor: 'rosen', links: 3, domains: 2 }]),
+      )
+      await order(t, a, domain, 'anchors', 'complete', null, id)
+      const before = await status()
+      assert.ok(before.dueCents && before.reuse.savedCents)
+      await order(t, a, domain, 'anchors', 'failed', 'busy')
+      const after = await status()
+      const copy = after.modules.find((m) => m.module === 'anchors')
+      assert.equal(copy?.state, 'failed')
+      assert.equal(copy.fresh, true)
+      assert.equal(copy.price, null)
+      assert.equal(copy.retryCents, null)
+      assert.equal(after.dueCents, before.dueCents)
+      assert.deepEqual(after.reuse, before.reuse)
 
-    await order(t, a, domain, 'linkPages', 'unresolved')
-    const pending = await status()
-    const unknown = pending.modules.find((m) => m.module === 'linkPages')
-    assert.equal(unknown?.reason, 'unconfirmed')
-    assert.equal(unknown.price, null)
-    assert.equal(unknown.retryCents, null)
-    assert.equal(pending.dueCents, before.dueCents - 9)
-    assert.ok(pending.modules.find((m) => m.module === 'referrers')?.price)
-  })
+      await order(t, a, domain, 'linkPages', 'unresolved')
+      const pending = await status()
+      const unknown = pending.modules.find((m) => m.module === 'linkPages')
+      assert.equal(unknown?.reason, 'unconfirmed')
+      assert.deepEqual(unknown.price, { maximumCents: 9, rows: 100 })
+      assert.equal(unknown.retryCents, 9)
+      assert.equal(pending.dueCents, before.dueCents)
+      assert.ok(pending.modules.find((m) => m.module === 'referrers')?.price)
+    },
+  )
 
   await suite.test('lists page on the server, sorted and filtered', async () => {
     const rows = Array.from({ length: 45 }, (_, i) => ({

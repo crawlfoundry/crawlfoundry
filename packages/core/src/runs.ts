@@ -67,6 +67,9 @@ const waits: Partial<Record<RunKind, number>> = {
 }
 const longestWait = 900
 const goesOn = (state: RunState) => state === 'queued' || state === 'running'
+// Without an answer it only waits while money is held for it or it is not settled.
+const awaited = (state: RunState, { restCents, finishedAt }: Detail) =>
+  state === 'unresolved' && ((restCents ?? 0) > 0 || finishedAt === null)
 
 type Detail = {
   subject: string | null
@@ -123,6 +126,8 @@ function details({ entry, progress, state }: runs.RunRow, active: boolean): Deta
       const { domain, failure, documentId, externalUsd, actualUsd, ...detail } = entry.detail
       return {
         ...detail,
+        // Without an own account the balance pays, and never for what did not arrive.
+        chargedCents: detail.chargedCents ?? (state === 'unresolved' && !detail.budget ? 0 : null),
         subject: domain,
         scheduleId: planOf(detail.scheduleId, detail.seriesId),
         parts: null,
@@ -213,9 +218,9 @@ function nextStep(kind: RunKind, state: RunState, d: Detail, now: number): Run['
       return step('use_result')
     case 'partial':
       return step('order_missing')
-    // Never ordered again: the receipt decides whether it was bought.
+    // Never ordered again by itself. Once it is settled, a new preview can buy it.
     case 'unresolved':
-      return { action: 'wait', afterSeconds: 3600 }
+      return awaited(state, d) ? { action: 'wait', afterSeconds: 3600 } : step('retry')
     case 'cancelled':
       return step('none')
     case 'failed':
@@ -227,6 +232,7 @@ export function toRun(row: runs.RunRow, site: WorkspaceId | null, manages: boole
   const { id, state, mine, origin, createdAt, agent, bundleId, runnable, entry, second } = row
   const active = goesOn(state)
   const d = details(row, active)
+  const waiting = awaited(state, d)
   const { maximumCents, chargedCents } = d
   return {
     id,
@@ -247,14 +253,15 @@ export function toRun(row: runs.RunRow, site: WorkspaceId | null, manages: boole
     parts: d.parts,
     cost: {
       maximumCents,
-      chargedCents: active ? null : chargedCents,
+      // As long as a receipt can still arrive, nobody knows what it costs.
+      chargedCents: active || waiting ? null : chargedCents,
       reservedCents:
         d.restCents ??
         (maximumCents === null
           ? null
           : active
             ? maximumCents
-            : state === 'unresolved'
+            : waiting
               ? maximumCents - (chargedCents ?? 0)
               : 0),
       supplierUsd: (row.supplier && (d.supplierUsd ?? row.supplierUsd)) || null,

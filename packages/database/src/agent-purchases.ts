@@ -1,7 +1,7 @@
 import { sql, type SQL } from 'drizzle-orm'
 import { z } from 'zod'
 import { Cents, WorkspaceId, type OrganizationId } from '@crawlfoundry/contracts/access'
-import { ScheduleId } from '@crawlfoundry/contracts/automation'
+import { ScheduleId, ScheduleRhythm } from '@crawlfoundry/contracts/automation'
 import { AgentArea } from '@crawlfoundry/contracts/agent/common'
 import {
   ConnectionBudget,
@@ -16,6 +16,7 @@ import {
   PurchaseKind,
   PurchaseState,
 } from '@crawlfoundry/contracts/agent/purchases'
+import { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import { DecimalAmount } from '@crawlfoundry/contracts/order-money'
 import type { Tx } from './connection.ts'
 
@@ -33,7 +34,10 @@ const Left = z.strictObject({
 export type StoredLeft = z.infer<typeof Left>
 const Refused = z.strictObject({
   error: z.enum(['not_found', 'expired', 'conflict', 'limit_reached', 'not_shared']),
+  // With not_shared: whose consent is missing (supplier_consent.sql).
+  supplier: DataSupplier.optional(),
 })
+export type Refused = z.infer<typeof Refused>
 const view = {
   id: z.uuid(),
   workspaceId: WorkspaceId,
@@ -52,7 +56,10 @@ const view = {
 const View = z.strictObject({ ...view, budget: Left.nullable() })
 export type StoredPurchase = z.infer<typeof View>
 const Taken = z.strictObject({ take: z.unknown(), input: z.unknown(), kind: PurchaseKind })
-const Place = z.strictObject({ area: AgentArea, workspaceId: WorkspaceId, kind: PurchaseKind })
+const Place = z.strictObject({
+  ...{ area: AgentArea, workspaceId: WorkspaceId, kind: PurchaseKind },
+  input: z.unknown(),
+})
 export type StoredPlace = z.infer<typeof Place>
 const Plan = z.strictObject({
   perRunCents: Cents,
@@ -114,6 +121,21 @@ export async function save(tx: Tx, site: WorkspaceId, offer: Offer) {
 // What the calling connection may still spend here. Null without a budget.
 export async function leftHere(tx: Tx, site: WorkspaceId) {
   return Left.nullable().parse(await value(tx, sql`SELECT jobs.agent_budget(${site}) AS value`))
+}
+const PlansMonth = z.strictObject({
+  perPeriodCents: Cents,
+  plans: z.array(
+    z.strictObject({
+      rhythm: ScheduleRhythm,
+      perRunCents: Cents,
+      perMonthCents: Cents.nullable(),
+    }),
+  ),
+})
+// The budget of one period and the other schedules that run on it. Null without a budget.
+export async function plansMonth(tx: Tx, site: WorkspaceId, except: ScheduleId | null) {
+  const query = sql`SELECT jobs.agent_plans_month(${site},${except}::uuid) AS value`
+  return PlansMonth.nullable().parse(await value(tx, query))
 }
 // The same without a website, for the connection that calls. Null without a budget in force.
 export async function ownBudget(tx: Tx) {

@@ -2,12 +2,20 @@ import { z } from 'zod'
 import { Cents, type WorkspaceId } from '@crawlfoundry/contracts/access'
 import { KeywordDataOrder, type NewPhrases } from '@crawlfoundry/contracts/agent/keyword-data'
 import type { Payer } from '@crawlfoundry/contracts/agent/purchases'
+import { ConfirmKeywordData, type SupplierOffer } from '@crawlfoundry/contracts/data-suppliers'
 import { ConfirmBatch, type BatchQuote, type KeywordQuote } from '@crawlfoundry/contracts/keyword-orders'
 import { KeywordId, normalize, type BulkFilter } from '@crawlfoundry/contracts/keywords'
 import { sumUsd } from '@crawlfoundry/contracts/order-money'
-import { agentPurchases, keywords, type Database, type Principal } from '@crawlfoundry/database'
+import {
+  agentPurchases,
+  dataSuppliers,
+  keywords,
+  type Database,
+  type Principal,
+} from '@crawlfoundry/database'
 import { workspaceCommand, workspaceQuery } from '../access.ts'
 import { decimal, units } from '../amount.ts'
+import { keywordDataService } from '../data-suppliers.ts'
 import { digest } from '../digest.ts'
 import { Fault } from '../fault.ts'
 import { keywordBatches } from '../keyword-order-batch.ts'
@@ -15,6 +23,7 @@ import { keywordOrderService } from '../keyword-orders.ts'
 import { rateScope, sumLines } from '../keyword-quote.ts'
 import { importKeywords } from '../keywords.ts'
 import { moduleQuery } from '../modules.ts'
+import { secondUnconfirmed } from './consent.ts'
 import { tried } from './joined.ts'
 import {
   purchaseSource,
@@ -136,58 +145,174 @@ export async function savePhrases(
   })
   return ids
 }
+// Two suppliers in one purchase: the leading one, and the other one for what is missing.
+const Both = z.strictObject({ both: ConfirmKeywordData })
+type Plain = z.input<typeof ConfirmBatch> | z.input<typeof Both>
 // What a person or a budget agreed to, without the orders, which exist only once it is bought.
-const agreed = ({ items, maximumCents, supplierUsd, order }: Offered<z.input<typeof ConfirmBatch>>) =>
-  digest(
-    JSON.stringify([items, maximumCents, supplierUsd, order?.orders.map((one) => one.priceVersion)]),
-  )
+function agreed({ items, maximumCents, supplierUsd, order }: Offered<Plain>) {
+  const { orders, second } =
+    order && 'both' in order
+      ? { orders: order.both.first?.orders ?? [], second: [order.both.second?.priceVersion ?? null] }
+      : { orders: order?.orders, second: [] }
+  const versions = orders?.map((one) => one.priceVersion)
+  return digest(JSON.stringify([items, maximumCents, supplierUsd, versions, ...second]))
+}
+// Its account bills credits in euros.
+function secondLine({ keywords, units: credits, eurPer1000Units, maximumCents }: SupplierOffer) {
+  const parts = 1000n * BigInt(keywords)
+  const each = (units(eurPer1000Units) * BigInt(credits) + parts - 1n) / parts
+  return {
+    item: 'second_source',
+    quantity: keywords,
+    unitPrice: shortPrice(decimal(each)),
+    fee: null,
+    cents: maximumCents,
+  }
+}
 const WithNew = z.strictObject({ wish: KeywordDataOrder, agreed: z.string() })
 
 // Search volume, difficulty and click prices, or positions, of saved keywords. Phrases that are
 // new take the same way: the preview saves them only while it looks for the price, the purchase
 // for good and only at that price.
 export const keywordData = ({ keywordRates }: PurchaseDeps) => {
-  async function price(call: PurchaseCall, { data, depth, fresh, ids, add }: KeywordDataOrder) {
+  const suppliers = (db: Database) => {
+    const orders = keywordOrderService(db, keywordRates)
+    return keywordDataService(orders.db, orders, keywordBatches(orders))
+  }
+  // False: only the first supplier is asked. Without the consent of the operator the second one
+  // stays out, and where it leads nobody silently takes its place.
+  async function secondTakesPart({ db, actor, site }: PurchaseCall) {
+    const found = z.strictObject({ shared: z.boolean().nullable(), leads: z.boolean() })
+    const { shared, leads } = await workspaceQuery(db, actor, site, found, async (tx, s) => ({
+      shared: await dataSuppliers.shared(tx, s, 'keywordMetrics'),
+      leads: (await dataSuppliers.leading(tx, s, 'keywordMetrics')) === 'seranking',
+    }))
+    if (shared === false && leads) throw secondUnconfirmed()
+    return shared === true
+  }
+  // Selected keywords that nobody can be asked about, for example one with a place.
+  const unsuitedIn = ({ first, counts }: Awaited<ReturnType<ReturnType<typeof suppliers>['quote']>>) => {
+    const count = first?.unsuited ?? counts.unsuited
+    return count ? { unsuited: { count, reason: 'invalid_request' as const } } : {}
+  }
+  const secondRunning = ({ db, actor, site }: PurchaseCall) =>
+    workspaceQuery(db, actor, site, z.array(z.uuid()), (tx, s) =>
+      dataSuppliers.running(tx, s, 'supplier_metrics'),
+    )
+  async function priceBoth(
+    call: PurchaseCall,
+    selection: { kind: 'ids'; ids: KeywordId[] },
+    fresh: boolean,
+  ): Promise<Offered<Plain>> {
+    const { db, actor, site } = call
+    const found = await suppliers(db).quote(actor, site, {
+      ...{ selection, fresh, source: 'leading', fillGaps: true },
+    })
+    const { second, counts } = found
+    // More than one purchase can hold: nothing is left out without a word.
+    if (counts.left || found.first?.left) throw new Fault('limit_reached')
+    const first = found.first && batchOffer(found.first)
+    const waiting = counts.pending ? await secondRunning(call) : []
+    return {
+      payer: first?.payer ?? 'supplier',
+      eurPerUsd: first?.eurPerUsd,
+      items: [...(first?.items ?? []), ...(second ? [secondLine(second)] : [])],
+      reused: {
+        count: (first?.reused.count ?? 0) + counts.reused,
+        times: first?.reused.times ?? [],
+      },
+      running: [...(first?.running ?? []), ...waiting],
+      maximumCents: (first?.maximumCents ?? 0) + (second?.maximumCents ?? 0),
+      supplierUsd: first?.supplierUsd ?? null,
+      availableCents: first?.availableCents ?? null,
+      blocked: first?.blocked ?? found.blocked,
+      expiresAt: found.expiresAt ?? 0,
+      quotes: [...(first?.quotes ?? []), ...(second ? [{ source: 'discovery', id: second.id }] : [])],
+      needs: [],
+      ...unsuitedIn(found),
+      order:
+        first?.order || second
+          ? {
+              both: {
+                first: first?.order ?? null,
+                second: second && {
+                  id: second.id,
+                  priceVersion: second.priceVersion,
+                  maximumCents: second.maximumCents,
+                },
+                maximumCents: found.maximumCents,
+                confirmed: true,
+              },
+            }
+          : null,
+    }
+  }
+  // Both parts or none: the transaction takes back what was accepted before.
+  async function acceptPlain(call: PurchaseCall, order: Plain, key: string) {
+    if (!('both' in order)) return acceptBatch(keywordRates)(call, ConfirmBatch.parse(order), key)
+    const done = await suppliers(call.db).confirm(call.actor, call.site, key, order.both)
+    if (done.first?.state === 'partial') throw new Fault(done.first.reason)
+    if (done.open) throw new Fault(done.open)
+  }
+  async function price(
+    call: PurchaseCall,
+    { data, depth, fresh, ids, add }: KeywordDataOrder,
+  ): Promise<Offered<Plain>> {
     const added = add ? await savePhrases(call, add) : []
+    const selection = { kind: 'ids' as const, ids: [...ids, ...added] }
+    if (data === 'metrics' && (await secondTakesPart(call))) return priceBoth(call, selection, fresh)
     const service = keywordBatches(keywordOrderService(call.db, keywordRates))
     const found = await service.quote(call.actor, call.site, {
       kind: data === 'metrics' ? 'metrics' : 'serp',
       depth,
       fresh,
-      selection: { kind: 'ids', ids: [...ids, ...added] },
+      selection,
     })
-    return batchOffer(found)
+    if (found.left > 0) throw new Fault('limit_reached')
+    const offer = batchOffer(found)
+    if (found.unsuited) offer.unsuited = { count: found.unsuited, reason: 'invalid_request' }
+    return offer
   }
   // Whose data it is, as billing.keyword_needs says it of a stored order.
-  const needs = ({ db, actor, site }: PurchaseCall, data: KeywordDataOrder['data']) =>
-    workspaceQuery(db, actor, site, z.custom<Offered<unknown>['needs']>(), (_tx, s) => {
+  const needs = (
+    { db, actor, site }: PurchaseCall,
+    data: KeywordDataOrder['data'],
+    quotes: Offered<unknown>['quotes'],
+  ) =>
+    workspaceCommand(db, actor, site, async (tx, s) => {
+      const from = (source: string) => quotes.some((quote) => quote.source === source)
       const rates = keywordOrderService(db, keywordRates).current(s)
       const product = data === 'metrics' ? 'keywordMetrics' : 'organic'
       const known = rates && (!rates.simulated || rates.direct)
-      return Promise.resolve(
-        known ? [{ supplier: 'dataforseo', product, account: rateScope(rates) }] : [],
-      )
+      const second = from('discovery') ? await dataSuppliers.offer(tx, s) : null
+      if (from('discovery') && !second) throw new Fault('conflict')
+      return [
+        ...(known && (from('keyword') || !second)
+          ? [{ supplier: 'dataforseo', product, account: rateScope(rates) }]
+          : []),
+        ...(second ? [{ supplier: 'seranking', product, account: second.binding.accountHash }] : []),
+      ]
     })
   return purchaseSource({
     kind: 'keywords.data',
     input: KeywordDataOrder,
-    order: z.union([ConfirmBatch, WithNew]),
+    order: z.union([ConfirmBatch, Both, WithNew]),
     async offer(call, wish) {
       if (!wish.add) return price(call, wish)
       const found = await tried(call, (inside) => price(inside, wish))
       return {
         ...found,
         quotes: [],
-        needs: await needs(call, wish.data),
+        needs: await needs(call, wish.data, found.quotes),
         ...(found.order && { newKeywords: wish.add.phrases.length }),
         order: found.order && { wish, agreed: agreed(found) },
       }
     },
     async accept(call, order, key) {
-      if (!('wish' in order)) return acceptBatch(keywordRates)(call, order, key)
+      if (!('wish' in order)) return acceptPlain(call, order, key)
       const found = await price(call, order.wish)
       if (!found.order || agreed(found) !== order.agreed) throw new Fault('conflict')
-      return acceptBatch(keywordRates)(call, ConfirmBatch.parse(found.order), key)
+      return acceptPlain(call, found.order, key)
     },
   })
 }

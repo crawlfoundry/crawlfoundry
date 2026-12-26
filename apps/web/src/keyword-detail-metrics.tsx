@@ -1,5 +1,13 @@
 import type { ReactNode } from 'react'
-import { Bars, Meter, TimeChart, UrlLink, type SeriesPoint } from '@crawlfoundry/ui'
+import {
+  Bars,
+  Meter,
+  SourcedValue,
+  TimeChart,
+  TipLines,
+  UrlLink,
+  type SeriesPoint,
+} from '@crawlfoundry/ui'
 import type { Detail, KeywordRow, Searched } from '@crawlfoundry/contracts/keywords'
 import { usePage } from './context.ts'
 import { SearchedNote, useDoubtText } from './rank-doubt.tsx'
@@ -14,6 +22,8 @@ import {
   recentDemand,
 } from './keyword-library-data.ts'
 import { Delta, intentKey } from './keyword-library-table.tsx'
+import { isSecond, supplierNameOf, type Reading } from './supplier-reading.ts'
+import { useSourceTips, type SuppliedFigure } from './supplier-value.tsx'
 
 // One figure card: label, the value with its context, one line below. Missing
 // figures show a dash and, in the first card, the purchase.
@@ -51,12 +61,15 @@ function CardChart({
   display,
   month = false,
   reverse = false,
+  other,
 }: {
   title: string
   points: SeriesPoint[]
   display: (value: number) => string
   month?: boolean
   reverse?: boolean
+  // A dashed second line on the same scale.
+  other?: SeriesPoint[] | undefined
 }) {
   const { locale } = usePage()
   if (points.filter((p) => p.value !== null).length < 2) return null
@@ -71,6 +84,7 @@ function CardChart({
     <TimeChart
       title={title}
       series={{ label: title, points }}
+      {...(other && { others: [{ label: title, points: other }] })}
       source={reverse ? 'rankings' : undefined}
       display={display}
       tick={format(false)}
@@ -90,6 +104,14 @@ function course<T>(items: T[], at: (item: T) => number, value: (item: T) => numb
   const byDay = new Map<string, number | null>()
   for (const item of [...items].sort((a, b) => at(a) - at(b))) byDay.set(day(at(item)), value(item))
   return [...byDay].map(([date, v]) => ({ date, value: v }))
+}
+
+// The figures of a keyword both suppliers measured: the row holds those on display.
+export type SuppliedValues = { other: Reading | undefined; both: boolean; filled: boolean }
+// The demand the other supplier knows, for exactly the months of the first line.
+const sameMonths = (points: SeriesPoint[], other: Reading | undefined) => {
+  const known = new Map(other?.value.trend.map(({ month, volume }) => [month, volume]))
+  return known.size ? points.map(({ date }) => ({ date, value: known.get(date) ?? null })) : undefined
 }
 
 export function difficultyTone(value: number) {
@@ -131,31 +153,49 @@ function useScope(row: KeywordRow) {
   return (label: string) => (national ? t('klNationalOf', { label }) : label)
 }
 
+// A figure with its source, and what the other supplier says for the line below it.
+function useSupplied(row: KeywordRow, values: SuppliedValues | undefined) {
+  const { tipOf, beside } = useSourceTips()
+  const used = values && row.metrics
+  const sourced = (field: SuppliedFigure, shown: ReactNode) =>
+    used ? (
+      <SourcedValue tip={tipOf(field, [used])} mark={values.filled}>
+        {shown}
+      </SourcedValue>
+    ) : (
+      shown
+    )
+  // What the other supplier says takes the line below the figure.
+  function second(field: SuppliedFigure) {
+    const next = used && beside(field, used, values.other)
+    return (
+      next && (
+        <SourcedValue mark tip={next.tip} className="kp-range">
+          {next.text}
+        </SourcedValue>
+      )
+    )
+  }
+  return { sourced, second }
+}
+
 export function MetricCards({
   row,
   data,
   enrich,
+  values,
 }: {
   row: KeywordRow
   data?: Detail | undefined
   enrich?: ReactNode
+  values?: SuppliedValues | undefined
 }) {
   const { t, locale } = usePage()
   const readings = data?.metricsHistory ?? []
-  const positions = course(
-    data?.history ?? [],
-    (p) => p.observedAt,
-    (p) => p.organic,
-  )
   const difficulties = course(
     readings,
     (r) => r.observedAt,
     (r) => r.value.difficulty ?? null,
-  )
-  const prices = course(
-    readings,
-    (r) => r.observedAt,
-    (r) => (r.value.cpc ? r.value.cpc.minor / 100 : null),
   )
   const n = (v: number) => v.toLocaleString(locale)
   const value = row.metrics?.value
@@ -164,20 +204,21 @@ export function MetricCards({
   const trend = value?.trend ?? []
   const change = monthChange(trend)
   const difficulty = value?.difficulty ?? null
-  const organic = row.position?.organic ?? null
-  const move = rankChange(row)
-  const intent = value?.intent ?? null
-  const cpc = value?.cpc
   const tone = difficulty === null ? null : difficultyTone(difficulty)
+  const { sourced, second } = useSupplied(row, values)
+  const range = second('volume')
+  const demand = recentDemand(trend)
   return (
     <div className="kp-cards">
       <Card
         label={scoped(t('kpMonthlyVolume'))}
-        value={volume === null ? '–' : n(volume)}
+        value={volume === null ? '–' : sourced('volume', n(volume))}
+        side={range && change !== null && <Delta value={change} />}
         chart={
           <CardChart
             title={t('klDemand')}
-            points={recentDemand(trend)}
+            points={demand}
+            other={values?.both ? sameMonths(demand, values.other) : undefined}
             display={(v) => t('kpSearches', { count: Math.round(v).toLocaleString(locale) })}
             month
           />
@@ -185,6 +226,8 @@ export function MetricCards({
         foot={
           volume === null && enrich ? (
             enrich
+          ) : range ? (
+            range
           ) : change !== null ? (
             <>
               <Delta value={change} />
@@ -200,7 +243,7 @@ export function MetricCards({
             '–'
           ) : (
             <>
-              {difficulty}
+              {sourced('difficulty', difficulty)}
               <small> / 100</small>
             </>
           )
@@ -214,67 +257,105 @@ export function MetricCards({
           />
         }
         foot={
-          tone &&
-          difficulty !== null && (
+          second('difficulty') ??
+          (tone && difficulty !== null && (
             <>
               <Meter value={difficulty} className={'kp-meter ' + tone} />
               <span className="sub">{t(levelNext[tone])}</span>
             </>
-          )
+          ))
         }
       />
-      <Card
-        label={t('kwPosition')}
-        value={organic ?? '–'}
-        chart={
-          <CardChart
-            title={t('kwPosition')}
-            points={positions}
-            display={(v) => t('kpPositionAt', { rank: Math.round(v) })}
-            reverse
-          />
-        }
-        side={
-          typeof move === 'number' && move !== 0 ? (
-            <span className={'kt-move ' + (move > 0 ? 'up' : 'down')}>
-              {move > 0 ? '▲' : '▼'}
-              {Math.abs(move)}
-            </span>
-          ) : move === 'new' ? (
-            <span className="kt-move up">{t('klNew')}</span>
-          ) : null
-        }
-        foot={<PositionFoot row={row} searched={data?.results?.value.searched} />}
-      />
-      <Card
-        label={scoped(t('klCost'))}
-        value={currency(value?.cpc, locale)}
-        chart={
-          cpc && (
-            <CardChart
-              title={t('klCost')}
-              points={prices}
-              display={(v) => currency({ ...cpc, minor: Math.round(v * 100) }, locale)}
-            />
-          )
-        }
-        side={
-          intent && (
-            <span className={'kt-intent look-' + intentTone[intent]}>{t(intentKey[intent])}</span>
-          )
-        }
-        foot={
-          value?.competition != null && (
-            <>
-              <Meter value={value.competition} className="kp-meter" />
-              <span className="sub" title={t('kwCompetition') + ' ' + value.competition + ' / 100'}>
-                {t('kwCompetition')}
-              </span>
-            </>
-          )
-        }
-      />
+      <PositionCard row={row} data={data} />
+      <PriceCard row={row} readings={readings} values={values} />
     </div>
+  )
+}
+
+function PositionCard({ row, data }: { row: KeywordRow; data: Detail | undefined }) {
+  const { t } = usePage()
+  const positions = course(
+    data?.history ?? [],
+    (p) => p.observedAt,
+    (p) => p.organic,
+  )
+  const organic = row.position?.organic ?? null
+  const move = rankChange(row)
+  return (
+    <Card
+      label={t('kwPosition')}
+      value={organic ?? '–'}
+      chart={
+        <CardChart
+          title={t('kwPosition')}
+          points={positions}
+          display={(v) => t('kpPositionAt', { rank: Math.round(v) })}
+          reverse
+        />
+      }
+      side={
+        typeof move === 'number' && move !== 0 ? (
+          <span className={'kt-move ' + (move > 0 ? 'up' : 'down')}>
+            {move > 0 ? '▲' : '▼'}
+            {Math.abs(move)}
+          </span>
+        ) : move === 'new' ? (
+          <span className="kt-move up">{t('klNew')}</span>
+        ) : null
+      }
+      foot={<PositionFoot row={row} searched={data?.results?.value.searched} />}
+    />
+  )
+}
+
+function PriceCard({
+  row,
+  readings,
+  values,
+}: {
+  row: KeywordRow
+  readings: Reading[]
+  values: SuppliedValues | undefined
+}) {
+  const { t, locale } = usePage()
+  const scoped = useScope(row)
+  const { sourced, second } = useSupplied(row, values)
+  const value = row.metrics?.value
+  const cpc = value?.cpc
+  const intent = value?.intent ?? null
+  const prices = course(
+    readings,
+    (r) => r.observedAt,
+    (r) => (r.value.cpc ? r.value.cpc.minor / 100 : null),
+  )
+  return (
+    <Card
+      label={scoped(t('klCost'))}
+      value={cpc ? sourced('cpc', currency(cpc, locale)) : currency(value?.cpc, locale)}
+      chart={
+        cpc && (
+          <CardChart
+            title={t('klCost')}
+            points={prices}
+            display={(v) => currency({ ...cpc, minor: Math.round(v * 100) }, locale)}
+          />
+        )
+      }
+      side={
+        intent && <span className={'kt-intent look-' + intentTone[intent]}>{t(intentKey[intent])}</span>
+      }
+      foot={
+        second('cpc') ??
+        (value?.competition != null && (
+          <>
+            <Meter value={value.competition} className="kp-meter" />
+            <span className="sub" title={t('kwCompetition') + ' ' + value.competition + ' / 100'}>
+              {t('kwCompetition')}
+            </span>
+          </>
+        ))
+      }
+    />
   )
 }
 const intentTone = {
@@ -287,7 +368,7 @@ const levelNames = { easy: 'kpEasy', mid: 'kpMid', hard: 'kpHard' } as const
 const levelNext = { easy: 'kpEasyNext', mid: 'kpMidNext', hard: 'kpHardNext' } as const
 
 // Twelve months of demand as bars, the peak month marked.
-export function DemandCard({ row }: { row: KeywordRow }) {
+export function DemandCard({ row, values }: { row: KeywordRow; values?: SuppliedValues | undefined }) {
   const { t, locale } = usePage()
   const scoped = useScope(row)
   const points = recentDemand(row.metrics?.value.trend ?? [])
@@ -303,6 +384,27 @@ export function DemandCard({ row }: { row: KeywordRow }) {
       timeZone: 'UTC',
     }).format(new Date(date))
   const change = monthChange(row.metrics?.value.trend ?? [])
+  const { line } = useSourceTips()
+  const used = values && row.metrics
+  const other = values?.both ? values.other : undefined
+  const second = other && sameMonths(points, other)
+  function lines(p: (typeof points)[number], i: number): ReactNode {
+    if (!used) return undefined
+    const read = (reading: Reading, value: number | null | undefined, look?: string) =>
+      value == null ? [] : [line(reading, value.toLocaleString(locale), look)]
+    const rows = [
+      ...read(used, p.value, other && 'first'),
+      ...(other ? read(other, second?.[i]?.value, 'second') : []),
+    ]
+    return (
+      <span className="src-tip">
+        <TipLines
+          title={t('dvsDemand', { month: month(p.date, true) })}
+          rows={isSecond(used) ? rows.reverse() : rows}
+        />
+      </span>
+    )
+  }
   return (
     <section className="panel kp-chart" aria-label={t('klDemand')}>
       <header className="kp-chart-head">
@@ -317,8 +419,11 @@ export function DemandCard({ row }: { row: KeywordRow }) {
       {known.length > 1 ? (
         <Bars
           label={t('klDemand')}
-          items={points.map((p) => ({
+          legend={used && second && other ? [supplierNameOf(used), supplierNameOf(other)] : undefined}
+          items={points.map((p, i) => ({
             key: p.date,
+            second: second && (second[i]?.value ?? 0),
+            tip: lines(p, i),
             label: month(p.date),
             value: p.value ?? 0,
             shown: compactNumber(p.value ?? 0, locale),

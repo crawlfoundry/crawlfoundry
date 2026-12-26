@@ -295,7 +295,7 @@ await test('scheduled backlink checks', async (suite) => {
     await t.admin.query('UPDATE billing.wallet SET balance=reserved WHERE organization_id=$1', [org])
     assert.partialDeepStrictEqual(await check(plan.id, all), {
       status: 'blocked_budget',
-      reason: 'denied',
+      reason: 'insufficient_balance',
     })
     await t.admin.query('UPDATE billing.wallet SET balance=$2 WHERE organization_id=$1', [
       org,

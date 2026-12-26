@@ -40,6 +40,7 @@ export async function reader(tx: Tx, s: Scope, period: AnswerPeriod) {
   return Reader.parse(rows[0]?.value)
 }
 
+export const today = async (tx: Tx, s: Scope) => (await reader(tx, s, { days: 1 })).period.to
 // The last day with an answer, today without any. Both in the time zone of the organization, in
 // which the reader above counts too. UTC would leave out the hours in which the two days differ.
 export async function lastDay(tx: Tx, s: Scope) {

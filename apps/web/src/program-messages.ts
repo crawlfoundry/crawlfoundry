@@ -225,8 +225,8 @@ export const programMessages = {
     '{program} reads all data and changes nothing.',
   ],
   vaLevelText_work: [
-    '{program} pflegt Listen, Aufgaben und Berichte und startet Prüfungen. Käufe gibst du einzeln frei.',
-    '{program} keeps lists, tasks and reports and starts checks. You approve every purchase.',
+    '{program} pflegt Listen, Aufgaben und Berichte und startet Prüfungen. Es kann Berichte über öffentliche Links teilen und an erlaubte Adressen senden. Käufe gibst du einzeln frei.',
+    '{program} keeps lists, tasks and reports and starts checks. It can share reports through public links and send them to allowed addresses. You approve every purchase.',
   ],
   vaLevelText_buy: [
     '{program} kauft auch Marktdaten wie Suchvolumen oder Rankings, bis dein Budget erreicht ist.',
@@ -398,6 +398,7 @@ export const programMessages = {
   ],
   vaOneWaitsText: ['{kind} für {domain}, höchstens {amount}', '{kind} for {domain}, at most {amount}'],
   vaItem_keyword_metrics: ['Suchvolumen und Kennzahlen', 'Search volume and metrics'],
+  vaItem_second_source: ['Daten der zweiten Quelle', 'Data of the second source'],
   vaItem_ranking_measurement: ['Messung der Position', 'Position measurement'],
   vaItem_complete_results: ['Schutz vor gekürzten Listen', 'Protection against shortened lists'],
   vaItem_second_measurement: ['Zweite Messung', 'Second measurement'],

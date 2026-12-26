@@ -6,7 +6,7 @@ import {
   Market,
   normalize,
   Phrase,
-  PublicPage,
+  TargetPage,
   RefusedEntry,
   TagName,
   tagLimit,
@@ -29,7 +29,7 @@ export const TrackKeywords = z
       .refine((v) => new Set(v).size === v.length)
       .optional(),
     // The page of the website that should rank for all of them.
-    targetPage: PublicPage.optional(),
+    targetPage: TargetPage.optional(),
   })
   .refine((v) => v.markets.length * v.phrases.length <= trackLimit)
 export type TrackKeywords = z.infer<typeof TrackKeywords>

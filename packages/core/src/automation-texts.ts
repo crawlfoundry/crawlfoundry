@@ -92,6 +92,10 @@ const reasons: Record<string, Words> = {
     de: 'Die Antworten aus den Apps kämen jetzt aus einem anderen Konto. Bestätige den Zeitplan neu, dann läuft er weiter.',
     en: 'The answers from the apps would now come from another account. Confirm the schedule again and it goes on.',
   },
+  insufficient_balance: {
+    de: 'Das Guthaben reichte für diesen Termin nicht. Lade es auf, dann läuft der Zeitplan weiter.',
+    en: 'The balance did not cover this date. Top it up and the schedule goes on.',
+  },
   denied: {
     de: 'Das Guthaben oder ein Kostenlimit reicht nicht aus.',
     en: 'The balance or a spending limit is not enough.',

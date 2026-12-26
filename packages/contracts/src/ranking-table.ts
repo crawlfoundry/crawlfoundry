@@ -24,6 +24,7 @@ const rank = z.int().min(1).max(100)
 const percent = z.number().min(0).max(100)
 // A period of at most 16 months (488 days), both days included.
 export const maxPeriodDays = 488
+export const rankingSince = '2000-01-01'
 export const rankingPageSize = 50
 export const rankingPageLimit = 100
 export const exportLimit = 10_000
@@ -31,7 +32,7 @@ export const competitorLimit = 10
 
 export const Period = z
   .strictObject({ from: day, to: day })
-  .refine(({ from, to }) => from <= to && from >= '2000-01-01', { message: 'period' })
+  .refine(({ from, to }) => from <= to && from >= rankingSince, { message: 'period' })
   .refine(({ from, to }) => (Date.parse(to) - Date.parse(from)) / 86400000 < maxPeriodDays, {
     message: 'period',
   })

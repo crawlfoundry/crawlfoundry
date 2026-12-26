@@ -1,6 +1,11 @@
 import type { z } from 'zod'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
-import type { Payer, PurchaseKind, PurchaseLine } from '@crawlfoundry/contracts/agent/purchases'
+import type {
+  Payer,
+  PurchaseKind,
+  PurchaseLine,
+  PurchasePreview,
+} from '@crawlfoundry/contracts/agent/purchases'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import type { agentPurchases, Database, Principal } from '@crawlfoundry/database'
 import { decimal, scale, units } from '../amount.ts'
@@ -54,6 +59,7 @@ export type Offered<T> = {
   needs: { supplier: string; product: string; account: string }[]
   // Phrases the purchase saves as keywords.
   newKeywords?: number
+  unsuited?: PurchasePreview['unsuited']
   // Only for schedules.
   plan?: agentPurchases.PurchasePlan
   // Comes back in accept unchanged. Null: nothing to buy.

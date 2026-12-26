@@ -133,7 +133,10 @@ await test('market consent, reservations, recovery and settlement are scoped and
   await db.query('UPDATE jobs.market_order SET sent_at=sent_at-86400001 WHERE id=$1', [links.id])
   await retry()
   assert.equal((await order(links)).state, 'unresolved')
-  assert.equal((await offer({ ...selection, kind: 'marketLinks' }, true)).pending, true)
+  // Settled without an answer: only a new quote with its own consent can buy it again.
+  assert.partialDeepStrictEqual(await offer({ ...selection, kind: 'marketLinks' }, true), {
+    ...{ pending: false, maximumCents: 9 },
+  })
   assert.deepEqual(await wallet(), { balance: 976, reserved: 0 })
   assert.partialDeepStrictEqual(await maintain(site.urls.migrate, site.epoch, { action: 'status' }), {
     marketAlerts: [{ reference: links.id, maximumCents: 9, chargedCents: 0 }],

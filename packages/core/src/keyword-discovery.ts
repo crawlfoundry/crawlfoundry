@@ -19,6 +19,7 @@ import {
   Topics,
   runLimits,
 } from '@crawlfoundry/contracts/keyword-discovery'
+import { SupplierFailure } from '@crawlfoundry/contracts/data-suppliers'
 import { researchCsv } from '@crawlfoundry/contracts/research'
 import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { Intent } from '@crawlfoundry/contracts/keywords'
@@ -55,6 +56,7 @@ import { candidateFilter, toCandidate } from './keyword-discovery-enrich.ts'
 import { applyRows, budgetOf, discoveryQuotes } from './keyword-discovery-quote.ts'
 import { logEvent } from './log.ts'
 import { limitCode } from './spending.ts'
+import { ideaNames } from './supplier-ideas.ts'
 import { mergeQuestions, questionQueries } from './suggestions.ts'
 
 export { metricInput, purchasedReading } from './keyword-discovery-enrich.ts'
@@ -114,7 +116,9 @@ export type DiscoveryDeps = {
   // The hosted account of the Cloud, paid from the balance of the customer.
   hosted?: ((scope: ProviderScope) => MarketSupplier) | undefined
   // Recorded transports for tests. Production uses the real HTTPS clients.
-  send?: { dataforseo?: Transport; autocomplete?: Transport; ai?: Transport } | undefined
+  send?:
+    | { dataforseo?: Transport; seranking?: Transport; autocomplete?: Transport; ai?: Transport }
+    | undefined
 }
 
 type Run = store.RunRow
@@ -127,17 +131,30 @@ const Steps = z.object({
       .object({ prompts: z.array(z.unknown()), models: z.array(z.unknown()) })
       .transform((p) => p.prompts.length * p.models.length),
   ]),
-  progress: z.object({ delivered: z.int().nonnegative().default(0) }),
+  progress: z.object({
+    delivered: z.int().nonnegative().default(0),
+    asked: z.int().nonnegative().default(0),
+    reason: SupplierFailure.nullish().catch(null),
+  }),
 })
+// People see what was bought. Who delivered it is a detail of the order.
+const kindOf = (t: store.TaskRow) =>
+  (t.kind === 'supplier_ideas' ? 'related' : t.kind) as DiscoveryOrder['kind']
 function stepsOf(t: store.TaskRow) {
   const { data } = Steps.safeParse(t)
-  return data && { progress: { done: Math.min(data.progress.delivered, data.plan), total: data.plan } }
+  if (!data) return undefined
+  const { delivered, asked, reason } = data.progress
+  const second = t.kind === 'supplier_ideas'
+  return {
+    progress: { done: Math.min(second ? asked : delivered, data.plan), total: data.plan },
+    ...(second && { supplier: 'seranking' as const, ...(reason && { reason }) }),
+  }
 }
 function order(run: Run, t: store.TaskRow): DiscoveryOrder {
   return DiscoveryOrder.parse({
     id: t.id as DiscoveryOrder['id'],
     run: run.number,
-    kind: t.kind as DiscoveryOrder['kind'],
+    kind: kindOf(t),
     state: t.state,
     maximumCents: t.maximum_cents,
     chargedCents: t.charged_cents,
@@ -172,12 +189,12 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       ) as Record<string, number>
       // Purchases that delivered candidates, newest first.
       const purchases = (await store.tasks(tx, s.site, run.id))
-        .filter((t) => t.kind === 'related' || t.kind === 'competitor' || t.kind === 'fanout')
+        .filter((t) => ['related', 'competitor', 'fanout'].includes(kindOf(t)))
         .sort((a, b) => b.created_at - a.created_at)
       const delivered = new Map(page.orders.map((o) => [o.id, o.count]))
       const orders = purchases.flatMap((t) =>
         delivered.has(t.id)
-          ? [{ id: t.id as DiscoveryOrderId, kind: t.kind as 'related', count: delivered.get(t.id)! }]
+          ? [{ id: t.id as DiscoveryOrderId, kind: kindOf(t) as 'related', count: delivered.get(t.id)! }]
           : [],
       )
       return {
@@ -266,7 +283,11 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
         await checkQuietPurchase(tx, quietCents, t.maximum_cents)
       }
       // A changed tariff since the quote never buys at the old price.
-      const tariff = quotes.tariff(t.plan.meter === 'dataforseo' ? 'dataforseo' : 'ai', s)
+      // The database checks account and price of the second supplier itself (data.supplier_funded).
+      const second = t.kind === 'supplier_ideas'
+      const tariff = second
+        ? t.plan
+        : quotes.tariff(t.plan.meter === 'dataforseo' ? 'dataforseo' : 'ai', s)
       if (t.state === 'quoted' && !tariff && t.plan.channel !== 'selfhost')
         throw new Fault('not_configured')
       if (t.state === 'quoted' && (!tariff || tariff.priceVersion !== t.plan.priceVersion))
@@ -276,6 +297,13 @@ export function keywordDiscoveryService(db: Database, deps: DiscoveryDeps) {
       if (decision === 'limit') throw new Fault(await limitCode(tx, consent.maximumCents))
       if (decision === 'channel') throw new Fault('not_configured')
       if (decision === 'conflict' || decision === 'expired') throw new Fault('conflict')
+      if (decision === 'ok' && second) {
+        // Two people can hold a price for the same keywords. The second one asks for a new price.
+        const names = new Set(ideaNames(t.plan))
+        const others = await store.orderedSince(tx, s, t)
+        if (others.some((plan) => ideaNames(plan).some((name) => names.has(name))))
+          throw new Fault('conflict')
+      }
       if (decision === 'ok')
         await store.enqueue(tx, queue, { id: t.id, workspaceId: s.site, organizationId: s.org })
       return order(run, (await store.task(tx, s.site, t.id))!)

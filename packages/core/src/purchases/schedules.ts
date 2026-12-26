@@ -8,7 +8,7 @@ import { linkEstimate } from '../automation-links.ts'
 import { addDaysYmd, scheduleEndsAt, toIsoDate, zonedParts } from '../automation-schedule.ts'
 import { Fault } from '../fault.ts'
 import { rateScope } from '../keyword-quote.ts'
-import { expectedRunCents, isPaid, kindOf } from '../schedule-draft.ts'
+import { expectedRunCents, isPaid, kindOf, monthlyRuns } from '../schedule-draft.ts'
 import { scheduleService } from '../schedules.ts'
 import { purchaseSource, type Offered, type PurchaseCall, type PurchaseDeps } from './source.ts'
 
@@ -29,6 +29,20 @@ export async function endWithBudget({ db, actor, site }: PurchaseCall, input: In
   return endDate < (rhythm.startDate ?? new Date().toISOString().slice(0, 10))
     ? input
     : { ...input, rhythm: { ...rhythm, endDate } }
+}
+
+// What the budget of the connection has per period beside its other schedules, at the price
+// they expect. Null without a budget.
+export async function besideOthers({ db, actor, site }: PurchaseCall, except: ScheduleId | null) {
+  const found = await workspaceCommand(db, actor, site, (tx) =>
+    agentPurchases.plansMonth(tx, site, except),
+  )
+  if (!found) return null
+  const othersCents = found.plans.reduce((sum, { rhythm, perRunCents, perMonthCents }) => {
+    const usual = perRunCents * monthlyRuns(rhythm)
+    return sum + Math.min(usual, perMonthCents ?? usual)
+  }, 0)
+  return { othersCents, leftCents: Math.max(0, found.perPeriodCents - othersCents) }
 }
 
 // Whose data the runs bring. Example data and answers of AI systems need no agreement.

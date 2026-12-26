@@ -79,6 +79,11 @@ import {
 // pages and filters are computed in the database. Provider measurements are
 // visible only with the active data profile, as on the keyword pages.
 
+// A state as if no volume was known (rankings.volumesHeld).
+const withoutVolume = (raw: rankings.RawState): rankings.RawState => ({
+  ...raw,
+  ...{ volumeKnown: 0, volumeSum: 0, volumeCtr: 0, demand: undefined },
+})
 // weighted: the decision of the request (weightedByVolume), the same for every day.
 export function rankState(raw: rankings.RawState, weighted: boolean): RankState {
   const groups = {
@@ -324,13 +329,21 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
     diagnosis: diagnosisQuery(db, query),
     ...lossQueries(db, query, enrich),
 
+    // Whether this reader gets no figure that counts with a search volume.
+    volumesHeld(actor: Principal, id: WorkspaceId) {
+      return query(actor, id, z.boolean(), (tx, s) => rankings.volumesHeld(tx, s))
+    },
+
     summary(actor: Principal, id: WorkspaceId, input: RankingQuery, inPeriod = false) {
       const q = RankingQuery.parse(input)
       return query(actor, id, RankingSummary, async (tx, s) => {
         const selection = inPeriod ? await measuredSelection(tx, s, q) : null
         const filter = selection?.filter ?? q.filter
         const raw = await rankings.summary(tx, s, q.period, filter)
-        const weighted = weightedByVolume(raw.current.measured, raw.current.volumeKnown)
+        const held = await rankings.volumesHeld(tx, s)
+        const weighted = !held && weightedByVolume(raw.current.measured, raw.current.volumeKnown)
+        const state = (value: rankings.RawState) =>
+          rankState(held ? withoutVolume(value) : value, weighted)
         const before = previousPeriod(q.period)
         const ends = raw.previous.measured
           ? { day: before.to, before: raw.previous, now: raw.compared }
@@ -342,14 +355,14 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           period: q.period,
           previousPeriod: before,
           keywords: selection?.total ?? raw.keywords,
-          current: rankState(raw.current, weighted),
-          previous: rankState(raw.previous, weighted),
+          current: state(raw.current),
+          previous: state(raw.previous),
           comparable: raw.comparable,
           comparison: ends && {
             day: ends.day,
             keywords: ends.before.measured,
-            before: rankState(ends.before, weighted),
-            now: rankState(ends.now, weighted),
+            before: state(ends.before),
+            now: state(ends.now),
           },
           sinceLast: counts(raw.since_last),
           comparedAt: raw.compared_at,
@@ -366,14 +379,15 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         const result = await rankings.timeline(tx, s, q.period, q.filter)
         // The last point is the state on the last day, as in the summary.
         const last = result.points.at(-1)
-        const weighted = last ? weightedByVolume(last.measured, last.volumeKnown) : false
+        const held = await rankings.volumesHeld(tx, s)
+        const weighted = last && !held ? weightedByVolume(last.measured, last.volumeKnown) : false
         const days = q.measured ? result.points.filter(({ carried }) => !carried) : result.points
         return {
           workspaceId: s.site,
           period: q.period,
           source: result.source,
           points: lastOf(days, q.interval).map(({ day, never, ...raw }) => {
-            const value = rankState(raw, weighted)
+            const value = rankState(held ? withoutVolume(raw) : raw, weighted)
             return {
               day,
               never,
@@ -540,7 +554,8 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
           : await rankings.competitors(tx, s, q.period, q.filter, q.limit)
         const listed = sums ? sums.listed : data.sample
         const cover = sums ?? (data as Awaited<ReturnType<typeof rankings.competitors>>)
-        const weighted = weightedByVolume(cover.measured, cover.known)
+        const held = await rankings.volumesHeld(tx, s)
+        const weighted = !held && weightedByVolume(cover.measured, cover.known)
         // Weighted: clicks by volume over the volume of the measured keywords, like the tile.
         const visible = (stat: { ctr: number; vctr: number }) =>
           weighted ? share(stat.vctr, cover.vsum) : share(stat.ctr, listed)
@@ -605,7 +620,8 @@ export function rankingService(base: Database, policy?: RateCard | KeywordPolicy
         const sample = new Map(days.sample.map((d) => [d.day, d]))
         // The state on the last day decides, as in the summary.
         const end = days.sample.at(-1)
-        const weighted = end ? weightedByVolume(end.measured, end.known) : false
+        const held = await rankings.volumesHeld(tx, s)
+        const weighted = end && !held ? weightedByVolume(end.measured, end.known) : false
         const series = (host: string) =>
           lastOf(
             days.hosts

@@ -365,6 +365,7 @@ async function rulesOf({ db, as, site }: Call) {
 const check = capability({
   id: 'content.check',
   right: 'read',
+  outward: true,
   title: { de: 'Text oder Seite prüfen', en: 'Check a text or page' },
   text: {
     de: 'Prüft einen Text oder eine Seite der Website auf Aufbau, Lesbarkeit, Keyword, Zahlen ohne Beleg und Widersprüche zu geprüften Fakten des Kunden. Seine Regeln und Entscheidungen stehen ungeprüft in clientRules, vergleiche den Text selbst damit. Speichert nichts.',

@@ -142,12 +142,13 @@ await test('market receipt recovery after restoring a pending invoice', async (s
     ).rows
   const wrong = supplierScope({ ...config, grantId: randomUUID() })
   await suite.test(
-    'the restored commitment blocks a second purchase and a customer change',
+    'the restored commitment keeps its cost and blocks a customer change, not a new consent',
     async () => {
       assert.deepEqual(await budget(), [{ reserved: 0, consumed: 3 }])
       assert.deepEqual(await assign(customerA), { organizationId: org, workspaceId: a })
       assert.deepEqual(await assign(customerB), { error: 'conflict' })
-      assert.equal((await quoteMarket(app, manager, a, request, config)).pending, true)
+      const again = await quoteMarket(app, manager, a, request, config)
+      assert.ok(!again.pending && again.maximumCents > 0)
       assert.equal((await marketOffers(app, manager, a, selection)).order?.state, 'unresolved')
     },
   )

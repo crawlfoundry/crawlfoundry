@@ -28,6 +28,7 @@ import { by, open, openFinished, page as link, usual } from './report-shapes.ts'
 export const share = capability({
   id: 'reports.share',
   right: 'write',
+  outward: true,
   additive: true,
   title: { de: 'Link zu einem Bericht anlegen', en: 'Create a link to a report' },
   text: {
@@ -136,6 +137,7 @@ async function announce({ db, actor, site }: Call, list: Named) {
 export const send = capability({
   id: 'reports.send',
   right: 'write',
+  outward: true,
   title: { de: 'Bericht per E-Mail senden', en: 'Send a report by email' },
   text: {
     de: 'Zeigt erst Empfänger, Betreff und Bericht und sendet dann mit confirm. Adressen, die noch kein Mensch erlaubt hat, bekommen nichts.',

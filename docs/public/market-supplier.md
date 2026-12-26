@@ -1,6 +1,6 @@
 # Buy SEO data
 
-Rankings, search results, keyword metrics, domain analyses and backlinks come from DataForSEO. In a self-hosted installation you use your own account there. Most operators only [enter it under **Admin area** → **Providers**](providers.md). This page explains quotes and receipts, the account in a file and the connection of a gateway of your own.
+Rankings, search results, keyword metrics, domain analyses and backlinks come from DataForSEO. In a self-hosted installation you use your own account there. Most operators only [enter it under **Admin area** → **Providers**](providers.md). [SE Ranking can deliver keyword metrics as well](providers.md#two-suppliers-of-seo-data). This page explains quotes and receipts, the account in a file and the connection of a gateway of your own.
 
 Before you start, make sure that you may store the results for the customer. Compare the [rates of your account](https://docs.dataforseo.com/v3/appendix/user_data/) with the first quote.
 
@@ -22,13 +22,13 @@ New ranking orders and schedules also pay for one more result page per keyword, 
 
 Open **All jobs** and look at the original order. Crawl Foundry never sends a paid request twice.
 
-| State                    | Costs                                                                                                                     |
-| ------------------------ | ------------------------------------------------------------------------------------------------------------------------- |
-| Stopped before sending   | None                                                                                                                      |
-| Receipt found, data lost | The amount stays and the delivery counts as failed.                                                                       |
-| No receipt               | Unknown. The budget stays reserved. After 24 hours the purchase is blocked until it has been [checked](invoice-check.md). |
+| State                    | Costs                                                                                                                                                       |
+| ------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Stopped before sending   | None                                                                                                                                                        |
+| Receipt found, data lost | The amount stays and the delivery counts as failed.                                                                                                         |
+| No receipt               | Unknown. The budget stays reserved for up to 24 hours. After that the highest price counts as spent until the receipt has been [checked](invoice-check.md). |
 
-The service looks for late receipts for up to 30 days. Settle the original order before you buy a replacement or change the account. After a restore, enter the account again.
+The service looks for late receipts for up to 30 days. While the budget is reserved, the same data cannot be bought again. Afterwards you can buy it with a new quote. The supplier may still bill the original order, so you may pay twice. Settle the original order before you change the account. After a restore, enter the account again.
 
 ## Account in a file
 

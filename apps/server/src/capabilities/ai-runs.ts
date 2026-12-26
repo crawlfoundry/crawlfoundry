@@ -16,6 +16,7 @@ import { link } from './ai-query.ts'
 import { wrong } from './execute.ts'
 import { asFile } from './items.ts'
 import { spanOf } from './measuring.ts'
+import { reach } from './paging.ts'
 import { time } from './ranking-query.ts'
 import { capability, type Call } from './registry.ts'
 
@@ -134,7 +135,7 @@ const file = capability({
     for (const name of Object.keys(wanted) as Asked[])
       if (!allowed.includes(name)) throw wrong(name, 'unrecognized_keys')
     const { origin, provider, promptIds: prompts, kind, by } = wanted
-    const { period } = spanOf(call, wanted, '3m')
+    const { period } = spanOf(call, wanted, '3m', reach.window)
     const filter = {
       ...(dataset !== 'answers' && { period }),
       ...{ ...(origin && { origin }), ...(provider && { source: provider }) },

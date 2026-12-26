@@ -16,6 +16,7 @@ import {
 import { CheckAdopted, type checkModules, CheckNumber, CheckState } from '../domain-checks.ts'
 import { LinkChange, linkCheckLimit, LinkCheckReason } from '../link-checks.ts'
 import { PackageId } from '../access.ts'
+import { DataSupplier } from '../data-suppliers.ts'
 import { WebsiteDomain } from '../settings.ts'
 import { TaskCreated } from '../task-work.ts'
 import { Day, Id, Instant, Interval, sortBy } from './common.ts'
@@ -113,6 +114,59 @@ export const LinkSummary = z.strictObject({
   recent: z.array(Shown),
   lost: z.array(Shown),
   parts: z.array(z.strictObject({ part: Part, day: Day })),
+})
+// What the second supplier of SEO data brought about the links of a domain. scale: whose figure
+// inlinkRank is, 0 to 100. It cannot be compared with authority of the other views.
+export const SecondLinksInput = z.strictObject({
+  ...domainInput,
+  part: z
+    .enum(['links', 'domains', 'anchors', 'history'])
+    .optional()
+    .describe('One list with up to 50 rows. Left out: the first 5 rows of each.'),
+  skip: z.int().min(1).max(9999).optional().describe('With part: next of the answer before.'),
+})
+const secondList = <T extends z.ZodType>(row: T) =>
+  z
+    .strictObject({
+      measuredAt: Instant,
+      total: count,
+      // Rows the supplier sent that were left out, unreadable or repeated.
+      skipped: count,
+      rows: z.array(row),
+      next: z.int().positive().nullable(),
+    })
+    .nullable()
+export const SecondLinks = z.strictObject({
+  domain: text,
+  scale: DataSupplier.nullable(),
+  totals: z
+    .strictObject({
+      measuredAt: Instant,
+      links: count,
+      linkingDomains: count,
+      inlinkRank: score.nullable(),
+    })
+    .nullable(),
+  // Null without a word in missing: not asked for with part.
+  links: secondList(
+    z.strictObject({
+      from: text,
+      to: text,
+      anchor: text.nullable(),
+      // The title of the linking page.
+      title: text.nullable(),
+      inlinkRank: score.nullable(),
+      // Null here and in the days: the supplier did not say.
+      nofollow: z.boolean().nullable(),
+      firstSeen: Day.nullable(),
+      lastVisited: Day.nullable(),
+      // The first supplier knows the same link.
+      alsoFirst: z.boolean(),
+    }),
+  ),
+  domains: secondList(z.strictObject({ domain: text, links: count, firstSeen: Day.nullable() })),
+  anchors: secondList(z.strictObject({ anchor: text.nullable(), links: count })),
+  history: secondList(z.strictObject({ day: Day, new: count, lost: count })),
 })
 export const LinkHistoryInput = ProfileInput.extend({
   interval: Interval.optional().describe('day: up to 100 days. Fits the period if left out.'),
@@ -541,7 +595,10 @@ export const CheckRows = z.strictObject({
     }),
   ),
 })
-export const CheckStopped = z.strictObject({ check: CheckNumber, stopped: z.literal(true) })
+export const CheckStopped = z.strictObject({
+  check: CheckNumber,
+  stopped: z.boolean().describe('false: it had ended before.'),
+})
 export const Adopted = CheckAdopted.omit({ workspaceId: true, missing: true }).extend({
   missing: z.array(
     z.strictObject({

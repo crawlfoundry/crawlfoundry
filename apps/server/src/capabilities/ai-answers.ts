@@ -33,7 +33,7 @@ import type { z } from 'zod'
 import { answerGaps, citationLink, link, openAnswer, selection, share } from './ai-query.ts'
 import { fromTrash, toTrash } from './items.ts'
 import { fitting, omit, spanOf } from './measuring.ts'
-import { nextPage, offset } from './paging.ts'
+import { nextPage, offset, reach } from './paging.ts'
 import { inPages } from './ranking-query.ts'
 import { capability, tool, type Call } from './registry.ts'
 
@@ -65,7 +65,7 @@ const list = capability({
   untrusted: ['items.question', 'items.excerpt', 'items.competitors', 'items.model'],
   example: { mentioned: true },
   async run(call, { promptId, provider, origin, mentioned, ...input }) {
-    const { period } = spanOf(call, input, '3m')
+    const { period } = spanOf(call, input, '3m', reach.window)
     const start = offset(call.page)
     const rows = await listAnswers(
       ...([call.db, call.actor, call.site.id, period] as const),

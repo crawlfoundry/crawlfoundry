@@ -228,14 +228,15 @@ export const cancel = twice({
   rest: { method: 'POST', path: '/domain-checks/{check}/cancel' },
   example: { check: sample.running },
   async run(call, { check }) {
-    if ((await linkCheck(call, check)).state === 'running')
+    const running = (await linkCheck(call, check)).state === 'running'
+    if (running)
       try {
         await checksOf(call).stop(call.actor, teamOf(call), check)
       } catch (error) {
         // Somebody stopped it before. The worker ends it with the request under way.
         if (!(error instanceof Fault && error.code === 'conflict')) throw error
       }
-    return { data: { check, stopped: true as const } }
+    return { data: { check, stopped: running } }
   },
 })
 export const adopt = capability({

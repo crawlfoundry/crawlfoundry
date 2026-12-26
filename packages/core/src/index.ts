@@ -240,6 +240,7 @@ export {
 
 export { keywordOrderService, type KeywordPolicy } from './keyword-orders.ts'
 export { keywordBatches } from './keyword-order-batch.ts'
+export { dataSourceService, keywordDataService } from './data-suppliers.ts'
 export { affordable, keywordRefresh } from './keyword-refresh.ts'
 export * as pricing from './pricing.ts'
 export * as sharedReports from './shared-reports.ts'
@@ -277,7 +278,7 @@ export { ownBudget, purchaseService, type PurchaseService } from './purchases/se
 export type { PurchaseCall } from './purchases/source.ts'
 export { keywordIds, savedPhrases } from './purchases/keywords.ts'
 export { missedKeywords, tableKeywords, watchedOf } from './purchases/rankings.ts'
-export { endWithBudget } from './purchases/schedules.ts'
+export { besideOthers, endWithBudget } from './purchases/schedules.ts'
 export { researchKeys } from './purchases/research.ts'
 export { evaluationOrders } from './purchases/evaluations.ts'
 export { keywordSearches, researchVolume } from './purchases/local-volume.ts'

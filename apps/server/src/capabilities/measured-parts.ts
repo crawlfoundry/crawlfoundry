@@ -14,7 +14,7 @@ import type { SourceFailure } from '@crawlfoundry/contracts/sources'
 import { addresses, Fault, type connectedSource } from '@crawlfoundry/core'
 import { time, without } from './audit-parts.ts'
 import { wrong } from './execute.ts'
-import { periodOf } from './paging.ts'
+import { periodOf, reach } from './paging.ts'
 import type { Area, Call } from './registry.ts'
 
 // What Search Console and visitors share: periods, sources and answers without a report.
@@ -33,7 +33,7 @@ export const lastOf = (period: PeriodName | undefined) => spanOf[period ?? '1m']
 export function choiceOf(call: Pick<Call, 'through'>, input: Input): PeriodChoice {
   const { from, to, compare, interval, period } = input
   const exact = from !== undefined || to !== undefined
-  const chosen = exact ? periodOf(call, input, '1m').period : null
+  const chosen = exact ? periodOf(call, input, '1m', reach.window).period : null
   return {
     ...(chosen ? { period: chosen } : { last: lastOf(period) }),
     ...(compare && { compare }),

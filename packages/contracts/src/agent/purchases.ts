@@ -37,6 +37,8 @@ export type Payer = z.infer<typeof Payer>
 export const lineNotes = {
   second_measurement:
     'Held back, not spent yet. A keyword that suddenly loses its place is measured once more before it counts as lost. If none does, this amount is released. Keywords without an earlier place never need it.',
+  second_source:
+    'Data of a second supplier on an account of its own, with an invoice of its own. This line is in euros and no part of supplierUsd. While the other supplier leads, only keywords without a search volume there are asked for, so it often costs less or nothing.',
   complete_results:
     'Search engines sometimes deliver a shortened list. This pays for one more page of results, so a keyword behind it does not count as lost.',
   scheduled_run:
@@ -50,7 +52,7 @@ export const PurchaseLine = z.strictObject({
   // A neutral name such as 'keyword_metrics'. Never a supplier.
   item: z.string().regex(/^[a-z][a-z_]{1,39}$/),
   quantity: z.int().min(1),
-  // Unrounded, in euros or with payer supplier in US dollars. Runs of a schedule are always
+  // Unrounded, in euros or with payer supplier in US dollars, second_source always in euros. Runs of a schedule are always
   // in euros, at the price expected today.
   unitPrice: DecimalAmount,
   // A fixed part on top of the units, once for the whole line. Included in cents.
@@ -151,6 +153,10 @@ export const PurchasePreview = z.strictObject({
   link: z.url().nullable(),
   // Phrases that are saved as keywords together with the purchase.
   newKeywords: z.int().min(1).optional(),
+  // Selected keywords excluded because they cannot be ordered for the requested data.
+  unsuited: z
+    .strictObject({ count: z.int().positive(), reason: z.literal('invalid_request') })
+    .optional(),
   // Only with maxCents. The preview shows the largest choice that costs no more: count of the
   // things asked for. 0: not even one fits, so nothing can be confirmed.
   fitted: z
@@ -190,6 +196,15 @@ export const PurchaseState = z.enum([
   'expired',
 ])
 export type PurchaseState = z.infer<typeof PurchaseState>
+// What an ended purchase leaves open, in a sentence for the one who reads it.
+export const endingNotes = {
+  not_charged:
+    'A part never arrived and waiting no longer helps. It costs nothing. A new preview can buy it again.',
+  maybe_billed:
+    'A part never arrived and waiting no longer helps. The supplier may still bill it, so its highest price counts as spent. A new preview can buy it again, at its full price.',
+  replaced:
+    'No schedule runs on this purchase any more, and none ran on it before. A person took the schedule over or a later purchase replaced this one. Nothing was charged. Do not wait for it, schedules_list shows the schedules.',
+} as const
 // What a program sees of an accepted purchase, so that it knows when the data is there.
 export const PurchaseProgress = z.enum([
   ...PurchaseState.options,
@@ -215,6 +230,8 @@ export const Purchase = z.strictObject({
   // Null while something is still running.
   chargedCents: Cents.nullable(),
   payer: Payer,
+  // Only with incomplete, when nothing more can arrive although no run says why.
+  note: z.enum(endingNotes).optional(),
   budget: BudgetLeft.nullable(),
   approval: z.strictObject({ number: z.int().positive(), url: z.url(), expiresAt: Instant }).nullable(),
 })

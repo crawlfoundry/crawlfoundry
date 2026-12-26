@@ -127,20 +127,27 @@ export function Bars({
   label,
   items,
   className = '',
+  legend,
 }: {
   label: string
   items: {
     key: string
     label: string
     value: number
+    // A second bar on the same scale.
+    second?: number | undefined
+    // Replaces the title in the tip, never for screen readers.
+    tip?: ReactNode
     shown: string
     title: string
     tone?: 'on' | 'own' | undefined
   }[]
   className?: string
+  // Names both bars below the chart.
+  legend?: [string, string] | undefined
 }) {
-  const top = Math.max(1, ...items.map((item) => item.value))
-  return (
+  const top = Math.max(1, ...items.flatMap((item) => [item.value, item.second ?? 0]))
+  const bars = (
     <div className={'tone-bars ' + className} role="list" aria-label={label}>
       {items.map((item) => (
         <div
@@ -154,14 +161,27 @@ export function Bars({
             {item.shown}
           </span>
           <span className="tone-bar-tip" aria-hidden="true">
-            {item.title}
+            {item.tip ?? item.title}
           </span>
           <span className="tone-bar-track">
             <i style={{ height: Math.max(2, (item.value / top) * 100) + '%' }} />
+            {item.second !== undefined && (
+              <i className="second" style={{ height: Math.max(2, (item.second / top) * 100) + '%' }} />
+            )}
           </span>
           <span className="tone-bar-label">{item.label}</span>
         </div>
       ))}
+    </div>
+  )
+  if (!legend) return bars
+  return (
+    <div className="tone-bars-two">
+      {bars}
+      <p className="tone-bars-legend">
+        <span>{legend[0]}</span>
+        <span className="second">{legend[1]}</span>
+      </p>
     </div>
   )
 }

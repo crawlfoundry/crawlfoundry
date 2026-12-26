@@ -9,7 +9,7 @@ import {
   ListName,
   Market,
   Phrase,
-  PublicPage,
+  TargetPage,
   RefusedEntry,
   Result,
   SerpType,
@@ -41,6 +41,7 @@ import { RankDepth } from '../keyword-orders.ts'
 import { RunState } from '../runs.ts'
 import {
   Day,
+  GivenDay,
   describedBy,
   Id,
   Instant,
@@ -539,10 +540,10 @@ export const DiagnoseInput = z.strictObject({
   changeDate: DiagnosisQuery.shape.changeDate.describe(
     'The day to look at. Left out: the largest loss of the last 90 days.',
   ),
-  from: DiagnosisQuery.shape.from.describe(
+  from: GivenDay.optional().describe(
     'Looks for the largest loss from this day until to, instead of changeDate.',
   ),
-  to: DiagnosisQuery.shape.to,
+  to: GivenDay.optional(),
   days: DiagnosisQuery.shape.days
     .unwrap()
     .optional()
@@ -634,7 +635,7 @@ export const TrackInput = z.strictObject({
   phrases: z.array(Phrase).min(1).max(trackLimit),
   list: ListName.optional().describe('Created if it does not exist.'),
   tags: z.array(TagName).max(tagLimit).optional(),
-  targetPage: PublicPage.optional().describe('The page of the website that should rank for them.'),
+  targetPage: TargetPage.optional().describe('The page of the website that should rank for them.'),
 })
 // What a tracked keyword is sorted by. Every other field belongs to keywords_save.
 const trackEdits = ['track', 'targetPage', 'tag', 'untag', 'add', 'remove', 'topic', 'priority'] as const

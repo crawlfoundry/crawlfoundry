@@ -269,7 +269,8 @@ export function providerHttp(
       const req = request(options, (response) => {
         response.on('error', () => fail(new ProviderError('unavailable')))
         const status = response.statusCode ?? 500
-        if (status < 200 || status >= 300) {
+        // SE Ranking refuses a website that is too large with 244 and charges nothing.
+        if (status < 200 || status >= 300 || status === 244) {
           return rejectStatus(response, status, fail)
         }
         if (

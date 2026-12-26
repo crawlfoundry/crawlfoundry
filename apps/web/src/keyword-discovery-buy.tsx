@@ -685,7 +685,11 @@ function orderLine(
       return t('kdLineMetrics', { count: quote.purchased })
     case 'related':
       // The server counts the rows it buys and the search terms it uses.
-      return t('kdLineRelated', { count: quote.purchased, seeds: quote.subjects.length })
+      // The second supplier delivers questions with them.
+      return t(quote.supplier === 'seranking' ? 'dsoIdeas' : 'kdLineRelated', {
+        count: quote.purchased,
+        seeds: quote.subjects.length,
+      })
     case 'competitor':
       return t('kdLineCompetitor', {
         domain: request.domain,

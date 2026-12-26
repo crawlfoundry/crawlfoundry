@@ -7,6 +7,7 @@ import { PlaceCode } from './market-places.ts'
 import { Preferences, WebsiteDomain } from './settings.ts'
 import { MarketDomain } from './market-domain.ts'
 import { reasonEnum } from './errors.ts'
+import { DataSupplier, SupplierFailure } from './data-suppliers.ts'
 
 // Keyword discovery: one saved research run per workspace with candidate rows,
 // free sources that start immediately and paid expansions bought one by one.
@@ -114,6 +115,8 @@ export const Provenance = z.strictObject({
   impressions: count.optional(),
   position: z.number().min(1).max(1000).optional(),
   page: PageAddress.optional(),
+  // Only named when it is the second one.
+  supplier: DataSupplier.optional(),
 })
 export type Provenance = z.infer<typeof Provenance>
 
@@ -126,6 +129,8 @@ export const CandidateMetrics = z.strictObject({
   intent: Intent.nullable(),
   trend: Statistics.shape.trend,
   measuredAt: instant,
+  // Only named when it is the second one. Its figures never mix with those of the first.
+  supplier: DataSupplier.optional(),
 })
 export type CandidateMetrics = z.infer<typeof CandidateMetrics>
 export const OwnPosition = z.strictObject({
@@ -574,6 +579,8 @@ export const DiscoveryQuote = z.strictObject({
   externalUsd: DecimalAmount.nullable(),
   eurPerUsd: DecimalAmount.nullable(),
   priceVersion: z.int().min(1),
+  // Who delivers it, named when it is the second supplier.
+  supplier: DataSupplier.optional(),
   createdAt: instant,
   expiresAt: instant,
   budget: DiscoveryBudget,
@@ -646,6 +653,9 @@ export const DiscoveryOrder = z.strictObject({
   canCancel: z.boolean().optional(),
   // Requests with stored results and all requests of the order.
   progress: z.strictObject({ done: count, total: count }).optional(),
+  // Only for a purchase from the second supplier, with why it brought nothing or only a part.
+  supplier: DataSupplier.optional(),
+  reason: SupplierFailure.optional(),
 })
 export type DiscoveryOrder = z.infer<typeof DiscoveryOrder>
 export const DiscoveryOrders = z.strictObject({

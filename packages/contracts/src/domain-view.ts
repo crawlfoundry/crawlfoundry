@@ -263,6 +263,29 @@ export function withinMonths<T>(rows: readonly T[], day: (row: T) => string, mon
 }
 export const monthKey = (day: string) => day.slice(0, 7)
 
+// Keep the second supplier's calendar separate, including months it did not measure.
+export function suppliedMonths(rows: { month: string; keywords: number; traffic: number }[]) {
+  const values = new Map(rows.map((row) => [row.month, row]))
+  const months = [...values.keys()].sort()
+  const first = months[0]
+  const last = months.at(-1)
+  if (!first || !last) return []
+  const cursor = new Date(last)
+  const result = []
+  while (result.length < 120) {
+    const month = cursor.toISOString().slice(0, 10)
+    if (month < first) break
+    const row = values.get(month)
+    result.push(
+      row
+        ? { ...row, missing: null }
+        : { month, keywords: null, traffic: null, missing: 'unavailable' as const },
+    )
+    cursor.setUTCMonth(cursor.getUTCMonth() - 1)
+  }
+  return result.reverse()
+}
+
 // Key figures with a monthly series and the change across the shown months.
 export type Series = { day: string; value: number }[]
 export type Kpi = {

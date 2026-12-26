@@ -40,7 +40,7 @@ import { areaPrice } from './area-price.ts'
 import { isCloudCard } from './cloud-metrics.ts'
 import { rateScope } from './keyword-quote.ts'
 import { marketServiceState, requireMarketService } from './market-service.ts'
-import { moduleCommand, moduleQuery } from './modules.ts'
+import { moduleCommand, moduleQuery, purchaseCommand } from './modules.ts'
 import { ceilingCents, quotedUnitPrice } from './pricing.ts'
 
 function validRate(policy: RateCard | undefined, scope: Scope, now: number) {
@@ -289,7 +289,7 @@ export function areaScheduleService(
 
   // What one run costs right now, for the purchases and schedules of programs. Stores nothing.
   function price(actor: Principal, site: WorkspaceId, config: AreaConfig) {
-    return moduleCommand('keywords', db, actor, site, async (tx, s) => {
+    return purchaseCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await areaSchedules.buys(tx, s))) throw new Fault('forbidden')
       const now = Date.now()
       const card = await tariff(tx, s, config, now)

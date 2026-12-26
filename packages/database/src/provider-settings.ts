@@ -6,6 +6,7 @@ import {
   ProviderTestOutcome,
   type ProviderSettingsInput,
 } from '@crawlfoundry/contracts/provider-settings'
+import type { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import { StorageError, type Database, type Principal, type Tx } from './connection.ts'
 
 // The application and the supplier worker both run these without a user.
@@ -22,10 +23,12 @@ async function system<T>(db: Database, run: (tx: Tx) => Promise<T>) {
 // the sealed values, and only to the processes that hold the provider key.
 async function view(tx: Parameters<Parameters<Database['read']>[1]>[0]) {
   const row = (
-    await tx.execute(sql`SELECT app.provider_settings() AS value,app.program_consent() AS programs`)
+    await tx.execute(sql`SELECT app.provider_settings() AS value,app.program_consent('dataforseo') AS programs,
+      app.program_consent('seranking') AS second`)
   ).rows[0]
   const { items } = z.strictObject({ items: ProviderSettings.shape.items }).parse(row?.value)
-  return { items, programs: z.boolean().nullable().parse(row?.programs) }
+  const consent = z.boolean().nullable()
+  return { items, programs: consent.parse(row?.programs), second: consent.parse(row?.second) }
 }
 export function settings(db: Database, actor: Principal) {
   return db.read(actor, view)
@@ -59,17 +62,18 @@ export function remove(db: Database, actor: Principal, kind: ProviderKind, versi
     return { issue, settings: await view(tx) }
   })
 }
-// Whether programs may read and buy with the own account, confirmed in the given words.
+// Whether programs may read and buy with one own account, confirmed in the given words.
 export function allowPrograms(
   db: Database,
   actor: Principal,
+  supplier: DataSupplier,
   allowed: boolean,
   version: number,
   wording: string,
 ) {
   return db.write(actor, async (tx) => {
     const r = await tx.execute(
-      sql`SELECT app.set_program_consent(${allowed},${version},${wording}) AS value`,
+      sql`SELECT app.set_program_consent(${supplier},${allowed},${version},${wording}) AS value`,
     )
     const issue = z.enum(['ok', 'conflict', 'not_configured']).parse(r.rows[0]?.value)
     return { issue, settings: await view(tx) }

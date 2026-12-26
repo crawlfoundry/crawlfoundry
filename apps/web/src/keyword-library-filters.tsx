@@ -15,6 +15,7 @@ import {
   type Priority,
   type RangeField,
 } from '@crawlfoundry/contracts/keywords'
+import { DataSupplier, supplierNames } from '@crawlfoundry/contracts/data-suppliers'
 import { usePage, type Search } from './context.ts'
 import { listOf } from './keyword-discovery-view.ts'
 import { intentKey } from './keyword-library-data.ts'
@@ -61,6 +62,7 @@ function valuesOf(search: Search, inTown: boolean): FilterValues {
   if (priorities.length) values.priority = { kind: 'choice', values: priorities }
   if (topics.length) values.topic = { kind: 'choice', values: topics }
   if (countryFilter(search)) values.region = { kind: 'choice', values: ['only'] }
+  if (search.kbSupplier) values.supplier = { kind: 'choice', values: [search.kbSupplier] }
   if (inTown && search.kbData) values.national = { kind: 'choice', values: ['missing'] }
   for (const field of rangeFields) {
     if (field === 'local' && !inTown) continue
@@ -79,6 +81,7 @@ function searchOf(values: FilterValues, inTown: boolean): Search {
     kbIntent: chosen(values.intent).join(',') || undefined,
     kbPriority: chosen(values.priority).join(',') || undefined,
     kbTopic: manyAddress(chosen(values.topic)),
+    kbSupplier: DataSupplier.safeParse(chosen(values.supplier)[0]).data,
     // Without a town the quick filter above the table sets it.
     ...(inTown && { kbData: chosen(values.national).length ? ('missing' as const) : undefined }),
     ...(!inTown && !chosen(values.region).length && cleared(['kwMarket', 'kwLanguage'])),
@@ -107,6 +110,30 @@ function regionField(search: Search, t: Translate, locale: Locale): FilterField[
   return [{ id: 'region', label: t('lvRegion'), kind: 'choice', options: [{ value: 'only', label }] }]
 }
 
+// Offered only while both suppliers measured keywords of the website.
+function supplierField(
+  counts: Record<'auto' | DataSupplier, number | undefined>,
+  t: Translate,
+): FilterField {
+  const having = (count: number | undefined) =>
+    count === undefined ? '…' : t('dvsWithValues', { count })
+  return {
+    id: 'supplier',
+    label: t('dvsSupplier'),
+    kind: 'choice',
+    single: true,
+    hint: t('dvsAll'),
+    options: [
+      { value: '', label: t('dvsAuto'), note: t('dvsAutoHint') + ' · ' + having(counts.auto) },
+      ...DataSupplier.options.map((supplier) => ({
+        value: supplier,
+        label: t('dvsOnly', { supplier: supplierNames[supplier] }),
+        note: having(counts[supplier]),
+      })),
+    ],
+  }
+}
+
 function fieldsOf(
   base: Library,
   data: Library | undefined,
@@ -114,6 +141,7 @@ function fieldsOf(
   locale: Locale,
   town: ShownTown | undefined,
   search: Search,
+  more: { otherScale: number; suppliers: FilterField[] },
 ): FilterField[] {
   const n = (value: number) => value.toLocaleString(locale)
   const from = (value: number) => ({ label: t('klAtLeast', { value: n(value) }), from: value, to: null })
@@ -196,6 +224,7 @@ function fieldsOf(
         { label: t('klDifficultyMedium'), from: 25, to: 49 },
         { label: t('klDifficultyHard'), from: 50, to: 100 },
       ],
+      ...(more.otherScale > 0 && { note: t('dvsScaleLeft', { count: more.otherScale }) }),
     },
     {
       id: 'cpc',
@@ -268,6 +297,7 @@ function fieldsOf(
     },
     ...missing,
     ...regionField(search, t, locale),
+    ...more.suppliers,
   ]
 }
 
@@ -306,6 +336,13 @@ export function LibraryFilters({
   const inTown = town !== undefined
   const planned = { ...search, ...(settled && searchOf(settled.values, inTown)), kbSize: undefined }
   const counted = useLibrary(readState(planned, filterText, 5).filter, settled !== undefined)
+  // How many keywords each choice of the supplier leaves with values. Counted while it is open.
+  const comparing = !!base.suppliers && draft?.id === 'supplier'
+  const figures = (supplier: DataSupplier | undefined) =>
+    readState({ ...planned, kbSupplier: supplier }, filterText, 5).filter
+  const auto = useLibrary(figures(undefined), comparing)
+  const first = useLibrary(figures('dataforseo'), comparing)
+  const second = useLibrary(figures('seranking'), comparing)
   // The bars of a figure show what the other conditions leave, not its own range.
   const field = rangeOf(draft?.id)
   const spread = useSpread(
@@ -353,7 +390,21 @@ export function LibraryFilters({
           page: undefined,
         })
       }
-      fields={fieldsOf(base, data, t, locale, town, search)}
+      fields={fieldsOf(base, data, t, locale, town, search, {
+        otherScale: (spread.data?.field === 'difficulty' && spread.data.otherScale) || 0,
+        suppliers: base.suppliers
+          ? [
+              supplierField(
+                {
+                  auto: auto.data?.withMetrics,
+                  dataforseo: first.data?.withMetrics,
+                  seranking: second.data?.withMetrics,
+                },
+                t,
+              ),
+            ]
+          : [],
+      })}
       values={valuesOf(search, inTown)}
       change={(next) => navigate(searchOf(next, inTown))}
       // The last count stays until the next one arrives, so the button keeps still.

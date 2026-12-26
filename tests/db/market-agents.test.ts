@@ -78,6 +78,8 @@ for (const channel of ['api', 'mcp'] satisfies Channel[])
       ({ id, area, right }) =>
         (areas.includes(area) || id === 'sites.overview') &&
         right === 'read' &&
+        // The second supplier has a consent of its own (supplier-consent.test.ts).
+        !id.endsWith('.second_source') &&
         (channel === 'api' || ways.has(id)),
     )
     // The IDs of files and what changes with the clock.

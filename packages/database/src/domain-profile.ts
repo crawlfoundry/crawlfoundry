@@ -5,6 +5,8 @@ import { marketDomain, marketNames } from '@crawlfoundry/contracts/market-domain
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 
+export * as supplied from './supplier-domains.ts'
+
 // Readers of the enriching domain profile (domain_profile.sql). Each SQL
 // function derives organization and customer from the website itself and
 // checks the module of the requesting website again.

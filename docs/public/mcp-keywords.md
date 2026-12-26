@@ -33,6 +33,8 @@ Search volume, difficulty and positions come from a data supplier. A program see
 
 `keyword_data_preview` names the price for saved keywords or for any `phrases`. New phrases need no step before. They become keywords with the purchase, the preview saves nothing. `newKeywords` says how many that are. For this a program also needs `write` for keywords.
 
+With a [second data provider](providers.md#connected-programs) the preview can hold an item `second_source`: figures from SE Ranking for keywords without a search volume, or for all of them where SE Ranking comes first. One confirmation buys both items, the budget counts both, and `runs` names one run for each. The price of the second item covers the gaps that may remain. Only those that do are bought. If SE Ranking comes first and programs may not use it, the preview is refused with `not_shared` and buys nothing.
+
 ## REST paths
 
 These paths are below `/api/v1/sites/{siteId}`.

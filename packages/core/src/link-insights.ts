@@ -41,6 +41,7 @@ import { listPair } from './list-pairs.ts'
 import { across } from './market-access.ts'
 import { moduleCommand, moduleQuery } from './modules.ts'
 import { release, type Reading } from './saved-lists.ts'
+export { linkDataService } from './supplier-links.ts'
 
 // The backlink views as short answers, the marks on linking domains and the saved Search
 // Console link reports (docs/backlinks.md). Nothing here buys.

@@ -40,12 +40,12 @@ import {
 import { localPurchases } from './local-purchases.ts'
 import { localWork } from './local-work.ts'
 import { fitting, omit, place, spanOf } from './measuring.ts'
-import { offset, nextPage, pages, slice } from './paging.ts'
+import { offset, nextPage, pages, reach, slice } from './paging.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 
 type Span = ReturnType<typeof LocalSpan.parse>
 function chosen(call: Call, { businessId, surface, search, location, device, ...period }: Span) {
-  const span = spanOf(call, period, '3m')
+  const span = spanOf(call, period, '3m', reach.open)
   const query = {
     ...span.period,
     ...(surface && { surface }),

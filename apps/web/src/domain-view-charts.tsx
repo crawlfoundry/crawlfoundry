@@ -480,6 +480,11 @@ export function Scatter({
               onFocus={() => setAt(d.key)}
               onBlur={() => setAt(undefined)}
               onClick={select ? () => select(d.key) : undefined}
+              onKeyDown={(event) => {
+                if (!select || (event.key !== 'Enter' && event.key !== ' ')) return
+                event.preventDefault()
+                select(d.key)
+              }}
             />
             {d.label && (
               <text
@@ -504,7 +509,9 @@ export type ListRow = {
   label: ReactNode
   value: number
   text: string
-  sub?: string | undefined
+  sub?: ReactNode
+  // The same count of another supplier, as a thinner pair of bars.
+  second?: number | undefined
   color?: string | undefined
   tone?: string | undefined
   title?: string | undefined
@@ -513,7 +520,8 @@ export type ListRow = {
 }
 // `slots` keeps room for that many rows, so a switch never moves the card.
 export function BarList({ rows, max, slots = 0 }: { rows: ListRow[]; max?: number; slots?: number }) {
-  const top = max ?? Math.max(1, ...rows.map((r) => r.value))
+  const top = max ?? Math.max(1, ...rows.flatMap((r) => [r.value, r.second ?? 0]))
+  const share = (value: number) => Math.max(value > 0 ? 1.5 : 0, Math.min(100, (value / top) * 100))
   return (
     <ul className="dv-bars">
       {rows.map((row) => (
@@ -527,15 +535,22 @@ export function BarList({ rows, max, slots = 0 }: { rows: ListRow[]; max?: numbe
               row.label
             )}
           </span>
-          <svg className="dv-meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
-            <rect className="dv-meter-track" width="100" height="6" rx="3" />
-            <rect
-              width={Math.max(row.value > 0 ? 1.5 : 0, Math.min(100, (row.value / top) * 100))}
-              height="6"
-              rx="3"
-              fill={row.color ?? 'var(--viz-info)'}
-            />
-          </svg>
+          {row.second === undefined ? (
+            <svg className="dv-meter" viewBox="0 0 100 6" preserveAspectRatio="none" aria-hidden="true">
+              <rect className="dv-meter-track" width="100" height="6" rx="3" />
+              <rect width={share(row.value)} height="6" rx="3" fill={row.color ?? 'var(--viz-info)'} />
+            </svg>
+          ) : (
+            <svg
+              className="dv-meter two"
+              viewBox="0 0 100 15"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <rect width={share(row.value)} height="6" rx="1" fill="var(--viz-info)" />
+              <rect y="9" width={share(row.second)} height="6" rx="1" fill="var(--viz-domain-5)" />
+            </svg>
+          )}
           <b className={'dv-num ' + (row.tone ?? '')}>{row.text}</b>
           {row.sub !== undefined && <span className="dv-bars-sub">{row.sub}</span>}
         </li>
@@ -607,18 +622,35 @@ export function Ring({ value, tone, title }: { value: number | null; tone: strin
   )
 }
 
-export function Spark({ values, color }: { values: (number | null)[]; color: string }) {
-  const known = values.filter((v): v is number => v !== null)
-  if (known.length < 2) return <span className="dv-spark" aria-hidden="true" />
+// `second` is the course of another supplier at the same points, dashed on the same scale.
+export function Spark({
+  values,
+  color,
+  second = [],
+}: {
+  values: (number | null)[]
+  color: string
+  second?: (number | null)[] | undefined
+}) {
+  const own = values.filter((v): v is number => v !== null)
+  if (own.length < 2) return <span className="dv-spark" aria-hidden="true" />
+  const known = [...own, ...second.filter((v): v is number => v !== null)]
   const w = 92
   const h = 32
   const lo = Math.min(...known)
   const hi = Math.max(...known)
   const n = values.length - 1
-  const pts = values.flatMap((v, i) =>
-    v === null ? [] : [[2 + ((w - 6) * i) / n, 3 + (h - 6) * (1 - (v - lo) / (hi - lo || 1))] as const],
-  )
-  const d = 'M' + pts.map(([px, py]) => px.toFixed(1) + ' ' + py.toFixed(1)).join('L')
+  const points = (list: (number | null)[]) =>
+    list.flatMap((v, i) =>
+      v === null
+        ? []
+        : [[2 + ((w - 6) * i) / n, 3 + (h - 6) * (1 - (v - lo) / (hi - lo || 1))] as const],
+    )
+  const line = (list: ReturnType<typeof points>) =>
+    'M' + list.map(([px, py]) => px.toFixed(1) + ' ' + py.toFixed(1)).join('L')
+  const pts = points(values)
+  const other = points(second)
+  const d = line(pts)
   const last = pts.at(-1)!
   return (
     <svg className="dv-spark" viewBox={`0 0 ${w} ${h}`} aria-hidden="true">
@@ -628,6 +660,9 @@ export function Spark({ values, color }: { values: (number | null)[]; color: str
         className="dv-area"
       />
       <path d={d} stroke={color} className="dv-line" />
+      {other.length > 1 && (
+        <path d={line(other)} stroke="var(--viz-domain-5)" className="dv-line dashed" />
+      )}
       <circle cx={last[0]} cy={last[1]} r={2.4} fill={color} />
     </svg>
   )

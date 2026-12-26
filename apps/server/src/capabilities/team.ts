@@ -33,7 +33,7 @@ import {
   organizationReader,
 } from '@crawlfoundry/core'
 import { wrong } from './execute.ts'
-import { pages, periodOf, slice } from './paging.ts'
+import { pages, periodOf, reach, slice } from './paging.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 import { budgetOf, buys, domainOf, nameOf, websiteOf } from './websites.ts'
 
@@ -183,7 +183,7 @@ const purchases = capability({
   example: { period: '3m' },
   async run(call, { tool: kind, result, website, ...input }) {
     const { db, actor, connection } = call
-    const span = periodOf(call, input, '1m')
+    const span = periodOf(call, input, '1m', reach.open)
     const site = siteOf(call, website)
     const { items, ...rest } = await pages(
       call.page,

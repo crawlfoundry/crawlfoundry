@@ -62,18 +62,19 @@ async function discoveryWorker(
     db,
     discoveryQueue,
     { batchSize: 1, pollingIntervalSeconds: 1, burstWhenBatchFull: true },
-    (entry) => {
+    async (entry) => {
       const job = keywordDiscovery.Delivery.parse(entry.data)
       if (entry.id !== job.id) throw new Error('Unexpected discovery delivery identity')
+      // A key saved a moment ago already serves the first order bought with it.
+      if (loaded) await options.refresh().catch(logged('discovery.refresh_failed'))
       start(job.id)
-      return Promise.resolve()
     },
   )
   let pass: Promise<void> | undefined
   let ticks = 0
   const tick = () => {
     pass ??= (async () => {
-      if (!loaded || ticks % 3 === 0) await options.refresh()
+      await options.refresh()
       loaded = true
       if (stopped) return
       if (ticks++ % 12 === 0) await runner.sweep()

@@ -301,7 +301,7 @@ export function MarketLibrary({ target, saved, stored }: Props) {
     return expected ? (
       <RecoverPurchase
         quote={expected}
-        purchase={active || order?.state === 'unresolved' ? undefined : purchase}
+        purchase={active ? undefined : purchase}
         selection={selection}
         busy={pending || offers.isFetching}
         run={run}
@@ -314,7 +314,7 @@ export function MarketLibrary({ target, saved, stored }: Props) {
         }}
       />
     ) : (
-      purchase && !active && order?.state !== 'unresolved' && (
+      purchase && !active && (
         <MarketPurchase
           key={JSON.stringify([page, purchase, order?.id, site.accessRevision, generation])}
           freeOption={!!list?.total || !!gateway}

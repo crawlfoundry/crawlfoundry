@@ -281,7 +281,7 @@ await test('a named page is read by the worker only and costs one confirmed call
   // Without a worker that can read pages nobody is offered an address.
   const page = (url: string) => order({ automatic: false, source: { kind: 'address', url } })
   assert.equal((await briefs.read(owner, a, { selection: auto })).offer?.address, false)
-  await assert.rejects(briefs.write(owner, a, page('garten.auditfixture')), { code: 'unavailable' })
+  await assert.rejects(briefs.write(owner, a, page('garten.auditfixture')), { code: 'not_configured' })
   assert.deepEqual(await pages(t), [])
   await using worker = await pageWorker(t, async (job, signal, authorize) => {
     if (service) return service(job, signal, authorize)

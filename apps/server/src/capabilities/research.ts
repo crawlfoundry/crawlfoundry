@@ -42,6 +42,7 @@ const unconnected = (call: Call): Missing[] => [
 const suggestions = capability({
   id: 'research.ideas',
   right: 'read',
+  outward: true,
   title: { de: 'Vorschläge zu einem Begriff', en: 'Suggestions for a phrase' },
   text: {
     de: 'Womit die Suchmaschine einen Begriff ergänzt, bis zu 20 Suchanfragen. Speichert nichts.',
@@ -63,6 +64,7 @@ const suggestions = capability({
 const questions = capability({
   id: 'research.questions',
   right: 'read',
+  outward: true,
   title: { de: 'Fragen zu einem Begriff', en: 'Questions about a phrase' },
   text: {
     de: 'Fragen, die Menschen zu einem Begriff suchen, bis zu 20. Auf Deutsch und Englisch. Speichert nichts.',
@@ -219,6 +221,7 @@ const metrics = capability({
     en: 'Search volume, difficulty, click price and intent for up to 700 phrases, as far as the website already has them. Buys nothing. unknown lists phrases without figures: keyword_data_preview takes them as phrases and names the price.',
   },
   input: MetricsInput,
+  supplied: 'keywordDiscovery',
   output: MetricRows,
   rest: { method: 'POST', path: '/keyword-metrics/lookup' },
   idempotent: true,

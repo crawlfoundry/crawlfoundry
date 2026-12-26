@@ -102,6 +102,7 @@ export const adminMessages = {
   adOfLimit: ['von {limit}', 'of {limit}'],
   adConnection: ['Verbindung', 'Connection'],
   adUseMarket: ['Keywords, Rankings, Backlinks', 'Keywords, rankings, backlinks'],
+  adUseSecond: ['Keywords, Domaindaten, Backlinks', 'Keywords, domain data, backlinks'],
   adUseIdeas: ['Keyword-Ideen', 'Keyword ideas'],
   adUseVisibility: ['Texte und KI-Sichtbarkeit', 'Writing and AI visibility'],
   adUseMany: ['Agenten und weitere Modelle', 'Agents and further models'],

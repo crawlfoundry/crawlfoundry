@@ -382,6 +382,10 @@ await test('domain overview: tabs as addresses, full lists, steady switchers, ow
         })
         .map((node) => node.textContent),
     )
+  // A point of the field opens its comparison by keyboard as well.
+  await card('Positionierung im Feld').locator('.dv-bubble[role=button]:not(.self)').first().focus()
+  await page.keyboard.press('Enter')
+  await page.waitForURL(/duel/)
   await open('')
   for (const title of ['Top-Keywords', 'Top-Seiten']) {
     const numbers = card(title).locator('tbody td.number:visible')

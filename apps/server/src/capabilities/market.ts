@@ -14,7 +14,7 @@ import { StorageError } from '@crawlfoundry/database'
 import { programInput } from '../transport.ts'
 import { wrong } from './execute.ts'
 import { asFile } from './items.ts'
-import { periodOf } from './paging.ts'
+import { periodOf, reach } from './paging.ts'
 import type { Answer, Call } from './registry.ts'
 
 // What the domain, competitor and backlink capabilities share. They read what the views of the
@@ -104,7 +104,7 @@ export const listed =
   'volume, difficulty and intent are those of the saved lists on their day, so another list can name others. Where research_metrics names figures, those count.'
 // The days of a comparison between saved lists, if the caller named any.
 export const daysOf = (call: Call, asked: Parameters<typeof periodOf>[1]) =>
-  asked.period || asked.from || asked.to ? periodOf(call, asked, '3m').period : undefined
+  asked.period || asked.from || asked.to ? periodOf(call, asked, '3m', reach.open).period : undefined
 type Lists = {
   earlier: { day: string } | null
   later: { day: string } | null

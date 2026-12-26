@@ -15,6 +15,8 @@ import { usePage, type Search } from './context.ts'
 import { LoadProblem } from './evidence.tsx'
 import { euro } from './order-money.tsx'
 import { reportNames } from './market-report-data.ts'
+import { SecondLinksOrder, useSecondLinks, withView, type SecondLinks } from './backlinks-second.tsx'
+import { firstDay, FromFirst } from './supplied-title.tsx'
 import { CourseCard, LinkMap, RivalsCard, ScoreCard } from './backlinks-charts.tsx'
 import { ExportSituation } from './backlinks-export.tsx'
 import { BacklinkList, DomainDetail, LinkDetail } from './backlinks-tables.tsx'
@@ -258,7 +260,7 @@ function HistoryDialog({ view, close }: { view: BacklinkView; close: () => void 
 }
 
 export function BacklinkSituation() {
-  const { t, locale, search, go } = usePage()
+  const { t, locale, site, search, go } = usePage()
   const target = useBacklinkTarget()
   const view = useBacklinkView(target)
   const prices = useBacklinkPrices(target.domain, true)
@@ -272,11 +274,13 @@ export function BacklinkSituation() {
   const fetch = useFetch(target, prices.data, refresh, undefined, view.data)
   const links = useTargetLinks(target, prices.data?.market)
   const data = view.data
+  const second = withView(useSecondLinks(target), data)
   const [dialog, setDialog] = useState<'other' | 'history' | 'export'>()
   const [domain, setDomain] = useState<string>()
   const [link, setLink] = useState<BacklinkLinkRow>()
   // Parts other areas brought in stay a hint until this page fetched on its own.
-  const empty = data && (Object.keys(data.modules).length === 0 || data.opened === null)
+  const bare = data && (Object.keys(data.modules).length === 0 || data.opened === null)
+  const empty = bare && !second?.has
   // Without data of the whole domain the saved lists of the part are the page.
   const partOnly = empty && links.documents.length > 0
   const table = search.blTable ?? (partOnly ? 'links' : undefined)
@@ -345,7 +349,15 @@ export function BacklinkSituation() {
       actions={
         <>
           {output}
-          {links.used ? <TargetFetch lists={links} buy={links.buy} /> : <FetchButton fetch={fetch} />}
+          {links.used ? (
+            <TargetFetch lists={links} buy={links.buy} />
+          ) : empty && second?.leading === 'seranking' && site.canStart ? (
+            // The first fetch goes to the supplier that leads.
+            <SecondLinksOrder second={second} kind="first" />
+          ) : second?.renews === 'seranking' && !second.held ? null : (
+            // It renews the first supplier. The button keeps its place while the other one is shown.
+            <FetchButton fetch={second?.renews === 'seranking' ? { ...fetch, canBuy: false } : fetch} />
+          )}
         </>
       }
     />
@@ -394,6 +406,7 @@ export function BacklinkSituation() {
           table={table}
           withheld={!!prices.data?.withheld.includes(tableModules[checkedTable(table, target.part)])}
           links={links}
+          second={second}
           openDomain={setDomain}
           openLink={setLink}
         />
@@ -455,7 +468,14 @@ export function BacklinkSituation() {
           </Button>
         ),
       )}
-      <SituationSections target={target} data={data} fetch={fetch} prices={prices.data} side={sources} />
+      <SituationSections
+        target={target}
+        data={data}
+        fetch={fetch}
+        prices={prices.data}
+        side={sources}
+        second={second}
+      />
       {overlays}
     </div>
   )
@@ -470,12 +490,14 @@ export function SituationSections({
   fetch,
   prices,
   side,
+  second,
 }: {
   target: BacklinkTarget
   data: BacklinkView
   fetch: Fetch
   prices: BacklinkPrices | undefined
   side?: ReactNode
+  second?: SecondLinks | undefined
 }) {
   const { t, locale, search: chosen, go } = usePage()
   // The cards count the whole domain, so whatever they open shows the whole domain too.
@@ -575,114 +597,116 @@ export function SituationSections({
   const hasDomains = !!data.modules.referrers
   const hasLinks = !!data.modules.links
   return (
-    <Whole on={!!target.part}>
-      <Row wide>
-        {[
-          // Both cards keep their place while the parts of a fetch arrive.
-          <CourseCard key="course" view={data} fill={fill} />,
-          <ScoreCard key="score" score={data.score} act={act} />,
-        ]}
-      </Row>
-      {/* The map keeps its place while referring domains arrive, the steps stay beside it. */}
-      <div className="bl2-row wide n2">
-        <LinkMap view={data} open={setDomain} />
-        {side ? (
-          <div className="bl2-column">
-            {side}
+    <FromFirst value={firstDay(second)}>
+      <Whole on={!!target.part}>
+        <Row wide>
+          {[
+            // Both cards keep their place while the parts of a fetch arrive.
+            <CourseCard key="course" view={data} fill={fill} second={second} />,
+            <ScoreCard key="score" score={data.score} act={act} />,
+          ]}
+        </Row>
+        {/* The map keeps its place while referring domains arrive, the steps stay beside it. */}
+        <div className="bl2-row wide n2">
+          <LinkMap view={data} open={setDomain} />
+          {side ? (
+            <div className="bl2-column">
+              {side}
+              <NextSteps steps={steps} />
+            </div>
+          ) : (
             <NextSteps steps={steps} />
-          </div>
-        ) : (
-          <NextSteps steps={steps} />
+          )}
+        </div>
+        <Row>
+          {[
+            data.rivals.length > 1 ? (
+              <RivalsCard
+                key="rivals"
+                view={data}
+                gap={<More label={t('b2CompareRivals')} go={() => go('/domains', {})} />}
+              />
+            ) : null,
+            data.pages.length ? (
+              <TargetPages
+                key="pages"
+                view={data}
+                pages={pages}
+                more={
+                  unlinked.length ? (
+                    <More
+                      label={t('b2UnlinkedMore', { count: unlinked.length })}
+                      go={() => go('/backlinks', { ansicht: 'seiten', zeit: search.zeit })}
+                    />
+                  ) : (
+                    <More label={t('b2AllPages')} go={() => open('pages')} />
+                  )
+                }
+              />
+            ) : null,
+          ]}
+        </Row>
+        <Row>
+          {[
+            data.anchors ? (
+              <AnchorsCard
+                key="anchors"
+                anchors={data.anchors}
+                open={(filter) => open('anchors', { filter })}
+              />
+            ) : null,
+            data.features ? (
+              <FeaturesCard
+                key="features"
+                features={data.features}
+                more={
+                  hasLinks ? (
+                    <More
+                      label={t('b2AllLinks', { count: number(data.features.links, locale) })}
+                      go={() => open('links')}
+                    />
+                  ) : null
+                }
+              />
+            ) : null,
+            signalsReady(data) ? <SignalsCard key="signals" view={data} /> : null,
+          ]}
+        </Row>
+        <Row>
+          {[
+            data.authority ? (
+              <AuthorityCard
+                key="authority"
+                authority={data.authority}
+                more={
+                  hasDomains ? (
+                    <More
+                      label={t('b2StrongDomainsMore')}
+                      go={() => open('domains', { filter: 'strong' })}
+                    />
+                  ) : null
+                }
+              />
+            ) : null,
+            data.origin ? <OriginCard key="origin" origin={data.origin} /> : null,
+          ]}
+        </Row>
+        {domain && (
+          <DomainDetail
+            target={{ ...target, part: undefined }}
+            domain={domain}
+            close={() => setDomain(undefined)}
+            links={(d) => {
+              setDomain(undefined)
+              open('links', { blText: d, filter: undefined, page: undefined })
+            }}
+            check={(d) => {
+              setDomain(undefined)
+              go('/backlinks', backlinkSearch(search, { blDomain: d, blAt: undefined }))
+            }}
+          />
         )}
-      </div>
-      <Row>
-        {[
-          data.rivals.length > 1 ? (
-            <RivalsCard
-              key="rivals"
-              view={data}
-              gap={<More label={t('b2CompareRivals')} go={() => go('/domains', {})} />}
-            />
-          ) : null,
-          data.pages.length ? (
-            <TargetPages
-              key="pages"
-              view={data}
-              pages={pages}
-              more={
-                unlinked.length ? (
-                  <More
-                    label={t('b2UnlinkedMore', { count: unlinked.length })}
-                    go={() => go('/backlinks', { ansicht: 'seiten', zeit: search.zeit })}
-                  />
-                ) : (
-                  <More label={t('b2AllPages')} go={() => open('pages')} />
-                )
-              }
-            />
-          ) : null,
-        ]}
-      </Row>
-      <Row>
-        {[
-          data.anchors ? (
-            <AnchorsCard
-              key="anchors"
-              anchors={data.anchors}
-              open={(filter) => open('anchors', { filter })}
-            />
-          ) : null,
-          data.features ? (
-            <FeaturesCard
-              key="features"
-              features={data.features}
-              more={
-                hasLinks ? (
-                  <More
-                    label={t('b2AllLinks', { count: number(data.features.links, locale) })}
-                    go={() => open('links')}
-                  />
-                ) : null
-              }
-            />
-          ) : null,
-          signalsReady(data) ? <SignalsCard key="signals" view={data} /> : null,
-        ]}
-      </Row>
-      <Row>
-        {[
-          data.authority ? (
-            <AuthorityCard
-              key="authority"
-              authority={data.authority}
-              more={
-                hasDomains ? (
-                  <More
-                    label={t('b2StrongDomainsMore')}
-                    go={() => open('domains', { filter: 'strong' })}
-                  />
-                ) : null
-              }
-            />
-          ) : null,
-          data.origin ? <OriginCard key="origin" origin={data.origin} /> : null,
-        ]}
-      </Row>
-      {domain && (
-        <DomainDetail
-          target={{ ...target, part: undefined }}
-          domain={domain}
-          close={() => setDomain(undefined)}
-          links={(d) => {
-            setDomain(undefined)
-            open('links', { blText: d, filter: undefined, page: undefined })
-          }}
-          check={(d) => {
-            setDomain(undefined)
-            go('/backlinks', backlinkSearch(search, { blDomain: d, blAt: undefined }))
-          }}
-        />
-      )}
-    </Whole>
+      </Whole>
+    </FromFirst>
   )
 }

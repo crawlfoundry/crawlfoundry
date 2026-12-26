@@ -29,6 +29,7 @@ import {
   ownFigures,
   type OwnMetrics,
 } from '@crawlfoundry/contracts/agent/keywords'
+import type { DataSupplier } from '@crawlfoundry/contracts/data-suppliers'
 import {
   comparisonLimit,
   importLimit,
@@ -62,12 +63,13 @@ import {
 } from '@crawlfoundry/core'
 import { wrong } from './execute.ts'
 import { asked, askedBy, chosen } from './keyword-filter.ts'
+import { secondHeld } from './second-source.ts'
 import { groupTools } from './keyword-groups.ts'
 import { chances, groups, history, overlaps, targetPages } from './keyword-insights.ts'
 import { purchaseTools } from './keyword-purchases.ts'
 import { trashAndFiles } from './keyword-trash.ts'
-import { pages, periodOf } from './paging.ts'
-import { area, capability, tool, type Call } from './registry.ts'
+import { pages, periodOf, reach } from './paging.ts'
+import { area, capability, connecting, tool, type Call } from './registry.ts'
 
 export { chosen } from './keyword-filter.ts'
 
@@ -79,7 +81,23 @@ const fieldsOf = { metrics: metricFields, serp: rankFields, local: ['localVolume
 const time = (at: number | null | undefined) => (at ? instant(at) : null)
 const newest = (values: (string | null)[]) =>
   Math.max(0, ...values.map((value) => (value ? Date.parse(value) : 0))) || null
-function item({ metrics, position, previous, local, ...row }: KeywordRow): KeywordItem {
+// Who measured the figures of one reading, as far as the frame does not say it. leading: undefined
+// while only one supplier is connected.
+function measuredBy(
+  reading: Reading | null | undefined,
+  leading: DataSupplier | undefined,
+): Pick<KeywordItem, 'metricsOrigin' | 'scale'> {
+  if (!leading || reading?.kind !== 'metrics') return {}
+  const by = reading.source === 'provider' ? (reading.supplier ?? 'dataforseo') : ('entered' as const)
+  return {
+    ...(by !== leading && { metricsOrigin: by }),
+    ...(by !== 'entered' && reading.value.difficulty !== null && { scale: by }),
+  }
+}
+function item(
+  { metrics, position, previous, local, ...row }: KeywordRow,
+  leading: DataSupplier | undefined,
+): KeywordItem {
   const value = metrics?.value
   return {
     id: row.id,
@@ -102,6 +120,7 @@ function item({ metrics, position, previous, local, ...row }: KeywordRow): Keywo
     cpc: value?.cpc ?? null,
     intent: value?.intent ?? null,
     measuredAt: time(metrics?.observedAt),
+    ...measuredBy(metrics, leading),
     position: position?.organic ?? null,
     previousPosition: previous?.organic ?? null,
     previousAt: time(previous?.observedAt),
@@ -122,15 +141,19 @@ function sourceOf(readings: (Pick<Reading, 'source'> | null)[]): DataSource | un
 }
 // Why figures are null: they exist but stay in the app, or nobody measured them yet.
 async function gaps(
-  { db, actor, site }: Call,
+  { db, actor, site, leading }: Call,
   prefix: string,
   known: { metrics: boolean; serp: boolean },
+  // The keywords in question, all of the website if left out.
+  rows?: readonly { id: string; volume: number | null }[],
 ): Promise<Missing[]> {
-  const withheld = await agentContext.withheldKeywordData(db, actor, site.id)
+  const second = await secondHeld({ db, actor, site, leading }, !known.metrics, rows)
+  const withheld = await agentContext.withheldKeywordData(db, actor, site.id, false)
   const fields = (kind: keyof typeof fieldsOf) => fieldsOf[kind].map((name) => prefix + name)
   const missing = withheld.map((kind): Missing => ({ fields: fields(kind), reason: 'not_shared' }))
+  if (second) missing.push({ fields: fields('metrics'), reason: 'not_shared', next: connecting.second })
   for (const kind of ['metrics', 'serp'] as const)
-    if (!known[kind] && !withheld.includes(kind))
+    if (!known[kind] && !withheld.includes(kind) && !(second && kind === 'metrics'))
       missing.push({ fields: fields(kind), reason: 'not_measured' })
   return missing
 }
@@ -147,6 +170,7 @@ const list = capability({
   },
   input: KeywordListInput,
   output: KeywordItems,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords' },
   untrusted: [
     'items.phrase',
@@ -178,7 +202,8 @@ const list = capability({
       5,
       10_000,
     )
-    const items = rows.map(item)
+    const leading = await call.leading('keywordMetrics')
+    const items = rows.map((row) => item(row, leading))
     return {
       data: { items },
       total,
@@ -186,10 +211,12 @@ const list = capability({
       asOf: newest(items.flatMap((row) => [row.measuredAt, row.positionAt])),
       source: sourceOf(rows.flatMap((row) => [row.metrics, row.position])),
       coverage: { known: withMetrics, total },
-      missing: await gaps(call, 'items.', {
-        metrics: withMetrics === total,
-        serp: withSerp === total,
-      }),
+      missing: await gaps(
+        call,
+        'items.',
+        { metrics: withMetrics === total, serp: withSerp === total },
+        items,
+      ),
       link,
     }
   },
@@ -204,6 +231,7 @@ const summary = capability({
   },
   input: FilterOnly,
   output: KeywordSummary,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/insights/summary' },
   example: { filter: { language: 'de' } },
   async run(call, input) {
@@ -250,6 +278,7 @@ const spread = capability({
   },
   input: SpreadInput,
   output: Spread,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/insights/spread' },
   example: { field: 'difficulty' },
   async run({ db, actor, site }, { field, ...input }) {
@@ -280,6 +309,7 @@ const matrix = capability({
   },
   input: MatrixInput,
   output: Matrix,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/insights/matrix' },
   untrusted: ['topics.topic'],
   example: { axis: 'intent' },
@@ -315,6 +345,7 @@ const opportunities = capability({
   },
   input: FilterOnly,
   output: Opportunities,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/insights/opportunities' },
   example: {},
   async run({ db, actor, site }, input) {
@@ -404,6 +435,7 @@ const get = capability({
   },
   input: KeywordDetailsInput,
   output: KeywordDetails,
+  supplied: 'keywordMetrics',
   rest: { method: 'GET', path: '/keywords/{keywordId}' },
   untrusted: [
     'keyword.phrase',
@@ -418,7 +450,7 @@ const get = capability({
   ],
   example: { keywordId: sample.measured, period: '3m' },
   async run(call, { keywordId, ...period }) {
-    const span = periodOf(call, period, '3m')
+    const span = periodOf(call, period, '3m', reach.open)
     const { db, actor, site } = call
     const id = await findKeyword(db, actor, site.id, keywordId)
     const { entry, history, metricsHistory } = await keyword(db, actor, site.id, id)
@@ -426,18 +458,24 @@ const get = capability({
       const day = instant(at).slice(0, 10)
       return day >= span.period.from && day <= span.period.to
     }
-    const row = item(entry)
+    const leading = await call.leading('keywordMetrics')
+    const row = item(entry, leading)
+    const known = { metrics: !!entry.metrics, serp: !!entry.position }
+    const missing = await gaps(call, 'keyword.', known, [row])
+    // The older figures of the other supplier would look like the course of what is not shown.
+    const closed = !entry.metrics && missing.some(({ next }) => next === connecting.second)
     return {
       data: {
         keyword: row,
         note: entry.note ?? null,
         trend: entry.metrics?.value.trend ?? [],
-        metrics: newestFirst(metricsHistory, 12).map(({ observedAt, value }) => ({
-          measuredAt: instant(observedAt),
-          volume: value.volume,
-          difficulty: value.difficulty,
-          competition: value.competition,
-          cpc: value.cpc,
+        metrics: newestFirst(closed ? [] : metricsHistory, 12).map((reading) => ({
+          measuredAt: instant(reading.observedAt),
+          ...measuredBy(reading, leading),
+          volume: reading.value.volume,
+          difficulty: reading.value.difficulty,
+          competition: reading.value.competition,
+          cpc: reading.value.cpc,
         })),
         positions: newestFirst(
           history.filter(({ observedAt }) => inside(observedAt)),
@@ -452,7 +490,7 @@ const get = capability({
       period: span,
       asOf: newest([row.measuredAt, row.positionAt]),
       source: sourceOf([entry.metrics, entry.position]),
-      missing: await gaps(call, 'keyword.', { metrics: !!entry.metrics, serp: !!entry.position }),
+      missing,
       link: addresses.sitePaths.keyword(entry.phrase),
     }
   },

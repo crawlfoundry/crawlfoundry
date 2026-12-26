@@ -8,7 +8,6 @@ import { order, row, run, supplier } from './market-dispatch-fixture.ts'
 import { folder } from './market-targets-fixture.ts'
 import { buy, domain, offer, selection, shop } from './market-targets-order.ts'
 
-const month = 30 * 86400000
 // Nobody could tell whether the supplier delivered, and that was `ago` milliseconds ago.
 const unclear = (t: TestSystem, id: string, ago: number) =>
   t.admin.query(
@@ -79,17 +78,16 @@ await test('a folder is bought once, stored with its target and then reused', as
   }
 })
 
-await test('an unclear order blocks a folder while its receipt can be found', async (suite) => {
+await test('an order that ended without an answer can be bought again once', async (suite) => {
   await using t = await setup()
   const config = marketSupplier(t, t.fixture.a)
   const first = await offer(t, config, 'targetLinks')
   await buy(t, config, first)
-  await suite.test('day 29: still blocked', async () => {
-    await unclear(t, first.id, month - 86400000)
+  await suite.test('while an answer may still arrive: blocked', async () => {
     assert.equal((await offer(t, config, 'targetLinks')).pending, true)
   })
-  await suite.test('after day 30: one new consent, one order', async () => {
-    await unclear(t, first.id, month + 60000)
+  await suite.test('after its end: one new consent, one order', async () => {
+    await unclear(t, first.id, 86400000 + 60000)
     const offers = [await offer(t, config, 'targetLinks'), await offer(t, config, 'targetLinks')]
     assert.ok(offers.every((q) => !q.pending && q.maximumCents > 0))
     const answers = await Promise.allSettled(offers.map((q) => buy(t, config, q)))
@@ -102,9 +100,9 @@ await test('an unclear order blocks a folder while its receipt can be found', as
       ['queued', 'unresolved'],
     )
   })
-  await suite.test('the whole domain stays blocked as before', async () => {
+  await suite.test('the same holds for the whole domain', async () => {
     const id = await order(t, config, domain)
-    await unclear(t, id, month + 60000)
+    await unclear(t, id, 86400000 + 60000)
     const again = await quoteMarket(
       t.app,
       t.fixture.owner,
@@ -112,6 +110,6 @@ await test('an unclear order blocks a folder while its receipt can be found', as
       { selection: selection('domainSnapshot'), refresh: true },
       config,
     )
-    assert.equal(again.pending, true)
+    assert.ok(!again.pending && again.maximumCents > 0)
   })
 })

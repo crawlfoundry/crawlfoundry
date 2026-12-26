@@ -463,6 +463,7 @@ export const resetBrand = capability({
 export const suggestBrand = capability({
   id: 'reports.suggest_brand',
   right: 'write',
+  outward: true,
   title: { de: 'Branding vorschlagen', en: 'Suggest a branding' },
   text: {
     de: 'Liest Farben, Schrift und Logo von der Startseite der Website. save übernimmt sie.',

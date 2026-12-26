@@ -31,7 +31,7 @@ import {
 import { asFile, fromTrash, toTrash } from './items.ts'
 import { span } from './keyword-insights.ts'
 import { noBusiness } from './local-query.ts'
-import { nextPage, slice } from './paging.ts'
+import { nextPage, ordered, slice } from './paging.ts'
 import { previewed } from './purchases.ts'
 import { capability } from './registry.ts'
 
@@ -187,6 +187,7 @@ const reviews = capability({
   example: { businessId: places.business, answered: false },
   async run(call, query) {
     const { db, actor, site, page } = call
+    ordered(query.from, query.to)
     const { rows, total, withheld } = await businessReviews(db, actor, site.id, query, span(page))
     if (withheld) throw new Fault('not_shared')
     const missing = total ? [] : await noBusiness(call, 'items')
@@ -273,10 +274,10 @@ const reviewsFile = capability({
   output: FileReady,
   rest: { method: 'GET', path: '/local/reviews/export' },
   example: { answered: false, format: 'csv' },
-  run: async (call, { format, ...filter }) => ({
-    data: await asFile(call, 'local.reviews', format, filter),
-    link,
-  }),
+  async run(call, { format, ...filter }) {
+    ordered(filter.from, filter.to)
+    return { data: await asFile(call, 'local.reviews', format, filter), link }
+  },
 })
 export const profilesPreview = capability({
   id: 'local.profiles.preview',

@@ -14,7 +14,7 @@ import { Topic } from '@crawlfoundry/contracts/visibility'
 import type { AnswerOrigin } from '@crawlfoundry/contracts/visibility-summary'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
-import { knownMetrics } from './keyword-library.ts'
+import { knownMetrics } from './supplied-metrics.ts'
 import { supported as localRuns } from './visibility-runs.ts'
 import { picked, type Reader } from './visibility-summary.ts'
 

@@ -19,17 +19,21 @@ import { useProfileApi } from './domain-profile-api.ts'
 import { useTargetLists, type TargetLists } from './target-lists.ts'
 import { targetDocs, targetRanked } from '@crawlfoundry/contracts/domain-view-target'
 import { formats, useFigures, usePoolApi } from './competitors-data.ts'
+import { useSecondDomain } from './domain-second.ts'
 import { fieldOf, rivalCandidates } from '@crawlfoundry/contracts/domain-field'
 import {
   blockCard,
   blockNames,
   blockOf,
   emptyDocs,
+  kpis,
   lineKey,
   moduleCard,
   presentParts,
+  rankedRows,
   readDocs,
   showOverview,
+  withTrends,
   type Block,
   type CardStatus,
   type Docs,
@@ -191,6 +195,10 @@ export function useShared(domain: string, market: Market, span: number, target?:
     trendQueries.flatMap((q) => q.data?.trends.map((t) => [t.figure, t] as const) ?? []),
   )
 
+  // Values of the second supplier, once one is connected.
+  const extra = useSecondDomain(domain, market, { span, from }, !!target)
+  const supplied = extra && { ...extra, ...extra.view(docs) }
+
   // Field: the domain and the compared competitors, with their own saved figures.
   const figures = useFigures(compared, market, { from: today }, compared.length > 0, undefined)
   const field = fieldOf(domain, docs, compared, figures.figures)
@@ -228,6 +236,7 @@ export function useShared(domain: string, market: Market, span: number, target?:
   const parts = opened ? presentParts(moduleList, opened) : []
   const gapStatus = (rival: string): CardStatus =>
     moduleCard(moduleList.filter((m) => m.module === 'gap' && m.rival === rival))
+  const state = progress(modules, statuses, aimed)
   return {
     domain,
     // One folder or page of the domain. Cards of the whole domain say so in their title.
@@ -243,7 +252,12 @@ export function useShared(domain: string, market: Market, span: number, target?:
     rivals,
     compared,
     states,
-    fetched: showOverview(moduleList, docs, opened) || aimed.documents.length > 0,
+    fetched: showOverview(moduleList, docs, opened) || aimed.documents.length > 0 || !!extra?.has,
+    // The key figures of the first supplier with their course.
+    figures: withTrends(kpis(docs, span, from), trends),
+    supplied,
+    // The lists on display are those of the second supplier, which has no pages of its own.
+    foreign: false,
     parts,
     // The oldest saved part: what a refresh renews first.
     stand: parts.map((p) => p.date).sort()[0],
@@ -256,7 +270,7 @@ export function useShared(domain: string, market: Market, span: number, target?:
       aimed.aim(block === 'rankings' ? 'targetKeywords' : block === 'pages' ? 'targetPages' : undefined),
     gapStatus,
     trends,
-    ...progress(modules, statuses, aimed),
+    ...{ failed: state.failed, loading: state.loading || !!extra?.loading },
     groups,
     canBuy: statusList.some((s) => s.canBuy),
     // Why the person cannot fetch: no data provider or no right to buy.
@@ -317,6 +331,19 @@ export function useShared(domain: string, market: Market, span: number, target?:
   }
 }
 export type Shared = ReturnType<typeof useShared>
+
+// The same page with the lists of the chosen supplier. Everything it does not deliver stays.
+export function shownOf(shared: Shared, overview: boolean): Shared {
+  const { supplied, domain } = shared
+  if (supplied?.main !== 'seranking' || (supplied.held && !overview)) return shared
+  const { docs, data } = supplied
+  return {
+    ...shared,
+    ...{ docs, foreign: !!data?.keywords },
+    ranked: rankedRows(docs.ranked),
+    rivals: rivalCandidates(docs, domain),
+  }
+}
 
 // Month names for chart axes and tooltips.
 export function useDayText() {

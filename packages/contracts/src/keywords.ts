@@ -25,31 +25,24 @@ import {
   Description,
   KeywordNote,
   ListId,
-  SavedViewId,
   ListName,
-  SavedViewName,
   Priority,
   KeywordStatus,
   stageLimit,
   TagName,
   tagLimit,
-  PageSize,
   largestPage,
   listLimit,
   LookColor,
   ListIcon,
   TagId,
   tagCatalogLimit,
-  savedViewLimit,
   bulkLimit,
-  Device,
   Market,
   Origin,
   ImportOrigin,
   KeywordInput,
-  Criterion,
   Intent,
-  PositionBand,
   MatrixAxis,
   ListRules,
   Filter,
@@ -60,11 +53,12 @@ import {
   count,
   percent,
   date,
-  FilterFields,
   LocalVolumeState,
 } from './keyword-filters.ts'
 import { Place } from './market-places.ts'
+import { DataSupplier } from './supplier-names.ts'
 export * from './rival-standing.ts'
+export * from './keyword-views.ts'
 export {
   KeywordId,
   Phrase,
@@ -156,7 +150,6 @@ export const PublicPage = z
     const url = URL.parse(value)
     return (
       !!url &&
-      url.href.length <= 1024 &&
       !url.username &&
       !url.password &&
       !url.port &&
@@ -167,7 +160,10 @@ export const PublicPage = z
       !/%(?:00|0a|0d)/i.test(value)
     )
   })
-  .overwrite((value) => URL.parse(value)?.href ?? value)
+// A chosen target page is stored the way result lists name it, so that both can be compared.
+export const TargetPage = PublicPage.refine(
+  (value) => (URL.parse(value)?.href.length ?? 0) <= 1024,
+).overwrite((value) => URL.parse(value)?.href ?? value)
 export const Result = z.strictObject({
   absolute: z.int().min(1).max(250),
   organic: z.int().min(1).max(100).nullable(),
@@ -249,8 +245,9 @@ export type ReadingInput = z.infer<typeof ReadingInput>
 // Only worker results carry this origin. Charges apply to the entire order.
 const provider = { source: z.literal('provider'), costCents: z.null() }
 const [metrics, serp] = ReadingInput.options
+const bought = { ...provider, supplier: z.literal('seranking').optional() } // only of the second one
 export const Reading = z.discriminatedUnion('kind', [
-  z.discriminatedUnion('source', [metrics, metrics.extend(provider)]),
+  z.discriminatedUnion('source', [metrics, metrics.extend(bought)]),
   z.discriminatedUnion('source', [serp, serp.extend(provider)]),
 ])
 export type Reading = z.infer<typeof Reading>
@@ -302,7 +299,7 @@ export const KeywordChange = z.discriminatedUnion('type', [
   z.strictObject({ type: z.literal('add'), list: ListName }),
   z.strictObject({ type: z.literal('remove'), list: ListName }),
   z.strictObject({ type: z.literal('topic'), topic: Description.nullable() }),
-  z.strictObject({ type: z.literal('targetPage'), targetPage: PublicPage.nullable() }),
+  z.strictObject({ type: z.literal('targetPage'), targetPage: TargetPage.nullable() }),
   z.strictObject({ type: z.literal('priority'), priority: Priority.nullable() }),
   z.strictObject({ type: z.literal('status'), status: KeywordStatus }),
   // Several plan fields in one step. A field left out stays as it is.
@@ -310,7 +307,7 @@ export const KeywordChange = z.discriminatedUnion('type', [
     .strictObject({
       type: z.literal('plan'),
       topic: Description.nullable().optional(),
-      targetPage: PublicPage.nullable().optional(),
+      targetPage: TargetPage.nullable().optional(),
       priority: Priority.nullable().optional(),
       status: KeywordStatus.optional(),
       note: KeywordNote.nullable().optional(),
@@ -611,120 +608,6 @@ export const KeywordMatrix = z.strictObject({
   rows: z.array(MatrixRow).max(200),
 })
 export type KeywordMatrix = z.infer<typeof KeywordMatrix>
-export const ViewMode = z.enum(['table', 'matrix', 'kanban'])
-export type ViewMode = z.infer<typeof ViewMode>
-export const ViewColumns = z.enum(['standard', 'potenzial', 'ranking'])
-export type ViewColumns = z.infer<typeof ViewColumns>
-// Columns a person can show in the keyword table. The keyword itself is always shown.
-export const LibraryColumn = z.enum([
-  'intent',
-  'volume',
-  'change',
-  'trend',
-  'difficulty',
-  'cpc',
-  'competition',
-  'potential',
-  'position',
-  'movement',
-  'ranks',
-  'url',
-  'status',
-  'tags',
-  'lists',
-  'topic',
-  'priority',
-  'targetPage',
-  'source',
-  'quality',
-  'measured',
-  'market',
-  'tracked',
-  'created',
-  'updated',
-])
-export type LibraryColumn = z.infer<typeof LibraryColumn>
-export const SavedViewState = z.strictObject({
-  focus: FilterFields.shape.focus.optional(),
-  url: FilterFields.shape.url.optional(),
-  text: Phrase.optional(),
-  origin: Origin.optional(),
-  list: ListName.optional(),
-  topic: Description.optional(),
-  topicState: FilterFields.shape.topicState.optional(),
-  topics: FilterFields.shape.topics,
-  intent: FilterFields.shape.intent.optional(),
-  intents: FilterFields.shape.intents,
-  priority: FilterFields.shape.priority.optional(),
-  priorities: FilterFields.shape.priorities,
-  positionBand: PositionBand.optional(),
-  market: Market.shape.market.optional(),
-  device: Device.optional(),
-  language: Market.shape.language.optional(),
-  tracked: z.boolean().optional(),
-  status: KeywordStatus.optional(),
-  tag: TagName.optional(),
-  volumeMin: FilterFields.shape.volumeMin,
-  volumeMax: FilterFields.shape.volumeMax,
-  difficultyMin: FilterFields.shape.difficultyMin,
-  difficultyMax: FilterFields.shape.difficultyMax,
-  place: FilterFields.shape.place,
-  localMin: FilterFields.shape.localMin,
-  localMax: FilterFields.shape.localMax,
-  localState: FilterFields.shape.localState,
-  positionMin: FilterFields.shape.positionMin,
-  positionMax: FilterFields.shape.positionMax,
-  cpcMin: FilterFields.shape.cpcMin,
-  cpcMax: FilterFields.shape.cpcMax,
-  potentialMin: FilterFields.shape.potentialMin,
-  potentialMax: FilterFields.shape.potentialMax,
-  momentumMin: FilterFields.shape.momentumMin,
-  momentumMax: FilterFields.shape.momentumMax,
-  competitionMin: FilterFields.shape.competitionMin,
-  competitionMax: FilterFields.shape.competitionMax,
-  order: Criterion,
-  desc: z.boolean(),
-  columns: ViewColumns,
-  // Chosen columns in their order. Older views carry only the preset in columns.
-  visible: z
-    .array(LibraryColumn)
-    .max(LibraryColumn.options.length)
-    .refine((v) => new Set(v).size === v.length)
-    .optional(),
-  size: PageSize.optional(),
-  mode: ViewMode.optional(),
-  axis: MatrixAxis.optional(),
-})
-export type SavedViewState = z.infer<typeof SavedViewState>
-export const SavedView = z.strictObject({
-  id: SavedViewId,
-  name: SavedViewName,
-  state: SavedViewState,
-  createdAt: time,
-  updatedAt: time,
-})
-export type SavedView = z.infer<typeof SavedView>
-export const SavedViews = z.strictObject({
-  workspaceId: WorkspaceId,
-  views: z.array(SavedView).max(savedViewLimit),
-})
-export type SavedViews = z.infer<typeof SavedViews>
-export const SaveViewInput = z.strictObject({
-  name: SavedViewName,
-  state: SavedViewState,
-})
-export type SaveViewInput = z.infer<typeof SaveViewInput>
-export const SavedViewMutationResult = z.strictObject({
-  workspaceId: WorkspaceId,
-  view: SavedView,
-})
-export type SavedViewMutationResult = z.infer<typeof SavedViewMutationResult>
-export const DeleteSavedViewResult = z.strictObject({
-  workspaceId: WorkspaceId,
-  id: SavedViewId,
-  deleted: z.boolean(),
-})
-export type DeleteSavedViewResult = z.infer<typeof DeleteSavedViewResult>
 export const AddReading = z.strictObject({ id: KeywordId, reading: ReadingInput })
 export type AddReading = z.infer<typeof AddReading>
 export const MutationResult = z.strictObject({
@@ -803,6 +686,12 @@ export const RankDoubt = z.strictObject({
   searched: Searched.optional(),
 })
 export type RankDoubt = z.infer<typeof RankDoubt>
+// Only while two suppliers measured keywords of the website. other: the reading of the one that is
+// not used here. silentAt: when the second supplier had no data for this keyword.
+const RowSuppliers = z.strictObject({
+  other: Reading.options[0].nullable(),
+  silentAt: time.nullable(),
+})
 export const KeywordRow = Keyword.extend({
   local: KeywordLocal.optional(),
   history: z.array(Position).max(12).optional(),
@@ -823,6 +712,7 @@ export const KeywordRow = Keyword.extend({
   previous: Position.nullable(),
   // Absent without a held back measurement.
   doubt: RankDoubt.optional(),
+  suppliers: RowSuppliers.optional(),
 })
 export type KeywordRow = z.infer<typeof KeywordRow>
 export const pageSize = 20
@@ -846,6 +736,8 @@ export const ContentRankings = z.strictObject({
   items: z.array(KeywordRow).max(100),
 })
 export type ContentRankings = z.infer<typeof ContentRankings>
+// otherScale: keywords of the selection whose difficulty sums and difficulty filters leave out.
+export const LibrarySuppliers = z.strictObject({ leading: DataSupplier, otherScale: count })
 export const Library = z.strictObject({
   // Empty selections may still have a private order awaiting reconciliation.
   hasOrders: z.boolean().optional(),
@@ -885,6 +777,8 @@ export const Library = z.strictObject({
     .array(z.strictObject({ month: date, volume: count, counted: count }))
     .max(12)
     .optional(),
+  // Only while two suppliers measured keywords of the website.
+  suppliers: LibrarySuppliers.optional(),
   items: z.array(KeywordRow).max(largestPage),
   page: Filter.shape.page,
   costCents: z.literal(0),
@@ -899,6 +793,14 @@ export const Detail = z.strictObject({
   history: z.array(Position).max(historyLimit),
   historyMore: z.literal(true).optional(),
   metricsHistory: z.array(Reading.options[0]).max(24),
+  // Only while both suppliers measured this keyword: their readings, newest first.
+  suppliers: z
+    .strictObject({
+      leading: DataSupplier,
+      dataforseo: z.array(Reading.options[0]).min(1).max(24),
+      seranking: z.array(Reading.options[0]).min(1).max(24),
+    })
+    .optional(),
   costCents: z.literal(0),
 })
 export type Detail = z.infer<typeof Detail>

@@ -312,6 +312,7 @@ const importPage = capability({
   id: 'knowledge.import',
   right: 'write',
   additive: true,
+  outward: true,
   title: { de: 'Seite übernehmen', en: 'Import a page' },
   text: {
     de: 'Liest eine öffentliche Seite und legt ihren Text als Eintrag an.',

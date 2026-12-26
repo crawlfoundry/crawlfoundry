@@ -4,7 +4,7 @@ export const marketApplication = 'cf-market'
 // The provider settings the market service opens and that give it work: the
 // account that sells and the suggestion source of keyword research. Never the
 // key of an AI model.
-export const marketProviders = ['dataforseo', 'autocomplete'] as const
+export const marketProviders = ['dataforseo', 'seranking', 'autocomplete'] as const
 // Waits until the operator has stored one of these providers. One connection
 // without queues keeps the process small. It carries the name of the market
 // service, so the app knows that a purchase will be picked up.

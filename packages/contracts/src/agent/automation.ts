@@ -372,13 +372,14 @@ export const PreviewedSchedule = z.strictObject({
     // Without a second measurement, which a run holds back but rarely needs.
     expectedRunCents: Cents,
     expectedThisMonthCents: Cents,
-    // The most dates of one month, and how many of them limits.perMonthCents pays for.
+    // The most dates of one month, and how many of them limits.perMonthCents and the budget of
+    // the connection pay for, beside its other schedules.
     runsPerMonth: z.strictObject({ planned: count, covered: count }),
     limits: Limits,
     // The limit that stops it before its end. Null: none of them.
     tightest: LimitName.nullable(),
     problems: SchedulePreview.shape.problems,
-    // Only for rankings: what is measured and paid for again.
+    // What is measured and paid for again, and what the other schedules leave of the budget.
     note: text.optional(),
   }),
   purchase: PurchasePreview.nullable(),

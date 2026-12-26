@@ -464,6 +464,30 @@ export function requests(x: RouteObjects): Record<string, RouteRequest> {
     'POST site/keyword-discovery/runs/:number/quotes': { at: discovery, body: metrics },
     'GET site/keyword-discovery/runs/:number/fanout': { at: discovery },
     'POST site/keyword-discovery/orders/:id/cancel': { at: discovery },
+    'POST site/keywords/orders/data/:orderId/cancel': { at: { orderId: discovery.id } },
+    'POST site/keywords/orders/data/:orderId/cancel (own)': {
+      at: { orderId: x.editorDiscoveryOrderId },
+    },
+    'GET site/domains/data': { query: '?domain=rival.example&market=DE' },
+    'POST site/domains/quotes/data': {
+      body: { domain: 'rival.example', market: 'DE', parts: ['overview'] },
+    },
+    'POST site/domains/orders/data': {
+      headers: { 'Idempotency-Key': randomUUID() },
+      body: { ...x.domainQuote, confirmed: true },
+    },
+    'GET site/links/data': { query: '?domain=rival.example' },
+    'POST site/links/quotes/data': {
+      body: { domain: 'rival.example', parts: ['summary'], limit: 100 },
+    },
+    'POST site/links/orders/data': {
+      headers: { 'Idempotency-Key': randomUUID() },
+      body: { ...x.linkQuote, confirmed: true },
+    },
+    'POST site/data-sources': { body: { kind: 'keywordMetrics', supplier: null } },
+    'POST /api/v1/operator/data-sources': {
+      body: { kind: 'keywordMetrics', supplier: 'dataforseo' },
+    },
     'POST site/keyword-discovery/orders/:id/cancel (own)': { at: { id: x.editorDiscoveryOrderId } },
     'POST site/keyword-discovery/runs/:number/orders': {
       at: discovery,

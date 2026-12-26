@@ -4,6 +4,7 @@ import { Device } from '@crawlfoundry/contracts/devices'
 import { DocumentId } from '@crawlfoundry/contracts/documents'
 import type { Scope } from './access.ts'
 import type { Tx } from './connection.ts'
+import { read as businesses } from './local-businesses.ts'
 
 // What a program reads before it works. Nothing here is a store of its own.
 const Named = z.strictObject({ id: z.uuid(), name: z.string() })
@@ -91,9 +92,15 @@ export async function noteCounts(tx: Tx, s: Scope) {
 
 // Figures of the keywords that exist but may not leave the app on this way.
 export const WithheldData = z.array(z.enum(['metrics', 'serp', 'local']))
-export async function withheldKeywordData(tx: Tx, s: Scope) {
+const AllWithheld = z.array(z.enum([...WithheldData.element.options, 'second_metrics']))
+// second: figures of the second supplier count as metrics. Answers about keywords name them on their
+// own, see withheldSecond.
+export async function withheldKeywordData(tx: Tx, s: Scope, second = true) {
   const { rows } = await tx.execute(sql`SELECT jobs.withheld_keyword_data(${s.site}) AS value`)
-  return WithheldData.parse(rows[0]?.value)
+  const kinds = AllWithheld.parse(rows[0]?.value).flatMap((kind) =>
+    kind !== 'second_metrics' ? [kind] : second ? ['metrics' as const] : [],
+  )
+  return [...new Set(kinds)]
 }
 export const NewestReadings = z.strictObject({
   metrics: z.coerce.number().nullable(),
@@ -122,6 +129,27 @@ export async function lastMeasured(tx: Tx, s: Scope, kind: MeasuredKind) {
     .number()
     .nullable()
     .parse(rows[0]?.at ?? null)
+}
+
+// Keywords whose figures of the second supplier stay in the app. leads: they would be the ones shown.
+export const WithheldSecond = z.array(z.strictObject({ id: z.uuid(), leads: z.boolean() }))
+export async function withheldSecond(tx: Tx, s: Scope, ids: readonly string[] | null) {
+  const { rows } =
+    await tx.execute(sql`SELECT keyword_id AS id,leads FROM data.withheld_supplied_keywords(${s.site})
+    WHERE ${ids && sql.param([...ids])}::uuid[] IS NULL OR keyword_id=ANY(${ids && sql.param([...ids])}::uuid[])`)
+  return WithheldSecond.parse(rows)
+}
+// Parts of a domain or of its links that exist but stay in the app. market: only with domainSnapshot.
+export async function withheldParts(
+  tx: Tx,
+  s: Scope,
+  kind: 'domainSnapshot' | 'marketLinks',
+  { domain, market = null }: { domain: string; market?: string | null },
+) {
+  const { rows } = await tx.execute(
+    sql`SELECT part FROM data.withheld_supplied_parts(${s.site},${s.org},${kind},${domain},${market}) AS r(part)`,
+  )
+  return rows.map(({ part }) => z.string().parse(part))
 }
 
 // Bought values that are stored now, counted per market. since: from when a value of this
@@ -155,6 +183,15 @@ export async function heldReadings(
       WHERE r.workspace_id=k.workspace_id AND r.keyword_id=k.id AND r.kind=${kind} AND r.source='provider'
       ORDER BY r.observed_at DESC LIMIT 1) newest
     WHERE k.workspace_id=${s.site} AND ${watched === undefined ? sql`true` : sql`k.tracked=${watched}`} GROUP BY 1,2,3`)
+  return z.array(Held).parse(rows)
+}
+// Search volumes of the second supplier that this reader may see.
+export async function heldSecond(tx: Tx, s: Scope, since: number) {
+  const { rows } = await tx.execute(sql`
+    SELECT market,language,NULL AS device,${held(since)} FROM (
+      SELECT k.market,k.language,max(v.observed_at) AS at FROM data.supplier_metric v
+      JOIN data.keyword k ON k.workspace_id=v.workspace_id AND k.id=v.keyword_id
+      WHERE v.workspace_id=${s.site} AND v.value IS NOT NULL GROUP BY k.market,k.language,k.normalized) v GROUP BY 1,2`)
   return z.array(Held).parse(rows)
 }
 // local_volume: search volume of one place. discovery_metric: figures of ideas from research.
@@ -228,4 +265,23 @@ export async function paidCrawl(tx: Tx, s: Scope) {
     JOIN data.audit a ON a.workspace_id=j.workspace_id AND a.id=j.result_id
     WHERE j.workspace_id=${s.site} AND j.compute_version IS NOT NULL ORDER BY a.checked_at DESC LIMIT 1`)
   return z.strictObject({ at: z.coerce.number(), pages: z.int() }).optional().parse(rows[0])
+}
+
+// Where an ID that narrows an answer can point. Row security hides what was deleted.
+const references = {
+  keyword: sql`data.keyword WHERE true`,
+  list: sql`data.keyword_list WHERE true`,
+  // Bought ideas of a research.
+  purchase: sql`data.discovery_task WHERE true`,
+  lookup: sql`data.serp_lookup WHERE true`,
+  question: sql`data.document WHERE kind='prompt'`,
+  competitor: sql`data.document WHERE kind='competitor'`,
+  measurement: sql`data.document WHERE kind IN ('areaMeasurement','mapsMeasurement')`,
+}
+export type Reference = keyof typeof references | 'business'
+export async function exists(tx: Tx, s: Scope, kind: Reference, ids: readonly string[]) {
+  if (kind === 'business') return (await businesses(tx, s)).items.some(({ id }) => ids.includes(id))
+  const { rows } = await tx.execute(sql`SELECT EXISTS(SELECT FROM ${references[kind]}
+    AND workspace_id=${s.site} AND id=ANY(${sql.param([...ids])}::uuid[])) AS value`)
+  return rows[0]?.value === true
 }

@@ -229,14 +229,15 @@ const cancel = capability({
   example: { check: sample.runningCheck },
   async run(call, { check }) {
     const { entry } = await readAiCheck(call.db, call.actor, teamOf(call), check)
-    if (entry.state === 'running')
+    const running = entry.state === 'running'
+    if (running)
       try {
         await checksOf(call).stop(call.actor, teamOf(call), check)
       } catch (error) {
         // Somebody stopped it before. The worker ends it with the request under way.
         if (!(error instanceof Fault && error.code === 'conflict')) throw error
       }
-    return { data: { check, stopped: true as const } }
+    return { data: { check, stopped: running } }
   },
 })
 const kind = 'ai_visibility.check'

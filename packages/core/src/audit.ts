@@ -43,7 +43,7 @@ import {
 } from '@crawlfoundry/database'
 import { analyzeExport } from './import.ts'
 import { confirmedOffer, priceCrawl, type CrawlConfirmation } from './crawl-price.ts'
-import { selected } from './evidence.ts'
+import { selected } from './selected-work.ts'
 import { digest, Fault, resolveScope, workspaceCommand, workspaceQuery } from './access.ts'
 import { noCrawler } from './fault.ts'
 import { personOrGrant } from './person-or-grant.ts'

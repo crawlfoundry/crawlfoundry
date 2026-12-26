@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import { DecimalAmount } from './order-money.ts'
+import { DataSupplier, supplierNames } from './data-suppliers.ts'
 
 export const ServiceMode = z.enum(['selfhost', 'cloud', 'connect-local', 'connect-cloud'])
 export type ServiceMode = z.infer<typeof ServiceMode>
@@ -9,6 +10,7 @@ export type ServiceMode = z.infer<typeof ServiceMode>
 // the database and never return to a browser. See docs/providers.md.
 export const ProviderKind = z.enum([
   'dataforseo',
+  'seranking',
   'autocomplete',
   'openai',
   'gemini',
@@ -67,6 +69,17 @@ export const DataForSeoSettings = z.strictObject({
 })
 export type DataForSeoSettings = z.infer<typeof DataForSeoSettings>
 
+// The second supplier of SEO data. It bills credits and publishes no price for each account, so
+// the operator enters what 1,000 credits cost. Its only secret is the key.
+export const SeRankingSettings = z.strictObject({
+  eurPer1000Units: ExchangeRate,
+  dailyLimitCents: limit,
+  monthlyLimitCents: limit,
+})
+export type SeRankingSettings = z.infer<typeof SeRankingSettings>
+// Its public list price for a one-time top-up: 45 EUR for 250,000 credits.
+export const standardEurPer1000Units = '0.18'
+
 export const AutocompleteSettings = z.discriminatedUnion('mode', [
   z.strictObject({ mode: z.literal('direct') }),
   z.strictObject({
@@ -115,6 +128,12 @@ export const ProviderSettingsInput = z.discriminatedUnion('kind', [
     secret: secret(1, 1024).optional(),
   }),
   z.strictObject({
+    kind: z.literal('seranking'),
+    version,
+    settings: SeRankingSettings,
+    secret: secret(16, 512).optional(),
+  }),
+  z.strictObject({
     kind: z.literal('autocomplete'),
     version,
     settings: AutocompleteSettings,
@@ -158,21 +177,24 @@ export const TestProviderSettings = z.strictObject({ kind: ProviderKind, version
 
 export const ProviderTestOutcome = z.enum(['ok', 'auth', 'unavailable', 'invalid'])
 export type ProviderTestOutcome = z.infer<typeof ProviderTestOutcome>
-// What the administrator confirms once for the own account of the installation. The window shows
-// this sentence and the agreement keeps it word for word (program_consent.sql).
-export function consentWording(language: 'de' | 'en') {
+// What the administrator confirms once for one own account of the installation. The window shows
+// this sentence and the agreement keeps it word for word (program_consent.sql, supplier_consent.sql).
+export function consentWording(language: 'de' | 'en', supplier: DataSupplier = 'dataforseo') {
+  const name = supplierNames[supplier]
   return language === 'de'
     ? {
         allow: 'Verbundene Programme dürfen gekaufte Daten lesen und einkaufen',
-        confirm: 'Damit bestätigst du, dass dein Vertrag mit DataForSEO das erlaubt.',
+        confirm: `Damit bestätigst du, dass dein Vertrag mit ${name} das erlaubt.`,
       }
     : {
         allow: 'Connected programs may read purchased data and buy more',
-        confirm: 'This confirms that your contract with DataForSEO allows it.',
+        confirm: `This confirms that your contract with ${name} allows it.`,
       }
 }
 // version: the stored account the administrator saw. Only a person in the browser sends this.
 export const ProgramConsentInput = z.strictObject({
+  // DataForSEO if left out. Each supplier has a consent of its own.
+  supplier: DataSupplier.optional(),
   version: z.int().min(1),
   allowed: z.boolean(),
   language: z.enum(['de', 'en']),
@@ -188,7 +210,7 @@ export const ProviderSetting = z.strictObject({
   // At most the last four characters of the secret.
   hint: z.string().max(4).nullable(),
   updatedAt: z.int().positive(),
-  // DataForSEO tariff identity for quotes and schedules.
+  // Tariff identity of a supplier of SEO data for quotes and schedules.
   priceVersion: z.int().positive().nullable(),
   validUntil: z.int().positive().nullable(),
   testedAt: z.int().positive().nullable(),
@@ -207,6 +229,8 @@ export const ProviderSettings = z.strictObject({
   // Whether connected programs may read and buy with the own account. Missing where the
   // administrator has none to decide about: Cloud and Connect.
   programs: z.boolean().optional(),
+  // The same for the second supplier. Missing while it is not connected.
+  secondPrograms: z.boolean().optional(),
 })
 export type ProviderSettings = z.infer<typeof ProviderSettings>
 export const ProviderResult = z.discriminatedUnion('ok', [

@@ -33,6 +33,8 @@ import {
   within,
 } from './export-values.ts'
 import type { Locale, Translate } from './messages.ts'
+import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
+import { otherScale, supplierOf, type Suppliers } from './supplier-reading.ts'
 
 const scopeKey = { national: 'exkScopeCountry', place: 'exkScopePlace' } as const
 const metricsScope = (row: NonNullable<Entry['saved']>) =>
@@ -48,7 +50,8 @@ const stateKey = {
 } as const
 
 // town: the chosen place, whose values follow the national ones.
-function columnsOf(t: Translate, town?: string): ExportColumn<Entry>[] {
+// compare: both suppliers measured keywords here, so every row names its own and the other value.
+function columnsOf(t: Translate, town?: string, compare = false): ExportColumn<Entry>[] {
   const column = (
     key: string,
     label: string,
@@ -166,6 +169,45 @@ function columnsOf(t: Translate, town?: string): ExportColumn<Entry>[] {
       18,
       saved((s) => isoTime(s.metrics?.observedAt)),
     ),
+    ...(compare
+      ? [
+          column(
+            'metrics_supplier',
+            t('dvsSupplier'),
+            'text',
+            16,
+            saved((s) => named(s.metrics)),
+          ),
+          column(
+            'compare_supplier',
+            t('exkcOther'),
+            'text',
+            22,
+            saved((s) => named(s.suppliers?.other)),
+          ),
+          column(
+            'compare_volume',
+            t('exkcOtherOf', { label: t('exkcVolume') }),
+            'number',
+            28,
+            saved((s) => s.suppliers?.other?.value.volume),
+          ),
+          column(
+            'compare_difficulty',
+            t('exkcOtherOf', { label: t('kwDifficulty') }),
+            'number',
+            26,
+            saved((s) => s.suppliers?.other?.value.difficulty),
+          ),
+          column(
+            'compare_at',
+            t('exkcOtherOf', { label: t('exkcMetricsAt') }),
+            'date',
+            26,
+            saved((s) => isoTime(s.suppliers?.other?.observedAt)),
+          ),
+        ]
+      : []),
     ...(town
       ? [
           column('local_place', t('plField'), 'text', 20, () => town),
@@ -241,6 +283,10 @@ function columnsOf(t: Translate, town?: string): ExportColumn<Entry>[] {
   ]
 }
 
+const named = (reading: Parameters<typeof supplierOf>[0] | null | undefined) => {
+  const supplier = reading && supplierOf(reading)
+  return supplier ? supplierNames[supplier] : null
+}
 const volumeOf = (row: Entry) => row.metrics?.volume ?? null
 const difficultyOf = (row: Entry) => row.metrics?.difficulty ?? null
 const topicOf = (row: Entry) => row.saved?.topic ?? null
@@ -261,11 +307,14 @@ export function keywordArea({
   locale,
   domain,
   town,
+  suppliers,
 }: {
   t: Translate
   locale: Locale
   domain: string
   town?: string | undefined
+  // Set while both suppliers measured keywords of the website.
+  suppliers?: Suppliers | undefined
 }): ExportArea<Entry> {
   const n = (value: number) => value.toLocaleString(locale)
   const count = (value: number) => ({ count: value })
@@ -274,7 +323,11 @@ export function keywordArea({
   function figures(rows: Entry[], topics: number): Figure[] {
     const ranked = measured(rows)
     const topTen = ranked.filter((row) => within(row.position, 1, 10)).length
-    const rated = rows.map(difficultyOf).filter((value) => value !== null)
+    // Difficulties of another scale do not belong in one average.
+    const rated = rows
+      .filter((row) => !otherScale(row.saved?.metrics, suppliers))
+      .map(difficultyOf)
+      .filter((value) => value !== null)
     return [
       {
         label: t('exkCount', count(rows.length)),
@@ -445,7 +498,7 @@ export function keywordArea({
   return {
     title: t('keywordLibrary'),
     file: 'keywords',
-    columns: columnsOf(t, town),
+    columns: columnsOf(t, town, !!suppliers),
     checks: (rows) => keywordChecks(rows.map((row) => row.id)),
     sources,
     content(rows, limit) {

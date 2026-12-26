@@ -4,6 +4,7 @@ import { marketNames } from '@crawlfoundry/contracts/market-domain'
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { documents, observations, type Document } from './domain-profile.ts'
+export { alsoFirst, saveSupplierLinks, supplierPage } from './supplier-links.ts'
 
 export type LinkDocument = Omit<Document, 'kind'> & { kind: 'linkReport' | 'marketLinks' }
 

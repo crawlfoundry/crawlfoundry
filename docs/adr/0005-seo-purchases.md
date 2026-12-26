@@ -2,6 +2,8 @@
 
 > Update, December 2026: a separate operator profile is optional. The account stored in the admin area applies to every workspace of the installation. See [providers](../providers.md). · Ein eigenes Betreiberprofil ist optional. Das im Admin-Bereich hinterlegte Konto gilt für alle Workspaces der Installation.
 
+> Update, December 2026: SE Ranking stands beside DataForSEO for some kinds of data, with an account of its own and a different receipt. See [two suppliers](0022-data-suppliers.md). · SE Ranking steht für einige Datenarten neben DataForSEO, mit eigenem Konto und anderem Beleg. Siehe [zwei Anbieter](0022-data-suppliers.md).
+
 ## English
 
 **Decision.** DataForSEO supplies paid external SEO data. The [operator profile](../public/market-supplier.md) selects the account, permitted workspace, customer, retention grant, modules and budget. This integration is available for self-hosting. Cloud and Connect require their own operator credentials and grants. Imports, first-party measurements and local suggestions stay independent.

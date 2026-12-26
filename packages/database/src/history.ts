@@ -613,12 +613,18 @@ export const files = [
   'loss_search.sql',
   'review_answers.sql',
   'site_comparisons.sql',
+  'purchase_endings.sql',
   'program_consent.sql',
   'agent_scopes.sql',
   'agent_sending.sql',
   'agent_plans.sql',
   'measurement_buying.sql',
   'agent_crawls.sql',
+  'data_suppliers.sql',
+  'supplier_domains.sql',
+  'supplier_links.sql',
+  'supplier_ideas.sql',
+  'supplier_consent.sql',
 ]
 export const schemaLevel = files.length
 export const queueSchema = 49

@@ -1,6 +1,9 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { Button, Placed, Share, TimeChart } from '@crawlfoundry/ui'
+import { Button, Placed, Share, SourcedValue, spokenTip, TimeChart } from '@crawlfoundry/ui'
 import type { BacklinkPoint, BacklinkView } from '@crawlfoundry/contracts/backlinks'
+import { supplierNames } from '@crawlfoundry/contracts/data-suppliers'
+import { LinksSlot, useLinkCourse, useLinkTiles, type SecondLinks } from './backlinks-second.tsx'
+import { CardTitle } from './supplied-title.tsx'
 import { useCardTitle } from './target-field.tsx'
 import { usePage } from './context.ts'
 import {
@@ -150,7 +153,9 @@ export function Card({
   return (
     <section className={'panel bl2-card ' + className}>
       <header className="panel-title">
-        <h2>{useCardTitle(title)}</h2>
+        <h2>
+          <CardTitle title={useCardTitle(title)} />
+        </h2>
         {note && <span className="sub bl2-note">{note}</span>}
       </header>
       <div className="bl2-body">{children}</div>
@@ -277,16 +282,27 @@ function Bars({
 }
 
 // `fill` offers the parts the trend lacks, such as days with gained and lost.
-export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNode }) {
+export function CourseCard({
+  view,
+  fill,
+  second,
+}: {
+  view: BacklinkView
+  fill?: ReactNode
+  second?: SecondLinks | undefined
+}) {
   const { t, locale } = usePage()
   const [metric, setMetric] = useState<Metric>('domains')
   const [hover, setHover] = useState<number>()
   // Daily course of the period or the twelve months of the link history. Without
   // daily data the course already is the monthly one.
   const [scale, setScale] = useState<'day' | 'month'>('day')
-  const course = scale === 'month' && view.months ? view.months : view.course
+  const line = useLinkCourse(view, second, scale)
+  const { course, alone, foreign, others } = line
+  const tiles = useLinkTiles(view, second)
   function courseCells() {
     const { totals, before, changes, score } = view
+    const counted = (value: number | null | undefined) => (value == null ? '–' : number(value, locale))
     const delta = (now: number | null | undefined, then: number | null | undefined) =>
       now === null || now === undefined || then === null || then === undefined ? null : now - then
     // A change names what it compares with: the state before the period.
@@ -332,28 +348,29 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
       {
         id: 'changes',
         label: t('b2NewLost'),
-        value: changes ? (
-          <span className="bl2-pair-values">
-            <span className="bl2-up">
-              <Mark kind="new" />
-              {changes.current.newDomains === null ? '–' : number(changes.current.newDomains, locale)}
+        value:
+          foreign || changes ? (
+            <span className="bl2-pair-values">
+              <span className="bl2-up">
+                <Mark kind="new" />
+                {foreign ? line.gained : counted(changes?.current.newDomains)}
+              </span>
+              <span className="bl2-down">
+                <Mark kind="lost" />
+                {foreign ? line.lost : counted(changes?.current.lostDomains)}
+              </span>
             </span>
-            <span className="bl2-down">
-              <Mark kind="lost" />
-              {changes.current.lostDomains === null ? '–' : number(changes.current.lostDomains, locale)}
-            </span>
-          </span>
-        ) : (
-          '–'
-        ),
+          ) : (
+            '–'
+          ),
         foot: (
           <span className="sub">
-            {changes?.since
+            {changes?.since && !foreign
               ? t('b2Since', { date: shortDay(changes.since, locale) })
-              : t('b2DomainsIn', { days: spanDays(view) })}
+              : t(foreign ? 'dsoLinksIn' : 'b2DomainsIn', { days: spanDays(view) })}
           </span>
         ),
-        ready: !!course?.points.some((p) => p.newDomains !== null),
+        ready: alone || !!course?.points.some((p) => p.newDomains !== null),
       },
     ]
     return cells
@@ -368,24 +385,28 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
     authority: 'b2Authority',
     changes: 'b2NewDomains',
   } as const
+  // The second supplier counts gained links, not domains.
+  const at = (p: BacklinkPoint) => (alone ? p.newLinks : pick(shown, p))
   const tick = (day: string) =>
     course?.unit === 'month' ? monthName(day, locale) : shortDay(day, locale)
   const floor =
     shown === 'changes'
       ? 0
       : scaleFloor([
-          ...(course?.points ?? []).map((p) => pick(shown, p)),
+          ...(course?.points ?? []).map(at),
           ...(course?.previous ?? []).map((p) => pick(shown, p)),
         ])
   const series = (points: BacklinkPoint[], label: string) => ({
     label,
-    points: points.map((p) => ({ date: p.date, value: pick(shown, p) })),
+    points: points.map((p) => ({ date: p.date, value: at(p) })),
   })
+  const scaled = !foreign && !!view.months && view.course?.unit === 'day'
   const bars = !!course?.points.some((p) => p.newLinks !== null)
   const counts = barCounts(course?.points ?? [])
   const barRows = (p: BacklinkPoint | undefined) => {
     if (!p) return null
     const value = (v: number | null) => (v === null ? '–' : number(v, locale))
+    const other = others.get(course?.unit === 'month' ? p.date.slice(0, 7) : p.date)
     return (
       <>
         <span className="bl2-tip-row">
@@ -394,34 +415,63 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
         <span className="bl2-tip-row">
           <Mark kind="lost" /> {t('b2Lost')} · {value(counts.lost(p))}
         </span>
+        {other && (
+          <span className="bl2-tip-row">
+            {supplierNames.seranking}: {t('dsoLinks')} · {value(other.gained)} / {value(other.lost)}
+          </span>
+        )}
       </>
     )
   }
   return (
     <section className="panel bl2-card bl2-course">
       <div className="bl2-cells" role="group" aria-label={t('b2Course')}>
-        {cells.map((cell) => (
-          <Button
-            key={cell.id}
-            variant="ghost"
-            className="bl2-cell"
-            aria-pressed={cell.id === shown}
-            disabled={!cell.ready}
-            onClick={() => setMetric(cell.id)}
-          >
-            <span className="bl2-cell-label">{cell.label}</span>
-            <span className="bl2-cell-value">{cell.value}</span>
-            <span className="bl2-cell-foot">{cell.foot}</span>
-          </Button>
-        ))}
+        {cells.map((cell) => {
+          const tile = cell.id === 'changes' ? undefined : tiles[cell.id]
+          const tip = tile?.tip ?? (cell.id === 'changes' ? line.tip : undefined)
+          const button = (
+            <Button
+              key={cell.id}
+              variant="ghost"
+              className="bl2-cell"
+              aria-pressed={cell.id === shown}
+              disabled={!cell.ready}
+              aria-description={tip && spokenTip(tip)}
+              onClick={() => setMetric(cell.id)}
+            >
+              <span className="bl2-cell-label">
+                {tile && cell.id === 'authority' ? t('b2Authority') : cell.label}
+              </span>
+              <span className="bl2-cell-value">{tile ? tile.value : cell.value}</span>
+              <span className="bl2-cell-foot">
+                {tile?.foreign && cell.id !== 'authority' ? null : cell.foot}
+              </span>
+              {second?.both && (
+                <span className="bl2-cell-second">
+                  {tile?.text && <span className="src-v marked">{tile.text}</span>}
+                </span>
+              )}
+            </Button>
+          )
+          return tip ? (
+            <SourcedValue key={cell.id} tile={cell.ready ? 'button' : 'still'} tip={tip}>
+              {button}
+            </SourcedValue>
+          ) : (
+            button
+          )
+        })}
       </div>
-      <div className="bl2-fill-slot">{fill}</div>
+      <div className={'bl2-fill-slot' + (second ? ' two' : '')}>
+        {!foreign && fill}
+        <LinksSlot second={second} />
+      </div>
       {/* The scale stays in place, hidden while only months exist. */}
       <div
-        className={'bl2-scale' + (view.months && view.course?.unit === 'day' ? '' : ' off')}
+        className={'bl2-scale' + (scaled ? '' : ' off')}
         role="group"
         aria-label={t('b2CourseScale')}
-        aria-hidden={!(view.months && view.course?.unit === 'day')}
+        aria-hidden={!scaled}
       >
         {(['day', 'month'] as const).map((unit) => (
           <Button
@@ -440,11 +490,11 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
       {course && course.points.length > 0 ? (
         <div className="bl2-chart">
           <TimeChart
-            title={t(titles[shown])}
-            series={series(course.points, t('b2CurrentPeriod'))}
+            title={line.title ?? t(titles[shown])}
+            series={series(course.points, line.label(t('b2CurrentPeriod')))}
             previous={
               course.previous.length === course.points.length
-                ? series(course.previous, t('b2PreviousPeriod'))
+                ? series(course.previous, line.label(t('b2PreviousPeriod')))
                 : undefined
             }
             display={(v) => Math.round(v).toLocaleString(locale)}
@@ -454,7 +504,7 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
             floor={floor}
             height={236}
             hover={{ index: hover, change: setHover }}
-            rows={bars ? (i) => barRows(course.points[i]) : undefined}
+            rows={bars || others.size ? (i) => barRows(course.points[i]) : undefined}
           />
           {/* Gained and lost keep their row while they are missing. */}
           <div className={'bl2-bars-slot' + (bars ? '' : ' off')} aria-hidden={!bars}>
@@ -463,7 +513,7 @@ export function CourseCard({ view, fill }: { view: BacklinkView; fill?: ReactNod
         </div>
       ) : (
         <div className="bl2-chart bl2-chart-empty">
-          {!fill && <p className="bl2-empty sub">{t('b2NoCourse')}</p>}
+          {(foreign || !fill) && <p className="bl2-empty sub">{t('b2NoCourse')}</p>}
         </div>
       )}
     </section>

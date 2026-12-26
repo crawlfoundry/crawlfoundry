@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { LocalBusinessId } from '../documents.ts'
 import { ExportFormat } from '../exports.ts'
 import { Market } from '../keyword-filters.ts'
-import { Day, Id, Instant, SearchTerm, sortBy } from './common.ts'
+import { GivenDay, Id, Instant, SearchTerm, sortBy } from './common.ts'
 
 // The listing of saved businesses on Google Maps and their reviews. Who wrote a review is
 // never stored (docs/adr/0020-agent-access.md).
@@ -200,8 +200,8 @@ const reviewFilter = {
   minRating: z.int().min(1).max(5).optional(),
   maxRating: z.int().min(1).max(5).optional(),
   answered: z.boolean().optional().describe('false: only reviews the owner has not answered.'),
-  from: Day.optional().describe('Written on this day or later.'),
-  to: Day.optional().describe('Written on this day or earlier.'),
+  from: GivenDay.optional().describe('Written on this day or later.'),
+  to: GivenDay.optional().describe('Written on this day or earlier.'),
 }
 export const ReviewFilter = z.strictObject(reviewFilter)
 export type ReviewFilter = z.infer<typeof ReviewFilter>

@@ -17,6 +17,7 @@ import { localVolumeFailureFamily } from './local-volume.ts'
 import { linkCheckReasonFamily } from './link-checks.ts'
 import { reportSendFamily } from './shared-reports.ts'
 import { pingIssueFamily } from './index-ping.ts'
+import { supplierFailureFamily } from './data-suppliers.ts'
 
 // Every stored failure reason by area, with its family (docs/adr/0013-errors.md).
 // Each enum is derived from its map where it is defined. This index lets the
@@ -40,6 +41,7 @@ export const reasonFamilies = {
   linkCheck: linkCheckReasonFamily,
   reportSend: reportSendFamily,
   indexPing: pingIssueFamily,
+  supplier: supplierFailureFamily,
 } as const satisfies Record<string, Readonly<Record<string, FailureFamily>>>
 export type ReasonArea = keyof typeof reasonFamilies
 export type Reason<A extends ReasonArea> = keyof (typeof reasonFamilies)[A] & string

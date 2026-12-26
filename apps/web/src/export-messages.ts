@@ -179,6 +179,8 @@ export const exportMessages = {
   exkScopeCountry: ['Ganzes Land', 'Whole country'],
   exkScopePlace: ['Ort', 'Location'],
   exkcMetricsAt: ['Marktdaten vom', 'Market data from'],
+  exkcOther: ['Weiterer Anbieter', 'Other supplier'],
+  exkcOtherOf: ['Weiterer Anbieter: {label}', 'Other supplier: {label}'],
   exkcChange: ['Veränderung', 'Change'],
   exkcUrl: ['Gefundene Seite', 'Ranking page'],
   exkcDepth: ['Geprüfte Plätze', 'Positions checked'],

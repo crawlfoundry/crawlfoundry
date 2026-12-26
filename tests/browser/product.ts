@@ -32,6 +32,7 @@ export async function product(
     | 'marketLibrary'
     | 'marketGateway'
     | 'marketPurchases'
+    | 'discovery'
     | 'simulateKeywords'
     | 'supportAddress'
     | 'models'

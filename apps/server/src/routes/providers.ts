@@ -21,7 +21,8 @@ import { input, respond, sessionOnly, type FailureStatus } from '../transport.ts
 // a hosted installation can refuse direct credentials before reading a body.
 export function hostedProvider(req: Request) {
   const kind = ProviderKind.safeParse(req.headers.get('X-Crawl-Provider'))
-  if (!kind.success || kind.data === 'dataforseo') throw new Fault('forbidden')
+  if (!kind.success || kind.data === 'dataforseo' || kind.data === 'seranking')
+    throw new Fault('forbidden')
   return kind.data
 }
 

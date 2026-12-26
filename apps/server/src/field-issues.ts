@@ -1,5 +1,6 @@
 import type { z } from 'zod'
 import type { FieldIssue } from '@crawlfoundry/contracts/errors'
+import { calendarDay } from '@crawlfoundry/contracts/monitoring'
 
 // What a program may correct without a second look at the description: which field is wrong, why,
 // and what it takes. Never what it held.
@@ -52,6 +53,18 @@ function valuesOf(issue: z.core.$ZodIssue): string[] {
   const values = issue.values.map(String)
   return values.filter((value) => !value.startsWith('-') || !values.includes(value.slice(1)))
 }
+// How much a field takes, both ends included.
+const units: Partial<Record<string, FieldIssue['unit']>> = { string: 'characters', array: 'entries' }
+function boundOf(issue: z.core.$ZodIssue): Pick<FieldIssue, 'minimum' | 'maximum' | 'unit'> {
+  if (issue.code !== 'too_big' && issue.code !== 'too_small') return {}
+  const big = issue.code === 'too_big'
+  const end = Number(big ? issue.maximum : issue.minimum)
+  // Open ends only stand at whole numbers here, such as more than 0 cents.
+  const last = issue.inclusive === false ? end + (big ? -1 : 1) : end
+  const unit = units[issue.origin]
+  const value = issue.origin === 'date' ? calendarDay(last) : last
+  return { ...(big ? { maximum: value } : { minimum: value }), ...(unit && { unit }) }
+}
 
 // Zod names a missing choice like a wrong one. The caller has to know that nothing came at all.
 const absent = (raw: unknown, path: readonly PropertyKey[]) =>
@@ -78,7 +91,11 @@ export function fieldIssues(schema: z.ZodType, error: z.ZodError, raw: unknown):
       const { code } = issue
       const path = (code === 'invalid_key' ? issue.path.slice(0, -1) : issue.path).map(name)
       if (code !== 'unrecognized_keys')
-        return [issueOf(path.join('.'), absent(raw, issue.path) ? 'required' : code, valuesOf(issue))]
+        return [
+          absent(raw, issue.path)
+            ? issueOf(path.join('.'), 'required', valuesOf(issue))
+            : { ...issueOf(path.join('.'), code, valuesOf(issue)), ...boundOf(issue) },
+        ]
       const fields = fieldsAt(schema, issue.path)
       return issue.keys.map((key) =>
         issueOf((fieldName.test(key) ? [...path, key] : path).join('.'), code, closest(key, fields)),

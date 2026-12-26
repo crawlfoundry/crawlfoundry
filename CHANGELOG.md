@@ -22,6 +22,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Research keywords from Google suggestions, Search Console, saved keywords and the audit for free. Metrics, related terms and competitor keywords are bought one by one. A purchase of related terms covers up to 100 keywords and names those it leaves out. You see its progress, its result and what was charged. AI questions are currently not available in a Docker installation. [Keyword research](docs/public/keyword-discovery.md).
 - Organize saved keywords with lists, smart lists, tags and statuses, as a table, matrix or board. One import takes up to 10,000 keywords.
 - Request search volume and other metrics for up to 1,000 saved keywords at once. You see one price with its maximum and confirm once. Stored values are free, and keywords that do not fit are named for the next request.
+- Connect SE Ranking beside DataForSEO in your own installation and choose who delivers keyword metrics, keyword ideas, domain data and backlinks first. For keyword metrics the other one fills gaps, at one price with one maximum. Hover over a value to see its supplier and date, filter keywords by supplier and compare both on the page of a keyword, in the domain overview and in the backlinks. With one supplier nothing changes. [Two suppliers](docs/public/providers.md#two-suppliers-of-seo-data).
 - Set priority and target page for one keyword or a whole selection, and delete saved views you no longer need.
 - Import keywords directly from an Excel file. The first visible sheet is read.
 - Filter saved keywords by position, volume, potential, difficulty, CPC, competition, change to the previous month, intent, priority and topic. You see how your keywords spread over each figure and how many match before you apply the filter, and saved views keep it.
@@ -89,6 +90,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - In the Cloud, pay for keyword figures, search results, rankings, keyword research, domain data, backlinks and local checks from your balance. You see the maximum price before every purchase and pay only for what was delivered. [Spending](docs/public/spending.md).
 - Top up the balance yourself through Polar or Stripe once the operator has set up a provider. See whether the money has arrived and request a refund of what you have not used. [Top up the balance](docs/public/payments.md).
 - Enter your invoice details in the purchase window and find all invoices for your balance in their own tab, with a preview and a PDF that accounting software can read. Each invoice also arrives by email. Operators enter who sells before Stripe or bank transfers can be used. [Invoices](docs/public/payments.md#invoice-details-and-invoices).
+- If an answer to a purchase is lost, the same data can be bought again after 24 hours at the latest, with a new quote. Nothing is charged to the balance for answers that never arrived or could not be read.
+- A schedule that skips a date says whether the balance or the budget of the connection was too low. Before you confirm a new schedule, its preview counts what the other schedules of the connection need.
 - Schedules have a maximum per run and per month and can end on a date. They report lost positions, lost visibility, a lower score and new errors.
 - Pausing a schedule holds back its coming dates. A run that already started ends as usual, for local rankings with the requests already sent. Deleting the schedule stops what was not sent yet.
 - Newly added balance counts in the price preview of AI visibility at once.
@@ -128,8 +131,10 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - A confirmed local check is visible at once and can be cancelled while it waits to start. Its amount is then free again.
 - When a purchase or a schedule does not start, programs learn the exact reason, the next step and that nothing was charged.
 - On your own installation the administrator allows connected programs to read and buy data of the own DataForSEO account with one box, and withdraws it at any time. Whoever connects a program sees at once whether it is still missing. [Connected programs](docs/public/providers.md#connected-programs).
+- With SE Ranking as a second data provider, programs see who measured an answer and which scale a difficulty uses. They read and buy its figures only after the administrator allowed it for this account as well. One preview and one budget cover both providers. [Keywords through MCP and API](docs/public/mcp-keywords.md).
 - Existing read keys for one website keep working. [Older read keys](docs/public/mcp.md#older-read-keys).
 - Refused requests answer with problem details according to RFC 9457, a stable code and a reference. [Errors](docs/public/errors.md).
+- Programs learn which value is wrong and what its bound is, such as the most days of a period. An ID that does not exist on the website is an error and no longer an empty list, and a list that changes while a program reads it says so.
 
 ### Self-hosting
 
@@ -160,6 +165,7 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Finde Keywords kostenlos aus Google-Vorschlägen, Search Console, gespeicherten Keywords und dem Audit. Kennzahlen, verwandte Begriffe und Keywords von Wettbewerbern kaufst du einzeln dazu. Ein Kauf verwandter Begriffe nimmt bis zu 100 Keywords und nennt die, die außen vor bleiben. Du siehst Fortschritt, Ergebnis und was berechnet wurde. KI-Fragen gibt es in der Docker-Installation derzeit nicht. [Keyword-Recherche](docs/public/de/keyword-discovery.md).
 - Ordne gespeicherte Keywords mit Listen, smarten Listen, Tags und Status, als Tabelle, Matrix oder Board. Ein Import fasst bis zu 10.000 Keywords.
 - Rufe Suchvolumen und weitere Kennzahlen für bis zu 1.000 gespeicherte Keywords auf einmal ab. Du siehst einen Preis mit Höchstbetrag und bestätigst einmal. Vorhandene Werte sind kostenlos, und was nicht mehr hineinpasst, wird für den nächsten Abruf genannt.
+- Verbinde in deiner eigenen Installation SE Ranking neben DataForSEO und wähle, wer Keyword-Kennzahlen, Keyword-Ideen, Domaindaten und Backlinks zuerst liefert. Bei Keyword-Kennzahlen füllt der andere Lücken, zu einem Preis mit einem Höchstbetrag. Zeige auf einen Wert, um Anbieter und Datum zu sehen, filtere Keywords nach Anbieter und vergleiche beide auf der Seite eines Keywords, in der Domain-Übersicht und bei den Backlinks. Mit einem Anbieter ändert sich nichts. [Zwei Anbieter](docs/public/de/providers.md#zwei-anbieter-für-seo-daten).
 - Lege Priorität und Zielseite für ein Keyword oder eine ganze Auswahl fest und lösche gespeicherte Ansichten, die du nicht mehr brauchst.
 - Importiere Keywords direkt aus einer Excel-Datei. Gelesen wird das erste sichtbare Blatt.
 - Filtere gespeicherte Keywords nach Position, Volumen, Potenzial, Schwierigkeit, CPC, Wettbewerb, Veränderung zum Vormonat, Intention, Priorität und Thema. Du siehst, wie sich deine Keywords auf jeden Wert verteilen und wie viele passen, schon vor dem Anwenden. Gespeicherte Ansichten behalten den Filter.
@@ -231,6 +237,8 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Pausierst du einen Zeitplan, fallen nur seine kommenden Termine aus. Ein schon gestarteter Lauf endet wie gewohnt, bei lokalen Rankings nur mit den schon gesendeten Abfragen. Löschst du den Zeitplan, stoppt alles, was noch nicht gesendet ist.
 - Neu aufgeladenes Guthaben zählt in der Preisvorschau der KI-Sichtbarkeit sofort.
 - In der Cloud stehen Keyword-Recherche und lokale Rankings unter ihrer Website in den Ausgaben, sobald ihr Preis reserviert ist, und bis zur Abrechnung als laufend. Auch die Aktivität führt sie auf. Die Summen bleiben gleich. Der Monatsverlauf zum Monatslimit verschwindet nach einem solchen Kauf nicht mehr, auch auf deinem eigenen Server. Das Limit hat sie immer mitgezählt. [Ausgaben](docs/public/de/spending.md).
+- Geht die Antwort auf einen Kauf verloren, lassen sich dieselben Daten spätestens nach 24 Stunden mit einem neuen Angebot wieder kaufen. Antworten, die nie ankamen oder nicht lesbar waren, kosten kein Guthaben.
+- Lässt ein Zeitplan einen Termin aus, steht dabei, ob das Guthaben oder das Budget der Verbindung nicht reichte. Die Vorschau eines neuen Zeitplans rechnet mit, was die anderen Zeitpläne der Verbindung brauchen.
 - Das erste Tageslimit zählt alles mit, was die Organisation an diesem Tag schon gekauft hat. Keyword-Recherche, lokale Rankings, KI-Sichtbarkeit, Agenten, Domainprüfungen und Texte über die Firma fehlten bisher. An diesem ersten Tag ließ sich deshalb mehr kaufen, als das Limit erlaubt. Schon gesetzte Limits bleiben, wie sie sind. [Limits und Kundenabrechnung](docs/public/de/billing-report.md).
 - Aufträge warten bei einem Ausfall oder Neustart und laufen danach weiter.
 - Beim Neustart wartet der Server zuerst auf Keyword-, Domain- und Backlinkdaten, die er beim Anbieter schon bestellt hat, und speichert sie.
@@ -266,8 +274,10 @@ Crawl Foundry has no released version yet. The first one contains what is listed
 - Eine bestätigte lokale Messung ist sofort sichtbar und lässt sich abbrechen, solange sie auf den Start wartet. Ihr Betrag ist danach wieder frei.
 - Startet ein Kauf oder ein Zeitplan nicht, erfährt das Programm den genauen Grund, den nächsten Schritt und dass nichts berechnet wurde.
 - Auf deiner eigenen Installation erlaubt der Admin verbundenen Programmen mit einem Haken, Daten des eigenen Kontos bei DataForSEO zu lesen und einzukaufen, und nimmt das jederzeit zurück. Wer ein Programm verbindet, sieht sofort, ob er noch fehlt. [Verbundene Programme](docs/public/de/providers.md#verbundene-programme).
+- Mit SE Ranking als zweitem Datenanbieter sehen Programme, wer eine Antwort gemessen hat und nach welcher Skala eine Schwierigkeit gilt. Dessen Zahlen lesen und kaufen sie erst, wenn der Admin es auch für dieses Konto erlaubt hat. Eine Vorschau und ein Budget umfassen beide Anbieter. [Keywords über MCP und API](docs/public/de/mcp-keywords.md).
 - Bestehende Leseschlüssel für eine Website funktionieren weiter. [Ältere Leseschlüssel](docs/public/de/mcp.md#ältere-leseschlüssel).
 - Abgelehnte Anfragen antworten mit Problem Details nach RFC 9457, einem festen Code und einer Referenz. [Fehler](docs/public/de/errors.md).
+- Programme erfahren, welcher Wert nicht stimmt und wo seine Grenze liegt, etwa die höchste Zahl an Tagen eines Zeitraums. Eine Kennung, die es auf der Website nicht gibt, ist ein Fehler und keine leere Liste mehr. Ändert sich eine Liste, während ein Programm sie liest, sagt die Antwort das.
 
 ### Eigenbetrieb
 

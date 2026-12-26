@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type {
   BacklinkCheck,
   BacklinkPart,
@@ -29,6 +29,7 @@ import { pagerText } from './overview-pager.ts'
 import { Ghost, WithheldNote } from './backlinks-cards.tsx'
 import { ReviewDialog, shortList, useFetch, type Fetch } from './backlinks-purchase.tsx'
 import { SituationSections } from './backlinks-situation.tsx'
+import { SecondLinksOrder, useSecondLinks, withView } from './backlinks-second.tsx'
 import { ExportMerged } from './backlinks-export.tsx'
 import { SearchImport } from './backlinks-import.tsx'
 import {
@@ -401,7 +402,10 @@ function FirstCheck({
   fetch,
   importFile,
   have,
+  offer,
 }: {
+  // The first fetch at the supplier that leads, in place of the one below.
+  offer?: ReactNode
   // The fetch of the own website with the parts ticked below.
   fetch: Fetch
   importFile: () => void
@@ -442,7 +446,8 @@ function FirstCheck({
       title={t('b3NoCheck')}
       note={fetch.reason ?? t('b3NoCheckNote')}
       action={
-        fetch.canBuy && fetch.parts.length > 0 ? (
+        offer ||
+        (fetch.canBuy && fetch.parts.length > 0 ? (
           <Button
             variant="primary"
             icon={busy ? 'loading' : 'search'}
@@ -455,7 +460,7 @@ function FirstCheck({
           <Button variant="primary" icon="document" onClick={importFile}>
             {t('b3ImportHead')}
           </Button>
-        )
+        ))
       }
       fine={newest && t('b2HaveParts', { count: days.length, date: longDay(newest, locale) })}
     />
@@ -484,6 +489,7 @@ export function BacklinkEntry() {
   const base = useBacklinkTarget()
   const ownTarget = { ...base, domain: home, own: true, at: undefined }
   const ownView = useBacklinkView(ownTarget)
+  const second = withView(useSecondLinks(ownTarget), ownView.data)
   const sections = () =>
     document.getElementById('bl-situation')?.scrollIntoView({ behavior: 'smooth', block: 'start' })
   const situation = (target: string, at?: string) =>
@@ -579,12 +585,22 @@ export function BacklinkEntry() {
     )
   // Nothing fetched or imported yet, neither for the own website nor for another
   // domain. Parts other areas brought in stay a hint.
-  const first = !ownOpened && !hasList && !list.checks.some((c) => !c.own)
+  const first = !ownOpened && !second?.has && !hasList && !list.checks.some((c) => !c.own)
   const importFile = () => setImporting(true)
   return (
     <div className="stack bl2 bl3">
       {header}
-      {first && <FirstCheck fetch={ownFetch} importFile={importFile} have={ownView.data?.modules} />}
+      {first && (
+        <FirstCheck
+          fetch={ownFetch}
+          importFile={importFile}
+          have={ownView.data?.modules}
+          offer={
+            second?.leading === 'seranking' &&
+            site.canStart && <SecondLinksOrder second={second} kind="first" />
+          }
+        />
+      )}
       <QueryCard
         input={input}
         setInput={setInput}
@@ -608,13 +624,14 @@ export function BacklinkEntry() {
           <SourcesCard merged={merged.data} ownFetch={ownFetch} importFile={importFile} />
         </div>
       )}
-      {ownView.data && ownOpened && Object.keys(ownView.data.modules).length > 0 && (
+      {ownView.data && ((ownOpened && Object.keys(ownView.data.modules).length > 0) || second?.has) && (
         <div id="bl-situation" className="stack bl3-situation">
           <SituationSections
             target={ownTarget}
             data={ownView.data}
             fetch={ownFetch}
             prices={ownPrices.data}
+            second={second}
           />
         </div>
       )}

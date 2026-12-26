@@ -34,6 +34,7 @@ import {
 import {
   addresses,
   automationSchedule,
+  besideOthers,
   endWithBudget,
   expectedRunCents,
   Fault,
@@ -100,7 +101,7 @@ function ours({ scope, tool }: Schedule) {
 }
 
 // Said once before the purchase. Two schedules or a run by hand may be what the user wants.
-function repeatedNote({ scope, alsoMeasured = [] }: SchedulePreview) {
+function repeatedNote({ scope, alsoMeasured = [] }: SchedulePreview): { note?: string } {
   if (scope?.kind !== 'tracking') return {}
   const others = alsoMeasured
     .slice(0, 3)
@@ -112,7 +113,9 @@ function repeatedNote({ scope, alsoMeasured = [] }: SchedulePreview) {
     note: `Every run, also one by hand, measures and costs again, however new the last value is.${twice}`,
   }
 }
-function planOf(shown: SchedulePreview): PreviewedSchedule['plan'] {
+type Beside = Awaited<ReturnType<typeof besideOthers>>
+// beside: only for a schedule that runs on the budget of the connection.
+function planOf(shown: SchedulePreview, beside: Beside = null): PreviewedSchedule['plan'] {
   const { expected, limits, rhythm } = shown
   const each = expectedRunCents(expected.perRunCents, expected.lines)
   let planned = rhythm ? monthlyRuns(rhythm) : 0
@@ -123,8 +126,15 @@ function planOf(shown: SchedulePreview): PreviewedSchedule['plan'] {
     const months = Map.groupBy(runs, (at) => automationSchedule.dayIn(rhythm.timezone, at).slice(0, 7))
     planned = Math.max(0, ...Array.from(months.values(), (dates) => dates.length))
   }
-  const month = limits.perMonthCents
-  const covered = each && month !== null ? Math.min(planned, Math.floor(month / each)) : planned
+  const paid = (cents: number | null) =>
+    each && cents !== null ? Math.min(planned, Math.floor(cents / each)) : planned
+  const covered = Math.min(paid(limits.perMonthCents), paid(beside?.leftCents ?? null))
+  const { note } = repeatedNote(shown)
+  const crowded =
+    beside && covered < paid(limits.perMonthCents)
+      ? `The budget of this connection covers only ${covered} of ${planned} runs a month, because its other schedules need up to ${beside.othersCents} cents of it. Runs beyond the budget are skipped. Tell the user.`
+      : undefined
+  const notes = [note, crowded].filter((text) => text !== undefined)
   return {
     kind: kindOf(shown.tool),
     scheduleId: shown.scheduleId,
@@ -141,7 +151,7 @@ function planOf(shown: SchedulePreview): PreviewedSchedule['plan'] {
     limits,
     tightest: shown.tightest,
     problems: shown.problems,
-    ...repeatedNote(shown),
+    ...(notes.length && { note: notes.join(' ') }),
   }
 }
 const stepOf = (state: PurchasePreview['state']): PreviewedSchedule['step'] =>
@@ -153,7 +163,7 @@ const preview = capability({
   title: { de: 'Zeitplan mit Kosten vorbereiten', en: 'Preview a schedule that costs money' },
   text: {
     de: 'Zeigt Umfang, Termine und Kosten eines neuen oder geänderten Zeitplans für Rankings, gekaufte Kennzahlen, Backlinks oder KI-Antworten, mit Höchstbeträgen je Lauf, je Monat und insgesamt und seinem Ende. Kauft und ändert nichts. Pflicht ist nur kind, alles andere hat einen üblichen Wert. step nennt das nächste Werkzeug.',
-    en: 'Shows scope, dates and cost of a new or changed schedule: rankings, keywords (renews search volume and other figures bought before), backlinks or ai_visibility. purchase.schedule has the most it can cost per run, per month and in total, and its end. Buys and changes nothing. Only kind is needed, everything else has a usual value named in plan.chosen. Set limits.perMonthCents to what the user wants to spend per month. To change, resume or start a schedule early that others set up, name scheduleId instead. step is the next tool: purchases_confirm with previewId starts the schedule, which then runs until its end without asking again.',
+    en: 'Shows scope, dates and cost of a new or changed schedule: rankings, keywords (renews search volume and other figures bought before), backlinks or ai_visibility. purchase.schedule has the most it can cost per run, per month and in total, and its end. Buys and changes nothing. Only kind is needed, everything else has a usual value named in plan.chosen. Set limits.perMonthCents to what the user wants to spend per month. To change or resume a schedule, name scheduleId instead. step is the next tool: purchases_confirm with previewId starts the schedule, which then runs until its end without asking again.',
   },
   input: PreviewSchedule,
   output: PreviewedSchedule,
@@ -189,7 +199,8 @@ const preview = capability({
     const { frequency, endDate } = rest.rhythm ?? {}
     const ends: SchedulePreview['chosen'] = endDate || frequency === 'once' ? [] : ['end']
     const unnamed = before ? [] : [...(rest.rhythm ? [] : (['rhythm'] as const)), ...ends]
-    const plan = { ...planOf(shown), chosen: [...new Set([...shown.chosen, ...unnamed])] }
+    const chosen = [...new Set([...shown.chosen, ...unnamed])]
+    const plan = { ...planOf(shown), chosen }
     if (shown.problems.includes('no_price')) throw new Fault('not_configured')
     const poor = shown.problems.includes('balance')
     // Nothing gets dearer, or it is not possible like this.
@@ -199,11 +210,16 @@ const preview = capability({
     }
     // Its own ID stays here. Only the purchase can be confirmed.
     const purchase = await purchases.preview({ actor, site: site.id }, 'automation.schedule', input)
+    // What a person approves is not paid from the budget.
+    const beside =
+      purchase.state === 'ready'
+        ? await besideOthers({ db, actor, site: site.id }, scheduleId ?? null)
+        : null
     return {
       data: {
         previewId: purchase.previewId,
         step: stepOf(purchase.state),
-        plan,
+        plan: { ...planOf(shown, beside), chosen },
         purchase,
       },
       link,

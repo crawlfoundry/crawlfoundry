@@ -364,6 +364,7 @@ const properties = capability({
   id: 'search_console.properties',
   ...read,
   paged: true,
+  outward: true,
   title: { de: 'Mögliche Properties', en: 'Available properties' },
   text: {
     de: 'Properties der angemeldeten Google-Konten, die zu dieser Website passen. Fragt Google.',

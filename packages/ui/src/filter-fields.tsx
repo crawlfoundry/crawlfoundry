@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import { Button, Icon } from './primitives.tsx'
 
 // The conditions of a table filter: their shape, their words and their inputs.
@@ -22,18 +22,25 @@ export type FilterField =
       // difference between two values, so a bar ends right before the next one.
       steps?: readonly number[]
       gap?: number
+      // What the figure leaves out, below the inputs.
+      note?: string | undefined
     }
   | {
       id: string
       label: string
       kind: 'choice'
       // count: matches of the value under the other filters (facets), when known.
-      options: { value: string; label: string; count?: number; look?: string }[]
+      // note: a second line that explains the option.
+      options: { value: string; label: string; count?: number; look?: string; note?: string }[]
       multiple?: boolean
       // Placeholder of the search over a long list of options.
       find?: string
       // Toggle chips with their counts instead of a list of checkboxes.
       chips?: boolean
+      // Exactly one option as a card. The one with an empty value stands for no condition.
+      single?: boolean
+      // What the choice covers, below the options.
+      hint?: string
     }
 export type FilterValue =
   | { kind: 'text'; op: TextOp; text: string }
@@ -99,6 +106,7 @@ export function tagText(field: FilterField, value: FilterValue, text: TableFilte
     field.kind === 'choice'
       ? value.values.map((v) => field.options.find((o) => o.value === v)?.label ?? v)
       : value.values
+  if (field.kind === 'choice' && field.single) return labels.join(', ')
   return `${field.label}: ${labels.join(', ')}`
 }
 export function rangeText(
@@ -236,11 +244,42 @@ export function RangeField({ field, value, set, text }: Part<'range'>) {
           </label>
         ))}
       </span>
+      {field.note && <p className="hint">{field.note}</p>}
     </fieldset>
   )
 }
 
-export function ChoiceField({ field, value, set, text }: Part<'choice'>) {
+function SingleField({ field, value, set }: Omit<Part<'choice'>, 'text'>) {
+  const name = useId()
+  const chosen = (value?.kind === 'choice' && value.values[0]) || ''
+  return (
+    <fieldset className="table-filter-field choice">
+      <legend>{field.label}</legend>
+      <span className="table-filter-cards">
+        {field.options.map((option) => (
+          <label key={option.value} className="table-choice-card">
+            <input
+              type="radio"
+              name={name}
+              checked={chosen === option.value}
+              onChange={() => set({ kind: 'choice', values: option.value === '' ? [] : [option.value] })}
+            />
+            <span>
+              <strong>{option.label}</strong>
+              {option.note && <small>{option.note}</small>}
+            </span>
+          </label>
+        ))}
+      </span>
+      {field.hint && <p className="hint">{field.hint}</p>}
+    </fieldset>
+  )
+}
+
+export function ChoiceField(part: Part<'choice'>) {
+  return part.field.single ? <SingleField {...part} /> : <ManyField {...part} />
+}
+function ManyField({ field, value, set, text }: Part<'choice'>) {
   const [find, setFind] = useState('')
   const chosen = value?.kind === 'choice' ? value.values : []
   const wanted = find.trim().toLowerCase()

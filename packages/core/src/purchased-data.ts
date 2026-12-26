@@ -6,6 +6,7 @@ import { PurchasedData } from '@crawlfoundry/contracts/agent/sites'
 import { poolHost } from '@crawlfoundry/contracts/competitors'
 import { placeOf } from '@crawlfoundry/contracts/domain-checks'
 import { isLinkModule, outdatedOn, ProfileModule } from '@crawlfoundry/contracts/domain-profile'
+import { suppliedLasts } from '@crawlfoundry/contracts/data-suppliers'
 import { localVolumeFresh } from '@crawlfoundry/contracts/local-volume'
 import {
   agentContext,
@@ -57,8 +58,14 @@ export function purchasedKeywords(db: Database, actor: Principal, id: WorkspaceI
     // The area of rankings lists the watched ones.
     const positions = await agentContext.heldReadings(tx, s, 'serp', now - serp, false)
     const local = await agentContext.heldValues(tx, s, 'local_volume', now - localVolumeFresh)
+    const secondLasts = suppliedLasts.known * 86400000
+    const second = await agentContext.heldSecond(tx, s, now - secondLasts)
     return [
       ...figures.map((row) => valueRow('keyword_metrics', row, metrics)),
+      ...second.map((row) => ({
+        ...valueRow('keyword_metrics', row, secondLasts),
+        origin: 'seranking' as const,
+      })),
       ...positions.map((row) => valueRow('keyword_positions', row, serp)),
       ...local.map((row) => valueRow('local_volume', row, localVolumeFresh)),
     ]

@@ -54,7 +54,7 @@ import { answerGaps, at, cellOf, measured, promptLink as link } from './ai-query
 import { wrong } from './execute.ts'
 import { fromTrash, toTrash } from './items.ts'
 import { homeOf, omit, spanOf } from './measuring.ts'
-import { nextPage, offset, searching } from './paging.ts'
+import { nextPage, offset, reach, searching } from './paging.ts'
 import { capability, connecting, tool, type Call } from './registry.ts'
 
 // ------------------------------------------------------------ reading
@@ -119,7 +119,7 @@ const one = capability({
   untrusted: ['text', 'brand', 'topic', 'assistants.model'],
   example: { promptId: sample.prompt },
   async run(call, { promptId, ...input }) {
-    const { period } = spanOf(call, input, '3m')
+    const { period } = spanOf(call, input, '3m', reach.window)
     const question = await readQuestion(call.db, call.actor, call.site.id, promptId)
     if (!question) throw new Fault('not_found')
     const { cells, course } = await readQuestionCourse(call.db, call.actor, call.site.id, {
@@ -144,6 +144,7 @@ const one = capability({
 const ideas = capability({
   id: 'ai_visibility.prompt_suggestions',
   right: 'read',
+  outward: true,
   title: { de: 'Ideen für Fragen', en: 'Ideas for questions' },
   text: {
     de: 'Fragen, die Menschen zu einem Begriff in die Suche eingeben. Kostenlos, speichert nichts.',

@@ -8,11 +8,12 @@
 -- budget and only while they run. With a schedule: that one alone.
 CREATE FUNCTION jobs.agent_plans_rest(key_id uuid,only_one uuid DEFAULT NULL) RETURNS bigint
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
- SELECT coalesce(sum(greatest(0,o.maximum_cents-u.charged-u.held)),0)::bigint
+ SELECT coalesce(sum(greatest(0,least(o.maximum_cents,s.cap_total_cents)-u.charged-u.held)),0)::bigint
  FROM jobs.agent_offer o JOIN jobs.agent_order l ON l.offer_id=o.id AND l.source='schedule'
+ LEFT JOIN jobs.automation_schedule s ON s.id=l.order_id
  CROSS JOIN LATERAL billing.budget_use('purchase',o.id::text) u
  WHERE o.grant_id=key_id AND o.mandate_id IS NOT NULL AND (only_one IS NULL OR l.order_id=only_one)
-   AND (EXISTS(SELECT FROM jobs.automation_schedule s WHERE s.id=l.order_id AND s.state='active' AND s.deleted_at IS NULL
+   AND ((s.state='active' AND s.deleted_at IS NULL
        AND coalesce(jobs.automation_ends_at(s.rhythm)>extract(epoch FROM statement_timestamp())*1000,true))
      OR EXISTS(SELECT FROM jobs.area_schedule c WHERE c.id=l.order_id AND c.state='active')) $$;
 -- Counts the runs of a schedule for the purchase it runs on. The answer is the reason
@@ -160,16 +161,26 @@ CREATE TRIGGER rest_agent_schedules AFTER UPDATE OF revoked ON app.access_grant 
 CREATE FUNCTION jobs.agent_budget(w uuid) RETURNS jsonb
 LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
  SELECT app.mandate_left(app.newest_mandate((jobs.agent_buyer(w)).id),floor(extract(epoch FROM statement_timestamp())*1000)::bigint) $$;
+-- What the other running schedules of this connection take from its budget of one period. Null: no budget.
+CREATE FUNCTION jobs.agent_plans_month(w uuid,except_one uuid) RETURNS jsonb
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $$
+ SELECT jsonb_build_object('perPeriodCents',m.per_period_cents,'plans',coalesce((
+   SELECT jsonb_agg(jsonb_build_object('rhythm',s.rhythm,'perRunCents',s.estimated_run_cents,'perMonthCents',s.cap_per_month_cents) ORDER BY s.id)
+   FROM jobs.agent_offer o JOIN jobs.agent_order l ON l.offer_id=o.id AND l.source='schedule'
+   JOIN jobs.automation_schedule s ON s.id=l.order_id AND s.id IS DISTINCT FROM except_one AND s.state='active' AND s.deleted_at IS NULL
+     AND coalesce(jobs.automation_ends_at(s.rhythm)>extract(epoch FROM statement_timestamp())*1000,true)
+   WHERE o.grant_id=m.grant_id AND o.mandate_id IS NOT NULL),'[]'::jsonb))
+ FROM app.newest_mandate((jobs.agent_buyer(w)).id) m WHERE m.id IS NOT NULL AND m.ended_at IS NULL $$;
 DO $$
 DECLARE name text;
 BEGIN
  FOREACH name IN ARRAY ARRAY['jobs.agent_plans_rest(uuid,uuid)','jobs.follow_agent_schedule(uuid)','jobs.own_agent_schedule(uuid)','jobs.guard_agent_schedule()',
    'jobs.automation_pace(jsonb)','jobs.automation_scope_fits(uuid,text,jsonb,jsonb)','jobs.may_start_free(uuid,text)','jobs.guard_free_schedule()',
-   'jobs.assign_agent_schedule(jobs.agent_offer,uuid)','jobs.guard_agent_grid()','jobs.rest_agent_schedules()','jobs.agent_budget(uuid)'] LOOP
+   'jobs.assign_agent_schedule(jobs.agent_offer,uuid)','jobs.guard_agent_grid()','jobs.rest_agent_schedules()','jobs.agent_budget(uuid)','jobs.agent_plans_month(uuid,uuid)'] LOOP
    EXECUTE format('REVOKE ALL ON FUNCTION %s FROM PUBLIC,cf_app,cf_worker',name);
  END LOOP;
 END $$;
-GRANT EXECUTE ON FUNCTION jobs.agent_budget(uuid) TO cf_app;
+GRANT EXECUTE ON FUNCTION jobs.agent_budget(uuid),jobs.agent_plans_month(uuid,uuid) TO cf_app;
 
 DO $$
 DECLARE source text; r record; browser constant text:='app.config(''credential'')::jsonb->>''kind'' IS DISTINCT FROM ''session''';

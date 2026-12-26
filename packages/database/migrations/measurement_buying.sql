@@ -236,6 +236,8 @@ DO $$ DECLARE r record; source text; BEGIN
      WHERE EXISTS(SELECT FROM jobs.visibility_ask a WHERE a.run_id=b.id AND billing.visibility_market(a.provider)
        AND a.state=CASE WHEN (q->>''id'')::uuid=b.id THEN ''waiting'' ELSE ''unresolved'' END)'),
   ('app.mandate_left(app.grant_mandate,bigint)','m.per_period_cents-p.charged-p.held','m.per_period_cents-p.charged-p.held-jobs.agent_grids_rest(m.grant_id)'),
+  ('app.connection_budget(uuid,uuid)','''reservedCents'',p.held','''reservedCents'',p.held+jobs.agent_grids_rest(key_id)'),
+  ('app.connection_spending(uuid)','''usedCents'',u.charged+u.held','''usedCents'',u.charged+u.held+jobs.agent_grids_rest(g.id)'),
   -- A single measurement of a grid is no schedule, and nothing is charged before its run starts.
   ('jobs.agent_purchase_view(jobs.agent_offer,bigint)','(SELECT CASE WHEN u.held=0 THEN u.charged END',
    '(SELECT CASE WHEN u.held=0 AND NOT (o.plan IS NULL AND EXISTS(SELECT FROM jobs.agent_order l JOIN jobs.area_schedule c ON c.id=l.order_id

@@ -88,7 +88,7 @@ await test('all Labs operations bind every submitted parameter and enforce the r
       ).ok
     assert.equal(delivered({}), true, request.product)
     assert.equal(delivered({}, { items_count: 2, items: [item, item] }), false)
-    for (const [k, v] of Object.entries(data)) {
+    for (const [k, v] of Object.entries<unknown>(data)) {
       assert.equal(delivered({ [k]: undefined }), false, request.product + '.' + k)
       const wrong =
         typeof v === 'boolean'

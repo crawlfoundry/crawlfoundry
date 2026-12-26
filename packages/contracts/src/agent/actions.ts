@@ -665,7 +665,8 @@ export const Team = z.strictObject({ items: z.array(TeamAgent) })
 export const AgentOnly = z.strictObject({ agentId: Id })
 export const AgentDetails = z.strictObject({
   agent: TeamAgent,
-  instructions: text,
+  // null: the agent works for all websites of the organization, not only for those of this connection.
+  instructions: text.nullable(),
   workTypes: z.array(WorkType),
   runs: z.array(Run),
 })

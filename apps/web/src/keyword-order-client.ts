@@ -10,6 +10,13 @@ import {
   type ConfirmBatch,
   type QuoteRequest,
 } from '@crawlfoundry/contracts/keyword-orders'
+import {
+  KeywordDataOrders,
+  KeywordDataQuote,
+  SupplierOrders,
+  type ConfirmKeywordData,
+  type KeywordDataQuoteRequest,
+} from '@crawlfoundry/contracts/data-suppliers'
 import type { KeywordApi } from '@crawlfoundry/server/keywords'
 import { read } from './api-response.ts'
 
@@ -31,5 +38,17 @@ export function keywordOrderClient(terms: Terms, param: { workspaceId: Workspace
         terms.orders.batch.$post({ param, json }, { headers: { 'Idempotency-Key': key } }),
         BatchOrders,
       ),
+    // Figures from both suppliers under one price and one confirmation.
+    keywordDataQuote: (json: KeywordDataQuoteRequest) =>
+      read(terms.quotes.data.$post({ param, json }), KeywordDataQuote),
+    confirmKeywordData: (json: ConfirmKeywordData, key: string) =>
+      read(
+        terms.orders.data.$post({ param, json }, { headers: { 'Idempotency-Key': key } }),
+        KeywordDataOrders,
+      ),
+    keywordDataOrders: (signal: AbortSignal) =>
+      read(terms.orders.data.$get({ param }, { init: { signal } }), SupplierOrders),
+    cancelKeywordData: (orderId: string) =>
+      read(terms.orders.data[':orderId'].cancel.$post({ param: { ...param, orderId } }), Cancellation),
   }
 }

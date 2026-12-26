@@ -29,7 +29,7 @@ import { agentTeam, configureAgent } from '@crawlfoundry/core/agents'
 import { findAgentRuns } from '@crawlfoundry/core/task-work'
 import { wrong } from './execute.ts'
 import { toTrash } from './items.ts'
-import { slice } from './paging.ts'
+import { ordered, slice } from './paging.ts'
 import { capability, tool, type Call } from './registry.ts'
 import { euro, runOf, time } from './task-rows.ts'
 import { domainOf, websiteOf } from './websites.ts'
@@ -130,12 +130,24 @@ const one = capability({
     return {
       data: {
         agent: agentOf(call, agent, visible, schedule),
-        instructions: agent.instructions,
+        // An agent for all websites may name other customers in its instructions.
+        instructions: agent.workspaceId ? agent.instructions : null,
         workTypes: agent.workTypes,
         runs: runs.slice(0, 10).map(({ run }) => run),
       },
       source: 'entered',
-      missing: costs(visible, ['agent.budget', 'agent.used', 'runs.charged']),
+      missing: [
+        ...costs(visible, ['agent.budget', 'agent.used', 'runs.charged']),
+        ...(agent.workspaceId
+          ? []
+          : [
+              {
+                fields: ['instructions'],
+                reason: 'no_right' as const,
+                next: 'This agent works for all websites of the organization. People read its instructions in the app.',
+              },
+            ]),
+      ],
     }
   },
 })
@@ -228,6 +240,7 @@ const runs = capability({
   untrusted: ['items.connection', 'items.failure'],
   example: { runState: 'claimed' },
   async run(call, { website, runState, agent, from, to }) {
+    ordered(from, to)
     const { connection, page } = call
     const wanted = website ? [websiteOf(call, website)] : connection.sites
     const limit = Math.min(page.limit, 199)

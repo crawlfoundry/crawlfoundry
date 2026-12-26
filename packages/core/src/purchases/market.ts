@@ -62,10 +62,8 @@ type Standing =
   | { state: 'running'; run: string | null }
   | { state: 'fresh'; at: number }
   | { state: 'due'; rows: number | undefined }
-// An unclear order blocks another one while its receipt can still be found.
-const blocks = ({ state, sent_at, accepted_at }: domainProfile.Order) =>
-  ['queued', 'checking'].includes(state) ||
-  (state === 'unresolved' && (sent_at ?? accepted_at) > Date.now() - 30 * 86400000)
+// As jobs.market_blocks: an order that ended without an answer can be bought again.
+const blocks = ({ state }: domainProfile.Order) => ['queued', 'checking'].includes(state)
 
 // What is saved or on its way for lists of one kind, from every website of the customer.
 function standing(

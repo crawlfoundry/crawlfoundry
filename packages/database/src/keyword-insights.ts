@@ -18,12 +18,13 @@ import {
 import type { Tx } from './connection.ts'
 import type { Scope } from './access.ts'
 import { opportunityOf } from './keyword-discovery.ts'
+import { researched } from './supplier-ideas.ts'
+import { knownMetrics, secondSeries } from './supplied-metrics.ts'
 import {
   buildFilter,
   difficulty,
   focuses,
   intentCol,
-  knownMetrics,
   latestOrganic,
   momentum,
   newest,
@@ -406,13 +407,16 @@ export async function positions(
 // table shows, from research or the domain profile.
 export async function figures(tx: Tx, s: Scope, id: KeywordId) {
   const Figure = z.array(z.object({ at: number, value: z.unknown() }))
-  const { rows } = await tx.execute(sql`SELECT observed_at AS at,value
-    FROM data.keyword_metrics(${s.site},ARRAY[${id}]::uuid[],true) ORDER BY ${newest} LIMIT 24`)
-  if (rows.length) return Figure.parse(rows)
+  const ids = sql`ARRAY[${id}]::uuid[]`
   const known = await tx.execute(
-    sql`SELECT observed_at AS at,value FROM (${knownMetrics(s, sql`ARRAY[${id}]::uuid[]`)}) x WHERE observed_at IS NOT NULL`,
+    sql`SELECT observed_at AS at,value,supplier FROM (${knownMetrics(s, ids)}) x WHERE observed_at IS NOT NULL`,
   )
-  return Figure.parse(known.rows)
+  // A series comes from one supplier, the one whose figures the table shows.
+  const series = known.rows[0]?.supplier
+    ? secondSeries(s, ids)
+    : sql`SELECT observed_at,value FROM data.keyword_metrics(${s.site},${ids},true) ORDER BY ${newest} LIMIT 24`
+  const { rows } = await tx.execute(sql`SELECT observed_at AS at,value FROM (${series}) series`)
+  return Figure.parse(rows.length ? rows : known.rows)
 }
 // Days with a measurement, newest first. page: the full result page is still stored.
 export async function days(tx: Tx, s: Scope, id: KeywordId) {
@@ -475,9 +479,8 @@ export async function stored(
         'difficulty',d.difficulty,'competition',d.competition,'cpc',CASE WHEN d.cpc_minor IS NULL THEN NULL
           ELSE jsonb_build_object('minor',d.cpc_minor,'currency',d.cpc_currency) END,'intent',d.intent,'trend',d.trend)) AS value
     FROM wanted w LEFT JOIN ids ON ids.normalized=w.normalized LEFT JOIN known x ON x.keyword_id=ids.id
-      LEFT JOIN data.discovery_metric d ON x.keyword_id IS NULL AND d.workspace_id=${s.site} AND d.market=${q.market}
-        AND d.language=${q.language} AND d.key=w.key
-    WHERE x.keyword_id IS NOT NULL OR d.key IS NOT NULL`)
+      LEFT JOIN LATERAL (${researched(s.site, q, sql`w.key`)}) d ON x.keyword_id IS NULL
+    WHERE x.keyword_id IS NOT NULL OR d.measured_at IS NOT NULL`)
   return new Map(
     z
       .array(z.object({ normalized: z.string(), at: number, value: z.unknown() }))

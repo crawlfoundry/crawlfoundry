@@ -8,6 +8,7 @@ import type {
 } from '@crawlfoundry/contracts/keyword-discovery'
 import { aiPrompts, difficultyBand, relatedTo, trendChange } from '@crawlfoundry/contracts/research'
 import { errorLabel } from './api.ts'
+import { useIdeaSource } from './keyword-discovery-source.tsx'
 import { usePage } from './context.ts'
 import { useDetail, usePrice, type Discovery } from './keyword-discovery-data.ts'
 import {
@@ -156,6 +157,7 @@ function Details({
 }) {
   const { t, locale, site } = usePage()
   const metrics = row.metrics
+  const source = useIdeaSource()
   const price = usePrice(
     discovery,
     run,
@@ -169,7 +171,7 @@ function Details({
   const facts: { label: string; value: ReactNode }[] = [
     ...(metrics
       ? [
-          { label: t('kdCpc'), value: cpcText(metrics.cpc, locale) },
+          { label: t('kdCpc'), value: source(metrics, 'cpc', cpcText(metrics.cpc, locale)) },
           {
             label: t('kdIntent'),
             value: metrics.intent ? t(intentLabels[metrics.intent]) : '–',
@@ -191,7 +193,7 @@ function Details({
             {metrics && metrics.volume !== null ? (
               <>
                 <p className="kd-big">
-                  {metrics.volume.toLocaleString(locale)}
+                  {source(metrics, 'volume', metrics.volume.toLocaleString(locale))}
                   {change !== null && (
                     <small className={change >= 0 ? 'up' : 'down'}>
                       {change.toLocaleString(locale, { signDisplay: 'exceptZero' })} %
@@ -202,7 +204,7 @@ function Details({
                 <Curve values={metrics.trend.map((p) => p.volume)} label={t('kdTrendLabel')} />
                 {metrics.difficulty !== null && (
                   <span className="kd-detail-line">
-                    <Difficulty value={metrics.difficulty} />
+                    {source(metrics, 'difficulty', <Difficulty value={metrics.difficulty} />)}
                     {t('kdDifficultyBand', { band: t(bandLabels[difficultyBand(metrics.difficulty)]) })}
                   </span>
                 )}

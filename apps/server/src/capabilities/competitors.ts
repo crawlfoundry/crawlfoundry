@@ -73,7 +73,7 @@ import {
 } from './market.ts'
 import { gapTasks, taskHands } from './link-tasks.ts'
 import { competitorPreview } from './market-purchases.ts'
-import { pages, periodOf, slice } from './paging.ts'
+import { pages, periodOf, reach, slice } from './paging.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 
 const link = addresses.sitePaths.competitors
@@ -183,7 +183,6 @@ const one = capability({
 const add = capability({
   id: 'competitors.create',
   right: 'write',
-  additive: true,
   idempotent: true,
   title: { de: 'Wettbewerber hinzufügen', en: 'Add a competitor' },
   text: {
@@ -285,7 +284,8 @@ const filterOf = ({ search, list, topic }: Chosen): RankingFilter => ({
   ...(list && { list }),
   ...(topic && { topic }),
 })
-const spanOf = (call: Call, asked: Parameters<typeof periodOf>[1]) => periodOf(call, asked, '3m')
+const spanOf = (call: Call, asked: Parameters<typeof periodOf>[1]) =>
+  periodOf(call, asked, '3m', reach.ranks)
 const tracked = (call: Call, asked: Parameters<typeof periodOf>[1] & Chosen) => ({
   period: spanOf(call, asked).period,
   filter: filterOf(asked),
@@ -497,7 +497,7 @@ const historyQuery = (
 ) =>
   programInput(CompetitorHistoryQuery, {
     market: marketOf({ market, language }),
-    period: periodOf(call, asked, '12m').period,
+    period: periodOf(call, asked, '12m', reach.window).period,
     metric,
   })
 const history = capability({
@@ -738,7 +738,6 @@ const linkGaps = capability({
 const saveKeywords = capability({
   id: 'competitors.save_keyword_gaps',
   right: 'write',
-  additive: true,
   idempotent: true,
   title: { de: 'Keyword-Lücken verwenden', en: 'Use keyword gaps' },
   text: {

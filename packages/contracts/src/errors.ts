@@ -81,6 +81,11 @@ export const FieldIssue = z.strictObject({
     .optional(),
   // Only for programs: the values of a choice, or the fields an object knows. At most 20.
   allowed: z.array(z.string().max(120)).min(1).max(20).optional(),
+  // Only for programs: the least and the most it takes, both included. A number or a day.
+  // unit says what is counted when it is not the value itself.
+  minimum: z.union([z.number(), z.string().max(40)]).optional(),
+  maximum: z.union([z.number(), z.string().max(40)]).optional(),
+  unit: z.enum(['characters', 'entries', 'days']).optional(),
 })
 export type FieldIssue = z.infer<typeof FieldIssue>
 // Why a request met changed state, for callers that react differently.
@@ -91,14 +96,16 @@ export type FieldIssue = z.infer<typeof FieldIssue>
 // preview_expired: only with detail_expired. The price was valid for a few minutes.
 // preview_outdated: the price or what it covers changed since the preview.
 // already_bought: the same was bought since the preview or is on its way.
+// insufficient_funds: only with limit_reached. The balance no longer covers it.
 // Schedules, where nothing started and nothing was saved:
 // paused: it runs again only after somebody resumed it. ended: only with new dates.
 // already_running: one of its runs is still under way.
 // changed_since: somebody changed it after the version that was sent.
-// consent_missing: only with not_shared. The operator has not allowed programs to use bought data.
+// consent_missing: only with not_shared. The operator has not allowed programs to use bought data. The
+// field supplier names the second supplier if it is about that one.
 export const ConflictReason = z.enum([
   ...(['already_sent', 'sale_closed', 'needs_purchase', 'consent_missing'] as const),
-  ...(['preview_expired', 'preview_outdated', 'already_bought'] as const),
+  ...(['preview_expired', 'preview_outdated', 'already_bought', 'insufficient_funds'] as const),
   ...(['paused', 'ended', 'already_running', 'changed_since'] as const),
 ])
 export type ConflictReason = z.infer<typeof ConflictReason>
@@ -126,9 +133,11 @@ export const Problem = z.strictObject({
   retryAfter: z.int().min(1).max(3600).optional(),
   // The tool to call instead when a compact caller has the wrong kind.
   callWith: z.string().max(40).optional(),
-  // Only with invalid_request, and with not_found for a website the connection does not reach.
+  // Only with invalid_request, with not_found for a website the connection does not reach and with
+  // not_shared for the second supplier.
   fields: z.array(FieldIssue).min(1).max(20).optional(),
-  // Only with conflict and detail_expired, consent_missing only with not_shared.
+  // Only with conflict and detail_expired, consent_missing only with not_shared and
+  // insufficient_funds only with limit_reached.
   reason: ConflictReason.optional(),
   // Only with forbidden and limit_reached.
   watching: WatchingIssue.optional(),
@@ -149,9 +158,14 @@ export function problemBody(
   const rule: Rule = errorRules[code]
   const retryAfter = rule.retry === 'later' ? (extra.retryAfter ?? rule.retryAfter) : undefined
   // With not_configured the field names a choice this installation does not offer.
-  const named = code === 'invalid_request' || code === 'not_found' || code === 'not_configured'
+  const named =
+    code === 'invalid_request' ||
+    code === 'not_found' ||
+    code === 'not_configured' ||
+    code === 'not_shared'
   const fields = named && extra.fields?.length ? extra.fields : undefined
-  const reason = ['conflict', 'detail_expired', 'not_shared'].includes(code) ? extra.reason : undefined
+  const reasoned = ['conflict', 'detail_expired', 'not_shared', 'limit_reached'].includes(code)
+  const reason = reasoned ? extra.reason : undefined
   const watching = code === 'forbidden' || code === 'limit_reached' ? extra.watching : undefined
   return {
     type: problemType + code,

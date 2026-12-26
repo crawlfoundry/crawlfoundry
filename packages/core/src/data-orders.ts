@@ -31,7 +31,7 @@ const quotesPerMinute = 20
 
 export type DataKind = Exclude<
   keywordDiscovery.TaskRow['kind'],
-  'collect' | 'metrics' | 'related' | 'competitor' | 'fanout'
+  'collect' | 'metrics' | 'related' | 'competitor' | 'fanout' | `supplier_${string}`
 >
 // One price of the supplier in US dollars. fee is charged once for the whole line.
 export type PriceLine = { item: string; quantity: number; unitPrice: string; fee: string | null }

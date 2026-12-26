@@ -14,7 +14,9 @@ import type { RateCard } from '@crawlfoundry/contracts/keyword-orders'
 import { DomainKeyword } from '@crawlfoundry/contracts/market-snapshots'
 import { marketDomain } from '@crawlfoundry/contracts/market-domain'
 import {
+  dataSuppliers,
   keywordDiscovery as store,
+  settings,
   type Database,
   type Principal,
   type Scope,
@@ -32,6 +34,8 @@ import { fanoutPrompts, fold } from './keyword-discovery-text.ts'
 import { candidateFilter } from './keyword-discovery-enrich.ts'
 import { storeDiscoveryRows } from './keyword-discovery-rows.ts'
 import { relatedPurchase } from './keyword-discovery-related.ts'
+import { secondUnconfirmed } from './purchases/consent.ts'
+import { ideasOffer, suppliesIdeas } from './supplier-ideas.ts'
 import { discoveryAccount, discoveryBinding, hostedBinding } from './keyword-discovery-grant.ts'
 import type { DiscoveryDeps } from './keyword-discovery.ts'
 
@@ -197,7 +201,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
     return [...lines.entries()].map(([id, l]) => ({ id, ...l }))
   }
 
-  function calculate(number: number, raw: unknown) {
+  function calculate(actor: Principal, number: number, raw: unknown) {
     const request = QuoteDiscovery.parse(raw)
     return async (tx: Tx, s: Scope) => {
       const run = await store.runByNumber(tx, s.site, number)
@@ -221,6 +225,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
           externalUsd: string | null
           eurPerUsd: string | null
           priceVersion: number
+          supplier?: 'seranking'
         },
         plan?: object,
         apply?: () => Promise<number>,
@@ -355,17 +360,43 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         }
         case 'related': {
           const wanted = await wantedOf(tx, s, run, request, selected)
+          // One purchase has one supplier. A program needs the consent for it, and nobody silently
+          // takes its place.
+          const second = channel === 'selfhost' && (await suppliesIdeas(tx, s))
+          if (
+            second &&
+            actor.kind !== 'session' &&
+            !(await dataSuppliers.shared(tx, s, 'keywordDiscovery'))
+          )
+            throw secondUnconfirmed()
           const { requests, subjects, reused, omitted } = relatedPurchase(
             request,
             wanted,
             await store.tasks(tx, s.site, run.id),
             runLimits.candidates - (run.candidates ?? 0),
             at - 30 * day,
+            second,
           )
           if (!requests.length) {
             // Nothing left to buy, or the run holds as many keywords as it can.
             if (omitted) throw new Fault('limit_reached')
             return free(reused)
+          }
+          if (second) {
+            const offer = await ideasOffer(tx, s, run, requests)
+            if (!offer)
+              throw new Fault(
+                (await settings.preferences(tx, s)).canBuy ? 'not_configured' : 'forbidden',
+              )
+            const { plan, ...price } = offer
+            return result(
+              {
+                ...{ reused, subjects, omitted, ...price, supplier: 'seranking' },
+                ...{ externalUsd: null, eurPerUsd: null },
+                purchased: price.lines.reduce((sum, { quantity }) => sum + quantity, 0),
+              },
+              plan,
+            )
           }
           return dataforseo(
             requests,
@@ -492,7 +523,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
   // Preparing a price reads the same selection and limits as a quote, but it
   // never spends an offer slot, stores an order or adds available rows.
   function preview(actor: Principal, site: WorkspaceId, number: number, raw: unknown) {
-    const load = calculate(number, raw)
+    const load = calculate(actor, number, raw)
     return moduleQuery('keywords', db, actor, site, DiscoveryPreview, async (tx, s) => {
       if (!s.writable) throw new Fault('forbidden')
       return (await load(tx, s)).preview
@@ -500,7 +531,7 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
   }
 
   function quote(actor: Principal, site: WorkspaceId, number: number, raw: unknown, expected?: string) {
-    const load = calculate(number, raw)
+    const load = calculate(actor, number, raw)
     return moduleCommand('keywords', db, actor, site, async (tx, s) => {
       if (!(await store.takeUsage(tx, s, quotesPerMinute, 'quote')))
         throw new Fault('rate_limited', { retryAfter: 60 })
@@ -513,7 +544,10 @@ export function discoveryQuotes(db: Database, deps: DiscoveryDeps) {
         if (expected !== undefined && (previewId !== expected || value.blocked))
           throw new Fault('conflict')
         const { kind, maximumCents, expiresAt, createdAt } = value
-        await store.insertTask(tx, s, { id, run, kind, plan, maximumCents, expiresAt }, createdAt)
+        // The second supplier's plan names the research itself.
+        const task =
+          value.supplier === 'seranking' ? { run: null, kind: 'supplier_ideas' as const } : { run, kind }
+        await store.insertTask(tx, s, { id, ...task, plan, maximumCents, expiresAt }, createdAt)
       } else await apply?.()
       return DiscoveryQuote.parse({ id, ...value, ...(expected !== undefined && { previewId }) })
     })

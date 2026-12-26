@@ -487,6 +487,7 @@ type TrackingOrders = Awaited<ReturnType<typeof trackingPlans>>
 // The balance, the daily limit or the risk limit covers no second measurement.
 export class SecondNotCovered extends Error {}
 
+const uncovered: ReadonlySet<string> = new Set(['denied', 'insufficient_balance', 'agent_budget'])
 // The money may still cover the measurement itself. The refused attempt is undone
 // completely, its run included, then the same slot is claimed exactly once without the
 // second measurement. "Run now" repeats its whole command instead: the database accepts
@@ -503,7 +504,8 @@ async function claimTracking(
   if (single) {
     const attempt = async (inner: Tx) => {
       const claim = await automation.claimAndAdmitSlot(inner, queue, scheduleId, slotAt, plans.orders)
-      if (claim?.decision === 'blocked_budget' && claim.reason === 'denied') throw new SecondNotCovered()
+      if (claim?.decision === 'blocked_budget' && uncovered.has(claim.reason ?? ''))
+        throw new SecondNotCovered()
       return claim
     }
     if (interactive) return attempt(tx)

@@ -24,6 +24,7 @@ import {
   usePickColumn,
 } from './domain-view-parts.tsx'
 import type { Shared } from './domain-view-model.ts'
+import { useRivalSource } from './domain-view-supplied.tsx'
 import { useWindow } from './domain-view-open.ts'
 
 type Rival = Shared['rivals'][number]
@@ -112,6 +113,7 @@ export function useRivalColumns(
   const { t, site, openSite, search } = usePage()
   const all = shared.rivals.filter((r) => shared.poolOf(r.domain) !== 'hidden')
   const { fmt } = shared
+  const source = useRivalSource(shared)
   const duel = (rival: string) =>
     openSite(site, '/domains', { cpView: 'duel', cpA: shared.domain, cpB: rival, zeit: search.zeit })
   const maxShared = Math.max(1, ...all.map((r) => r.intersections ?? 0))
@@ -155,9 +157,12 @@ export function useRivalColumns(
     ),
     numeric: true,
     sort: (r) => r.intersections ?? 0,
-    display: (r) => (
-      <CellBar share={(r.intersections ?? 0) / maxShared} text={fmt.int(r.intersections)} />
-    ),
+    display: (r) =>
+      source(
+        r,
+        r.intersections,
+        <CellBar share={(r.intersections ?? 0) / maxShared} text={fmt.int(r.intersections)} />,
+      ),
   }
   const swingCell: Column<Rival> = {
     id: 'swing',

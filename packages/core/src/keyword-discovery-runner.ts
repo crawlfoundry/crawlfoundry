@@ -36,7 +36,9 @@ import { discoverySupplier } from './keyword-discovery-grant.ts'
 import { suggestionGap, type DiscoveryDeps } from './keyword-discovery.ts'
 import { logError, logEvent } from './log.ts'
 import { storeBought } from './data-storage.ts'
+import { supplierPurchase } from './supplier-runner.ts'
 import { purchasing, untilStop, type Purchase } from './purchase-stop.ts'
+import { LeaseLost } from './lease-lost.ts'
 
 const day = 86400000
 const maxLookupsPerTask = 400
@@ -85,7 +87,6 @@ function oneByOne() {
   }
 }
 
-class LeaseLost extends Error {}
 // Stable, opaque tag of one supplier request or AI reservation in an order.
 function requestId(order: string, index: number) {
   const h = createHash('sha256')
@@ -173,6 +174,10 @@ export function discoveryRunner(db: Database, deps: RunnerDeps) {
     }
     try {
       const { runId } = task
+      if (task.kind.startsWith('supplier_')) {
+        await supplierPurchase(db, deps, { ...base, close: (outcome) => close(base, outcome) })
+        return true
+      }
       if (runId === null) {
         await supplier({ ...base, run: Named.parse(task.plan) })
         return true

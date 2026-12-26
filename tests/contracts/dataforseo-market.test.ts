@@ -312,7 +312,8 @@ await test('direct market invoice, lost Live data and a late receipt never debit
   assert.equal((await offers({ ...otherMarket, domain: 'other.example' })).order, undefined)
   assert.equal((await offers({ ...otherMarket, kind: 'domainSnapshot' })).order, undefined)
   config.validUntil = validUntil
-  assert.equal((await quote(links, true)).pending, true)
+  // It no longer waits. The same data can be bought again, but only with a new consent.
+  assert.equal((await quote(links, true)).pending, false)
   assert.partialDeepStrictEqual(await maintain(site.urls.migrate, site.epoch, { action: 'status' }), {
     marketAlerts: [{ reference: lost.id, chargedCents: null }],
   })

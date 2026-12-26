@@ -12,7 +12,7 @@ A [connected program](mcp.md) reads who links to a domain, what came and went, a
 
 | Tool                | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                        | Right   |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
-| `backlinks_get`     | `summary` with figures and next steps, `history` and `composition` of the profile, `fetches`, `imports`, `verifications`, `domain_checks` and `domain_check` for earlier work                                                                                                                                                                                                                                                                       | `read`  |
+| `backlinks_get`     | `summary` with figures and next steps, `history` and `composition` of the profile, `fetches`, `imports`, `verifications`, `domain_checks` and `domain_check` for earlier work, `second_source` for the links the second data provider knows                                                                                                                                                                                                         | `read`  |
 | `backlinks_list`    | `domains`, `links`, `anchors`, `pages`, `changes`, `sources`, `unlinked` for pages without links, `fetched` for a saved list, `verified` for the result of a link check, `checked` for a domain check                                                                                                                                                                                                                                               | `read`  |
 | `backlinks_save`    | `flag` marks linking domains as important or ignored, with a note. `import` reads an exported link report of the Search Console, the first call only counts. `check_adopt` copies the lists of a domain check into the website, `check_cancel` stops a running one. `lost_tasks` opens one task per lost domain in the Action Center, with the pages that linked. The same domain never gets a second one. This also needs the right to write there | `write` |
 | `backlinks_verify`  | Checks in the background whether saved links still exist                                                                                                                                                                                                                                                                                                                                                                                            | `run`   |
@@ -27,6 +27,10 @@ The profile of `backlinks_get` counts every link the data supplier knows. `backl
 ## Buying
 
 A preview lists every item with its price and what is already there for free. `purchases_confirm` buys exactly that within [the budget](mcp.md#budget-and-purchases) or asks you. Confirming twice never buys twice.
+
+## Links from the second data provider
+
+`second_source` shows the profile, links, domains, anchors and months from SE Ranking. `part` chooses one list and `skip` continues it. `skipped` counts rows that arrived unreadable or twice. `alsoFirst` says that your main data already holds the same link. `inlinkRank` runs from 0 to 100 on the scale of SE Ranking and cannot be compared with the rank of the main data. This data is bought in the app only.
 
 ## Results of a link check
 
@@ -48,6 +52,7 @@ Paths are below `/api/v1/sites/{siteId}`. Those with `/domain-checks` also exist
 | Path                                                                                                                       | Content                                 |
 | -------------------------------------------------------------------------------------------------------------------------- | --------------------------------------- |
 | `GET /backlinks/overview`, `/history`, `/composition`                                                                      | Profile now, over time, by kind         |
+| `GET /backlinks/second-source`                                                                                             | Links of the second data provider       |
 | `GET /backlinks/domains`, `/links`, `/anchors`, `/pages`, `/changes`, `/sources`, `/unlinked-pages`                        | Lists with filters                      |
 | `PATCH /backlinks/domains/{domain}`, `POST /backlinks/domains/bulk`                                                        | Mark one or several linking domains     |
 | `GET` and `POST /backlinks/verifications`, `GET /backlinks/verifications/{id}`                                             | Start a link check, list and read them  |

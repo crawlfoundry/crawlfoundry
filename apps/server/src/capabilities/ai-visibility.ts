@@ -54,5 +54,6 @@ export const aiVisibility = area(
     ],
     rest: [...promptRest, ...brandRest, ...answerRest, ...runRest, ...checkRest],
     through: ({ db, actor, site }) => dataDays.lastAnswered(db, actor, site.id),
+    today: ({ db, actor, site }) => dataDays.answerDay(db, actor, site.id),
   },
 )

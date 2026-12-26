@@ -45,7 +45,7 @@ export const SupplierRevocation = z.strictObject({
 // What a supplier confirmed in writing for one account. It lasts as long as the
 // contract. The 24-hour window of single approvals does not apply here.
 const agreement = {
-  supplier: z.enum(['dataforseo', 'openrouter']),
+  supplier: z.enum(['dataforseo', 'seranking', 'openrouter']),
   accountHash: hash,
   products: z.array(z.enum(purchaseProducts)).min(1),
   uses: z.array(z.enum(['api', 'mcp', 'report', 'export', 'reuse', 'wallet', 'connect', 'app'])).min(1),

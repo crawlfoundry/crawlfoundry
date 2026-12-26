@@ -242,6 +242,11 @@ await test('MCP offers the tools of the rights, all at once or few', async (suit
     assert.equal(hints.keywords_list?.readOnlyHint, true)
     assert.equal(hints.project_remember?.destructiveHint, false)
     assert.equal(hints.keywords_save?.destructiveHint, true)
+    // A public link and an e-mail leave the app.
+    assert.deepEqual(
+      ['reports_share', 'reports_send', 'keywords_save'].map((name) => hints[name]?.openWorldHint),
+      [true, true, false],
+    )
     const always = all.filter(({ _meta }) => _meta?.['anthropic/alwaysLoad']).map(({ name }) => name)
     assert.deepEqual(always, [
       'sites_list',
@@ -296,7 +301,8 @@ await test('MCP offers the tools of the rights, all at once or few', async (suit
       text: 'ü'.repeat(150_000),
     })
     // The limit of the entry answers, not the limit of the request.
-    assert.deepEqual([long.status, long.body.fields], [400, [{ path: 'text', issue: 'too_big' }]])
+    const field = { path: 'text', issue: 'too_big', maximum: 4000, unit: 'characters' }
+    assert.deepEqual([long.status, long.body.fields], [400, [field]])
     assert.equal(await status(server.rpc(program, 'ping', { pad: 'x'.repeat(1_100_000) })), 413)
     const api = await server.connect('api')
     const path = `/api/v1/sites/${a}/knowledge/entries`

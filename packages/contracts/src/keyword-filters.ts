@@ -2,6 +2,7 @@ import { z } from 'zod'
 import { WorkspaceId, OrganizationId } from './access.ts'
 import { PlaceCode } from './market-places.ts'
 import { Preferences } from './settings.ts'
+import { DataSupplier } from './supplier-names.ts'
 
 export const KeywordId = z.uuid().toLowerCase().brand<'Keyword'>()
 export type KeywordId = z.infer<typeof KeywordId>
@@ -312,6 +313,9 @@ const distinct = (v: readonly unknown[]) => new Set(v).size === v.length
 const price = z.int().min(0).max(100000000)
 const change = z.int().min(-100).max(1000000)
 export const FilterFields = z.strictObject({
+  // Only the figures of this supplier, for sorting, sums and exports alike. Absent: the leading
+  // one with its gaps filled by the other.
+  supplier: DataSupplier.optional(),
   // Only rank measurements are time-bound. The tracked list remains intact.
   since: time.optional(),
   daily: z.literal(true).optional(),
@@ -440,5 +444,7 @@ export const KeywordSpread = z.strictObject({
   counts: z.array(count).min(1).max(30),
   // Keywords without this figure. No range ever matches them.
   missing: count,
+  // Of these: measured, but on the difficulty scale of the other supplier.
+  otherScale: count.optional(),
 })
 export type KeywordSpread = z.infer<typeof KeywordSpread>

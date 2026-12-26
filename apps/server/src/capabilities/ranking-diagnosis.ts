@@ -12,6 +12,7 @@ import { agentContext } from '@crawlfoundry/core'
 import { rankingService } from '@crawlfoundry/core/rankings'
 import { wrong } from './execute.ts'
 import { place } from './measuring.ts'
+import { periodOf, reach } from './paging.ts'
 import { link, named } from './ranking-query.ts'
 import { capability } from './registry.ts'
 
@@ -85,14 +86,13 @@ export const diagnosis = capability({
     if (!first) throw wrong('phrase', 'required')
     if (second) throw wrong(second, 'custom')
     if (from && changeDate) throw wrong('changeDate', 'custom')
-    if (!from !== !to) throw wrong(from ? 'to' : 'from', 'required')
-    if (from && to && from > to) throw wrong('to', 'too_small')
+    const period = (from || to) && periodOf(call, { from, to }, '3m', reach.open).period
     const found = await rankingService(db).diagnosis(actor, site.id, {
       ...(phrase && { phrase }),
       ...(keywordId && { keywordId: await named(call, keywordId) }),
       ...(url && { url }),
       ...(changeDate && { changeDate }),
-      ...(from && { from, to }),
+      ...period,
       ...(days && { days }),
     })
     const withheld = await agentContext.withheldKeywordData(db, actor, site.id)

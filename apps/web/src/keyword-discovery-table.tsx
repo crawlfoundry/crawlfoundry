@@ -41,6 +41,7 @@ import {
   type Row,
 } from './keyword-discovery-view.ts'
 import type { Label, Locale } from './messages.ts'
+import { useIdeaSource, type IdeaFigure } from './keyword-discovery-source.tsx'
 
 export type Selection = { all: boolean; keys: string[] }
 export const noSelection: Selection = { all: false, keys: [] }
@@ -177,9 +178,18 @@ export function CandidateTable({
     anchor.current = index
     select({ all: false, keys })
   }
-  const measured = (row: Row, value: (m: NonNullable<Row['metrics']>) => ReactNode) =>
+  const source = useIdeaSource()
+  const measured = (
+    row: Row,
+    value: (m: NonNullable<Row['metrics']>) => ReactNode,
+    field?: IdeaFigure,
+  ) =>
     row.metrics ? (
-      value(row.metrics)
+      field ? (
+        source(row.metrics, field, value(row.metrics))
+      ) : (
+        value(row.metrics)
+      )
     ) : (
       <span className="kd-open" title={t('kdNotLoaded')}>
         <span className="sr">{t('kdNotLoaded')}</span>
@@ -292,7 +302,7 @@ export function CandidateTable({
       mobile: true,
       sort: sortable,
       display: (row) =>
-        measured(row, (m) => (m.volume === null ? '–' : m.volume.toLocaleString(locale))),
+        measured(row, (m) => (m.volume === null ? '–' : m.volume.toLocaleString(locale)), 'volume'),
     },
     {
       id: 'trend',
@@ -309,7 +319,11 @@ export function CandidateTable({
       ...place('kdDifficulty', town?.country),
       sort: sortable,
       display: (row) =>
-        measured(row, (m) => (m.difficulty === null ? '–' : <Difficulty value={m.difficulty} />)),
+        measured(
+          row,
+          (m) => (m.difficulty === null ? '–' : <Difficulty value={m.difficulty} />),
+          'difficulty',
+        ),
     },
     {
       id: 'intent',
@@ -329,7 +343,7 @@ export function CandidateTable({
           ? row.local?.cpc
             ? cpcText(row.local.cpc, locale)
             : dash
-          : measured(row, (m) => cpcText(m.cpc, locale)),
+          : measured(row, (m) => cpcText(m.cpc, locale), 'cpc'),
     },
     {
       id: 'position',

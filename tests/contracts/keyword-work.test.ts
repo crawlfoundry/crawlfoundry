@@ -296,10 +296,16 @@ await test('an interrupted dispatch is reconciled without a second POST, even wi
   )
   assert.equal((await order(q, key)).status, 202)
   const held = await offer(targets)
-  assert.equal(held.items[0]?.pending, true)
-  assert.equal(held.maximumCents, 0)
-  await expectProblem(await order(held), 409)
+  // Repeating the old consent and looking for its receipt never send anything again.
   await resumeKeywordOrders(worker, source)
+  assert.deepEqual(requests, ['POST'])
+  // Only a new quote with its own consent buys the same, and exactly once.
+  const again = await offer(targets)
+  assert.equal(again.items[0]?.pending, undefined)
+  assert.equal(again.maximumCents, q.maximumCents)
+  assert.equal((await order(again)).status, 202)
+  assert.equal((await offer(targets)).items[0]?.pending, true)
+  await expectProblem(await order(held), 409)
   assert.deepEqual(requests, ['POST'])
 })
 

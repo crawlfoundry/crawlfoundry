@@ -3,7 +3,7 @@ import { searchSummary, type SearchValue, type Window } from './analytics.ts'
 import { samePeriod } from './measured-period.ts'
 import { change, type Measure, type Measures } from './measures.ts'
 import type { AnalyticsDay, AnalyticsValues } from './monitoring.ts'
-import { calendarDay, openDay, shiftDay, trafficTotals, windowDays } from './period-data.ts'
+import { calendarDay, isAfter, openDay, shiftDay, trafficTotals, windowDays } from './period-data.ts'
 
 // The one place that reads clicks and visits of any period from the stored reports of a source.
 // Single answers, the overview, the course of a goal and reports show the same figures through it.
@@ -76,7 +76,7 @@ export function measuredCalendar<D extends { date: string }, T extends Measures>
   for (const series of all) {
     const rows = new Map(series.days.map((row) => [row.date, row]))
     const { from, to } = series.delivered
-    for (let day = from; day <= to; day = shiftDay(day, 1)) {
+    for (let day = from; !isAfter(day, to); day = shiftDay(day, 1)) {
       const row = rows.get(day)
       if (!days.get(day)) days.set(day, row && !empty?.(row) ? row : null)
     }
@@ -182,7 +182,7 @@ export function measuredCalendar<D extends { date: string }, T extends Measures>
 // Weeks start on Monday, months on their first day. The ends are cut to the period.
 export function split({ from, to }: Window, interval: Interval) {
   const parts: Window[] = []
-  for (let start = from; start <= to;) {
+  for (let start = from; !isAfter(start, to);) {
     const at = new Date(start)
     const end =
       interval === 'day'
@@ -190,7 +190,7 @@ export function split({ from, to }: Window, interval: Interval) {
         : interval === 'week'
           ? shiftDay(start, 6 - ((at.getUTCDay() + 6) % 7))
           : calendarDay(Date.UTC(at.getUTCFullYear(), at.getUTCMonth() + 1, 0))
-    parts.push({ from: start, to: end < to ? end : to })
+    parts.push({ from: start, to: isAfter(end, to) ? to : end })
     start = shiftDay(end, 1)
   }
   return parts

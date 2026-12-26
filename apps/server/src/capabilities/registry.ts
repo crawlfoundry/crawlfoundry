@@ -14,6 +14,7 @@ import {
 import { PurchasePreview } from '@crawlfoundry/contracts/agent/purchases'
 import type { Connection } from '@crawlfoundry/contracts/agent/connections'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { DataSupplier, SuppliedData } from '@crawlfoundry/contracts/data-suppliers'
 import type { PurchaseService } from '@crawlfoundry/core'
 import type { Database, Principal } from '@crawlfoundry/database'
 
@@ -50,6 +51,8 @@ export type Call<R extends Reach = 'site'> = {
   // Reads across every area this connection may read. SQL leaves out all others.
   readonly reader: Actor
   readonly purchases: PurchaseService
+  // Who delivers this kind of data first. Undefined while only one supplier is connected.
+  readonly leading: (kind: SuppliedData) => Promise<DataSupplier | undefined>
 }
 // Everything beside data is optional and ends up in the frame of the answer.
 export type Answer<T> = {
@@ -57,6 +60,8 @@ export type Answer<T> = {
   period?: { period: Period; compare?: Period | null; interval?: Interval } | undefined
   asOf?: number | null | undefined
   source?: DataSource | undefined
+  // Whose bought figures these are if they do not follow supplied of the capability.
+  origin?: DataSupplier | undefined
   coverage?: { known: number; total: number; unmeasured?: number } | undefined
   missing?: Missing[] | undefined
   cents?: number | undefined
@@ -97,8 +102,12 @@ type Spec<I extends z.ZodObject, O extends z.ZodObject, R extends Reach> = {
   idempotent?: true
   // It only adds and never replaces or removes what is there. Programs ask before the others.
   additive?: true
+  // It reaches beyond the app: asks another service, reads a public page, opens a link or sends an e-mail.
+  outward?: true
   // It names a price beside other things and buys nothing. PurchasePreview alone says so itself.
   prices?: true
+  // Its bought figures come from whoever leads for this kind of data. Left out: from the first supplier.
+  supplied?: SuppliedData
   // The last day with data. A period the caller only names, or leaves out, ends there.
   through?: Through<z.output<NoInfer<I>>>
   // A valid input. It is documentation and the call of tests/db/capabilities.test.ts,
@@ -126,9 +135,13 @@ export type Capability = {
   home: HomeField[]
   idempotent: boolean
   additive: boolean
+  outward: boolean
   // It names a price and buys nothing.
   prices: boolean
   through?: Through<Record<string, unknown>> | undefined
+  supplied?: SuppliedData
+  // The day it is where the area counts its days, UTC if left out. Exact days end there.
+  today?: ((call: Call) => Promise<string>) | undefined
   example: Record<string, unknown>
   run: (call: Call<Reach>, input: Record<string, unknown>) => Promise<Answer<Record<string, unknown>>>
 }
@@ -154,6 +167,8 @@ export const connecting = {
   // The one cause of not_shared that a person can remove at once.
   consent:
     'The administrator of this installation has not allowed it yet: admin area, Providers, provider of SEO data, box "Connected programs may read purchased data and buy more". Tell the user.',
+  second:
+    'Programs get no data of SE Ranking yet. The administrator of this installation can allow it: admin area, Providers, window of SE Ranking, box "Connected programs may read purchased data and buy more". Tell the user.',
 } as const
 // The country and language of the website, one of the settings every website may have.
 const homeFields = ['market', 'language'] as const
@@ -193,7 +208,9 @@ function paging(channel: Channel, usual: number, columns: [string, ...string[]])
       .max(most)
       .optional()
       .describe(channel === 'mcp' ? `${usual} if left out.` : `Rows per page, ${usual} if left out.`),
-    cursor: Cursor.optional().describe('page.next of the answer before. Keep the other fields.'),
+    cursor: Cursor.optional().describe(
+      'page.next of the answer before. Keep the other fields. Leave it out once page.note says the list changed.',
+    ),
     fields: z
       .array(z.enum([everyField, ...columns]))
       .min(1)
@@ -263,7 +280,9 @@ export function capability<I extends z.ZodObject, O extends z.ZodObject, R exten
     home,
     idempotent: spec.idempotent ?? (spec.right === 'read' || ['PUT', 'DELETE'].includes(rest.method)),
     additive: spec.right === 'read' || (spec.additive ?? false),
+    outward: spec.outward ?? false,
     prices: spec.prices ?? Object.is(spec.output, PurchasePreview),
+    ...(spec.supplied && { supplied: spec.supplied }),
     ...(spec.through && { through: spec.through as Capability['through'] }),
     example: spec.example,
     // execute checked the input with the schema above, added what home names and knows the reach.
@@ -323,12 +342,14 @@ export function area(
     tools,
     rest = [],
     through,
-  }: { tools: Tool[]; rest?: Capability[]; through?: Through<Record<string, unknown>> },
+    today,
+  }: { tools: Tool[]; rest?: Capability[] } & Pick<Capability, 'through' | 'today'>,
 ): Area {
   const capabilities = [...tools.flatMap((entry) => [...entry.uses.values()]), ...rest]
   for (const entry of capabilities) {
     invariant(entry.area === name, entry.id, `it belongs into the file of ${entry.area}`)
     if (through && entry.reach === 'site') entry.through ??= through
+    if (today && entry.reach === 'site') entry.today = today
   }
   return { area: name, title, tools, capabilities }
 }

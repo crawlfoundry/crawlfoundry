@@ -435,7 +435,11 @@ await test('an imported library and SERP history belong to one explicitly chosen
   // One domain beyond the rival limit is refused.
   const tooMany = Array.from({ length: rivalLimit + 1 }, (_, i) => 'rival' + i + '.example')
   await expectProblem(await viewer.call(compare, { ...scope, domains: tooMany }), 400)
-  await expectProblem(await viewer.call(compare, { ...scope, domains: [...domains, 'a.example'] }), 400)
+  // A domain named twice counts once.
+  assert.deepEqual(
+    await ok(await viewer.call(compare, { ...scope, domains: [...domains, 'a.example'] })),
+    await ok(await viewer.call(compare, { ...scope, domains })),
+  )
   await expectProblem(await viewer.call(compare, { ...scope, since: -1 }), 400)
   await expectProblem(await viewer.call(compare, { ...scope, domains, since: now }, c), 404)
   await expectProblem(await stranger.call(compare, scope, a), 404)

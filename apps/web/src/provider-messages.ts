@@ -55,6 +55,18 @@ export const providerMessages = {
   // A placeholder: it has to fit into a field on a phone.
   prvKeepSecret: ['Leer lassen zum Beibehalten', 'Leave empty to keep it'],
   prvDataforseo: ['DataForSEO', 'DataForSEO'],
+  prvSeranking: ['SE Ranking', 'SE Ranking'],
+  prvSerankingNew: ['SE Ranking verbinden', 'Connect SE Ranking'],
+  prvPriceLimit: ['Preis und Limit', 'Price and limit'],
+  prvPriceLimitNow: [
+    '{price} € je 1.000 Punkte, bis {limit} € im Monat',
+    '€{price} per 1,000 credits, up to €{limit} a month',
+  ],
+  prvUnitPrice: ['Preis je 1.000 Punkte in Euro', 'Price per 1,000 credits in euros'],
+  prvSerankingHint: [
+    'Abrufe laufen über dein eigenes Konto bei SE Ranking. Das Guthaben wird nicht belastet. Beim Speichern prüfen wir den Zugang. Das kostet nichts.',
+    'Requests use your own account at SE Ranking. The balance is not charged. Saving checks the access. This is free.',
+  ],
   prvAutocomplete: ['Autovervollständigung', 'Autocomplete'],
   prvOpenai: ['OpenAI', 'OpenAI'],
   prvGemini: ['Google Gemini', 'Google Gemini'],

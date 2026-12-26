@@ -27,8 +27,8 @@ export {
   matrix,
   scatter,
   spread,
-  serpMoves,
 } from './keyword-library.ts'
+export { serpMoves } from './keyword-serp-moves.ts'
 export { volumeCandidates } from './keyword-candidates.ts'
 export { discoveryExportKeys, rankingExportAllowed } from './keyword-export.ts'
 export * from './keyword-lists.ts'

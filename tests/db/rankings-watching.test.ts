@@ -162,7 +162,7 @@ await test('watching through rankings_track', async (suite) => {
       ...{ site: a, action: 'stop', keywordId: rosen },
     })
     assert.equal(told.status, 403)
-    assert.match(told.text, /Rankings täglich.*right to buy.*A person can/)
+    assert.match(told.text, /schedule named in watching.*right to buy.*A person can.*Rankings täglich/s)
     assert.deepEqual(await w.tracked(), ['hecke', 'rosen'])
   })
   await suite.test('other fields of a watched keyword stay free', async () => {

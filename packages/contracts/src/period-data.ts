@@ -4,6 +4,9 @@ type Value = number | null
 const day = 86_400_000
 export const calendarDay = (time: number) => new Date(time).toISOString().slice(0, 10)
 export const shiftDay = (date: string, n: number) => calendarDay(Date.parse(date) + n * day)
+// By time, not by text: the day after 9999-12-31 is written "+010000-01-01" and sorts first, so a
+// loop over days that compares texts would never end.
+export const isAfter = (day: string, other: string) => Date.parse(day) > Date.parse(other)
 export const windowDays = (period: { from: string; to: string }) =>
   1 + (Date.parse(period.to) - Date.parse(period.from)) / day
 

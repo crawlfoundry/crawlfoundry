@@ -54,6 +54,7 @@ import { fromTrash, toTrash } from './items.ts'
 import { exported, fileOf, lastList, nothing, own, type FileWay } from './market.ts'
 import { domainPreview } from './market-purchases.ts'
 import { area, capability, tool } from './registry.ts'
+import { secondDomain } from './second-source.ts'
 
 // ---------------------------------------------------------------- files and the trash
 const files = {
@@ -154,14 +155,14 @@ export const domains = area(
           name: 'domains_get',
           title: { de: 'Domain ansehen', en: 'Look at a domain' },
           text: {
-            de: 'Alles Gespeicherte zu einer beliebigen Domain, der eigenen oder einer fremden: Traffic, Keywords, Chancen, Rankings, Marktumfeld, Verlauf und Datenstand. pages: ihre stärksten Seiten. rivals: Domains, die für dieselben Keywords ranken. Kostenlos. Fehlt etwas, nennt missing den Grund. history zeigt den Jahresvergleich, domains_history die Änderungen zwischen zwei Tagen.',
-            en: 'What is saved about any domain, the own or another one: traffic, keywords, chances, rankings, market, history and the state of the data. Start here for "how is this domain doing". pages: its strongest pages. rivals: domains that rank for the same keywords. Free, new data starts with domains_preview. missing tells why something is empty. domains_keywords lists keywords, backlinks_get answers questions about links. history compares years, domains_history shows changes between two days.',
+            de: 'Alles Gespeicherte zu einer beliebigen Domain, der eigenen oder einer fremden: Traffic, Keywords, Chancen, Rankings, Marktumfeld, Verlauf und Datenstand. pages: ihre stärksten Seiten. rivals: Domains, die für dieselben Keywords ranken. Kostenlos. Fehlt etwas, nennt missing den Grund. second_source: Daten eines zweiten Anbieters. history zeigt den Jahresvergleich, domains_history die Änderungen zwischen zwei Tagen.',
+            en: 'What is saved about any domain, the own or another one: traffic, keywords, chances, rankings, market, history and the state of the data. Start here for "how is this domain doing". pages: its strongest pages. rivals: domains that rank for the same keywords. Free, new data starts with domains_preview. missing tells why something is empty. second_source: data of a second supplier, if one is connected. domains_keywords lists keywords, backlinks_get answers questions about links. history compares years, domains_history shows changes between two days.',
           },
         },
         {
           view: {
             ...{ summary, overview, opportunities, rankings, market, history, status },
-            ...{ pages, rivals },
+            ...{ pages, rivals, second_source: secondDomain },
           },
         },
       ),

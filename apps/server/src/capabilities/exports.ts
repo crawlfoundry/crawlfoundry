@@ -1,12 +1,17 @@
 import { z } from 'zod'
-import { instant, type MissingReason } from '@crawlfoundry/contracts/agent/common'
+import {
+  AgentArea,
+  choosePeriod,
+  GivenDay,
+  instant,
+  type MissingReason,
+} from '@crawlfoundry/contracts/agent/common'
 import {
   CreateExport,
   ExportKinds,
   ExportKindsInput,
   FileReady,
 } from '@crawlfoundry/contracts/agent/items'
-import { AgentArea } from '@crawlfoundry/contracts/agent/common'
 import { Timezone } from '@crawlfoundry/contracts/automation'
 import type { ExportFile } from '@crawlfoundry/contracts/exports'
 import { Period, RankingFilter } from '@crawlfoundry/contracts/rankings'
@@ -22,7 +27,7 @@ import {
 } from '@crawlfoundry/core'
 import { closest, fieldIssues } from '../field-issues.ts'
 import { wrong } from './execute.ts'
-import { periodOf } from './paging.ts'
+import { periodOf, reach } from './paging.ts'
 import { against, ids } from './ranking-query.ts'
 import { area, bases, capability, tool, type Call, type Reach } from './registry.ts'
 import { jsonSchema } from './schemas.ts'
@@ -88,11 +93,28 @@ function filterOf(found: ExportSource) {
 }
 // A period that was left out ends in the days its list counts in: AI answers in those of the
 // organization, activity in the zone the caller names, everything else in UTC.
-function lastDay({ db, site, as, today }: Call<Reach>, { kind }: ExportSource, zone: unknown) {
+function lastDay(
+  { db, site, as, today }: Call<Reach>,
+  { kind }: ExportSource,
+  zone: unknown,
+  answers = dataDays.lastAnswered,
+) {
   const reader = areaOfSource(kind) === 'ai_visibility' && as('ai_visibility', 'read')
-  if (reader && site) return dataDays.lastAnswered(db, reader, site.id)
+  if (reader && site) return answers(db, reader, site.id)
   const named = Timezone.safeParse(zone)
   return named.success ? automationSchedule.dayIn(named.data, Date.now()) : today
+}
+// Exact days follow the rules of the views.
+const Exact = z.strictObject({ from: GivenDay, to: GivenDay })
+async function dated(call: Call<Reach>, found: ExportSource, given: Given): Promise<Given> {
+  const exact = Exact.safeParse(given.period).data
+  if (!exact) return given
+  const today = await lastDay(call, found, given.zone, dataDays.answerDay)
+  const limit = areaOfSource(found.kind) === 'rankings' ? reach.ranks : reach.open
+  const chosen = choosePeriod(exact, '1m', today, limit)
+  if ('period' in chosen) return { ...given, period: chosen.period }
+  const { path, ...why } = chosen.wrong
+  throw new Fault('invalid_request', { fields: [{ path: 'filter.period.' + path, ...why }] })
 }
 // Rankings cover what their tools show: the month up to the last measured day (the course of a
 // keyword three), only the watched keywords, and the comparison that suits the length.
@@ -135,7 +157,7 @@ async function chosen(
   input: Input,
   missing?: (reason: MissingReason) => void,
 ) {
-  const given = named(found, input.filter)
+  const given = await dated(call, found, named(found, input.filter))
   const filter =
     areaOfSource(found.kind) === 'rankings'
       ? await asRanked(call, found, given, missing)

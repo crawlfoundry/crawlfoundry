@@ -34,7 +34,8 @@ import { useSiteOptions } from './site-options.ts'
 import { regionParams } from './keyword-region.ts'
 import { alreadySent, stoppedText } from './order-cancel.tsx'
 import { euro } from './order-money.tsx'
-import { useShared, type Shared } from './domain-view-model.ts'
+import { shownOf, useShared, type Shared } from './domain-view-model.ts'
+import { AsOf, SecondDomainOrder } from './domain-view-supplied.tsx'
 import { blockNames, blocks, type PartSource } from '@crawlfoundry/contracts/domain-view'
 import type { ModuleReason } from '@crawlfoundry/contracts/domain-profile'
 import type { Cancellation } from '@crawlfoundry/contracts/cancellation'
@@ -145,6 +146,14 @@ function DomainDialog({
   )
 }
 
+// Day and month only, so the head keeps every tab in its row.
+const headDay = (at: number, locale: string) =>
+  Number.isFinite(at)
+    ? new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(at)
+    : undefined
+const canRenew = ({ canBuy, due }: Shared, foreign: Shared['supplied']) =>
+  canBuy && due.length > 0 && !(foreign && !foreign.held)
+
 // Title and tabs need no data, so the head stands while the settings load.
 function useHead() {
   const { search, go, path, href, t } = usePage()
@@ -233,13 +242,14 @@ function Profile({ target, market }: { target: string; market: Market }) {
       doTab: search.doTab,
     })
   }
+  const { supplied } = shared
+  const shown = shownOf(shared, tab === 'overview')
+  // While the values of the other supplier are on display, their card offers the refresh.
+  const foreign = supplied?.renews === 'seranking' && !shared.busy ? supplied : undefined
   const empty = !shared.loading && !shared.failed && !shared.fetched
-  // Day and month only, so the head keeps every tab in its row.
-  const stand =
-    shared.stand &&
-    new Intl.DateTimeFormat(locale, { day: 'numeric', month: 'short', timeZone: 'UTC' }).format(
-      Date.parse(shared.stand),
-    )
+  const stand = headDay(foreign ? foreign.at.seranking : Date.parse(shared.stand ?? ''), locale)
+  // The head keeps its button in place, so changing the supplier moves nothing.
+  const renewable = canRenew(shared, foreign)
   return (
     <div className="stack dv">
       <PageHeader
@@ -263,38 +273,32 @@ function Profile({ target, market }: { target: string; market: Market }) {
             {/* The empty state carries its own fetch button. The age of the
                 data lives in the tooltip of this one button. */}
             {!empty && shared.aimed.used && <TargetFetch lists={shared.aimed} buy={shared.buyTarget} />}
-            {!empty &&
-              !shared.aimed.used &&
-              (shared.busy || (shared.canBuy && shared.due.length > 0)) && (
-                <Button
-                  variant="primary"
-                  icon={shared.busy ? 'loading' : 'refresh'}
-                  disabled={shared.busy}
-                  title={
-                    shared.busy
-                      ? t('dvRunningInfo')
-                      : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
-                  }
-                  aria-label={
-                    shared.busy
-                      ? t('dvRunningFetch')
-                      : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
-                  }
-                  onClick={shared.buyAll}
-                >
-                  {/* Short, so every tab and the title stay in the row. */}
-                  {shared.busy ? t('dvRunningShort') : euro(shared.dueCents, locale)}
-                </Button>
-              )}
-            {!empty &&
-              !shared.aimed.used &&
-              !shared.busy &&
-              !(shared.canBuy && shared.due.length > 0) &&
-              stand && (
-                <span className="dv-stand" title={t('dvStandCurrent')}>
-                  {t('dvStand', { date: stand })}
-                </span>
-              )}
+            {!empty && !shared.aimed.used && (shared.busy || renewable) && (
+              <Button
+                variant="primary"
+                icon={shared.busy ? 'loading' : 'refresh'}
+                disabled={shared.busy || !!foreign}
+                title={
+                  shared.busy
+                    ? t('dvRunningInfo')
+                    : (stand ? t('dvStand', { date: stand }) + ' · ' : '') + t('dvRefreshInfo')
+                }
+                aria-label={
+                  shared.busy
+                    ? t('dvRunningFetch')
+                    : t('dvRefresh') + ' · ' + euro(shared.dueCents, locale)
+                }
+                onClick={shared.buyAll}
+              >
+                {/* Short, so every tab and the title stay in the row. */}
+                {shared.busy ? t('dvRunningShort') : euro(shared.dueCents, locale)}
+              </Button>
+            )}
+            {!empty && !shared.aimed.used && !shared.busy && !renewable && stand && (
+              <span className="dv-stand" title={t('dvStandCurrent')}>
+                {t('dvStand', { date: stand })}
+              </span>
+            )}
           </>
         }
       />
@@ -305,17 +309,18 @@ function Profile({ target, market }: { target: string; market: Market }) {
       ) : empty ? (
         <Empty shared={shared} tab={tab} choose={() => ask(true)} />
       ) : (
-        <DomainWindow shared={shared} key={tab + (part ? targetKey(part) : '')}>
+        <DomainWindow shared={shown} key={tab + (part ? targetKey(part) : '')}>
           <div className="dv-body">
-            {tab === 'overview' && <OverviewTab shared={shared} />}
-            {tab === 'opportunities' && <OpportunitiesTab shared={shared} />}
-            {tab === 'rankings' && <RankingsTab shared={shared} />}
-            {tab === 'market' && <MarketTab shared={shared} />}
+            {tab === 'overview' && <OverviewTab shared={shown} />}
+            {tab === 'opportunities' && <OpportunitiesTab shared={shown} />}
+            {tab === 'rankings' && <RankingsTab shared={shown} />}
+            {tab === 'market' && <MarketTab shared={shown} />}
             {tab === 'history' && (
               <Whole on={!!part}>
-                <HistoryTab shared={shared} />
+                <HistoryTab shared={shown} />
               </Whole>
             )}
+            {tab === 'overview' && <AsOf shared={shown} />}
           </div>
         </DomainWindow>
       )}
@@ -386,7 +391,7 @@ function SelectionFix({ reason, choose }: { reason: keyof typeof blockNote; choo
 // before the shape of its own content: what is present, what a fetch brings
 // and costs, and its progress or failure in place.
 function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () => void }) {
-  const { t, locale, client, formerConnect } = usePage()
+  const { t, locale, site, client, formerConnect } = usePage()
   const [settled, setSettled] = useState<Cancellation[]>()
   const [sent, setSent] = useState(false)
   const { run, pending, problem } = useCommand('domain-view-open')
@@ -480,6 +485,9 @@ function Empty({ shared, tab, choose }: { shared: Shared; tab: Tab; choose: () =
   const stopped = shared.busy ? (sent ? t('esAlreadySent') : undefined) : stoppedText(settled, t, locale)
   function action() {
     if (shared.busy) return undefined
+    // The first fetch goes to the supplier that leads.
+    if (shared.supplied?.leading === 'seranking' && site.canStart && !shared.parts.length)
+      return <SecondDomainOrder shared={shared} supplied={shared.supplied} kind="first" />
     // Only link data has a price here. The button says so, the step to all data comes first.
     const partial = !failed && ofSelection(reason)
     if (buy)

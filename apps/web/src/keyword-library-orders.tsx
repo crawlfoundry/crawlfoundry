@@ -10,14 +10,17 @@ export function OrderStatus({ status }: { status: OrderAccess }) {
   const { t } = usePage()
   const { data, check, busy } = status
   const [open, show] = useState(false)
-  const pending = data?.orders.find(activeOrder)
-  const visible = data && (data.orders.length > 0 || (data.enabled && data.canOrder))
+  const { supplied } = status
+  const pending = data?.orders.find(activeOrder) ?? supplied.find(activeOrder)
+  const visible =
+    data && (data.orders.length > 0 || supplied.length > 0 || (data.enabled && data.canOrder))
   useOrderUpdates(!!visible && (!!pending || open), check)
   if (!visible) return null
   const latest =
     data.orders.find((order) => order.state === 'unresolved' || order.state === 'acceptance_unknown') ??
     pending ??
-    data.orders[0]
+    data.orders[0] ??
+    supplied[0]
   const [name, tone] = latest ? orderStates[latest.state] : [undefined, undefined]
   const label = name ? t('koHistory') + ' · ' + t(name) : t('koHistory')
   return (
@@ -36,7 +39,13 @@ export function OrderStatus({ status }: { status: OrderAccess }) {
         {tone && <i className="kl-orders-dot" aria-hidden="true" />}
       </Button>
       {open && (
-        <HistoryDialog orders={data.orders} busy={busy} close={() => show(false)} check={check} />
+        <HistoryDialog
+          orders={data.orders}
+          supplied={supplied}
+          busy={busy}
+          close={() => show(false)}
+          check={check}
+        />
       )}
     </>
   )

@@ -4,6 +4,7 @@ import type { Connections, RemoveConnection } from '@crawlfoundry/contracts/conn
 import type { GoogleProvider } from '@crawlfoundry/contracts/google'
 import type { SourceFeature } from '@crawlfoundry/contracts/sources'
 import { usePage } from './context.ts'
+import { WebsiteSources } from './data-sources.tsx'
 import { sourceName } from './source-info.tsx'
 import { GooglePicker } from './google-picker.tsx'
 import { AccountEditor } from './google-account.tsx'
@@ -149,6 +150,7 @@ function SettingsConnections({
       ) : (
         <>
           <BingReturn />
+          <WebsiteSources site={site} />
           <Panel
             className="cn-sources"
             title={head}

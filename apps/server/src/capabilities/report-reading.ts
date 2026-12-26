@@ -47,7 +47,7 @@ import {
 } from '@crawlfoundry/core'
 import { wrong } from './execute.ts'
 import { asFile } from './items.ts'
-import { slice } from './paging.ts'
+import { ordered, slice } from './paging.ts'
 import { capability, type Call, type Reach } from './registry.ts'
 import {
   around,
@@ -98,6 +98,7 @@ function directory<R extends Reach>(
   site?: ReportDirectoryQuery['site'],
 ) {
   const { after, limit } = call.page
+  ordered(filter.from, filter.to)
   if (after !== null && !/^\d{1,15}\.[0-9a-f-]{36}$/.test(after)) throw wrong('cursor', 'invalid_value')
   return reportTemplates.directory(call.db, call.actor, team(call), {
     ...filter,

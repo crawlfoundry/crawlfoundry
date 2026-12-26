@@ -33,6 +33,8 @@ Suchvolumen, Schwierigkeit und Positionen kommen von einem Datenlieferanten. Ein
 
 `keyword_data_preview` nennt den Preis für gespeicherte Keywords oder für beliebige `phrases`. Neue Begriffe brauchen keinen Schritt davor. Sie werden erst mit dem Kauf zu Keywords, die Vorschau speichert nichts. `newKeywords` sagt, wie viele das sind. Dafür braucht ein Programm auch `write` für Keywords.
 
+Mit einem [zweiten Datenanbieter](providers.md#verbundene-programme) kann die Vorschau eine Position `second_source` enthalten: Kennzahlen von SE Ranking für Keywords ohne Suchvolumen oder für alle, wenn SE Ranking zuerst kommt. Eine Bestätigung kauft beide Positionen, das Budget zählt beide, und `runs` nennt für jede einen Lauf. Der Preis der zweiten Position deckt die Lücken, die bleiben können. Gekauft werden nur die, die wirklich bleiben. Kommt SE Ranking zuerst und dürfen Programme es nicht nutzen, lehnt die Vorschau mit `not_shared` ab und kauft nichts.
+
 ## REST-Pfade
 
 Alle Pfade stehen unter `/api/v1/sites/{siteId}`.

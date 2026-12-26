@@ -287,11 +287,8 @@ export const marketOrders = jobs
         .where(sql`${t.settledAt} is null and ${t.acceptedAt} is not null`),
       uniqueIndex('market_active')
         .on(t.workspaceId, t.customerId, t.purchaseKey)
-        // An unclear order of a part of a domain only blocks while its receipt can be found
-        // (jobs.market_blocks).
-        .where(
-          sql`${t.state} in ('queued','checking') or (${t.state}='unresolved' and not coalesce(${t.plan}->'report' ? 'target',false))`,
-        ),
+        // A settled order without an answer blocks nothing (jobs.market_blocks).
+        .where(sql`${t.state} in ('queued','checking')`),
       check(
         'market_phase',
         sql`${t.kind} in ('domainSnapshot','marketLinks') and ${t.state} in ('quoted','queued','checking','complete','failed','unresolved','cancelled') and (${t.acceptedAt} is null)=(${t.state}='quoted')`,

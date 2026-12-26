@@ -10,10 +10,12 @@ import {
   type Missing,
 } from '@crawlfoundry/contracts/agent/common'
 import type { WorkspaceId } from '@crawlfoundry/contracts/access'
+import type { DataSupplier, DataSources } from '@crawlfoundry/contracts/data-suppliers'
 import {
   addresses,
   agentConnections,
   consentMissing,
+  dataSourceService,
   Fault,
   guarded,
   withCause,
@@ -25,6 +27,7 @@ import type { Services } from '../services.ts'
 import { issueOf, textIssue } from '../field-issues.ts'
 import { checked, codeFor, programInput } from '../transport.ts'
 import { homeOf } from './home.ts'
+import { requireKnown } from './known.ts'
 import {
   connecting,
   everyField,
@@ -95,14 +98,15 @@ function chooseSite({ sites }: Caller, wanted: unknown): CallSite {
 }
 
 // A cursor only continues the question it came from. It carries no rights, every
-// page is authorized like the first.
-const Position = z.tuple([z.string(), z.string().max(1000)])
+// page is authorized like the first. The third value is how many rows there were, null for a
+// list that does not count them.
+const Position = z.tuple([z.string(), z.string().max(1000), z.int().min(0).nullable().optional()])
 function fingerprint(capability: Capability, site: WorkspaceId | undefined, query: object) {
   const text = JSON.stringify([capability.id, site ?? null, query])
   return createHash('sha256').update(text).digest('base64url').slice(0, 12)
 }
-function seal(mark: string, next: string) {
-  return Buffer.from(JSON.stringify([mark, next])).toString('base64url')
+function seal(mark: string, next: string, total: number | null | undefined) {
+  return Buffer.from(JSON.stringify([mark, next, total ?? null])).toString('base64url')
 }
 function unseal(mark: string, cursor: string) {
   let raw: unknown
@@ -113,7 +117,8 @@ function unseal(mark: string, cursor: string) {
   }
   const position = Position.safeParse(raw)
   if (!position.success || position.data[0] !== mark) throw wrong('cursor', 'invalid_value')
-  return position.data[1]
+  const [, after, total = null] = position.data
+  return { after, total }
 }
 const Paged = z.object({
   limit: z.int().optional(),
@@ -121,6 +126,8 @@ const Paged = z.object({
   fields: z.array(z.string()).optional(),
 })
 type Chosen = ReadonlySet<string> | undefined
+// A figure never leaves without saying who measured it and on which scale.
+const always = ['metricsOrigin', 'scale']
 function choose(data: Record<string, unknown>, kept: Chosen) {
   if (!kept || !Array.isArray(data.items)) return data
   return {
@@ -143,6 +150,8 @@ function delivered(value: unknown, path: readonly string[]): boolean {
   )
 }
 const isHeld = ({ reason }: Missing) => reason === 'not_shared'
+// The second supplier has a consent of its own and names it itself.
+const isFirstHeld = (entry: Missing) => isHeld(entry) && entry.next !== connecting.second
 // Nobody asked for the columns that were left out, so nothing is said about them.
 function explained(
   all: readonly Missing[],
@@ -151,7 +160,7 @@ function explained(
   unconfirmed: boolean,
 ) {
   // The cause is the same for all of them and told once.
-  const held = unconfirmed ? all.find(isHeld) : undefined
+  const held = unconfirmed ? all.find(isFirstHeld) : undefined
   const missing = all.map((entry) =>
     entry.reason === 'not_connected'
       ? { next: connecting.person, ...entry }
@@ -170,12 +179,20 @@ function explained(
 }
 
 // Long rows end an answer before the limit. Without a word a program takes them for all of them.
-const cutAfter = (rows: number) => ({
-  note: `Cut after ${rows} rows to stay readable. next goes on.`,
-})
-function cut(data: Record<string, unknown>, next: string | null | undefined, limit: number) {
+const cutAfter = (rows: number) => `Cut after ${rows} rows to stay readable. next goes on.`
+// Rows are counted from the start of the list, so one that came or went moves all behind it.
+const moved = (before: number, now: number) =>
+  `The list had ${before} rows on the page before and now has ${now}. Rows may be missing or repeated, read it again without cursor.`
+function noteOf(
+  { data, next, total }: Answer<Record<string, unknown>>,
+  limit: number,
+  before: number | null,
+) {
   const rows = Array.isArray(data.items) ? data.items.length : limit
-  return next && rows < limit ? cutAfter(rows) : {}
+  const notes = next && rows < limit ? [cutAfter(rows)] : []
+  if (before !== null && typeof total === 'number' && total !== before)
+    notes.unshift(moved(before, total))
+  return notes.length ? { note: notes.join(' ') } : {}
 }
 function framed(
   caller: Caller,
@@ -185,9 +202,12 @@ function framed(
   mark: string,
   chosen: Chosen,
   limit: number,
+  // How many rows the list had when the page before was read.
+  before: number | null,
   unconfirmed = false,
+  origin?: DataSupplier,
 ) {
-  const { period, next, link } = answer
+  const { period, next, link, total = null } = answer
   const path = site?.path ?? caller.organizationPath
   const data = choose(checked(capability.output, answer.data), chosen)
   const rest = checked(Frame, {
@@ -197,11 +217,12 @@ function framed(
       : null,
     asOf: answer.asOf ? instant(answer.asOf) : null,
     source: answer.source ?? null,
+    ...(origin && { origin }),
     coverage: answer.coverage ?? null,
     missing: explained(answer.missing ?? [], capability.columns, chosen, unconfirmed),
     cost: { cents: answer.cents ?? 0, currency: 'EUR' },
     page: capability.paged
-      ? { next: next ? seal(mark, next) : null, total: answer.total ?? null, ...cut(data, next, limit) }
+      ? { next: next ? seal(mark, next, total) : null, total, ...noteOf(answer, limit, before) }
       : null,
     link: link === undefined ? null : addresses.appUrl(caller.origin, path + link),
     untrusted: capability.untrusted.filter((name) => delivered(data, name.split('.'))),
@@ -220,11 +241,18 @@ function fitting(answer: Framed, room: number) {
   }
   if (over(room) < 0) return undefined
   // An answer that ends early also says so.
-  return Math.max(over(room - JSON.stringify(cutAfter(items.length)).length), 1)
+  return Math.max(over(room - JSON.stringify({ note: cutAfter(items.length) }).length), 1)
 }
 export const frameNames = ['data', ...Object.keys(frame)]
 
+// Areas whose bought figures come from a supplier of SEO data.
+const suppliedAreas: readonly Place[] = ['keywords', 'research', 'domains', 'backlinks']
 export type Target = { site?: unknown; organization?: string | undefined }
+// A named period ends on the last day with data, exact days today at the latest.
+async function end(capability: Capability, call: Call<Reach>, query: Record<string, unknown>) {
+  const measured = query.from || query.to ? undefined : await capability.through?.(call, query)
+  return measured || (await capability.today?.(call)) || call.today
+}
 async function perform(
   caller: Caller,
   capability: Capability,
@@ -255,11 +283,25 @@ async function perform(
     for (const name of left) query[name] = home[name]
   }
   const mark = fingerprint(capability, site?.id, query)
+  const position = cursor === undefined ? undefined : unseal(mark, cursor)
   const as = (area: AgentArea, right: AgentRight): Actor | undefined =>
     holds(caller, area, right) ? { ...caller.actor, area, right } : undefined
   const today = new Date().toISOString().slice(0, 10)
   const chosen = fields ?? capability.brief
-  const kept = chosen && !chosen.includes(everyField) ? new Set(['id', ...chosen]) : undefined
+  const kept = chosen && !chosen.includes(everyField) ? new Set(['id', ...always, ...chosen]) : undefined
+  // Asked once for all pages of a call, and only where a figure was bought.
+  let sources: Promise<DataSources> | undefined
+  const leading: Call['leading'] = async (kind) => {
+    if (!site) return undefined
+    const { second, kinds } = await (sources ??= dataSourceService(db).website(reader, site.id))
+    return second ? kinds.find((entry) => entry.kind === kind)?.leading : undefined
+  }
+  const originOf = async ({ origin, source }: Answer<unknown>) => {
+    if (origin || !suppliedAreas.includes(area)) return origin
+    if (source !== 'purchased' && source !== 'mixed') return undefined
+    const first = await leading(capability.supplied ?? 'keywordMetrics')
+    return first && (capability.supplied ? first : 'dataforseo')
+  }
   const call: Call<Reach> = {
     db,
     actor: isShared(area)
@@ -274,7 +316,7 @@ async function perform(
     origin,
     page: {
       limit: limit ?? capability.usual[channel],
-      after: cursor === undefined ? null : unseal(mark, cursor),
+      after: position?.after ?? null,
       fields: kept ? [...kept] : null,
     },
     ...{ today, through: today },
@@ -287,18 +329,26 @@ async function perform(
     },
     reader,
     purchases,
+    leading,
   }
-  // Exact days stay as they are.
-  const named = 'period' in capability.input[channel].shape && !query.from && !query.to
-  const through = (named && (await capability.through?.(call, query))) || today
+  const through =
+    'period' in capability.input[channel].shape ? await end(capability, call, query) : today
   let unconfirmed: Promise<boolean> | undefined
   const answered = async (page: Call<Reach>['page']) => {
     // Many ways lead to a watched keyword. Whichever was refused names the paid schedule.
     const answer = await guarded(capability.run({ ...call, page, through }, query))
-    if (answer.missing?.some(isHeld)) unconfirmed ??= consentMissing(db, caller.actor)
-    return framed(caller, capability, site, answer, mark, kept, call.page.limit, await unconfirmed)
+    if (answer.missing?.some(isFirstHeld)) unconfirmed ??= consentMissing(db, caller.actor)
+    const { limit } = call.page
+    const before = position?.total ?? null
+    const origin = await originOf(answer)
+    return framed(
+      ...([caller, capability, site, answer, mark, kept, limit, before] as const),
+      ...([await unconfirmed, origin] as const),
+    )
   }
   const found = await answered(call.page)
+  if (right === 'read' && !(Array.isArray(found.data.items) && found.data.items.length))
+    await requireKnown(call, query)
   if (channel !== 'mcp' || !capability.paged || right !== 'read') return found
   // Rows with long addresses fill the context of a program. page.next goes on after the last one.
   const rows = fitting(found, limit === undefined ? answerSizes.usual : answerSizes.most)

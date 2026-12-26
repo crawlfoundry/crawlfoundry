@@ -11,7 +11,7 @@ import {
 } from '@crawlfoundry/contracts/agent/sites'
 import { addresses, agentContext, Fault, library } from '@crawlfoundry/core'
 import { overviewParts, refused } from './overview.ts'
-import { periodOf, slice } from './paging.ts'
+import { periodOf, reach, slice } from './paging.ts'
 import { purchased, purchases, stateOfPurchases } from './purchased.ts'
 import { area, capability, tool, type Call } from './registry.ts'
 import { card, customers, sitesSave, update } from './site-changes.ts'
@@ -114,10 +114,10 @@ const overview = capability({
         areas.push({ ...none, missing: 'no_right' })
         continue
       }
-      const { source, link, read, through } = known
+      const { source, link, read, through, today, limit } = known
       const part = await (async () => {
-        const last = named && through ? await through(call, actor) : null
-        const span = periodOf({ through: last ?? call.today }, input, '1m')
+        const last = named ? await through?.(call, actor) : await today?.(call, actor)
+        const span = periodOf({ through: last ?? call.today }, input, '1m', limit ?? reach.open)
         const found = await read(call, actor, span, input)
         return { ...found, period: found.period ?? (through && span.period) }
       })().catch(refused)
