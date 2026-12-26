@@ -54,12 +54,13 @@ jobs:
           corepack pnpm build
           corepack pnpm test:contracts
           node tools/test.mjs contracts --upgrade
+      # Report files are written with the built page, as in the image.
+      - if: matrix.suite != 'checks'
+        run: corepack pnpm build
       - if: matrix.suite == 'db'
         run: corepack pnpm test:db
       - if: matrix.suite == 'db-restore'
         run: node tools/test.mjs db --upgrade
-      - if: startsWith(matrix.suite, 'browser')
-        run: corepack pnpm build
       - if: matrix.suite == 'browser'
         run: corepack pnpm test:browser
       - if: matrix.suite == 'browser-restore'
