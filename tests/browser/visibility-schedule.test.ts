@@ -100,7 +100,8 @@ await test('one schedule for all questions and providers', async () => {
     await dialog.getByText('Das konfigurierte Tages- oder Monatslimit verhindert diesen Kauf.').waitFor()
     await both('vs-retry-refused')
     await dialog.getByRole('button', { name: 'Preis neu berechnen' }).click()
-    await dialog.getByRole('button', { name: /Nachholen/u }).waitFor()
+    // The window stays open while it asks for the price, so the button has to be ready first.
+    await dialog.getByRole('button', { name: /Nachholen/u, disabled: false }).waitFor()
     // The page also reads on its own. An answer on its way ends first, or two sides would send it.
     await page.unrouteAll({ behavior: 'wait' })
     await page.keyboard.press('Escape')
